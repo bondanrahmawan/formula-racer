@@ -1,0 +1,112 @@
+extends CanvasLayer
+
+const CREAM := Color("#fff2d2")
+const INK := Color("#132c30ed")
+const GOLD := Color("#ffcb64")
+var speed_label := Label.new()
+var race_label := Label.new()
+var signal_label := Label.new()
+var inputs_label := Label.new()
+var has_controller := false
+var controller_sprint := false
+
+var clock_label := Label.new()
+var record_label := Label.new()
+
+class CourseMap extends Control:
+	var outline := PackedVector2Array()
+	var markers := PackedVector2Array()
+	var origin := Vector2.ZERO
+	var scale_factor := 1.0
+
+	func set_course(points: PackedVector3Array) -> void:
+		var bounds := Rect2(Vector2(points[0].x,points[0].z),Vector2.ZERO)
+		for point in points:
+			bounds = bounds.expand(Vector2(point.x,point.z))
+		scale_factor = minf(150/maxf(bounds.size.x,1),138/maxf(bounds.size.y,1))
+		origin = Vector2(87,81)-bounds.get_center()*scale_factor
+		for i in range(0,points.size(),4):
+			outline.append(project_point(points[i]))
+		outline.append(outline[0])
+		queue_redraw()
+
+	func project_point(point: Vector3) -> Vector2:
+		return origin+Vector2(point.x,point.z)*scale_factor
+
+	func _draw() -> void:
+		if outline.size()<2: return
+		draw_rect(Rect2(Vector2.ZERO,size),Color("#132c30dc"))
+		draw_polyline(outline,Color("#a5c1b4"),3,true)
+		for i in range(markers.size()-1,-1,-1):
+			draw_circle(markers[i],4.5 if i==0 else 2.8,Color("#ffcb64") if i==0 else Color("#fff2d2"))
+
+var map := CourseMap.new()
+var map_time := -1.0
+
+func set_course(points: PackedVector3Array) -> void:
+	map.set_course(points)
+
+func update_map(cars: Array,time: float) -> void:
+	if time>=map_time and time-map_time<0.10: return
+	map_time = time
+	map.markers.clear()
+	for car in cars:
+		if car.visible: map.markers.append(map.project_point(car.position))
+	map.queue_redraw()
+
+func _ready() -> void:
+	map.position = Vector2(1082,473)
+	map.size = Vector2(174,162)
+	map.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(map)
+	panel(Vector2(24,22),Vector2(331,76),INK)
+	label("CIMA CIRCUIT",Vector2(40,31),15,GOLD)
+	place_label(race_label,Vector2(40,53),23,CREAM)
+	panel(Vector2(988,22),Vector2(268,76),INK)
+	place_label(clock_label,Vector2(1004,29),25,CREAM)
+	place_label(record_label,Vector2(1004,64),15,GOLD)
+	panel(Vector2(24,620),Vector2(203,76),INK)
+	label("SPEED  /  KM/H",Vector2(40,627),14,GOLD)
+	place_label(speed_label,Vector2(40,647),29,CREAM)
+	panel(Vector2(875,650),Vector2(381,46),INK)
+	place_label(inputs_label,Vector2(891,661),16,CREAM)
+	signal_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	place_label(signal_label,Vector2(140,143),40,CREAM)
+	signal_label.size.x = 1000
+	signal_label.add_theme_constant_override("outline_size",7)
+	signal_label.add_theme_color_override("font_outline_color",INK)
+	Input.joy_connection_changed.connect(_on_controller_change)
+	_on_controller_change(0,false)
+
+func _on_controller_change(_device: int,_connected: bool) -> void:
+	has_controller = not Input.get_connected_joypads().is_empty()
+
+func panel(pos: Vector2, dimensions: Vector2, color: Color) -> void:
+	var rect := ColorRect.new()
+	rect.position = pos
+	rect.size = dimensions
+	rect.color = color
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(rect)
+
+func place_label(item: Label, pos: Vector2, pixels: int, color: Color) -> void:
+	item.position = pos
+	item.add_theme_font_size_override("font_size",pixels)
+	item.add_theme_color_override("font_color",color)
+	add_child(item)
+
+func label(caption: String, pos: Vector2, pixels: int, color: Color) -> void:
+	var item := Label.new()
+	item.text = caption
+	place_label(item,pos,pixels,color)
+
+func show_race(position_text: String,lap: String,time: String,record: String,banner: String,speed: float,gear: int) -> void:
+	if has_controller:
+		inputs_label.text = "Back  Pause     Start  Restart" if controller_sprint else "Start  Pause     Back  Pause"
+	else:
+		inputs_label.text = "Esc  Pause     Arrow keys  Drive & steer"
+	race_label.text = position_text+"     "+lap
+	clock_label.text = time
+	record_label.text = record
+	speed_label.text = "%03d    G%d" % [roundi(speed*3.6),gear]
+	signal_label.text = banner

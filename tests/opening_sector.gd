@@ -1,0 +1,105 @@
+extends SceneTree
+
+const Race := preload("res://race.gd")
+const Track := preload("res://track.gd")
+var race: Race
+var ticks := 0
+var failures := 0
+var before_braking := 0.0
+var left_grid := false
+var largest_rival_offset := 0.0
+var player_peak_speed := 0.0
+var highest_gear := 1
+
+func _initialize() -> void:
+	call_deferred("begin")
+
+func begin() -> void:
+	race = preload("res://race.tscn").instantiate()
+	root.add_child(race)
+	race.start_session("sprint")
+	check(race.cars.size()==6,"six cars on grid")
+	check(race.cars[0].s < race.cars[1].s,"player starts at the back")
+	key(KEY_W,true)
+	physics_frame.connect(step)
+
+func key(code: Key, pressed: bool) -> void:
+	var event := InputEventKey.new()
+	event.physical_keycode = code
+	event.pressed = pressed
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+func check(ok: bool, description: String) -> void:
+	if ok:
+		print("PASS ",description)
+	else:
+		push_error(description)
+		failures += 1
+
+func axis(which: JoyAxis, value: float) -> void:
+	var event := InputEventJoypadMotion.new()
+	event.axis = which
+	event.axis_value = value
+	Input.parse_input_event(event)
+
+func step() -> void:
+	ticks += 1
+	var car := race.cars[0]
+	if ticks==150:
+		check(absf(car.s-Track.START)<0.20,"countdown holds grid with throttle pressed")
+		var curb := race.track.road(180,Track.HALF_WIDTH+0.52)
+		var space := race.get_world_3d().direct_space_state
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(curb+Vector3.UP,curb+Vector3.DOWN))
+		check(not hit.is_empty() and absf(hit.position.y-0.04)<0.01,"wheel-contact surface includes the raised curb")
+		key(KEY_D,true)
+		check(race.driver(0.1).x>0,"keyboard steering responds right")
+		key(KEY_D,false)
+	if ticks==395:
+		before_braking = car.speed
+		print("Throttle check: station=",car.s," speed=",car.speed," throttle=",car.gas," W held=",Input.is_physical_key_pressed(KEY_W))
+		left_grid = car.s>Track.START+12.0
+		check(left_grid and before_braking>8.0,"keyboard throttle moves player down the straight")
+		key(KEY_W,false)
+		key(KEY_S,true)
+	if ticks==450:
+		check(car.speed < before_braking*0.65,"brake reduces speed")
+		key(KEY_S,false)
+	if ticks>380 and ticks<2580:
+		for i in range(1,6):
+			largest_rival_offset = maxf(largest_rival_offset,absf(race.cars[i].lane))
+	if ticks==2580:
+		for i in range(1,6):
+			var rival := race.cars[i]
+			print("Rival ",i," station=",snappedf(rival.s,0.1)," lateral=",snappedf(rival.lane,0.1))
+			check(race.results.has(i),"rival %d completes both corners and finishes" % i)
+		print("Maximum rival lateral distance in metres: ",snappedf(largest_rival_offset,0.1))
+		check(largest_rival_offset < Track.HALF_WIDTH+1.1,"rivals stay on the road or curb")
+		key(KEY_R,true)
+		key(KEY_R,false)
+	if ticks==2590:
+		check(race.countdown>2.5 and race.results.is_empty(),"restart restores countdown and clears results")
+		check(absf(car.s-Track.START)<0.25 and car.speed<0.3,"restart returns player to stationary grid slot")
+		axis(JOY_AXIS_LEFT_X,0.08)
+		Input.flush_buffered_events()
+		check(is_zero_approx(race.driver(1.0/60).x),"small controller stick drift stays inside dead zone")
+	if ticks>2590 and ticks<5100:
+		var command := race.rival_input(car)
+		axis(JOY_AXIS_LEFT_X,command.x)
+		axis(JOY_AXIS_TRIGGER_RIGHT,command.y)
+		axis(JOY_AXIS_TRIGGER_LEFT,command.z)
+		Input.flush_buffered_events()
+		player_peak_speed = maxf(player_peak_speed,car.speed)
+		highest_gear = maxi(highest_gear,car.gear)
+	if ticks==5100:
+		check(race.finished and race.results.has(0),"controller axis events drive the player through the sector finish")
+		check(player_peak_speed>16.0 and highest_gear>=2,"player reaches racing speed through automatic gears")
+		check(race.frozen_result>=1 and race.frozen_result<=6,"sector result records a valid finishing place")
+		var start := InputEventJoypadButton.new()
+		start.button_index = JOY_BUTTON_START
+		start.pressed = true
+		Input.parse_input_event(start)
+		Input.flush_buffered_events()
+	if ticks==5110:
+		check(not race.finished and race.countdown>2.5,"controller Start resets the completed sector")
+		quit(1 if failures else 0)
