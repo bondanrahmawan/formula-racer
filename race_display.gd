@@ -5,6 +5,7 @@ const INK := Color("#132c30ed")
 const GOLD := Color("#ffcb64")
 var speed_label := Label.new()
 var race_label := Label.new()
+var circuit_label := Label.new()
 var signal_label := Label.new()
 var inputs_label := Label.new()
 var has_controller := false
@@ -12,6 +13,16 @@ var controller_sprint := false
 
 var clock_label := Label.new()
 var record_label := Label.new()
+# Shift lights: green, then red, then blue as the engine nears the upshift point; all flash at the limiter.
+const LIGHT_START_RPM := 6800.0
+const UPSHIFT_RPM := 9300.0
+const LIGHT_COLORS := ["#38d16a","#38d16a","#38d16a","#38d16a","#ff4a3d","#ff4a3d","#ff4a3d","#4f8dff","#4f8dff","#4f8dff"]
+const LIGHT_OFF := Color("#2a3c3f")
+var lights: Array[ColorRect] = []
+var flash := 0
+# Tyres, fuel and penalties during a race.
+var condition_label := Label.new()
+var condition_panel: ColorRect
 
 class CourseMap extends Control:
 	var outline := PackedVector2Array()
@@ -20,6 +31,7 @@ class CourseMap extends Control:
 	var scale_factor := 1.0
 
 	func set_course(points: PackedVector3Array) -> void:
+		outline.clear()
 		var bounds := Rect2(Vector2(points[0].x,points[0].z),Vector2.ZERO)
 		for point in points:
 			bounds = bounds.expand(Vector2(point.x,point.z))
@@ -43,8 +55,11 @@ class CourseMap extends Control:
 var map := CourseMap.new()
 var map_time := -1.0
 
-func set_course(points: PackedVector3Array) -> void:
+func set_course(points: PackedVector3Array,title: String) -> void:
+	map_time = -1.0
+	map.markers.clear()
 	map.set_course(points)
+	circuit_label.text = title.to_upper()
 
 func update_map(cars: Array,time: float) -> void:
 	if time>=map_time and time-map_time<0.10: return
@@ -60,14 +75,26 @@ func _ready() -> void:
 	map.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(map)
 	panel(Vector2(24,22),Vector2(331,76),INK)
-	label("CIMA CIRCUIT",Vector2(40,31),15,GOLD)
+	place_label(circuit_label,Vector2(40,31),15,GOLD)
 	place_label(race_label,Vector2(40,53),23,CREAM)
 	panel(Vector2(988,22),Vector2(268,76),INK)
 	place_label(clock_label,Vector2(1004,29),25,CREAM)
 	place_label(record_label,Vector2(1004,64),15,GOLD)
+	panel(Vector2(24,586),Vector2(203,28),INK)
+	for k in range(LIGHT_COLORS.size()):
+		var lamp := ColorRect.new()
+		lamp.position = Vector2(33+k*19,594)
+		lamp.size = Vector2(14,12)
+		lamp.color = LIGHT_OFF
+		lamp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(lamp)
+		lights.append(lamp)
 	panel(Vector2(24,620),Vector2(203,76),INK)
 	label("SPEED  /  KM/H",Vector2(40,627),14,GOLD)
 	place_label(speed_label,Vector2(40,647),29,CREAM)
+	panel(Vector2(240,650),Vector2(372,46),INK)
+	condition_panel = get_child(get_child_count()-1)
+	place_label(condition_label,Vector2(256,661),16,CREAM)
 	panel(Vector2(875,650),Vector2(381,46),INK)
 	place_label(inputs_label,Vector2(891,661),16,CREAM)
 	signal_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -100,7 +127,19 @@ func label(caption: String, pos: Vector2, pixels: int, color: Color) -> void:
 	item.text = caption
 	place_label(item,pos,pixels,color)
 
-func show_race(position_text: String,lap: String,time: String,record: String,banner: String,speed: float,gear: int) -> void:
+func show_lights(rpm: float) -> void:
+	flash = (flash+1)%8
+	var lit := clampi(ceili((rpm-LIGHT_START_RPM)/(UPSHIFT_RPM-LIGHT_START_RPM)*lights.size()),0,lights.size())
+	var limiter := rpm>=UPSHIFT_RPM-60
+	for k in range(lights.size()):
+		var on := k<lit and (not limiter or flash<4)
+		lights[k].color = Color(LIGHT_COLORS[k]) if on else LIGHT_OFF
+
+func show_race(position_text: String,lap: String,time: String,record: String,banner: String,speed: float,gear: int,rpm := 0.0,condition := "") -> void:
+	show_lights(rpm)
+	condition_label.text = condition
+	condition_label.visible = condition!=""
+	condition_panel.visible = condition!=""
 	if has_controller:
 		inputs_label.text = "Back  Pause     Start  Restart" if controller_sprint else "Start  Pause     Back  Pause"
 	else:

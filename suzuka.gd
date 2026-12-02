@@ -1,0 +1,223 @@
+extends "res://mapped_track.gd"
+
+# Projected local metres, oriented along the pit straight.
+# https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/jp-1962.geojson
+const POINTS := [
+	Vector2(0,0), Vector2(0,-189.4), Vector2(1.97,-413.3), Vector2(3.73,-435.69),
+	Vector2(10.41,-455), Vector2(18.54,-470.64), Vector2(29.56,-483.45), Vector2(39.49,-492.1),
+	Vector2(84.83,-520.73), Vector2(99.4,-525.95), Vector2(114.65,-526.42), Vector2(125.51,-524.47),
+	Vector2(141.48,-516.67), Vector2(153.2,-506.19), Vector2(162.78,-490.71), Vector2(167.04,-470.68),
+	Vector2(163.83,-441.26), Vector2(146.12,-289.29), Vector2(149.67,-268.85), Vector2(157.36,-256.81),
+	Vector2(170.89,-240.92), Vector2(203.89,-213.03), Vector2(216.63,-194.33), Vector2(221.53,-176.23),
+	Vector2(221.42,-157.96), Vector2(216.82,-143.86), Vector2(184.58,-74.69), Vector2(178.74,-54.97),
+	Vector2(178.34,-34.2), Vector2(182.89,-16.1), Vector2(191.81,2.89), Vector2(204.42,18.16),
+	Vector2(242.55,50.9), Vector2(257.54,69.16), Vector2(264.93,85.13), Vector2(269.47,105.39),
+	Vector2(267.43,126.69), Vector2(261.61,145.26), Vector2(253.33,160.49), Vector2(242.81,172.85),
+	Vector2(231.61,181.45), Vector2(169.57,217.44), Vector2(157.94,225.55), Vector2(145.94,238.98),
+	Vector2(140.37,249.82), Vector2(134.34,267.21), Vector2(132.4,284.68), Vector2(138.26,306.62),
+	Vector2(147.79,330.45), Vector2(159.77,357.91), Vector2(171.84,380.25), Vector2(182.2,395.23),
+	Vector2(198.53,414.17), Vector2(219.74,432.39), Vector2(237.23,445.79), Vector2(254.47,453.78),
+	Vector2(269.97,458.44), Vector2(294.14,465.68), Vector2(321.63,470.77), Vector2(357.83,471.12),
+	Vector2(389.54,467.29), Vector2(531.77,440.49), Vector2(539.55,438.57), Vector2(553.06,445.33),
+	Vector2(664.32,522.16), Vector2(670.28,528.57), Vector2(673.4,539.26), Vector2(669.52,549.77),
+	Vector2(665.1,557.65), Vector2(627.09,635.32), Vector2(547.15,774.1), Vector2(532.6,799.73),
+	Vector2(524.2,811.82), Vector2(513.4,822.5), Vector2(501.13,832.68), Vector2(485.98,841.17),
+	Vector2(470.27,849.06), Vector2(421.71,873.42), Vector2(415.05,877.86), Vector2(411.83,884.29),
+	Vector2(410.87,891.87), Vector2(413.22,900.05), Vector2(417.83,907.21), Vector2(424.23,911.81),
+	Vector2(434.95,912.93), Vector2(447.46,909.46), Vector2(506.81,887.71), Vector2(552.98,872.5),
+	Vector2(581.54,864.46), Vector2(602.52,860.95), Vector2(618.26,860.75), Vector2(644.44,861.43),
+	Vector2(668.48,866.39), Vector2(690.23,875.67), Vector2(724.27,896.48), Vector2(753.99,919.18),
+	Vector2(774.27,938.81), Vector2(795.35,965.89), Vector2(816.97,997.33), Vector2(838.76,1035.41),
+	Vector2(851.03,1061.24), Vector2(859.77,1086.3), Vector2(865.9,1111.78), Vector2(870.24,1141.27),
+	Vector2(871.66,1175.42), Vector2(869.17,1202.12), Vector2(864.14,1229.45), Vector2(832.83,1319.63),
+	Vector2(821.64,1361.22), Vector2(818.64,1379.11), Vector2(820.8,1395.94), Vector2(828.61,1411.98),
+	Vector2(841.22,1427.24), Vector2(859.49,1441.72), Vector2(878.05,1453.12), Vector2(897.26,1463.03),
+	Vector2(918.46,1469.69), Vector2(939.56,1470.62), Vector2(957.73,1464.63), Vector2(970.92,1454.93),
+	Vector2(982.8,1438.79), Vector2(988.81,1424.42), Vector2(993.28,1408.63), Vector2(992.54,1391.67),
+	Vector2(988.7,1361), Vector2(982,1324.92), Vector2(976.21,1288.73), Vector2(966.23,1246.02),
+	Vector2(952.89,1199.5), Vector2(937.78,1153.67), Vector2(916.53,1107.65), Vector2(898.43,1065.41),
+	Vector2(876.36,1026.22), Vector2(838.97,964.46), Vector2(799.94,893.95), Vector2(750.39,811.38),
+	Vector2(699.28,731.83), Vector2(665.1,675.34), Vector2(622.78,600.08), Vector2(611.58,584.68),
+	Vector2(597.82,572.51), Vector2(580.52,562.88), Vector2(562.64,554.8), Vector2(528.06,543.08),
+	Vector2(493.95,535.08), Vector2(463.34,530.72), Vector2(428.91,529.54), Vector2(359.37,533.55),
+	Vector2(264.27,538.85), Vector2(239.15,538.76), Vector2(222.36,537.37), Vector2(207.33,535.71),
+	Vector2(197.04,534.08), Vector2(193.03,531.33), Vector2(189.82,525.19), Vector2(186.7,504.37),
+	Vector2(184.03,489.86), Vector2(178.65,481.91), Vector2(170.91,477.64), Vector2(158.71,476.31),
+	Vector2(136.05,477.26), Vector2(112.84,475.58), Vector2(90.93,468.92), Vector2(69.7,454.14),
+	Vector2(52.09,437.75), Vector2(35.9,417.49), Vector2(22.71,393.64), Vector2(12.74,371.9),
+	Vector2(3.69,340.51), Vector2(-0.56,307.62), Vector2(-1.96,270.31)
+]
+const BENDS := [
+	[2,16,"FIRST / SECOND"], [17,40,"S CURVES"], [41,60,"DUNLOP"],
+	[61,63,"DEGNER 1"], [64,68,"DEGNER 2"], [77,85,"HAIRPIN"],
+	[108,124,"SPOON"], [138,146,"130R"], [152,159,"FINAL CHICANE"],
+	[160,170,"FINAL CURVE"]
+]
+const LAP_METRES := 5807.0
+const DECK_HEIGHT := 8.0
+const DECK_DEPTH := 0.95
+const DECK_HALF_SPAN := 32.0
+const APPROACH := 168.0
+const DECK_HALF_WIDTH := 10.0
+var bridge_station := 0.0
+
+func build_layout() -> void:
+	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	sprint_finish = bends[2].y+25
+	bridge_station = find_bridge_station()
+	for i in range(centres.size()):
+		var offset := absf(i*STEP-bridge_station)
+		var point := centres[i]
+		point.y = DECK_HEIGHT*(1.0-smoothstep(DECK_HALF_SPAN,APPROACH,offset))
+		centres[i] = point
+
+func find_bridge_station() -> float:
+	# Resolve the intersection on the smoothed road, choosing the later visit
+	# for the bridge. The earlier visit is on the approach to the hairpin.
+	var upper_start := floori((bends[7].x-240)/STEP)
+	var upper_end := ceili(bends[7].x/STEP)
+	var lower_start := floori(bends[4].y/STEP)
+	var lower_end := ceili(bends[5].x/STEP)
+	for i in range(upper_start,upper_end):
+		var a := Vector2(centres[i].x,centres[i].z)
+		var b := Vector2(centres[i+1].x,centres[i+1].z)
+		for j in range(lower_start,lower_end):
+			var c := Vector2(centres[j].x,centres[j].z)
+			var d := Vector2(centres[j+1].x,centres[j+1].z)
+			var crossing: Variant = Geometry2D.segment_intersects_segment(a,b,c,d)
+			if crossing is Vector2:
+				return (i+a.distance_to(crossing)/a.distance_to(b))*STEP
+	push_error("Suzuka mapped crossing is missing")
+	return bends[7].x-25
+
+func build_ground() -> void:
+	super.build_ground()
+	var faces := PackedVector3Array()
+	var asphalt := Color("#42494a")
+	var grass := Color("#8a956a")
+	var concrete := Color("#a9aaa1")
+	var start := floori((bridge_station-APPROACH)/STEP)
+	var end := ceili((bridge_station+APPROACH)/STEP)
+	for i in range(start,end):
+		var s := i*STEP
+		var a := road(s,-DECK_HALF_WIDTH)
+		var b := road(s,DECK_HALF_WIDTH)
+		var c := road(s+STEP,-DECK_HALF_WIDTH)
+		var d := road(s+STEP,DECK_HALF_WIDTH)
+		solid_quad(faces,a,b,c,d)
+		ribbon(s,s+STEP,-DECK_HALF_WIDTH,DECK_HALF_WIDTH,0.002,asphalt)
+		if absf(s+STEP/2-bridge_station)<DECK_HALF_SPAN:
+			ribbon(s,s+STEP,-DECK_HALF_WIDTH,DECK_HALF_WIDTH,-DECK_DEPTH,concrete)
+			solid_quad(faces,a-Vector3.UP*DECK_DEPTH,b-Vector3.UP*DECK_DEPTH,c-Vector3.UP*DECK_DEPTH,d-Vector3.UP*DECK_DEPTH)
+		else:
+			for side in [-1.0,1.0]:
+				var top := road(s,side*DECK_HALF_WIDTH)
+				var next_top := road(s+STEP,side*DECK_HALF_WIDTH)
+				var base := road(s,side*(DECK_HALF_WIDTH+top.y*1.4))
+				var next_base := road(s+STEP,side*(DECK_HALF_WIDTH+next_top.y*1.4))
+				base.y = 0
+				next_base.y = 0
+				if top.y+next_top.y<0.001: continue
+				solid_quad(faces,top,base,next_top,next_base)
+				land_quad(top,base,next_top,next_base,grass)
+	for side in [-1.0,1.0]:
+		# Continuous rails and fascia share the deck's collision body.
+		for i in range(start,end):
+			var s := i*STEP
+			var left := road(s,side*DECK_HALF_WIDTH)
+			var right := road(s+STEP,side*DECK_HALF_WIDTH)
+			var low := left-Vector3.UP*minf(DECK_DEPTH,left.y)
+			var next_low := right-Vector3.UP*minf(DECK_DEPTH,right.y)
+			var high := left+Vector3.UP*0.8
+			var next_high := right+Vector3.UP*0.8
+			land_quad(low,high,next_low,next_high,concrete)
+			solid_quad(faces,low,high,next_low,next_high)
+	var shape := ConcavePolygonShape3D.new()
+	shape.backface_collision = true
+	shape.set_faces(faces)
+	var collider := CollisionShape3D.new()
+	collider.shape = shape
+	var body := StaticBody3D.new()
+	body.add_child(collider)
+	add_child(body)
+
+func solid_quad(faces: PackedVector3Array,a: Vector3,b: Vector3,c: Vector3,d: Vector3) -> void:
+	faces.append_array(PackedVector3Array([a,c,b,b,c,d]))
+
+func land_quad(a: Vector3,b: Vector3,c: Vector3,d: Vector3,color: Color) -> void:
+	if not batches.has(color):
+		var surface := SurfaceTool.new()
+		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+		surface.set_material(material(color))
+		batches[color] = surface
+	var surface: SurfaceTool = batches[color]
+	var normal := (c-a).cross(b-a).normalized()
+	if normal.y<0: normal = -normal
+	for point in [a,c,b,b,c,d]:
+		surface.set_normal(normal)
+		surface.add_vertex(point)
+
+func has_outside_runoff(s: float) -> bool:
+	for i in [0,4,5,8]:
+		if s>=bends[i].x-12 and s<=bends[i].y+10: return true
+	return false
+
+func forest_floor(location: Vector3) -> Vector3:
+	location.y = 0
+	return location
+
+func tree_excluded(s: float,_side: float) -> bool:
+	return s<LINE+300 or s>length_m-290 or absf(s-bridge_station)<APPROACH
+
+func build_scenery() -> void:
+	build_start_bridge("S U Z U K A")
+	build_ferris_wheel()
+	build_corner_boards(BENDS,[0,3,5,6,8])
+	for i in range(12):
+		var station := LINE-100+i*14
+		var garage := block(Vector3(9,4.5,13.6),road(station,21)+Vector3.UP*2.25,Color("#d8d6ca"))
+		garage.rotation.y = atan2(-direction(station).x,-direction(station).z)
+		var roof := block(Vector3(10,0.4,14),garage.position+Vector3.UP*2.4,Color("#984b47"))
+		roof.rotation.y = garage.rotation.y
+	for row in range(5):
+		var height := 1.2+row
+		block(Vector3(2.4,height,115),road(LINE,-20-row*2.4)+Vector3.UP*height/2,Color("#a4b3af"))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1962
+	build_forest(rng,640)
+
+func build_ferris_wheel() -> void:
+	# A static landmark outside the final chicane. Batch all framing into one surface.
+	var wheel := MeshInstance3D.new()
+	wheel.position = road(bends[8].y,-78)
+	wheel.rotation.y = -0.5
+	add_child(wheel)
+	var frame := SurfaceTool.new()
+	var cabins := SurfaceTool.new()
+	frame.begin(Mesh.PRIMITIVE_TRIANGLES)
+	cabins.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var box := BoxMesh.new()
+	box.size = Vector3.ONE
+	var hub := Vector3(0,26,0)
+	for side in [-1.0,1.0]:
+		for foot in [-1.0,1.0]:
+			wheel_beam(frame,box,Vector3(foot*8,0,side*5),hub+Vector3(0,0,side*2),0.85)
+	for i in range(20):
+		var angle := TAU*i/20
+		var next := angle+TAU/20
+		var rim := hub+Vector3(cos(angle),sin(angle),0)*21
+		var next_rim := hub+Vector3(cos(next),sin(next),0)*21
+		wheel_beam(frame,box,hub,rim,0.33)
+		wheel_beam(frame,box,rim,next_rim,0.61)
+		cabins.append_from(box,0,Transform3D(Basis.from_scale(Vector3(1.9,2.3,2.3)),rim+Vector3.DOWN*1.2))
+	frame.set_material(material(Color("#ddd6c3")))
+	cabins.set_material(material(Color("#ae5042")))
+	var geometry := frame.commit()
+	cabins.commit(geometry)
+	wheel.mesh = geometry
+
+func wheel_beam(surface: SurfaceTool,box: BoxMesh,a: Vector3,b: Vector3,width: float) -> void:
+	var axis := b-a
+	var rotation := Basis(Quaternion(Vector3.UP,axis.normalized()))
+	var basis := rotation*Basis.from_scale(Vector3(width,axis.length(),width))
+	surface.append_from(box,0,Transform3D(basis,(a+b)/2))

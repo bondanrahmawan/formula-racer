@@ -7,14 +7,45 @@ const TURN_IN := 174.0
 const FINISH := 400.0
 const LINE := 63.0
 const STEP := 2.0
+# Car limits measured by tests/car_handling.gd with every aid on.
+# Cornering m/s² = CAR_LATERAL + CAR_LATERAL_AERO × speed²; braking likewise.
+const CAR_LATERAL := 14.3
+const CAR_LATERAL_AERO := 0.0028
+const CAR_BRAKING := 16.0
+const CAR_BRAKING_AERO := 0.0045
+const CAR_TOP_SPEED := 69.0
+const CAR_DRIVE_ACCEL := 10.5
+const CAR_DRIVE_POWER := 315000.0
+const CAR_MASS := 675.0
+# The racing line keeps the car centre this far from the centreline, in metres.
+const LINE_LIMIT := 7.2
 var length_m := 0.0
+var sprint_finish := FINISH
+var ground_size := Vector3(1050,1,1050)
+var ground_centre := Vector3(0,0,-100)
 var speed_limits := PackedFloat32Array()
+# Lateral offset of the racing line from the centreline, positive to the right, in metres.
+var line := PackedFloat32Array()
+var line_curvature := PackedFloat32Array()
+var line_length := PackedFloat32Array()
+var curb_reference := PackedFloat32Array()
+# Centreline stations for the marked bends, measured from the same curve as the road.
+var marked_apexes := PackedFloat32Array()
+const RETURN_CORNERS := {1:"PINE RIDGE", 4:"THE ESSES", 7:"HOME TURN"}
 var centres := PackedVector3Array()
 var headings := PackedFloat32Array()
 var batches := {}
 var materials := {}
 
 func _ready() -> void:
+	build_layout()
+	build_curb_reference()
+	build_racing_line()
+	plan_speeds(0.82,0.75)
+	build_road()
+	build_scenery()
+
+func build_layout() -> void:
 	var point := Vector3.ZERO
 	var heading := 0.0
 	for i in range(235):
@@ -30,8 +61,6 @@ func _ready() -> void:
 		point += Vector3(sin(mid), 0, -cos(mid)) * STEP
 		heading += curve * STEP
 	close_loop()
-	build_road()
-	build_scenery()
 
 func close_loop() -> void:
 	var path := Curve3D.new()
@@ -46,6 +75,7 @@ func close_loop() -> void:
 	path.add_point(Vector3(227,0,56),Vector3(26,0,-30),Vector3(-34,0,38))
 	path.add_point(Vector3(83,0,113),Vector3(43,0,0),Vector3(-49,0,0))
 	path.add_point(Vector3.ZERO,Vector3(0,0,53),Vector3.ZERO)
+	var return_start := (centres.size()-1)*STEP
 	var metres := path.get_baked_length()
 	var count := ceili(metres/STEP)
 	for i in range(1,count+1):
@@ -53,25 +83,130 @@ func close_loop() -> void:
 		centres.append(path.sample_baked(station,true))
 		var heading := path.sample_baked(minf(station+0.5,metres))-path.sample_baked(maxf(station-0.5,0))
 		headings.append(atan2(heading.x,-heading.z))
+	for point_index: int in RETURN_CORNERS:
+		var offset := path.get_closest_offset(path.get_point_position(point_index))
+		marked_apexes.append(return_start+offset/metres*count*STEP)
 	headings[headings.size()-1] = 0.0
 	length_m = (centres.size()-1)*STEP
-	# Braking begins before each bend according to the grip needed at its apex.
+
+func build_curb_reference() -> void:
+	# Cima's return-loop curbs mark bends tighter than this fixed speed rule. It is
+	# independent of the rivals so that tuning them never moves a curb.
 	var segments := centres.size()-1
-	speed_limits.resize(segments)
+	curb_reference.resize(segments)
 	for i in range(segments):
 		var bend := absf(angle_difference(headings[posmod(i-2,segments)],headings[(i+2)%segments]))/(4*STEP)
-		speed_limits[i] = clampf(sqrt(6.4/maxf(bend,0.001)),10,41)
+		curb_reference[i] = clampf(sqrt(6.4/maxf(bend,0.001)),10,41)
 	for i in range(segments*2-1,-1,-1):
 		var j := i%segments
-		var next := speed_limits[(j+1)%segments]
-		speed_limits[j] = minf(speed_limits[j],sqrt(next*next+2*5.8*STEP))
+		var next := curb_reference[(j+1)%segments]
+		curb_reference[j] = minf(curb_reference[j],sqrt(next*next+2*5.8*STEP))
+
+func build_racing_line() -> void:
+	# Each point is pulled toward the midpoint of its neighbours and kept within the
+	# road. Repeating this at long then short spacings gives a minimum-curvature line:
+	# wide on entry, tight at the apex, wide on exit.
+	var n := centres.size()-1
+	var cx := PackedFloat32Array()
+	var cz := PackedFloat32Array()
+	var nx := PackedFloat32Array()
+	var nz := PackedFloat32Array()
+	for i in range(n):
+		cx.append(centres[i].x)
+		cz.append(centres[i].z)
+		nx.append(cos(headings[i]))
+		nz.append(sin(headings[i]))
+	line.resize(n)
+	line.fill(0.0)
+	for pass_setting: Vector2i in [Vector2i(25,50),Vector2i(12,50),Vector2i(5,50),Vector2i(2,30)]:
+		var k := pass_setting.x
+		for sweep in range(pass_setting.y):
+			for i in range(n):
+				var a := posmod(i-k,n)
+				var b := (i+k)%n
+				var mx := (cx[a]+nx[a]*line[a]+cx[b]+nx[b]*line[b])*0.5
+				var mz := (cz[a]+nz[a]*line[a]+cz[b]+nz[b]*line[b])*0.5
+				var target := (mx-cx[i])*nx[i]+(mz-cz[i])*nz[i]
+				line[i] = clampf(line[i]+(target-line[i])*0.7,-LINE_LIMIT,LINE_LIMIT)
+	line_curvature.resize(n)
+	line_length.resize(n)
+	for i in range(n):
+		var before := line_point(posmod(i-3,n))
+		var here := line_point(i)
+		var after := line_point((i+3)%n)
+		line_curvature[i] = 1.0/bend_radius(before,here,after)
+		line_length[i] = here.distance_to(line_point((i+1)%n))
+
+func line_point(i: int) -> Vector3:
+	return Vector3(centres[i].x+cos(headings[i])*line[i],0,centres[i].z+sin(headings[i])*line[i])
+
+func lateral_limit(speed: float, grip: float) -> float:
+	return grip*(CAR_LATERAL+CAR_LATERAL_AERO*speed*speed)
+
+func plan_speeds(grip: float, braking: float) -> void:
+	# Target speeds along the racing line. grip and braking are the shares of the car's
+	# measured limits a driver uses. Braking shares the tyre with cornering, so it
+	# weakens where the line still turns.
+	var n := line_curvature.size()
+	speed_limits.resize(n)
+	for i in range(n):
+		var bend := line_curvature[i]
+		var limit := CAR_TOP_SPEED
+		if bend>grip*CAR_LATERAL_AERO:
+			limit = sqrt(grip*CAR_LATERAL/(bend-grip*CAR_LATERAL_AERO))
+		speed_limits[i] = clampf(limit,8.0,CAR_TOP_SPEED)
+	for i in range(n*2-1,-1,-1):
+		var j := i%n
+		var next := speed_limits[(j+1)%n]
+		var cornering := clampf(next*next*line_curvature[j]/lateral_limit(next,grip),0.0,1.0)
+		var decel := braking*(CAR_BRAKING+CAR_BRAKING_AERO*next*next)*sqrt(1.0-cornering*cornering)
+		decel += next*(3.5+0.835*next)/CAR_MASS
+		speed_limits[j] = minf(speed_limits[j],sqrt(next*next+2.0*decel*line_length[j]))
+
+func estimate_lap() -> float:
+	# Seconds for one flying lap that follows the speed plan and the car's acceleration.
+	var n := speed_limits.size()
+	var v := speed_limits[0]
+	var reached := PackedFloat32Array()
+	reached.resize(n)
+	for lap in range(2):
+		for i in range(n):
+			var drive := minf(CAR_DRIVE_ACCEL,CAR_DRIVE_POWER/(CAR_MASS*maxf(v,1.0)))-v*(3.5+0.835*v)/CAR_MASS
+			v = minf(speed_limits[i],sqrt(v*v+2.0*maxf(drive,0.0)*line_length[i]))
+			reached[i] = v
+	var seconds := 0.0
+	for i in range(n):
+		seconds += line_length[i]*2.0/(reached[i]+reached[(i+1)%n])
+	return seconds
+
+func line_at(s: float) -> float:
+	var t := fposmod(s,length_m)/STEP
+	var i := int(t)%line.size()
+	return lerpf(line[i],line[(i+1)%line.size()],t-floorf(t))
+
+func turn_ahead(s: float, distance: float) -> float:
+	# Heading change in radians over the next stretch; positive is a right-hander.
+	var n := headings.size()-1
+	var i := floori(fposmod(s,length_m)/STEP)
+	return angle_difference(headings[i%n],headings[(i+roundi(distance/STEP))%n])
+
+static func bend_radius(a: Vector3, b: Vector3, c: Vector3) -> float:
+	# Radius in metres of the plan-view circle through three centreline points.
+	var ab := Vector2(b.x-a.x,b.z-a.z)
+	var ac := Vector2(c.x-a.x,c.z-a.z)
+	var bc := Vector2(c.x-b.x,c.z-b.z)
+	var twice_area := absf(ab.cross(ac))
+	if twice_area<0.000001: return INF
+	return ab.length()*bc.length()*ac.length()/(2*twice_area)
 
 func has_curb(station: float) -> bool:
 	var s := fposmod(station,length_m)
-	return (s>=156 and s<224) or (s>=264 and s<326) or (s>460 and target_speed(s)<20)
+	return (s>=156 and s<224) or (s>=264 and s<326) or (s>460 and curb_reference[floori(s/STEP)]<20)
 
 func target_speed(s: float) -> float:
-	return speed_limits[floori(fposmod(s,length_m)/STEP)]
+	var t := fposmod(s,length_m)/STEP
+	var i := int(t)%speed_limits.size()
+	return lerpf(speed_limits[i],speed_limits[(i+1)%speed_limits.size()],t-floorf(t))
 
 func road(s: float, lane := 0.0) -> Vector3:
 	var t := fposmod(s,length_m)/STEP
@@ -133,18 +268,26 @@ func block(size: Vector3, pos: Vector3, color: Color) -> MeshInstance3D:
 	add_child(item)
 	return item
 
-func build_road() -> void:
-	block(Vector3(1050, 1, 1050), Vector3(0,-0.535,-100), Color("#939b66"))
+func has_outside_runoff(s: float) -> bool:
+	return s>=148 and s<228
+
+func build_ground() -> void:
+	block(ground_size,ground_centre+Vector3.DOWN*0.535, Color("#939b66"))
 	var ground := StaticBody3D.new()
 	var shape := CollisionShape3D.new()
 	var box := BoxShape3D.new()
-	box.size = Vector3(1050,1,1050)
+	box.size = ground_size
 	shape.shape = box
-	shape.position = Vector3(0,-0.5,-100)
+	shape.position = ground_centre+Vector3.DOWN*0.5
 	ground.add_child(shape)
 	add_child(ground)
+
+func build_road() -> void:
+	build_ground()
 	var chalk := Color("#f2f0d8")
-	for i in range(centres.size()-1):
+	var segments := centres.size()-1
+	var runoff_side := -1.0
+	for i in range(segments):
 		var s := i * STEP
 		ribbon(s,s+STEP,-HALF_WIDTH,HALF_WIDTH,0.012,Color("#454953"))
 		for side in [-1.0, 1.0]:
@@ -152,8 +295,12 @@ func build_road() -> void:
 			if has_curb(s):
 				var curb := chalk if i % 4 < 2 else Color("#e66c4e")
 				ribbon(s,s+STEP,side*HALF_WIDTH,side*(HALF_WIDTH+1.05),0.024,curb)
-		if s >= 148 and s < 228:
-			ribbon(s,s+STEP,-19,-HALF_WIDTH-1.1,0.006,Color("#c5ac85"))
+		if has_outside_runoff(s):
+			# Runoff lies outside the local bend: left of a right-hander, right of a left-hander.
+			var turn := angle_difference(headings[posmod(i-4,segments)],headings[(i+4)%segments])
+			if absf(turn)>0.02:
+				runoff_side = -1.0 if turn>0 else 1.0
+			ribbon(s,s+STEP,runoff_side*19,runoff_side*(HALF_WIDTH+1.1),0.006,Color("#c5ac85"))
 	for i in range(6):
 		var s := START + (i/2)*8.0
 		var lane := -2.4 if i%2==0 else 2.4
@@ -162,7 +309,7 @@ func build_road() -> void:
 		ribbon(s+1.9,s+2.05,lane-1.2,lane+1.2,0.028,chalk)
 		for side in [-1.0,1.0]:
 			ribbon(s+0.9,s+2.0,lane+side*1.2,lane+side*1.2+0.1,0.028,chalk)
-	ribbon(FINISH,FINISH+0.35,-HALF_WIDTH,HALF_WIDTH,0.027,Color("#dfac60"))
+	ribbon(sprint_finish,sprint_finish+0.35,-HALF_WIDTH,HALF_WIDTH,0.027,Color("#dfac60"))
 	for k in range(24):
 		for row in range(2):
 			var s := LINE + row*0.7
@@ -229,15 +376,26 @@ func sign_at(s: float, lane: float, caption: String, width: float, height: float
 	plate.add_child(label)
 	label.position.z = 0.12
 
+func mark_corner(apex: float, title: String) -> void:
+	var approach := direction(apex-14.0)
+	var exit_direction := direction(apex+14.0)
+	# Road headings increase clockwise in the X/Z plane.
+	var turn := Vector2(approach.x,approach.z).cross(Vector2(exit_direction.x,exit_direction.z))
+	var outside := -10.8 if turn>0 else 10.8
+	var arrow := "→" if turn>0 else "←"
+	sign_at(apex-50,outside,"50",3.2,1.55)
+	sign_at(apex-25,outside,"25   "+arrow,4.0,1.55)
+	sign_at(apex,outside*1.3,title,8.0,1.55)
+
 func build_scenery() -> void:
 	build_start_bridge()
 	for distance in [100, 50, 25]:
 		sign_at(TURN_IN-distance, -10.4, str(distance), 3.2, 1.55)
 	sign_at(149, 14, "CIMA   /   01", 11, 2.1)
 	sign_at(FINISH, -11, "S1", 3.0, 1.4)
-	sign_at(length_m*0.53, -12, "PINE RIDGE", 8, 1.55)
-	sign_at(length_m*0.69, 12, "THE ESSES", 7, 1.55)
-	sign_at(length_m-102, 12, "HOME TURN", 8, 1.55)
+	var corner_names := RETURN_CORNERS.values()
+	for i in range(marked_apexes.size()):
+		mark_corner(marked_apexes[i],corner_names[i])
 	for i in range(7):
 		var garage := block(Vector3(7.5,3.6,5.0),road(23+i*8,19)+Vector3.UP*1.8,Color("#d3c4a4"))
 		garage.rotation.y = PI*0.5
@@ -253,24 +411,31 @@ func build_scenery() -> void:
 		fence.create_convex_collision()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 831
+	build_forest(rng,360)
+	build_mountains(rng)
+
+func forest_floor(location: Vector3) -> Vector3:
+	return location
+
+func build_forest(rng: RandomNumberGenerator, count: int) -> void:
 	var trees: Array[Transform3D] = []
-	for i in range(360):
+	for i in range(count):
 		var s := rng.randf_range(3,length_m)
 		var side := -1.0 if i%2==0 else 1.0
 		var offset := side*rng.randf_range(23,91)
-		if s>150 and s<231 and side<0 or s>120 and s<240 and side>0:
+		if tree_excluded(s,side):
 			continue
 		var height := rng.randf_range(4.0,10.0)
 		var location := road(s,offset)
 		var too_close := false
 		for j in range(0,centres.size(),5):
-			if centres[j].distance_squared_to(location)<24.0*24.0:
+			if Vector2(centres[j].x-location.x,centres[j].z-location.z).length_squared()<24.0*24.0:
 				too_close = true
 				break
 		if too_close:
 			continue
 		var tree_scale := Vector3(height*0.42,height,height*0.42)
-		trees.append(Transform3D(Basis(Vector3.UP,rng.randf_range(0,TAU)).scaled(tree_scale),road(s,offset)+Vector3.UP*(height*0.48)))
+		trees.append(Transform3D(Basis(Vector3.UP,rng.randf_range(0,TAU)).scaled(tree_scale),forest_floor(location)+Vector3.UP*(height*0.48)))
 	var pine := CylinderMesh.new()
 	pine.top_radius = 0
 	pine.bottom_radius = 0.49
@@ -291,6 +456,11 @@ func build_scenery() -> void:
 	var forest := MultiMeshInstance3D.new()
 	forest.multimesh = grove
 	add_child(forest)
+
+func tree_excluded(s: float,side: float) -> bool:
+	return (s>150 and s<231 and side<0) or (s>120 and s<240 and side>0)
+
+func build_mountains(rng: RandomNumberGenerator) -> void:
 	for i in range(46):
 		var angle := TAU*i/46
 		var peak := MeshInstance3D.new()
@@ -305,7 +475,7 @@ func build_scenery() -> void:
 		peak.position = Vector3(140+sin(angle)*650,cone.height*0.42,-125+cos(angle)*650)
 		add_child(peak)
 
-func build_start_bridge() -> void:
+func build_start_bridge(caption := "C I M A     /     G R A N D   P R I X") -> void:
 	var s := 63.0
 	var ink := Color("#224843")
 	for side in [-1.0,1.0]:
@@ -314,7 +484,7 @@ func build_start_bridge() -> void:
 	block(Vector3(20.5,1.3,1.0),road(s)+Vector3.UP*6.0,ink)
 	block(Vector3(20.5,0.12,1.04),road(s)+Vector3.UP*5.35,Color("#e6af51"))
 	var title := Label3D.new()
-	title.text = "C I M A     /     G R A N D   P R I X"
+	title.text = caption
 	title.font_size = 60
 	title.pixel_size = 0.0105
 	title.outline_size = 0

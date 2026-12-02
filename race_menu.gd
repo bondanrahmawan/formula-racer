@@ -21,6 +21,9 @@ var first_button: Button
 var summary := ""
 var report := ""
 var focus_after := ""
+# Set by the race: a championship round is in progress, and the circuit of the next round.
+var championship := false
+var season_next := ""
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -90,14 +93,24 @@ func show_page(which: String) -> void:
 	for child in column.get_children():
 		column.remove_child(child)
 		child.queue_free()
-	text_row("C I M A    /    FORMULA RACER",16,GOLD)
+	text_row("FORMULA RACER",16,GOLD)
 	var titles := {"home":"Race weekend","pause":"Paused","settings":"Settings","controls":"Controls","results":"Results","credits":"Credits"}
 	heading = text_row(titles.get(page,"Formula Racer"),39,CREAM)
 	match page:
 		"home":
 			return_page = "home"
-			text_row("Cima Circuit   ·   Dry conditions",20,CREAM)
-			command("Quick Race   ·   3 laps","race")
+			button("Circuit    "+str(Profile.CIRCUITS[profile.circuit])+"   ›",func():
+				focus_after = "Circuit"
+				requested.emit("change_circuit")
+			)
+			var laps := int(profile.options.laps)
+			command("Quick Race   ·   %d %s%s" % [laps,"lap" if laps==1 else "laps","   ·   qualifying first" if profile.options.qualifying else ""],"race")
+			if profile.season_round>0:
+				command("Championship   ·   Round %d of %d   ·   %s" % [profile.season_round,Profile.SEASON.size(),Profile.CIRCUITS[Profile.SEASON[profile.season_round-1]]],"championship")
+			else:
+				command("Championship   ·   %d rounds" % Profile.SEASON.size(),"championship")
+			command("Race laps    %d   ›" % laps,"change_laps")
+			command("Qualifying    %s   ›" % ("On" if profile.options.qualifying else "Off"),"toggle_qualifying")
 			command("Time Trial   ·   Solo laps","trial")
 			command("Opening-sector sprint","sprint")
 			button("Settings",show_page.bind("settings"))
@@ -106,12 +119,17 @@ func show_page(which: String) -> void:
 			text_row("Time Trial best    "+Profile.clock_time(profile.best),17,GOLD)
 			if profile.last_race!="":
 				text_row(profile.last_race,16,CREAM)
+			if profile.season_round>0:
+				text_row("Championship points    %d after round %d" % [profile.season_points[0],profile.season_round-1],16,CREAM)
+			if profile.last_season!="":
+				text_row(profile.last_season,16,CREAM)
 		"pause":
 			return_page = "pause"
 			command("Resume","resume")
 			command("Return car to track","recover")
-			command("Restart session","restart")
+			if not (championship and mode=="race"): command("Restart session","restart")
 			if mode=="trial": command("Finish Time Trial","end_trial")
+			if mode=="qualify": command("Finish qualifying","end_qualifying")
 			button("Settings",show_page.bind("settings"))
 			command("Main menu","home")
 		"settings":
@@ -121,6 +139,12 @@ func show_page(which: String) -> void:
 			option("effects","Effects volume",[0.0,0.2,0.4,0.6,0.8,1.0])
 			option("detail","Graphics",[0,1])
 			option("fullscreen","Fullscreen",[false,true])
+			option("rival_skill","Rival skill",[0,1,2,3])
+			option("steering_aid","Steering aid",[true,false])
+			option("traction_aid","Traction control",[true,false])
+			option("abs","Anti-lock brakes",[true,false])
+			option("stability_aid","Stability aid",[true,false])
+			option("vibration","Controller vibration",[true,false])
 			button("Remap driving controls",show_page.bind("controls"))
 			button("Back",back)
 		"controls":
@@ -134,16 +158,22 @@ func show_page(which: String) -> void:
 		"results":
 			text_row(summary,22,GOLD)
 			details = text_row(report,17,CREAM)
-			command("Race again" if mode!="trial" else "Drive again","restart")
+			if mode=="qualify":
+				command("Start race","start_race")
+				command("Qualify again","restart")
+			elif championship:
+				if season_next!="": command("Next round   ·   "+season_next,"championship")
+			else:
+				command("Race again" if mode!="trial" else "Drive again","restart")
 			command("Main menu","home")
 		"credits":
-			text_row("Original circuit, car models, liveries and synthesized audio created for Formula Racer.",18,CREAM)
+			text_row("Cima, car models, scenery and audio created for Formula Racer. Monza, Spa and Suzuka layouts adapted from Tomislav Bacinger’s f1-circuits maps. Spa elevations follow the circuit operator’s published altitude markers.",18,CREAM)
 			button("Back",back)
 			var licenses := TextEdit.new()
 			licenses.custom_minimum_size.y = 355
 			licenses.editable = false
 			licenses.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
-			var notices := PackedStringArray([Engine.get_license_text()])
+			var notices := PackedStringArray([preload("res://mapped_track.gd").MAP_LICENSE, Engine.get_license_text()])
 			for entry: Dictionary in Engine.get_copyright_info():
 				notices.append(str(entry.get("name","")))
 				for part: Dictionary in entry.get("parts",[]):
@@ -166,7 +196,8 @@ func option(key: String, title: String, values: Array) -> void:
 	var shown := str(val)
 	match key:
 		"detail": shown = "Standard" if val else "Low"
-		"fullscreen": shown = "On" if val else "Off"
+		"rival_skill": shown = str(Profile.SKILL_NAMES[int(val)])
+		"fullscreen","steering_aid","traction_aid","abs","stability_aid","vibration": shown = "On" if val else "Off"
 		"effects","engine","dead_zone": shown = "%d%%" % roundi(float(val)*100)
 		"sensitivity": shown = "%.2f×" % val
 	button(title+"    "+shown,func():

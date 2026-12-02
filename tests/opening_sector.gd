@@ -2,6 +2,7 @@ extends SceneTree
 
 const Race := preload("res://race.gd")
 const Track := preload("res://track.gd")
+const Profile := preload("res://driver_profile.gd")
 var race: Race
 var ticks := 0
 var failures := 0
@@ -17,6 +18,13 @@ func _initialize() -> void:
 func begin() -> void:
 	race = preload("res://race.tscn").instantiate()
 	root.add_child(race)
+	race.profile.persist = false
+	# Run on Cima with default controls, whatever the local save holds. Nothing here saves.
+	race.profile.options = Profile.DEFAULTS.duplicate()
+	race.profile.keys = Profile.KEYS.duplicate()
+	race.profile.pads = Profile.PADS.duplicate()
+	race.apply_options()
+	race.select_circuit("cima",false)
 	race.start_session("sprint")
 	check(race.cars.size()==6,"six cars on grid")
 	check(race.cars[0].s < race.cars[1].s,"player starts at the back")
@@ -63,7 +71,9 @@ func step() -> void:
 		key(KEY_W,false)
 		key(KEY_S,true)
 	if ticks==450:
-		check(car.speed < before_braking*0.65,"brake reduces speed")
+		var deceleration := (before_braking-car.speed)/(55.0/60.0)
+		print("Mean braking deceleration m/s2: ",snappedf(deceleration,0.01))
+		check(deceleration>8.0,"brake reduces speed by at least 8 m/s per second")
 		key(KEY_S,false)
 	if ticks>380 and ticks<2580:
 		for i in range(1,6):

@@ -1,0 +1,108 @@
+extends "res://track.gd"
+
+const MAP_LICENSE := """Copyright (c) 2019-2025 Tomislav Bacinger
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE."""
+
+var bends: Array[Vector2] = []
+# Road half width plus curb plus 1.5 metres, in metres.
+const MIN_RADIUS := HALF_WIDTH+1.05+1.5
+const SMOOTHING_PASSES := 9
+
+func build_mapped_layout(points: Array, corner_ranges: Array, lap_metres: float) -> void:
+	var path := Curve3D.new()
+	path.bake_interval = 1.0
+	for i in range(points.size()+1):
+		var index := i%points.size()
+		var point: Vector2 = points[index]
+		var incoming: Vector2 = point-points[posmod(index-1,points.size())]
+		var outgoing: Vector2 = points[(index+1)%points.size()]-point
+		var tangent := (incoming.normalized()+outgoing.normalized()).normalized()
+		var axis := Vector3(tangent.x,0,tangent.y)
+		var handle := minf(12.0,minf(incoming.length(),outgoing.length())/3.0)
+		path.add_point(Vector3(point.x,0,point.y),-axis*handle,axis*handle)
+	var raw_length := path.get_baked_length()
+	var count := roundi(lap_metres/STEP)
+	length_m = count*STEP
+	# Each game station advances STEP metres. Keep the physical lap at published scale.
+	var bounds := AABB(Vector3.ZERO,Vector3.ZERO)
+	for i in range(count):
+		var fraction := fposmod(i*STEP-LINE,length_m)/length_m
+		var point := path.sample_baked(fraction*raw_length)*(lap_metres/raw_length)
+		centres.append(point)
+		bounds = bounds.expand(point)
+	smooth_centreline(count)
+	relax_tight_bends(count)
+	centres.append(centres[0])
+	for i in range(count):
+		var heading := centres[(i+1)%count]-centres[posmod(i-1,count)]
+		headings.append(atan2(heading.x,-heading.z))
+	headings.append(headings[0])
+	for bend: Array in corner_ranges:
+		var entry := point_station(path,bend[0],raw_length)
+		var exit_station := point_station(path,bend[1],raw_length)
+		bends.append(Vector2(entry,exit_station))
+	sprint_finish = bends[0].y+50
+	ground_centre = bounds.get_center()
+	ground_size = Vector3(bounds.size.x+520,1,bounds.size.z+520)
+
+func smooth_centreline(count: int) -> void:
+	# The map trace bends at its survey points. Binomial passes spread each bend over
+	# about 6 metres either side, so curvature and rival target speeds change gradually.
+	for attempt in range(SMOOTHING_PASSES):
+		var source := centres.duplicate()
+		for i in range(count):
+			centres[i] = (source[posmod(i-2,count)]+source[posmod(i-1,count)]*4+source[i]*6
+				+source[(i+1)%count]*4+source[(i+2)%count])/16.0
+
+func relax_tight_bends(count: int) -> void:
+	# A centreline radius below the road and curb half width folds the inside edge
+	# over itself. Ease those points toward their neighbours until every bend clears it.
+	for attempt in range(600):
+		var moved := false
+		for i in range(count):
+			var a := centres[posmod(i-1,count)]
+			var b := centres[i]
+			var c := centres[(i+1)%count]
+			if bend_radius(a,b,c)<MIN_RADIUS:
+				centres[i] = b.lerp((a+c)*0.5,0.5)
+				moved = true
+		if not moved: return
+
+func point_station(path: Curve3D,index: int,raw_length: float) -> float:
+	return LINE+path.get_closest_offset(path.get_point_position(index))*length_m/raw_length
+
+func has_curb(station: float) -> bool:
+	var s := fposmod(station,length_m)
+	for bend in bends:
+		if s>=bend.x-5 and s<=bend.y+5: return true
+	return false
+
+
+func build_corner_boards(corner_ranges: Array, braking_corners: Array) -> void:
+	for i in range(corner_ranges.size()):
+		var entry := bends[i].x
+		var approach := direction(entry-12)
+		var turn := direction(entry+18)
+		var side := -1.0 if Vector2(approach.x,approach.z).cross(Vector2(turn.x,turn.z))>0 else 1.0
+		if braking_corners.has(i):
+			for distance in [150,100,50]:
+				sign_at(entry-distance,side*11,str(distance),3.4,1.55)
+		sign_at(entry+3,side*16,corner_ranges[i][2],10,1.6)
+	sign_at(sprint_finish,-12,"SPRINT",4.8,1.4)

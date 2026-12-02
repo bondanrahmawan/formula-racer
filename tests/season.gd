@@ -1,0 +1,128 @@
+extends SceneTree
+
+# Who gets a contact penalty, then a one-lap championship over all four rounds. In round one
+# the player leaves the track three times for a track-limits penalty, and the race burns fuel
+# and wears the tyres. Nothing here saves.
+const Race := preload("res://race.gd")
+const Track := preload("res://track.gd")
+const Profile := preload("res://driver_profile.gd")
+const LIMIT_TICKS := 60*300
+var race: Race
+var failures := 0
+var ticks := 0
+var start_fuel := 0.0
+var rounds_seen := 0
+var off_track_at := [60*6,60*8,60*10]
+var returning := -1
+var left_from := Vector3.ZERO
+
+func _initialize() -> void:
+	call_deferred("begin")
+
+func check(ok: bool, description: String) -> void:
+	if ok:
+		print("PASS ",description)
+	else:
+		push_error(description)
+		failures += 1
+
+func begin() -> void:
+	race = preload("res://race.tscn").instantiate()
+	root.add_child(race)
+	race.profile.persist = false
+	race.profile.options = Profile.DEFAULTS.duplicate()
+	race.profile.keys = Profile.KEYS.duplicate()
+	race.profile.pads = Profile.PADS.duplicate()
+	race.profile.options.laps = 1
+	race.profile.season_round = 0
+	race.profile.season_points = [0,0,0,0,0,0]
+	race.profile.last_season = ""
+	race.apply_options()
+	judge_contacts()
+	race.menu_command("home")
+	race.menu_command("championship")
+	check(race.championship and race.current_round==1 and race.profile.circuit=="cima" and race.mode=="race","Championship starts round one at Cima")
+	start_fuel = race.cars[0].fuel
+	print("Fuel for one lap plus margin: ",snappedf(start_fuel,0.01)," kg")
+	check(is_equal_approx(race.cars[0].mass,race.cars[0].MASS_KG+start_fuel),"the fuel load adds to the car's mass")
+	physics_frame.connect(step)
+
+func place(i: int, station: float, lane: float, along: float, across: float) -> void:
+	var car := race.cars[i]
+	var right := (race.track.road(station,1)-race.track.road(station)).normalized()
+	car.place(race.track.road(station,lane),race.track.direction(station),station,lane)
+	car.linear_velocity = race.track.direction(station)*along+right*across
+
+func judge_contacts() -> void:
+	race.select_circuit("cima",false)
+	race.start_session("race")
+	race.countdown = 0
+	# Sol runs into the back of Vale at 10 m/s more.
+	place(2,300,0.0,20,0)
+	place(1,295.6,0.3,30,0)
+	race.judge_contact(race.cars[2],race.cars[1])
+	check(race.clocks[1].penalty==5 and race.clocks[2].penalty==0,"running into the back of a car costs 5 s")
+	race.judge_contact(race.cars[1],race.cars[2])
+	check(race.clocks[1].penalty==5,"one touch is judged once")
+	# Reed moves sideways into Luca, who drives straight.
+	place(3,500,-2.5,25,3.0)
+	place(4,500.5,-0.6,25,0)
+	race.judge_contact(race.cars[4],race.cars[3])
+	check(race.clocks[3].penalty==5 and race.clocks[4].penalty==0,"moving sideways into a car costs 5 s")
+	# Mika and the player brush side by side with neither turning in: a racing incident.
+	place(5,700,-1.0,30,0.3)
+	place(0,700.8,0.9,30,-0.2)
+	race.judge_contact(race.cars[0],race.cars[5])
+	check(race.clocks[5].penalty==0 and race.clocks[0].penalty==0,"a side-by-side brush is a racing incident")
+
+func drive_player() -> void:
+	var command := race.rival_input(race.cars[0])
+	for pair in [[JOY_AXIS_LEFT_X,command.x],[JOY_AXIS_TRIGGER_RIGHT,command.y],[JOY_AXIS_TRIGGER_LEFT,command.z]]:
+		var event := InputEventJoypadMotion.new()
+		event.axis = pair[0]
+		event.axis_value = pair[1]
+		Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+func step() -> void:
+	ticks += 1
+	drive_player()
+	var player := race.cars[0]
+	if race.current_round==1:
+		# Move the player just past the road edge for two ticks, three times, then back to
+		# the same spot so the move cannot land on another car.
+		if off_track_at.has(ticks):
+			left_from = player.global_position
+			player.global_position = race.track.road(player.s,10.8)+Vector3.UP*0.3
+			returning = ticks+2
+		elif ticks==returning:
+			player.global_position = left_from
+		if ticks==60*11:
+			check(race.clocks[0].strikes==3 and race.clocks[0].penalty==5,"the third time off the track costs 5 s")
+	if race.finished and race.awarded and paused:
+		rounds_seen += 1
+		var total := 0
+		for points in race.profile.season_points: total += points
+		print("Round %d at %s: " % [race.current_round,race.profile.circuit],race.menu.summary,"    points ",race.profile.season_points)
+		check(total==28*rounds_seen,"round %d hands out 28 points" % race.current_round)
+		if race.current_round==1:
+			var tread := 1.0-(player.wear[0]+player.wear[1]+player.wear[2]+player.wear[3])*0.25
+			print("After one lap: fuel ",snappedf(player.fuel,0.01)," kg, tyre life ",snappedf(tread*100,0.1),"%, rear wear ",snappedf(player.wear[2],0.001))
+			check(player.fuel<start_fuel-3.0 and player.fuel>0,"a lap burns fuel without running dry")
+			check(tread<0.97 and tread>0.85,"a lap wears the tyres")
+			check(race.menu.report.contains("incl. +5 s"),"the results show the penalty")
+			check(race.profile.season_round==2,"the championship moves to round two")
+			check(race.menu.column.get_children().any(func(item: Node) -> bool: return item is Button and item.text.contains("Next round") and item.text.contains("Monza")),"the results offer the next round at Monza")
+		if race.profile.season_round>0:
+			race.menu_command("championship")
+			ticks = 0
+		else:
+			check(rounds_seen==4,"the championship ends after four rounds")
+			check(race.menu.report.contains("Champion"),"the final results name the champion")
+			check(race.profile.last_season.begins_with("Last championship"),"the season result is kept")
+			race.menu_command("home")
+			check(race.menu.column.get_children().any(func(item: Node) -> bool: return item is Button and item.text.begins_with("Championship   ·   4 rounds")),"a new championship can start from the main menu")
+			quit(1 if failures else 0)
+	elif ticks>LIMIT_TICKS:
+		check(false,"round %d finishes within %d s" % [race.current_round,LIMIT_TICKS/60])
+		quit(1)

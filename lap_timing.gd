@@ -12,6 +12,14 @@ var valid := true
 var last_was_valid := true
 var off_time := 0.0
 var stalled := 0.0
+var recoveries := 0
+# Race penalties: seconds added to the finishing time, and times off the track.
+var penalty := 0.0
+var strikes := 0
+var was_outside := false
+
+func total_time() -> float:
+	return finished_at+penalty if finished_at>=0 else -1.0
 
 func advance(previous: float, current: float, line: float, length_m: float, time: float, dt: float) -> bool:
 	var gate := line+next_gate*(length_m/GATES)
