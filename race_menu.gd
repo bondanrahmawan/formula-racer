@@ -208,7 +208,7 @@ func show_page(which: String) -> void:
 				command("Race again" if mode!="trial" else "Drive again","restart")
 			command("Main menu","home")
 		"credits":
-			text_row("Cima, car models, scenery and audio created for Formula Racer. Monza, Spa, Suzuka, Imola, Interlagos and Silverstone layouts adapted from Tomislav Bacinger’s f1-circuits maps. Spa elevations follow the circuit operator’s published altitude markers.",18,CREAM)
+			text_row("Cima, car models, scenery and audio created for Formula Racer. Monza, Spa, Suzuka, Imola, Interlagos and Silverstone layouts adapted from Tomislav Bacinger’s f1-circuits maps. Spa elevations follow the circuit operator’s published altitude markers. Imola elevations come from EU-DEM, produced using Copernicus data and information funded by the European Union. Interlagos elevations come from NASA SRTM data. Both were sampled through OpenTopoData.",18,CREAM)
 			button("Back",back)
 			var licenses := TextEdit.new()
 			licenses.custom_minimum_size.y = 355

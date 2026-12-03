@@ -1,4 +1,4 @@
-extends "res://mapped_track.gd"
+extends "res://hill_track.gd"
 
 # Interlagos, Autodromo Jose Carlos Pace: projected longitude/latitude in metres, rotated to put the start/finish straight along -Z.
 # https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/br-1940.geojson
@@ -49,6 +49,19 @@ const POINTS := [
 	Vector2(-12.94,306.86), Vector2(-6.7,277), Vector2(-4.25,254.09), Vector2(-3.12,226.94),
 	Vector2(-3.11,187.43), Vector2(-0.68,62.87)
 ]
+# Lap distance and altitude in metres: SRTM 30 m elevation sampled every 20 m along the
+# mapped trace through OpenTopoData, smoothed over about 50 m and kept every 100 m.
+# https://www.opentopodata.org/datasets/srtm/
+const PROFILE := [
+	Vector2(0,786.8), Vector2(100,786.4), Vector2(200,787.5), Vector2(300,785.7), Vector2(400,780.4), Vector2(500,775.7),
+	Vector2(600,773.1), Vector2(700,769.7), Vector2(800,766.4), Vector2(900,761.8), Vector2(1000,761.4), Vector2(1100,757),
+	Vector2(1200,755.7), Vector2(1300,753.5), Vector2(1400,749.9), Vector2(1500,745.7), Vector2(1600,745.6), Vector2(1700,746),
+	Vector2(1800,750.2), Vector2(1900,755.8), Vector2(2000,761.9), Vector2(2100,768), Vector2(2200,771.5), Vector2(2300,769.3),
+	Vector2(2400,764.1), Vector2(2500,762.4), Vector2(2600,767.4), Vector2(2700,772.8), Vector2(2800,769.4), Vector2(2900,761.6),
+	Vector2(3000,755.1), Vector2(3100,751.6), Vector2(3200,753.6), Vector2(3300,757.8), Vector2(3400,762.7), Vector2(3500,771.5),
+	Vector2(3600,779.2), Vector2(3700,782.2), Vector2(3800,784.8), Vector2(3900,782.5), Vector2(4000,781.4), Vector2(4100,782.6),
+	Vector2(4200,782.5), Vector2(4300,786.7), Vector2(4309,786.8)
+]
 # Entry and exit point indices on the mapped trace, in driving order.
 const BENDS := [
 	[2,15,"S DO SENNA"], [16,29,"CURVA DO SOL"], [37,52,"DESCIDA DO LAGO"],
@@ -58,8 +71,13 @@ const BENDS := [
 
 func build_layout() -> void:
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	apply_profile(PROFILE,LAP_METRES)
 	# The sprint ends after the Senna S and Curva do Sol.
 	sprint_finish = bends[1].y+50
+
+func _init() -> void:
+	grass_color = Color("#939b66")
+	verge_color = Color("#8f9862")
 
 func has_outside_runoff(s: float) -> bool:
 	# Runoff on the outside of the heavy braking zones.

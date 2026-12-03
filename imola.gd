@@ -1,4 +1,4 @@
-extends "res://mapped_track.gd"
+extends "res://hill_track.gd"
 
 # Imola, Autodromo Enzo e Dino Ferrari: projected longitude/latitude in metres, rotated to put the start/finish straight along -Z.
 # https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/it-1953.geojson
@@ -27,6 +27,20 @@ const POINTS := [
 	Vector2(119.14,598.18), Vector2(116.22,587.33), Vector2(49.87,419.55), Vector2(25.93,359.99),
 	Vector2(13.7,327.55), Vector2(6.86,299.25), Vector2(3.15,280.14)
 ]
+# Lap distance and altitude in metres: EU-DEM 25 m elevation sampled every 20 m along the
+# mapped trace through OpenTopoData, smoothed over about 50 m and kept every 100 m.
+# https://www.opentopodata.org/datasets/eudem/
+const PROFILE := [
+	Vector2(0,41.4), Vector2(100,42.7), Vector2(200,43.1), Vector2(300,42.3), Vector2(400,44.6), Vector2(500,44.6),
+	Vector2(600,43.8), Vector2(700,44.4), Vector2(800,44.8), Vector2(900,43.5), Vector2(1000,43), Vector2(1100,44),
+	Vector2(1200,43.9), Vector2(1300,44.1), Vector2(1400,45.5), Vector2(1500,46.7), Vector2(1600,48), Vector2(1700,52.5),
+	Vector2(1800,57.6), Vector2(1900,61.2), Vector2(2000,65.1), Vector2(2100,68.8), Vector2(2200,72), Vector2(2300,73),
+	Vector2(2400,70.7), Vector2(2500,65.8), Vector2(2600,60.6), Vector2(2700,56.8), Vector2(2800,55.4), Vector2(2900,55.8),
+	Vector2(3000,59.1), Vector2(3100,62.3), Vector2(3200,64.5), Vector2(3300,68.2), Vector2(3400,70.8), Vector2(3500,69.9),
+	Vector2(3600,68.5), Vector2(3700,65.6), Vector2(3800,63.6), Vector2(3900,61.1), Vector2(4000,54.1), Vector2(4100,45.3),
+	Vector2(4200,41.8), Vector2(4300,40.5), Vector2(4400,39.8), Vector2(4500,40.6), Vector2(4600,40.7), Vector2(4700,39.7),
+	Vector2(4800,40), Vector2(4900,41.2), Vector2(4909,41.4)
+]
 # Entry and exit point indices on the mapped trace, in driving order.
 const BENDS := [
 	[6,14,"TAMBURELLO"], [15,21,"VILLENEUVE"], [22,29,"TOSA"],
@@ -36,8 +50,13 @@ const BENDS := [
 
 func build_layout() -> void:
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	apply_profile(PROFILE,LAP_METRES)
 	# The sprint ends after the Villeneuve chicane.
 	sprint_finish = bends[1].y+50
+
+func _init() -> void:
+	grass_color = Color("#939b66")
+	verge_color = Color("#8f9862")
 
 func has_outside_runoff(s: float) -> bool:
 	# Runoff on the outside of the heavy braking zones.

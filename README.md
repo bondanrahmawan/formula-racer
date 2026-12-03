@@ -50,13 +50,13 @@ The road follows projected map coordinates. The bridge deck, approach gradients,
 
 The 4.909 km Autodromo Enzo e Dino Ferrari runs anticlockwise. From the start, Tamburello and Villeneuve are chicanes, then Tosa is a tight left-hand hairpin. The climb leads to Piratella, the drop to Acque Minerali, then Variante Alta and the two Rivazza left-handers bring you back to the pit straight.
 
-The road is flat, with a uniform width, simplified curbs, grandstands, pits and woodland. [Source map and revision](https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/it-1953.geojson)
+The road follows a height profile from the EU-DEM 25 m elevation model, sampled every 20 m along the mapped trace and smoothed over about 50 m. It rises about 33 m from the start straight to Piratella. Road width, curbs, grandstands, pits and woodland are simplified. EU-DEM was produced using Copernicus data and information funded by the European Union. [Source map and revision](https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/it-1953.geojson) · [EU-DEM through OpenTopoData](https://www.opentopodata.org/datasets/eudem/)
 
 ## Interlagos
 
 The 4.309 km Autódromo José Carlos Pace runs anticlockwise. The Senna S drops into Curva do Sol and down the Reta Oposta to Descida do Lago. The twisty infield runs through Ferradura, Laranjinha, Pinheirinho, Bico de Pato and Mergulho, then Junção opens the long climb to the line.
 
-The road is flat: the real circuit's hills are not modelled. Road width and scenery are simplified. [Source map and revision](https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/br-1940.geojson)
+The road follows a height profile from NASA's SRTM 30 m elevation model, sampled and smoothed the same way as Imola. It drops about 42 m from the line to Descida do Lago and climbs back to the pits. SRTM measures the surface, including trees and buildings, so single heights can be several metres off; the smoothing keeps the overall shape. Road width and scenery are simplified. [Source map and revision](https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/br-1940.geojson) · [SRTM through OpenTopoData](https://www.opentopodata.org/datasets/srtm/)
 
 ## Silverstone
 

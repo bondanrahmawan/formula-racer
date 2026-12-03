@@ -181,5 +181,9 @@ func report(id: String, done: bool) -> void:
 		check(top_gear>=5,"%s cars reach fifth gear or higher" % id)
 	if id=="spa":
 		check(highest-lowest>70,"%s player climbs the mapped height range" % id)
+	if id=="imola":
+		check(highest-lowest>28,"%s player climbs from Tosa to Piratella and back" % id)
+	if id=="interlagos":
+		check(highest-lowest>36,"%s player drops to the Lago and climbs back to the line" % id)
 	if id=="suzuka":
 		check(crossed_over and crossed_under,"%s cars use both levels of the crossover" % id)
