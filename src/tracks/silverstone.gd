@@ -50,6 +50,8 @@ const BENDS := [
 ]
 
 func build_layout() -> void:
+	# Ground height near the start line, EU-DEM through OpenTopoData, for the air density.
+	altitude_m = 156.0
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	pit_from = -190.0
 	pit_to = 230.0

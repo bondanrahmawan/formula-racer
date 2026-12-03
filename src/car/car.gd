@@ -3,6 +3,7 @@ extends RigidBody3D
 # A raycast car: each wheel has its own spring and damper, and a tyre whose grip
 # rises to a peak and then falls gently as it slides. Braking or accelerating while
 # cornering shares one grip limit. Car space: +Z is forward, +X is the car's left.
+const Tyres := preload("res://src/car/tyres.gd")
 const Body := preload("res://src/car/car_body.gd")
 const Sound := preload("res://src/car/motor_sound.gd")
 const MASS_KG := 675.0
@@ -57,6 +58,27 @@ const DRAG_LINEAR := 3.5
 const DRAG_SQUARE := 0.835
 const DOWNFORCE := 1.5
 const DOWNFORCE_FRONT_SHARE := 0.40
+# Ride height: the aero is set up for the ride heights the car settles at on a straight at
+# each speed. Riding lower makes more downforce and higher less, RIDE_GAIN per metre of the
+# average difference; the nose dropping below the tail moves the balance forward,
+# PITCH_SHIFT of the total per metre. Both are capped.
+const RIDE_GAIN := 3.0
+const RIDE_LIMIT := 0.10
+const PITCH_SHIFT := 2.0
+const PITCH_LIMIT := 0.06
+# Share of the car's weight on the front axle, from the centre of mass between the axles.
+const FRONT_WEIGHT := 1.18/2.58
+# Slipstream and dirty air behind another car: up to TOW_DRAG less air drag, fading to none
+# TOW_RANGE metres behind, and up to WAKE_DOWNFORCE less downforce, fading by WAKE_RANGE.
+# Both are full up to AIR_NEAR metres behind and within AIR_WIDTH metres to the side, and
+# gone beyond AIR_EDGE to the side.
+const TOW_DRAG := 0.30
+const TOW_RANGE := 50.0
+const WAKE_DOWNFORCE := 0.25
+const WAKE_RANGE := 25.0
+const AIR_NEAR := 5.0
+const AIR_WIDTH := 1.2
+const AIR_EDGE := 2.6
 # Surfaces by distance from the centreline in metres.
 const CURB_START := 8.5
 const ROAD_EDGE := 9.55
@@ -67,7 +89,7 @@ const GRASS_DRAG := 0.18
 const WEAR_GRIP_LOSS := 0.14
 # Past this much wear the tyre falls off a cliff: up to CLIFF_GRIP_LOSS more grip is lost by
 # the time it is fully worn.
-const CLIFF_WEAR := 0.7
+const CLIFF_WEAR := Tyres.CLIFF
 const CLIFF_GRIP_LOSS := 0.14
 # Share of dry grip on a wet road.
 const WET_GRIP := 0.72
@@ -129,12 +151,31 @@ var impact := 0.0
 var fuel := 0.0
 var burn_per_metre := 0.0
 var wear := PackedFloat32Array([0,0,0,0])
+var compound := Tyres.SOFT
+var sidewall := StandardMaterial3D.new()
 var wear_per_metre := 0.0
 # Paved width to the right of the centreline beside this car, in metres: the pit lane and
 # its approaches drive like road. 0 where there is only the road.
 var paved_right := 0.0
 # 1 in the dry, WET_GRIP in the rain; the race sets it for every car.
 var weather_grip := 1.0
+# Share of sea-level air density at the circuit; downforce and air drag scale with it.
+var air_density := 1.0
+# The race sets these each tick: the road's level direction to the driver's right (zero off a
+# circuit, where the car's own right is used), whether a curb lines the road beside the car,
+# and the share of drag (tow) and downforce (wake) lost to a car ahead.
+var road_right := Vector3.ZERO
+var curb_beside := true
+var tow := 0.0
+var wake := 0.0
+# For telemetry: the brake pedal, the acceleration along and across the car in m/s², and the
+# aero's current front share and total relative to the design ride height.
+var brake_pedal := 0.0
+var long_accel := 0.0
+var lateral_accel := 0.0
+var last_velocity := Vector3.ZERO
+var aero_front := DOWNFORCE_FRONT_SHARE
+var aero_scale := 1.0
 var shifts := 0
 var last_shift_up := true
 var rear_lamp: MeshInstance3D
@@ -189,6 +230,13 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 	hub.rings = 0
 	hub.radial_segments = 12
 	hub.material = carbon
+	var stripe := TorusMesh.new()
+	stripe.inner_radius = WHEEL_RADIUS*0.79
+	stripe.outer_radius = WHEEL_RADIUS*0.87
+	stripe.rings = 16
+	stripe.ring_segments = 4
+	sidewall.albedo_color = Tyres.COLOURS[compound]
+	stripe.material = sidewall
 	for mount in MOUNTS:
 		var holder := Node3D.new()
 		holder.position = mount-Vector3(0,SPRING_LENGTH,0)
@@ -204,6 +252,12 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 		rim.position.x = signf(mount.x)*0.163
 		rim.rotation.z = PI/2.0
 		spinner.add_child(rim)
+		var marking := MeshInstance3D.new()
+		marking.mesh = stripe
+		marking.position.x = signf(mount.x)*0.161
+		marking.rotation.z = PI/2.0
+		marking.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		spinner.add_child(marking)
 		wheel_nodes.append(holder)
 		spin_nodes.append(spinner)
 	for voice in [engine_voice,engine_off_voice,shift_voice,pop_voice,tire_voice,impact_voice,exhaust_voice,curb_voice]:
@@ -258,6 +312,7 @@ func set_team(team: int) -> void:
 # Sets the car rolling straight ahead at a speed, in the gear that suits it.
 func launch_at(value: float) -> void:
 	linear_velocity = global_transform.basis.z*value
+	last_velocity = linear_velocity
 	speed = value
 	for i in range(4): spin[i] = value/WHEEL_RADIUS
 	var wheel_rpm := value/WHEEL_RADIUS*60.0/TAU
@@ -267,11 +322,11 @@ func launch_at(value: float) -> void:
 	rpm = maxf(IDLE_RPM,wheel_rpm*GEAR_RATIOS[gear-1])
 
 # Sets the fuel load and the burn and wear rates for a session, on new tyres.
-func prepare(fuel_kg: float, burn: float, wear_rate: float) -> void:
+func prepare(fuel_kg: float, burn: float, wear_rate: float, starting_compound := Tyres.SOFT) -> void:
 	fuel = fuel_kg
 	burn_per_metre = burn
 	wear_per_metre = wear_rate
-	wear.fill(0.0)
+	fit_new_tyres(starting_compound)
 	mass = MASS_KG+fuel
 
 # Share of grip a tyre with this much wear has lost.
@@ -281,13 +336,15 @@ static func wear_loss(amount: float) -> float:
 
 # Share of new-tyre grip left, averaged over the four tyres.
 func tyre_grip() -> float:
-	return 1.0-(wear_loss(wear[0])+wear_loss(wear[1])+wear_loss(wear[2])+wear_loss(wear[3]))*0.25
+	return Tyres.GRIP[compound]*(1.0-(wear_loss(wear[0])+wear_loss(wear[1])+wear_loss(wear[2])+wear_loss(wear[3]))*0.25)
 
 # Average wear of the four tyres, 0 new to 1 fully worn.
 func average_wear() -> float:
 	return (wear[0]+wear[1]+wear[2]+wear[3])*0.25
 
-func fit_new_tyres() -> void:
+func fit_new_tyres(new_compound: int) -> void:
+	compound = new_compound
+	sidewall.albedo_color = Tyres.COLOURS[compound]
 	wear.fill(0.0)
 
 # How much slower than the speed plan this car can corner: worn tyres grip less, and fuel
@@ -305,8 +362,9 @@ func part(size: Vector3, at: Vector3, mat: StandardMaterial3D) -> MeshInstance3D
 	add_child(node)
 	return node
 
-func place(at: Vector3, ahead: Vector3, station: float, offset: float) -> void:
-	transform = Transform3D(Basis.looking_at(ahead,Vector3.UP,true),at+Vector3.UP*0.01)
+# up is the road surface's upward direction, so a car set down on a banked bend sits level with it.
+func place(at: Vector3, ahead: Vector3, station: float, offset: float, up := Vector3.UP) -> void:
+	transform = Transform3D(Basis.looking_at(ahead,up,true),at+up*0.01)
 	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
 	reset_physics_interpolation()
@@ -324,6 +382,14 @@ func place(at: Vector3, ahead: Vector3, station: float, offset: float) -> void:
 	shift_timer = 0
 	traction_cut = 1.0
 	impact = 0
+	tow = 0.0
+	wake = 0.0
+	brake_pedal = 0.0
+	long_accel = 0.0
+	lateral_accel = 0.0
+	last_velocity = Vector3.ZERO
+	aero_front = DOWNFORCE_FRONT_SHARE
+	aero_scale = 1.0
 	for i in range(4):
 		spin[i] = 0
 		spring[i] = SPRING_LENGTH
@@ -342,6 +408,15 @@ static func engine_torque(engine_rpm: float) -> float:
 			return lerpf(a.y,b.y,(engine_rpm-a.x)/(b.x-a.x))
 	return 0.0
 
+# Shares of drag (x) and downforce (y) a car loses with another car ahead metres in front of
+# it and side metres to one side.
+static func air_shares(ahead: float, side: float) -> Vector2:
+	if ahead<=0.0 or side>=AIR_EDGE: return Vector2.ZERO
+	var across := clampf((AIR_EDGE-side)/(AIR_EDGE-AIR_WIDTH),0.0,1.0)
+	var drag := TOW_DRAG*clampf((TOW_RANGE-ahead)/(TOW_RANGE-AIR_NEAR),0.0,1.0)
+	var down := WAKE_DOWNFORCE*clampf((WAKE_RANGE-ahead)/(WAKE_RANGE-AIR_NEAR),0.0,1.0)
+	return Vector2(drag,down)*across
+
 static func tyre_force(slip_ratio: float, slip_tan: float, peak: float) -> Vector3:
 	# x: force along the wheel, y: force to the wheel's left, z: combined slip where 1 is peak grip.
 	var sx := slip_ratio/PEAK_SLIP_RATIO
@@ -354,10 +429,29 @@ static func tyre_force(slip_ratio: float, slip_tan: float, peak: float) -> Vecto
 	var total := peak*share
 	return Vector3(total*sx/combined,-total*sy/combined,combined)
 
+# Horizontal cornering acceleration the tyres allow at the current speed, in m/s². On a banked
+# road (the wheels' average contact normal leans) the slope carries part of the turn and adds
+# load. The aids use it as a ceiling, so it assumes the bend turns toward the low side.
+func cornering_accel() -> float:
+	var friction := GRIP*Tyres.GRIP[compound]*weather_grip
+	var aero := friction*DOWNFORCE*air_density*(1.0-wake)*speed*speed/MASS_KG
+	var normal := Vector3.ZERO
+	for i in range(4):
+		if wheel_grounded[i]: normal += wheel_normal[i]
+	# Only the sideways lean counts; a climb or a descent tilts the normal along the car.
+	var lean := 0.0
+	var across := Vector3(global_transform.basis.x.x,0,global_transform.basis.x.z)
+	if normal.length_squared()>0.01 and across.length_squared()>0.01:
+		normal = normal.normalized()
+		lean = atan2(absf(normal.dot(across.normalized())),normal.y)
+	# A curb's bevel leans the wheels about 4 degrees; anything under about 6 counts as flat.
+	if lean<0.1: return friction*GRAVITY+aero
+	return (friction*GRAVITY*cos(lean)+GRAVITY*sin(lean)+aero)/maxf(cos(lean)-friction*sin(lean),0.5)
+
 func steer_limit() -> float:
 	if aids.steering:
 		# Full lock asks the front tyres for just over their peak grip at this speed.
-		var grip_accel := GRIP*weather_grip*(GRAVITY+DOWNFORCE*speed*speed/MASS_KG)*0.92
+		var grip_accel := cornering_accel()*0.92
 		return minf(0.45,PEAK_SLIP_ANGLE+WHEELBASE*grip_accel/maxf(speed*speed,1.0))
 	return lerpf(0.45,0.10,clampf(speed/70.0,0,1))
 
@@ -373,7 +467,13 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 	body_slip = 0.0
 	if forward_speed>3.0:
 		body_slip = atan2(velocity.dot(left),forward_speed)
+	if dt>0.0:
+		var change := (velocity-last_velocity)/dt
+		long_accel = clampf(change.dot(forward),-80.0,80.0)
+		lateral_accel = clampf(change.dot(left),-80.0,80.0)
+	last_velocity = velocity
 	gas = throttle
+	brake_pedal = pedal
 	var target := -turn_right*steer_limit()
 	if aids.stability and absf(body_slip)>0.06:
 		# Steer toward the direction of travel once the car slides beyond about 3.4 degrees.
@@ -388,7 +488,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 	var corrective := PackedFloat32Array([0,0,0,0])
 	if aids.stability and speed>5.0:
 		var yaw := angular_velocity.dot(up)
-		var grip_accel := GRIP*weather_grip*(GRAVITY+DOWNFORCE*speed*speed/MASS_KG)
+		var grip_accel := cornering_accel()
 		var wanted := clampf(speed*wheel_angle/WHEELBASE,-grip_accel/speed,grip_accel/speed)
 		var excess := 0.0
 		if yaw>0: excess = yaw-maxf(wanted,0.0)
@@ -431,11 +531,27 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		spring[i] = lengths[i]
 		loads[i] = maxf(0.0,loads[i])
 		if grounded[i]: apply_force(up*loads[i],global_transform*MOUNTS[i]-global_position)
-	# Air.
-	var downforce := DOWNFORCE*forward_speed*forward_speed
-	apply_force(-up*downforce*DOWNFORCE_FRONT_SHARE,frame*Vector3(0,0.3,1.28))
-	apply_force(-up*downforce*(1.0-DOWNFORCE_FRONT_SHARE),frame*Vector3(0,0.3,-1.30))
-	apply_central_force(-velocity*(DRAG_LINEAR+velocity.length()*DRAG_SQUARE))
+	# Air. Each axle's ride height is compared with where its springs settle on a straight at
+	# this speed, under its share of the weight and of the downforce.
+	var downforce := DOWNFORCE*air_density*(1.0-wake)*forward_speed*forward_speed
+	var heights := Vector2.ZERO
+	for axle in [0,1]:
+		var settled := SPRING_LENGTH
+		if axle==0: settled -= (mass*GRAVITY*FRONT_WEIGHT+downforce*DOWNFORCE_FRONT_SHARE)*0.5/FRONT_SPRING
+		else: settled -= (mass*GRAVITY*(1.0-FRONT_WEIGHT)+downforce*(1.0-DOWNFORCE_FRONT_SHARE))*0.5/REAR_SPRING
+		var wheels := 0
+		var total := 0.0
+		for i in [axle*2,axle*2+1]:
+			if grounded[i]:
+				wheels += 1
+				total += lengths[i]
+		heights[axle] = total/wheels-settled if wheels>0 else 0.0
+	aero_scale = clampf(1.0-RIDE_GAIN*(heights.x+heights.y)*0.5,1.0-RIDE_LIMIT,1.0+RIDE_LIMIT)
+	aero_front = DOWNFORCE_FRONT_SHARE+clampf(PITCH_SHIFT*(heights.y-heights.x),-PITCH_LIMIT,PITCH_LIMIT)
+	downforce *= aero_scale
+	apply_force(-up*downforce*aero_front,frame*Vector3(0,0.3,1.28))
+	apply_force(-up*downforce*(1.0-aero_front),frame*Vector3(0,0.3,-1.30))
+	apply_central_force(-velocity*(DRAG_LINEAR+velocity.length()*DRAG_SQUARE*air_density*(1.0-tow)))
 	# Tyres. Wheel spin is integrated in substeps; body forces are their average.
 	var axis_forward := PackedVector3Array([forward,forward,forward,forward])
 	var axis_left := PackedVector3Array([left,left,left,left])
@@ -454,14 +570,18 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		var point_velocity := velocity+angular_velocity.cross(contacts[i]-centre)
 		long_speed[i] = point_velocity.dot(wf)
 		side_speed[i] = point_velocity.dot(wl)
-		var signed_lane := lane+(contacts[i]-global_position).dot(-left)
+		# The wheel's distance from the centreline is measured across the road, so it stays
+		# right when the car is sliding sideways.
+		var across_road := road_right if road_right!=Vector3.ZERO else -left
+		var signed_lane := lane+(contacts[i]-global_position).dot(across_road)
 		var wheel_lane := absf(signed_lane)
 		var surface := 1.0
 		resist[i] = ROLLING_RESISTANCE*loads[i]
 		wheel_surface[i] = 0
 		if signed_lane>CURB_START and signed_lane<paved_right:
 			pass
-		elif wheel_lane>ROAD_EDGE:
+		elif wheel_lane>ROAD_EDGE or (wheel_lane>CURB_START and not curb_beside):
+			# Where no curb lines the road, the grass starts at the road's edge.
 			surface = GRASS_GRIP
 			resist[i] += GRASS_DRAG*loads[i]
 			wheel_surface[i] = 2
@@ -469,7 +589,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 			surface = CURB_GRIP
 			wheel_surface[i] = 1
 		var sensitivity := clampf(1.0-LOAD_SENSITIVITY*(loads[i]/NOMINAL_LOAD-1.0),0.6,1.2)
-		peak[i] = GRIP*surface*sensitivity*loads[i]*(REAR_GRIP_BIAS if i>=2 else 1.0)*(1.0-wear_loss(wear[i]))*weather_grip
+		peak[i] = GRIP*Tyres.GRIP[compound]*surface*sensitivity*loads[i]*(REAR_GRIP_BIAS if i>=2 else 1.0)*(1.0-wear_loss(wear[i]))*weather_grip
 	var ratio := GEAR_RATIOS[gear-1]
 	var sum_long := PackedFloat32Array([0,0,0,0])
 	var sum_side := PackedFloat32Array([0,0,0,0])
@@ -543,7 +663,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		for i in range(4):
 			if grounded[i]:
 				var slide := minf(wheel_slide[i],3.0)
-				wear[i] = minf(1.0,wear[i]+travelled*wear_per_metre*(0.5+0.5*slide*slide))
+				wear[i] = minf(1.0,wear[i]+travelled*wear_per_metre*Tyres.WEAR[compound]*(0.5+0.5*slide*slide))
 	for i in range(4):
 		var length := lengths[i] if grounded[i] else SPRING_LENGTH
 		wheel_nodes[i].position = MOUNTS[i]-Vector3(0,length,0)

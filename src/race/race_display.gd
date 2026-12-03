@@ -134,7 +134,7 @@ func _ready() -> void:
 	panel(Vector2(24,620),Vector2(203,76),INK)
 	label("SPEED  /  KM/H",Vector2(40,627),14,GOLD)
 	place_label(speed_label,Vector2(40,647),29,CREAM)
-	panel(Vector2(240,650),Vector2(372,46),INK)
+	panel(Vector2(240,650),Vector2(614,46),INK)
 	condition_panel = get_child(get_child_count()-1)
 	place_label(condition_label,Vector2(256,661),16,CREAM)
 	panel(Vector2(988,104),Vector2(268,58),INK)

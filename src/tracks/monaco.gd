@@ -1,0 +1,159 @@
+extends "res://src/tracks/hill_track.gd"
+
+# Bacinger map, rotated into game coordinates from the grid on Boulevard Albert Ier.
+# https://raw.githubusercontent.com/bacinger/f1-circuits/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/mc-1929.geojson
+const LAP_METRES := 3337.0
+const POINTS := [
+	Vector2(0.00,0.00), Vector2(0.00,-39.98), Vector2(2.87,-91.58), Vector2(7.59,-124.82),
+	Vector2(12.64,-150.05), Vector2(19.17,-176.08), Vector2(26.72,-193.76), Vector2(34.63,-209.48),
+	Vector2(38.77,-219.23), Vector2(41.39,-227.95), Vector2(42.68,-241.58), Vector2(43.63,-249.98),
+	Vector2(47.04,-254.55), Vector2(54.43,-256.87), Vector2(71.87,-258.55), Vector2(87.00,-257.08),
+	Vector2(107.96,-256.68), Vector2(137.19,-256.23), Vector2(163.29,-257.13), Vector2(230.74,-266.98),
+	Vector2(268.35,-271.74), Vector2(302.28,-272.42), Vector2(325.30,-271.06), Vector2(343.94,-274.93),
+	Vector2(398.71,-291.97), Vector2(422.53,-298.02), Vector2(456.43,-300.73), Vector2(484.42,-300.68),
+	Vector2(511.22,-301.37), Vector2(526.67,-304.45), Vector2(546.16,-313.14), Vector2(563.97,-327.12),
+	Vector2(574.66,-339.52), Vector2(580.59,-353.28), Vector2(582.08,-368.34), Vector2(581.54,-382.80),
+	Vector2(578.18,-399.11), Vector2(572.88,-414.91), Vector2(562.55,-425.59), Vector2(552.89,-437.63),
+	Vector2(548.16,-443.13), Vector2(543.87,-448.91), Vector2(540.26,-461.22), Vector2(540.08,-471.35),
+	Vector2(543.57,-479.95), Vector2(551.03,-491.36), Vector2(557.66,-499.18), Vector2(577.56,-518.14),
+	Vector2(679.76,-622.33), Vector2(686.92,-629.85), Vector2(696.11,-631.13), Vector2(706.41,-626.52),
+	Vector2(713.01,-619.29), Vector2(717.04,-608.83), Vector2(716.61,-597.78), Vector2(715.56,-588.72),
+	Vector2(715.39,-581.22), Vector2(718.59,-571.78), Vector2(722.81,-564.33), Vector2(730.51,-549.42),
+	Vector2(735.33,-536.49), Vector2(736.84,-528.86), Vector2(739.49,-524.11), Vector2(744.46,-521.94),
+	Vector2(750.68,-522.85), Vector2(755.79,-526.85), Vector2(758.08,-533.26), Vector2(755.93,-539.29),
+	Vector2(749.16,-545.87), Vector2(730.84,-577.45), Vector2(728.63,-584.73), Vector2(729.49,-591.34),
+	Vector2(731.96,-596.16), Vector2(735.02,-600.55), Vector2(746.28,-604.46), Vector2(763.10,-606.33),
+	Vector2(772.40,-608.38), Vector2(781.99,-610.73), Vector2(795.18,-613.34), Vector2(809.00,-612.39),
+	Vector2(815.73,-607.73), Vector2(816.83,-596.12), Vector2(804.97,-530.87), Vector2(785.28,-464.82),
+	Vector2(768.68,-423.37), Vector2(752.64,-394.43), Vector2(727.62,-362.27), Vector2(700.34,-335.93),
+	Vector2(661.76,-304.24), Vector2(609.79,-281.75), Vector2(579.32,-271.81), Vector2(520.79,-253.96),
+	Vector2(482.07,-246.43), Vector2(425.75,-241.29), Vector2(389.89,-240.77), Vector2(370.78,-239.89),
+	Vector2(366.83,-234.95), Vector2(365.92,-230.25), Vector2(364.02,-224.91), Vector2(360.87,-219.85),
+	Vector2(352.60,-218.22), Vector2(341.20,-217.93), Vector2(329.87,-226.72), Vector2(323.17,-228.13),
+	Vector2(223.19,-229.19), Vector2(173.42,-229.07), Vector2(127.56,-228.40), Vector2(114.88,-228.29),
+	Vector2(106.41,-228.04), Vector2(99.57,-222.72), Vector2(87.55,-205.56), Vector2(77.05,-188.74),
+	Vector2(68.13,-171.70), Vector2(63.54,-159.33), Vector2(57.43,-137.51), Vector2(51.78,-99.45),
+	Vector2(50.84,-89.93), Vector2(52.70,-83.04), Vector2(57.37,-75.97), Vector2(68.42,-65.19),
+	Vector2(75.61,-56.42), Vector2(78.04,-47.76), Vector2(77.79,-35.78), Vector2(80.28,47.23),
+	Vector2(81.84,61.94), Vector2(82.32,66.62), Vector2(81.14,72.63), Vector2(76.87,76.96),
+	Vector2(68.21,81.35), Vector2(59.79,84.08), Vector2(57.18,89.33), Vector2(57.05,101.10),
+	Vector2(62.30,128.69), Vector2(67.68,149.67), Vector2(73.81,166.49), Vector2(85.22,189.00),
+	Vector2(100.61,209.72), Vector2(112.74,219.19), Vector2(126.55,228.23), Vector2(133.48,232.58),
+	Vector2(136.62,237.30), Vector2(139.09,250.79), Vector2(136.05,257.32), Vector2(128.80,260.33),
+	Vector2(98.02,263.93), Vector2(81.10,264.22), Vector2(70.17,262.90), Vector2(60.67,260.09),
+	Vector2(55.20,254.59), Vector2(52.01,250.21), Vector2(53.14,241.16), Vector2(52.74,233.69),
+	Vector2(51.14,224.36), Vector2(37.36,201.40), Vector2(27.91,179.96), Vector2(20.46,163.85),
+	Vector2(14.33,134.45), Vector2(3.04,53.44), Vector2(0.48,27.47)
+]
+const BENDS := [
+	[8,15,"SAINTE DEVOTE"],
+	[17,26,"BEAU RIVAGE"],
+	[27,34,"MASSENET"],
+	[38,46,"CASINO"],
+	[48,55,"MIRABEAU HAUTE"],
+	[61,68,"GRAND HOTEL HAIRPIN"],
+	[70,75,"MIRABEAU BAS"],
+	[78,82,"PORTIER"],
+	[83,90,"TUNNEL"],
+	[94,103,"NOUVELLE CHICANE"],
+	[106,111,"TABAC"],
+	[115,122,"SWIMMING POOL ENTRY"],
+	[124,131,"SWIMMING POOL EXIT"],
+	[137,144,"LA RASCASSE"],
+	[146,153,"ANTHONY NOGHES"]
+]
+
+func build_layout() -> void:
+	# Broaden the hotel hairpin and its neighbouring streets together. Moving only
+	# one leg would put the return road or its embankment across the tunnel approach.
+	var layout := POINTS.duplicate()
+	var pivot := (POINTS[60]+POINTS[68])*0.5
+	for i in range(layout.size()):
+		var offset: Vector2 = POINTS[i]-pivot
+		var radius := offset.length()
+		var extra := 75.0*tanh(radius/40.0)*exp(-radius/360.0)
+		layout[i] = POINTS[i]+offset.normalized()*extra
+	build_mapped_layout(layout,BENDS,LAP_METRES)
+	# Approximate the climb to Casino Square and descent through the hotel hairpin.
+	apply_profile([Vector2(0,3),Vector2(260,4),Vector2(610,28),Vector2(830,43),
+		Vector2(940,42),Vector2(1180,28),Vector2(1320,17),Vector2(1510,6),
+		Vector2(1850,6),Vector2(2100,2),Vector2(2900,2),Vector2(LAP_METRES,3)],LAP_METRES)
+	embankment_width = 14.0
+	pit_from = -155
+	pit_to = 175
+	pit_taper = 58
+	pit_box_from = -62
+	sprint_finish = bends[3].y+18
+	grass_color = Color("#756d64")
+	verge_color = Color("#777571")
+
+func build_scenery() -> void:
+	build_start_bridge("M O N A C O")
+	build_corner_boards(BENDS,[0,4,5,9,13])
+	build_rails()
+	# Follow the road through the tunnel so the portals and roof clear both lanes.
+	for s in range(int(bends[7].y+16),int(bends[8].y),10):
+		var middle := road(s+5)
+		var roof := block(Vector3(23,1.2,11),middle+Vector3.UP*7.2,Color("#9e968d"))
+		roof.look_at(road(s+15)+Vector3.UP*7.2)
+		var pillar := block(Vector3(0.9,7,1.4),road(s+5,10.7)+Vector3.UP*3.4,Color("#d7c8b4"))
+		pillar.rotation.y = roof.rotation.y
+	var facades := [Color("#d4ad92"),Color("#e2d4bd"),Color("#d7b591")]
+	var windows := SurfaceTool.new()
+	windows.begin(Mesh.PRIMITIVE_TRIANGLES)
+	windows.set_material(material(Color("#37515b")))
+	for s in range(0,int(length_m),31):
+		var height := 12.0+float(s%19)
+		var side := -1.0 if s<int(bends[7].y) or s>int(bends[13].x) else 1.0
+		var building := landmark_block(Vector3(14,height,20),s,side*(31+s%9),0,facades[s%3],24)
+		if building!=null:
+			for floor_index in range(1,int(height/4)):
+				var balcony := block(Vector3(14.8,0.35,20.6),building.position+Vector3.UP*(floor_index*4-height/2),Color("#eae2d6"))
+				balcony.rotation.y = building.rotation.y
+				for bay in range(-2,3):
+					var x := -side*7.03
+					var y := floor_index*4.0-height/2+0.5
+					var z := bay*3.8
+					add_quad(windows,building.to_global(Vector3(x,y,z-1.1)),
+						building.to_global(Vector3(x,y,z+1.1)),building.to_global(Vector3(x,y+2.2,z-1.1)),
+						building.to_global(Vector3(x,y+2.2,z+1.1)))
+	var glazing := MeshInstance3D.new()
+	glazing.mesh = windows.commit()
+	add_child(glazing)
+	# Port Hercule lies inside the harbour-front section, on the driver's left.
+	var harbour := (bends[10].y+bends[12].x)*0.5
+	var water := block(Vector3(40,0.15,75),road(harbour,-46)-Vector3.UP*0.4,Color("#467f92"))
+	water.rotation.y = atan2(-direction(harbour).x,-direction(harbour).z)
+	for i in range(4):
+		var at := water.to_global(Vector3(-5,0.4,-25+i*15))
+		var hull := block(Vector3(4,1.3,11),at,Color("#ece6d9"))
+		hull.rotation.y = water.rotation.y
+		var cabin := block(Vector3(3,1.7,5),at+Vector3.UP*1.1,Color("#aebfc2"))
+		cabin.rotation.y = water.rotation.y
+		var mast := block(Vector3(0.16,8,0.16),at+Vector3.UP*4.4,Color("#52585a"))
+		mast.rotation.y = water.rotation.y
+	crowd_spots.append(road(bends[3].x,-23))
+	crowd_spots.append(road(harbour,20))
+
+func build_rails() -> void:
+	var steel := SurfaceTool.new()
+	steel.begin(Mesh.PRIMITIVE_TRIANGLES)
+	steel.set_material(material(Color("#abb1b1")))
+	for side in [-1,1]:
+		for i in range(0,centres.size()-1,2):
+			var s := i*STEP
+			if side==1 and pit_approach(s)>=-8 and pit_approach(s)<pit_length()+8: continue
+			var end := mini(i+2,centres.size()-1)*STEP
+			var a := road(s,side*11.4)
+			var b := road(end,side*11.4)
+			# The hairpin and harbour switchbacks bring separate streets close together.
+			if not clear_of_road((a+b)*0.5,10.2): continue
+			if side<0:
+				add_quad(steel,b,a,b+Vector3.UP*0.95,a+Vector3.UP*0.95)
+			else:
+				add_quad(steel,a,b,a+Vector3.UP*0.95,b+Vector3.UP*0.95)
+	var rails := MeshInstance3D.new()
+	steel.generate_normals()
+	rails.mesh = steel.commit()
+	add_child(rails)
+	rails.create_trimesh_collision()

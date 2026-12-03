@@ -2,7 +2,8 @@ extends RefCounted
 
 const Teams := preload("res://src/data/team_grid.gd")
 const FILE := "user://driver.cfg"
-const DEFAULTS := {"sensitivity":1.0,"dead_zone":0.12,"engine":0.8,"effects":0.8,"detail":1,"fullscreen":false,"steering_aid":true,"traction_aid":true,"abs":true,"stability_aid":true,"rival_skill":1,"laps":3,"qualifying":false,"vibration":true,"camera":0,"weather":0,"racing_line":2,"camera_shake":true,"name_tags":true,"music":0.4,"team":0,"grid_size":6,"fps_counter":false,"frame_limit":0}
+const Tyres := preload("res://src/car/tyres.gd")
+const DEFAULTS := {"sensitivity":1.0,"dead_zone":0.12,"engine":0.8,"effects":0.8,"detail":1,"fullscreen":false,"steering_aid":true,"traction_aid":true,"abs":true,"stability_aid":true,"rival_skill":1,"laps":3,"start_tyre":Tyres.SOFT,"qualifying":false,"vibration":true,"camera":0,"weather":0,"time_of_day":0,"racing_line":2,"camera_shake":true,"name_tags":true,"music":0.4,"team":0,"grid_size":6,"fps_counter":false,"frame_limit":0}
 const KEYS := {"gas":KEY_W,"brake":KEY_S,"left":KEY_A,"right":KEY_D,"restart":KEY_R,"recover":KEY_F,"camera":KEY_C,"pit":KEY_P}
 # Axes are encoded above the controller button range, with direction in the low binary digit.
 const PADS := {"gas":111,"brake":109,"left":100,"right":101,"restart":JOY_BUTTON_X,"recover":JOY_BUTTON_Y,"camera":JOY_BUTTON_RIGHT_SHOULDER,"pit":JOY_BUTTON_LEFT_SHOULDER}
@@ -11,17 +12,19 @@ const ARROWS := {"gas":KEY_UP,"brake":KEY_DOWN,"left":KEY_LEFT,"right":KEY_RIGHT
 const SKILL_NAMES := ["Easy","Medium","Hard","Expert"]
 const LAP_CHOICES := [1,2,3,5,8]
 const WEATHER_NAMES := ["Dry","Rain","Random"]
+# Circuit runs night races at night and the rest by day; Day and Night apply to every circuit.
+const TIME_NAMES := ["Circuit","Day","Night"]
 const LINE_NAMES := ["Off","Braking","Full"]
 # Frame pacing: wait for the display, cap at 30 or 60 frames per second, or run uncapped.
 const FRAME_NAMES := ["VSync","30 FPS","60 FPS","Unlimited"]
 const NAME_LENGTH := 12
 # Championship rounds in order, and points by finishing place.
-const SEASON := ["cima","monza","spa","suzuka","imola","interlagos","silverstone"]
+const SEASON := ["cima","monza","spa","suzuka","imola","interlagos","silverstone","monaco","zandvoort","mexico","bahrain"]
 const POINTS := [10,7,5,3,2,1]
 var options := DEFAULTS.duplicate()
 var keys := KEYS.duplicate()
 var pads := PADS.duplicate()
-const CIRCUITS := {"cima":"Cima Circuit","monza":"Monza","spa":"Spa-Francorchamps","suzuka":"Suzuka","imola":"Imola","interlagos":"Interlagos","silverstone":"Silverstone"}
+const CIRCUITS := {"cima":"Cima Circuit","monza":"Monza","spa":"Spa-Francorchamps","suzuka":"Suzuka","imola":"Imola","interlagos":"Interlagos","silverstone":"Silverstone","monaco":"Monaco","zandvoort":"Zandvoort","mexico":"Mexico City","bahrain":"Bahrain"}
 var circuit := "cima"
 var best_laps := {}
 var race_results := {}
@@ -51,6 +54,10 @@ var last_season := ""
 var driver_name := ""
 # Per circuit: lap time at every 10 m of the personal-best lap, and best driving-school times.
 var best_traces := {}
+# Per circuit: the car data along the personal-best lap (telemetry.gd channels), kept in a
+# file of its own beside the profile.
+const Telemetry := preload("res://src/race/telemetry.gd")
+var best_telemetry := {}
 var school_best := {}
 # Where the profile is kept; tests that check saving point it at a file of their own.
 var file := FILE
@@ -73,9 +80,11 @@ func load_driver() -> void:
 			"engine","effects": options[key] = clampf(value,0,1)
 			"detail": options[key] = clampi(value,0,1)
 			"rival_skill": options[key] = clampi(value,0,SKILL_NAMES.size()-1)
+			"start_tyre": options[key] = clampi(value,Tyres.SOFT,Tyres.HARD)
 			"laps": if LAP_CHOICES.has(value): options[key] = value
 			"camera": options[key] = clampi(value,0,1)
 			"weather": options[key] = clampi(value,0,WEATHER_NAMES.size()-1)
+			"time_of_day": options[key] = clampi(value,0,TIME_NAMES.size()-1)
 			"racing_line": options[key] = clampi(value,0,LINE_NAMES.size()-1)
 			"frame_limit": options[key] = clampi(value,0,FRAME_NAMES.size()-1)
 			"team": options[key] = clampi(value,0,Teams.NAMES.size()-1)
@@ -138,6 +147,31 @@ func load_driver() -> void:
 		var school: Variant = cfg.get_value(course,"school",[])
 		if school is Array and school.size()==3 and school.all(func(value: Variant) -> bool: return (value is float or value is int) and is_finite(float(value)) and float(value)>=0):
 			school_best[course] = [float(school[0]),float(school[1]),float(school[2])]
+	load_telemetry()
+
+func telemetry_file() -> String:
+	return file.get_basename()+"_telemetry.bin"
+
+func load_telemetry() -> void:
+	best_telemetry.clear()
+	var stored := FileAccess.open(telemetry_file(),FileAccess.READ)
+	if stored==null: return
+	var data: Variant = stored.get_var()
+	if not data is Dictionary: return
+	for course: String in CIRCUITS:
+		if Telemetry.valid(data.get(course)): best_telemetry[course] = data[course]
+
+# Writes every circuit's personal-best telemetry. Returns false when the file could not be written.
+func save_telemetry() -> bool:
+	if not persist: return true
+	var path := telemetry_file()
+	var stored := FileAccess.open(path+".new",FileAccess.WRITE)
+	if stored==null: return false
+	stored.store_var(best_telemetry)
+	stored.close()
+	var absolute := ProjectSettings.globalize_path(path)
+	if FileAccess.file_exists(path) and DirAccess.remove_absolute(absolute)!=OK: return false
+	return DirAccess.rename_absolute(absolute+".new",absolute)==OK
 
 func save_driver() -> void:
 	if not persist: return

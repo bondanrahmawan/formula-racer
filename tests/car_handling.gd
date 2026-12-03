@@ -3,11 +3,15 @@ extends SceneTree
 # One car on flat ground: speed, braking, keyboard steering, curb, grass and rest checks.
 # Inputs follow the keyboard path: steering builds toward full lock at 3.7 per second.
 const Car := preload("res://src/car/car.gd")
+const Track := preload("res://src/tracks/track.gd")
 const Sound := preload("res://src/car/motor_sound.gd")
 const DT := 1.0/60
 var car: Car
 var failures := 0
 var keyboard := 0.0
+# Slipstream and wake shares applied on every tick, as the race sets them.
+var air_tow := 0.0
+var air_wake := 0.0
 var aids_on := {"steering":true,"traction":true,"abs":true,"stability":true}
 var aids_off := {"steering":false,"traction":false,"abs":false,"stability":false}
 
@@ -68,6 +72,8 @@ func tick(steer_key: float, throttle: float, pedal: float, lane := 0.0) -> void:
 	# The race's keyboard filter: input builds toward the key at 3.7 per second.
 	keyboard = move_toward(keyboard,steer_key,3.7*DT)
 	car.lane = lane
+	car.tow = air_tow
+	car.wake = air_wake
 	car.drive(keyboard,throttle,pedal,DT)
 	await physics_frame
 
@@ -118,9 +124,21 @@ func run() -> void:
 	var creep := parked.distance_to(car.global_position)
 	print("parked drift over 5 s ",snappedf(creep*1000,0.1)," mm")
 	check(creep<0.02,"a parked car moves less than 2 cm in 5 s")
+	# The rivals' speed plan (track.gd) uses measured limits; they must match this car.
+	var planned_brake := 0.0
+	var v := start
+	while v>1.0:
+		v -= (Track.CAR_BRAKING+Track.CAR_BRAKING_AERO*v*v+v*(Car.DRAG_LINEAR+Car.DRAG_SQUARE*v)/Car.MASS_KG)*0.001
+		planned_brake += 0.001
+	print("plan against car: top speed ",snappedf(Track.CAR_TOP_SPEED*3.6,0.1)," vs ",snappedf(top*3.6,0.1)," km/h; braking ",snappedf(planned_brake,0.01)," vs ",snappedf(t,0.01)," s")
+	check(absf(top-Track.CAR_TOP_SPEED)<Track.CAR_TOP_SPEED*0.03,"the plan's top speed is within 3% of the car's")
+	check(absf(t-planned_brake)<planned_brake*0.12,"the plan's braking from top speed takes within 12% of the car's time")
 	# Full keyboard lock at speed must not spin the car.
 	for target in [20.0,40.0,60.0]:
 		var result: Vector3 = await step_steer(target)
+		var planned_lateral: float = Track.CAR_LATERAL+Track.CAR_LATERAL_AERO*target*target
+		print("  plan's cornering at ",target," m/s: ",snappedf(planned_lateral,0.1)," m/s2")
+		check(absf(result.x-planned_lateral)<planned_lateral*0.10,"the plan's cornering at %d m/s is within 10%% of the car's" % target)
 		print("full lock at ",target," m/s: peak lateral ",snappedf(result.x,0.1)," m/s2, largest body slip ",snappedf(rad_to_deg(result.y),0.1)," deg, heading turned ",snappedf(rad_to_deg(result.z),1)," deg")
 		check(result.y<0.15,"full keyboard lock at %d m/s does not spin" % target)
 		check(result.x>12.0,"full keyboard lock at %d m/s corners at over 12 m/s2" % target)
@@ -179,7 +197,69 @@ func run() -> void:
 	car.aids = aids_off.duplicate()
 	var bare: Vector3 = await step_steer(40.0)
 	print("aids off, full lock at 40 m/s: peak lateral ",snappedf(bare.x,0.1)," m/s2, largest body slip ",snappedf(rad_to_deg(bare.y),0.1)," deg (not checked)")
+	# Thin air at 2240 m (80% of sea-level density): less drag, so a higher top speed, and less
+	# downforce, so less grip in a fast bend. The turbo engine keeps its power.
+	car.aids = aids_on.duplicate()
+	var sea_level: Vector3 = await step_steer(60.0)
+	var sea_top := await top_speed_from(55.0)
+	car.air_density = 0.80
+	var thin: Vector3 = await step_steer(60.0)
+	var thin_top := await top_speed_from(55.0)
+	car.air_density = 1.0
+	print("air at 80%: top speed ",snappedf(sea_top*3.6,0.1)," -> ",snappedf(thin_top*3.6,0.1)," km/h, full lock at 60 m/s peak lateral ",snappedf(sea_level.x,0.1)," -> ",snappedf(thin.x,0.1)," m/s2")
+	check(thin_top>sea_top+1.0,"thinner air raises the top speed")
+	check(thin.x<sea_level.x-0.5,"thinner air lowers grip in a fast bend")
+	# Slipstream and dirty air: full effect close behind and in line, none far back or to the side.
+	check(Car.air_shares(4.0,0.0).is_equal_approx(Vector2(Car.TOW_DRAG,Car.WAKE_DOWNFORCE)),"right behind another car, the slipstream and wake are at full strength")
+	check(Car.air_shares(60.0,0.0)==Vector2.ZERO and Car.air_shares(10.0,3.0)==Vector2.ZERO,"no slipstream far behind or to the side")
+	check(Car.air_shares(30.0,0.0).x>0.0 and Car.air_shares(30.0,0.0).y==0.0,"at 30 m the slipstream remains and the wake has gone")
+	air_tow = Car.TOW_DRAG
+	var towed_top := await top_speed_from(55.0)
+	air_tow = 0.0
+	air_wake = Car.WAKE_DOWNFORCE
+	var waked: Vector3 = await step_steer(60.0)
+	air_wake = 0.0
+	print("slipstream: top speed ",snappedf(sea_top*3.6,0.1)," -> ",snappedf(towed_top*3.6,0.1)," km/h; dirty air at 60 m/s: peak lateral ",snappedf(sea_level.x,0.1)," -> ",snappedf(waked.x,0.1)," m/s2")
+	check(towed_top>sea_top+1.5,"a full slipstream raises the top speed")
+	check(waked.x<sea_level.x-0.5,"dirty air lowers grip in a fast bend")
+	# Ride-height aero: on a straight the aero runs at its design ride heights; braking dives
+	# the nose and moves the balance forward.
+	await reset(60.0)
+	for i in range(120): await tick(0,hold(60).x,hold(60).y)
+	var cruise := Vector2(car.aero_front,car.aero_scale)
+	var dive := 0.0
+	for i in range(60):
+		await tick(0,0,1)
+		dive = maxf(dive,car.aero_front)
+	print("aero at 60 m/s: front share ",snappedf(cruise.x,0.001),", total ",snappedf(cruise.y,0.001),"; braking moves the front share to ",snappedf(dive,0.001))
+	check(absf(cruise.x-Car.DOWNFORCE_FRONT_SHARE)<0.03 and absf(cruise.y-1.0)<0.03,"on a straight the aero balance and total stay near their design values")
+	check(dive>Car.DOWNFORCE_FRONT_SHARE+0.01,"braking moves the aero balance forward")
+	# Surfaces: without a curb the grass starts at the road edge, and wheels are placed across
+	# the road even when the car is sideways.
+	await reset(0)
+	car.curb_beside = true
+	for i in range(3): await tick(0,0,0,8.3)
+	var with_curb := car.wheel_surface.duplicate()
+	car.curb_beside = false
+	for i in range(3): await tick(0,0,0,8.3)
+	var without_curb := car.wheel_surface.duplicate()
+	car.curb_beside = true
+	print("wheel surfaces 8.3 m right of the centreline: with a curb ",with_curb,", without ",without_curb)
+	check(with_curb[1]==1 and without_curb[1]==2 and without_curb[0]==0,"the strip beyond the road edge is curb only where a curb is")
+	# The road runs along -Z, so its right is +X; the car faces +X, across the road.
+	await reset(0,Vector3.RIGHT)
+	car.road_right = Vector3.RIGHT
+	for i in range(3): await tick(0,0,0,8.0)
+	var sideways_surfaces := car.wheel_surface.duplicate()
+	car.road_right = Vector3.ZERO
+	print("car across the road, centre 8.0 m right: wheel surfaces ",sideways_surfaces)
+	check(sideways_surfaces[0]==1 and sideways_surfaces[1]==1 and sideways_surfaces[2]==0 and sideways_surfaces[3]==0,"a sideways car's front wheels reach the curb and its rear wheels stay on the road")
 	quit(1 if failures else 0)
+
+func top_speed_from(start_speed: float) -> float:
+	await reset(start_speed)
+	for i in range(60*40): await tick(0,1,0)
+	return car.speed
 
 func step_steer(target: float) -> Vector3:
 	await reset(target)

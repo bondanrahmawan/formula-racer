@@ -7,8 +7,9 @@ const TURN_IN := 174.0
 const FINISH := 400.0
 const LINE := 63.0
 const STEP := 2.0
-# Car limits measured by tests/car_handling.gd with every aid on.
+# Car limits measured with every aid on; tests/car_handling.gd checks them against the car.
 # Cornering m/s² = CAR_LATERAL + CAR_LATERAL_AERO × speed²; braking likewise.
+const CarModel := preload("res://src/car/car.gd")
 const CAR_LATERAL := 14.3
 const CAR_LATERAL_AERO := 0.0028
 const CAR_BRAKING := 16.0
@@ -16,7 +17,40 @@ const CAR_BRAKING_AERO := 0.0045
 const CAR_TOP_SPEED := 69.0
 const CAR_DRIVE_ACCEL := 10.5
 const CAR_DRIVE_POWER := 315000.0
-const CAR_MASS := 675.0
+const CAR_MASS := CarModel.MASS_KG
+const GRAVITY := CarModel.GRAVITY
+# Downforce as a share of the car's weight per (m/s)², in the same measured units as
+# CAR_LATERAL_AERO: the grip it adds divided by the grip per unit of weight.
+const CAR_AERO_LOAD := CAR_LATERAL_AERO*GRAVITY/CAR_LATERAL
+# Over a crest the plan keeps at least this share of the car's weight on the tyres.
+const CREST_LOAD := 0.5
+# Elevation along the lap, per centreline station: grades are the rise per metre along the
+# road (positive uphill) and dips the road's vertical curvature in 1/m (positive in a dip or
+# compression, negative over a crest), measured over ELEVATION_SPAN stations either side.
+# Both are empty on a flat circuit.
+const ELEVATION_SPAN := 10
+var grades := PackedFloat32Array()
+var dips := PackedFloat32Array()
+# Thinner air raises the top speed, up to what sixth gear reaches before the limiter cuts the torque.
+const GEARED_TOP_SPEED := 74.0
+# Air at the circuit's altitude, as a share of sea-level density (ISA standard atmosphere).
+# The car's downforce and air drag scale with it; the turbo engine keeps its power.
+var altitude_m := 0.0
+var air_density := 1.0
+var top_speed := CAR_TOP_SPEED
+# Banking: the road's cross-slope at each centreline station, in radians, positive where the
+# right side is higher. Across the road and curbs the surface tilts about its low edge, so the
+# low edge keeps the centreline height and nothing sinks below the ground; beyond the curbs the
+# verge stays level at the edge height. bank_into is the same slope signed toward the inside
+# of the local bend: positive helps the car round it. Only a circuit whose ground and collision
+# follow road() (hill_track.gd) can be banked.
+const BANK_REACH := 9.55
+var banks := PackedFloat32Array()
+var bank_into := PackedFloat32Array()
+# Real night races run under floodlights; the race decides from this and Time of day.
+var night_race := false
+var floodlights: Node3D
+var floodlight_count := 0
 # The racing line keeps the car centre this far from the centreline, in metres.
 const LINE_LIMIT := 7.2
 # The pit lane runs to the right of the start straight, behind a wall, from pit_from metres
@@ -61,6 +95,10 @@ var materials := {}
 
 func _ready() -> void:
 	build_layout()
+	air_density = density_at(altitude_m)
+	top_speed = minf(CAR_TOP_SPEED*pow(air_density,-1.0/3.0),GEARED_TOP_SPEED)
+	build_bank_into()
+	build_elevation()
 	build_curb_reference()
 	build_racing_line()
 	plan_speeds(0.82,0.75)
@@ -152,14 +190,63 @@ func build_racing_line() -> void:
 				var mz := (cz[a]+nz[a]*line[a]+cz[b]+nz[b]*line[b])*0.5
 				var target := (mx-cx[i])*nx[i]+(mz-cz[i])*nz[i]
 				line[i] = clampf(line[i]+(target-line[i])*0.7,-LINE_LIMIT,LINE_LIMIT)
-	line_curvature.resize(n)
-	line_length.resize(n)
+	var shape := line_shape(line)
+	line_curvature = shape[0]
+	line_length = shape[1]
+
+# Curvature (1/m) and length (m) of each step of a line given as offsets from the centreline.
+func line_shape(offsets: PackedFloat32Array) -> Array[PackedFloat32Array]:
+	var n := offsets.size()
+	var curvature := PackedFloat32Array()
+	var lengths := PackedFloat32Array()
+	curvature.resize(n)
+	lengths.resize(n)
 	for i in range(n):
-		var before := line_point(posmod(i-3,n))
-		var here := line_point(i)
-		var after := line_point((i+3)%n)
-		line_curvature[i] = 1.0/bend_radius(before,here,after)
-		line_length[i] = here.distance_to(line_point((i+1)%n))
+		var before := offset_point(posmod(i-3,n),offsets)
+		var here := offset_point(i,offsets)
+		var after := offset_point((i+3)%n,offsets)
+		curvature[i] = 1.0/bend_radius(before,here,after)
+		lengths[i] = here.distance_to(offset_point((i+1)%n,offsets))
+	return [curvature,lengths]
+
+# A driver's own line: the racing line using this share of the road's width, with every
+# bend taken this many metres later (negative: earlier, so an earlier turn-in and apex).
+func styled_line(width: float, apex_shift: float) -> PackedFloat32Array:
+	var result := PackedFloat32Array()
+	result.resize(line.size())
+	for i in range(line.size()):
+		result[i] = clampf(line_at(i*STEP-apex_shift)*width,-LINE_LIMIT,LINE_LIMIT)
+	return result
+
+# A driver's own line and speed plan, as [offsets, plan]. braking is the share of the car's
+# braking limit they use, and their cornering share is then set so that the planned lap
+# matches lap, the shared plan's lap: a later braker carries less speed through the bend,
+# and a tighter line asks for more grip. The cornering share stays at or below MAX_GRIP;
+# where that is not enough (a narrow line on a street circuit), the line moves halfway and
+# then all the way back to the racing line.
+const MAX_GRIP := 0.98
+func styled_driver(width: float, apex_shift: float, grip: float, braking: float, lap: float) -> Array:
+	var offsets := line
+	var plan := PackedFloat32Array()
+	for blend: float in [1.0,0.5,0.0]:
+		offsets = styled_line(1.0+(width-1.0)*blend,apex_shift*blend)
+		var shape := line_shape(offsets)
+		# Secant steps on the cornering share; the lap time changes smoothly with it.
+		var low := grip*0.85
+		var a := grip
+		plan = plan_for(shape[0],shape[1],a,braking)
+		var miss_a := estimate_plan(plan,shape[1])-lap
+		var b := clampf(grip*(1.0+signf(miss_a)*0.02),low,MAX_GRIP)
+		for step in range(5):
+			if absf(miss_a)<lap*0.0005 or is_equal_approx(a,b): break
+			plan = plan_for(shape[0],shape[1],b,braking)
+			var miss_b := estimate_plan(plan,shape[1])-lap
+			var next := clampf(b-miss_b*(b-a)/(miss_b-miss_a),low,MAX_GRIP) if not is_equal_approx(miss_a,miss_b) else b
+			a = b
+			miss_a = miss_b
+			b = next
+		if miss_a<lap*0.003: break
+	return [offsets,plan]
 
 # Named corners as [station, name], for the Time Trial debrief.
 func corner_marks() -> Array:
@@ -176,30 +263,100 @@ func corner_between(from_s: float, to_s: float) -> String:
 	return ""
 
 func line_point(i: int) -> Vector3:
-	return Vector3(centres[i].x+cos(headings[i])*line[i],0,centres[i].z+sin(headings[i])*line[i])
+	return offset_point(i,line)
 
-func lateral_limit(speed: float, grip: float) -> float:
-	return grip*(CAR_LATERAL+CAR_LATERAL_AERO*speed*speed)
+func offset_point(i: int, offsets: PackedFloat32Array) -> Vector3:
+	return Vector3(centres[i].x+cos(headings[i])*offsets[i],0,centres[i].z+sin(headings[i])*offsets[i])
+
+# Share of sea-level air density at an altitude in metres (ISA standard atmosphere).
+static func density_at(metres: float) -> float:
+	return pow(1.0-2.25577e-5*metres,4.2559)
+
+# Deceleration in m/s² from air drag and the car's other speed-dependent losses.
+func air_drag(speed: float) -> float:
+	return speed*(CarModel.DRAG_LINEAR+CarModel.DRAG_SQUARE*air_density*speed)/CAR_MASS
+
+# The car's net acceleration on the throttle at a speed, in m/s², on level road.
+func drive_accel(speed: float) -> float:
+	return minf(CAR_DRIVE_ACCEL,CAR_DRIVE_POWER/(CAR_MASS*maxf(speed,1.0)))-air_drag(speed)
+
+# Deceleration in m/s² that the slope at station index i adds; negative downhill.
+func climb(i: int) -> float:
+	return GRAVITY*grades[i%grades.size()] if not grades.is_empty() else 0.0
+
+# The road's vertical curvature at station index i, in 1/m.
+func dip(i: int) -> float:
+	return dips[i%dips.size()] if not dips.is_empty() else 0.0
+
+func build_elevation() -> void:
+	grades.clear()
+	dips.clear()
+	var n := centres.size()-1
+	var flat := true
+	for i in range(n):
+		if absf(centres[i].y-centres[0].y)>0.05: flat = false
+	if flat: return
+	grades.resize(n)
+	dips.resize(n)
+	var reach := ELEVATION_SPAN*STEP
+	for i in range(n):
+		var before := centres[posmod(i-ELEVATION_SPAN,n)].y
+		var here := centres[i].y
+		var after := centres[(i+ELEVATION_SPAN)%n].y
+		grades[i] = (after-before)/(2.0*reach)
+		dips[i] = (before-2.0*here+after)/(reach*reach)
+
+# The car's load as a share of its weight from the road's vertical curvature at a speed:
+# more in a dip, less over a crest.
+static func dip_load(speed: float, curvature: float) -> float:
+	return maxf(1.0+speed*speed*curvature/GRAVITY,0.2)
+
+# Horizontal cornering acceleration in m/s² the tyres allow at this speed. bank is the road's
+# slope toward the inside of the bend in radians: the slope carries part of the turn, and the
+# extra load it puts on the tyres adds grip. curvature is the road's vertical curvature (1/m):
+# a dip presses the car into the road and a crest lifts it.
+func lateral_limit(speed: float, grip: float, bank := 0.0, curvature := 0.0) -> float:
+	var aero := grip*CAR_LATERAL_AERO*air_density*speed*speed
+	var load := dip_load(speed,curvature)
+	if bank==0.0: return grip*CAR_LATERAL*load+aero
+	var friction := grip*CAR_LATERAL/GRAVITY
+	return ((grip*CAR_LATERAL*cos(bank)+GRAVITY*sin(bank))*load+aero)/maxf(cos(bank)-friction*sin(bank),0.3)
+
+# Highest speed in m/s for a bend of this curvature (1/m), at most the circuit's top speed.
+# Over a crest it is also the speed that keeps CREST_LOAD of the car's weight on the tyres.
+func corner_limit(bend: float, grip: float, bank := 0.0, curvature := 0.0) -> float:
+	var friction := grip*CAR_LATERAL/GRAVITY
+	var spare := bend*maxf(cos(bank)-friction*sin(bank),0.3)-grip*CAR_LATERAL_AERO*air_density
+	spare -= curvature*(friction*cos(bank)+sin(bank))
+	var limit := top_speed
+	if spare>0.0: limit = minf(sqrt((grip*CAR_LATERAL*cos(bank)+GRAVITY*sin(bank))/spare),top_speed)
+	var lift := -curvature-CAR_AERO_LOAD*air_density
+	if lift>0.0: limit = minf(limit,sqrt((1.0-CREST_LOAD)*GRAVITY/lift))
+	return limit
 
 func plan_speeds(grip: float, braking: float) -> void:
 	# Target speeds along the racing line. grip and braking are the shares of the car's
 	# measured limits a driver uses. Braking shares the tyre with cornering, so it
 	# weakens where the line still turns.
-	var n := line_curvature.size()
-	speed_limits.resize(n)
+	speed_limits = plan_for(line_curvature,line_length,grip,braking)
+
+# Target speeds along any line from its curvature and step lengths.
+func plan_for(curvature: PackedFloat32Array, lengths: PackedFloat32Array, grip: float, braking: float) -> PackedFloat32Array:
+	var n := curvature.size()
+	var plan := PackedFloat32Array()
+	plan.resize(n)
+	var banked := bank_into.size()==n
 	for i in range(n):
-		var bend := line_curvature[i]
-		var limit := CAR_TOP_SPEED
-		if bend>grip*CAR_LATERAL_AERO:
-			limit = sqrt(grip*CAR_LATERAL/(bend-grip*CAR_LATERAL_AERO))
-		speed_limits[i] = clampf(limit,8.0,CAR_TOP_SPEED)
+		plan[i] = maxf(corner_limit(curvature[i],grip,bank_into[i] if banked else 0.0,dip(i)),8.0)
 	for i in range(n*2-1,-1,-1):
 		var j := i%n
-		var next := speed_limits[(j+1)%n]
-		var cornering := clampf(next*next*line_curvature[j]/lateral_limit(next,grip),0.0,1.0)
-		var decel := braking*(CAR_BRAKING+CAR_BRAKING_AERO*next*next)*sqrt(1.0-cornering*cornering)
-		decel += next*(3.5+0.835*next)/CAR_MASS
-		speed_limits[j] = minf(speed_limits[j],sqrt(next*next+2.0*decel*line_length[j]))
+		var next := plan[(j+1)%n]
+		var cornering := clampf(next*next*curvature[j]/lateral_limit(next,grip,bank_into[j] if banked else 0.0,dip(j)),0.0,1.0)
+		var decel := braking*(CAR_BRAKING*dip_load(next,dip(j))+CAR_BRAKING_AERO*air_density*next*next)*sqrt(1.0-cornering*cornering)
+		# Air drag and an uphill slope help the brakes; a downhill slope works against them.
+		decel = maxf(decel+air_drag(next)+climb(j),1.0)
+		plan[j] = minf(plan[j],sqrt(next*next+2.0*decel*lengths[j]))
+	return plan
 
 # A speed plan for other limits, leaving the rivals' plan in speed_limits unchanged.
 func speed_plan(grip: float, braking: float) -> PackedFloat32Array:
@@ -217,7 +374,7 @@ func estimate_run(plan: PackedFloat32Array, from_s: float, distance: float, star
 	var i := floori(fposmod(from_s,length_m)/STEP)
 	for step in range(ceili(distance/STEP)):
 		var j := (i+step)%n
-		var drive := minf(CAR_DRIVE_ACCEL,CAR_DRIVE_POWER/(CAR_MASS*maxf(v,1.0)))-v*(3.5+0.835*v)/CAR_MASS
+		var drive := drive_accel(v)-climb(j)
 		var after := minf(plan[(j+1)%n],sqrt(v*v+2.0*maxf(drive,0.0)*line_length[j]))
 		seconds += line_length[j]*2.0/maxf(v+after,0.5)
 		v = after
@@ -230,7 +387,7 @@ func slow_corners(plan: PackedFloat32Array) -> PackedFloat32Array:
 	var found := PackedFloat32Array()
 	for k in range(n):
 		var i := (k+floori(LINE/STEP))%n
-		if plan[i]>CAR_TOP_SPEED*0.78: continue
+		if plan[i]>top_speed*0.78: continue
 		var lowest := true
 		for d in range(-40,41):
 			var j := posmod(i+d,n)
@@ -241,25 +398,32 @@ func slow_corners(plan: PackedFloat32Array) -> PackedFloat32Array:
 	return found
 
 func estimate_lap() -> float:
-	# Seconds for one flying lap that follows the speed plan and the car's acceleration.
-	var n := speed_limits.size()
-	var v := speed_limits[0]
+	return estimate_plan(speed_limits,line_length)
+
+# Seconds for one flying lap that follows a speed plan and the car's acceleration.
+func estimate_plan(plan: PackedFloat32Array, lengths: PackedFloat32Array) -> float:
+	var n := plan.size()
+	var v := plan[0]
 	var reached := PackedFloat32Array()
 	reached.resize(n)
 	for lap in range(2):
 		for i in range(n):
-			var drive := minf(CAR_DRIVE_ACCEL,CAR_DRIVE_POWER/(CAR_MASS*maxf(v,1.0)))-v*(3.5+0.835*v)/CAR_MASS
-			v = minf(speed_limits[i],sqrt(v*v+2.0*maxf(drive,0.0)*line_length[i]))
+			var drive := drive_accel(v)-climb(i)
+			v = minf(plan[i],sqrt(v*v+2.0*maxf(drive,0.0)*lengths[i]))
 			reached[i] = v
 	var seconds := 0.0
 	for i in range(n):
-		seconds += line_length[i]*2.0/(reached[i]+reached[(i+1)%n])
+		seconds += lengths[i]*2.0/(reached[i]+reached[(i+1)%n])
 	return seconds
 
 func line_at(s: float) -> float:
+	return sample(line,s)
+
+# A value of a per-step array (a line's offsets or a speed plan) at station s, interpolated.
+func sample(values: PackedFloat32Array, s: float) -> float:
 	var t := fposmod(s,length_m)/STEP
-	var i := int(t)%line.size()
-	return lerpf(line[i],line[(i+1)%line.size()],t-floorf(t))
+	var i := int(t)%values.size()
+	return lerpf(values[i],values[(i+1)%values.size()],t-floorf(t))
 
 func turn_ahead(s: float, distance: float) -> float:
 	# Heading change in radians over the next stretch; positive is a right-hander.
@@ -281,15 +445,42 @@ func has_curb(station: float) -> bool:
 	return (s>=156 and s<224) or (s>=264 and s<326) or (s>460 and curb_reference[floori(s/STEP)]<20)
 
 func target_speed(s: float) -> float:
-	var t := fposmod(s,length_m)/STEP
-	var i := int(t)%speed_limits.size()
-	return lerpf(speed_limits[i],speed_limits[(i+1)%speed_limits.size()],t-floorf(t))
+	return sample(speed_limits,s)
 
 func road(s: float, lane := 0.0) -> Vector3:
 	var t := fposmod(s,length_m)/STEP
 	var i := int(t)
 	var h := lerp_angle(headings[i], headings[i+1], t-i)
-	return centres[i].lerp(centres[i+1], t-i) + Vector3(cos(h), 0, sin(h)) * lane
+	var point := centres[i].lerp(centres[i+1], t-i) + Vector3(cos(h), 0, sin(h)) * lane
+	if not banks.is_empty():
+		var slope := tan(lerpf(banks[i%banks.size()],banks[(i+1)%banks.size()],t-i))
+		point.y += slope*clampf(lane,-BANK_REACH,BANK_REACH)+absf(slope)*BANK_REACH
+	return point
+
+# Level unit direction to the driver's right at a station; lanes are measured along it.
+func across(s: float) -> Vector3:
+	var right := road(s,1.0)-road(s)
+	right.y = 0.0
+	return right.normalized()
+
+# Road slope across the car's path at a station, in radians, positive where the right is higher.
+func bank_at(s: float) -> float:
+	return 0.0 if banks.is_empty() else sample(banks,s)
+
+# The road surface's upward direction at a station.
+func surface_up(s: float) -> Vector3:
+	# A right side higher tilts the surface's upward direction toward the left.
+	return Vector3.UP.rotated(direction(s),-bank_at(s))
+
+func build_bank_into() -> void:
+	bank_into.clear()
+	if banks.is_empty(): return
+	var n := centres.size()-1
+	bank_into.resize(n)
+	for i in range(n):
+		# A positive heading change is a right-hander, which a higher left side helps.
+		var turn := angle_difference(headings[posmod(i-2,n)],headings[(i+2)%n])
+		bank_into[i] = -banks[i]*signf(turn) if absf(turn)>0.002 else 0.0
 
 func direction(s: float) -> Vector3:
 	return (road(s + 0.5) - road(s - 0.5)).normalized()
@@ -333,6 +524,12 @@ func set_wet(value: bool) -> void:
 		paint(materials[color],color)
 
 func ribbon(s: float, end: float, left: float, right: float, height: float, color: Color) -> void:
+	# On a banked road, wide strips are drawn in pieces that match the collision strips.
+	if not banks.is_empty() and right-left>BANK_REACH*0.5+0.01:
+		var pieces := ceili((right-left)/(BANK_REACH*0.5))
+		for k in range(pieces):
+			ribbon(s,end,lerpf(left,right,float(k)/pieces),lerpf(left,right,float(k+1)/pieces),height,color)
+		return
 	if not batches.has(color):
 		var surface := SurfaceTool.new()
 		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -344,8 +541,14 @@ func ribbon(s: float, end: float, left: float, right: float, height: float, colo
 	var b := road(s,right) + lift
 	var c := road(end,left) + lift
 	var d := road(end,right) + lift
+	# Banked road faces tilt; a flat one keeps a straight-up normal.
+	var normal := Vector3.UP
+	if not banks.is_empty():
+		normal = (c-a).cross(b-a).normalized()
+		if normal.y<0: normal = -normal
+		if not normal.is_finite(): normal = Vector3.UP
 	for v in [a,b,c,b,d,c]:
-		st.set_normal(Vector3.UP)
+		st.set_normal(normal)
 		st.add_vertex(v)
 
 func block(size: Vector3, pos: Vector3, color: Color) -> MeshInstance3D:
@@ -707,6 +910,60 @@ func build_start_bridge(caption := "C I M A     /     G R A N D   P R I X") -> v
 		lamp.material_override = lamp_dark
 		lamp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		start_lamps.append(lamp)
+
+# Floodlight masts appear only at night. They are built the first time night is asked for, and
+# hidden by day, so a day session costs nothing. The race lights the scene; the masts show where
+# the light comes from.
+func set_night(value: bool) -> void:
+	if value and floodlights==null: build_floodlights()
+	if floodlights!=null: floodlights.visible = value
+
+const MAST_SPACING := 46.0
+const MAST_LANE := 23.0
+const MAST_HEIGHT := 13.0
+func build_floodlights() -> void:
+	floodlights = Node3D.new()
+	floodlights.name = "Floodlights"
+	add_child(floodlights)
+	var box := BoxMesh.new()
+	box.size = Vector3.ONE
+	var steel := SurfaceTool.new()
+	steel.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var lamps := SurfaceTool.new()
+	lamps.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var pit_span := Vector2(LINE+pit_from-30.0,LINE+pit_to+30.0)
+	var masts := 0
+	for k in range(floori(length_m/MAST_SPACING)):
+		var s := 11.0+k*MAST_SPACING
+		# Masts alternate sides and keep clear of the pit straight, its garages and stands.
+		if fposmod(s-pit_span.x,length_m)<pit_span.y-pit_span.x: continue
+		var side := -1.0 if k%2==0 else 1.0
+		var base := forest_floor(road(s,side*MAST_LANE))
+		# Where the road doubles back, a mast must not stand on another stretch of it.
+		if not clear_of_road(base,HALF_WIDTH+7.0): continue
+		var ahead := direction(s)
+		var facing := Basis.looking_at(Vector3(ahead.x,0,ahead.z).normalized(),Vector3.UP)
+		var toward_road := facing.x*-side
+		var top := base+Vector3.UP*MAST_HEIGHT
+		steel.append_from(box,0,Transform3D(facing*Basis.from_scale(Vector3(0.45,MAST_HEIGHT,0.45)),base+Vector3.UP*MAST_HEIGHT*0.5))
+		steel.append_from(box,0,Transform3D(facing*Basis.from_scale(Vector3(3.2,0.3,0.3)),top+toward_road*1.4))
+		lamps.append_from(box,0,Transform3D(facing*Basis.from_scale(Vector3(1.2,0.7,3.4)),top+toward_road*2.4-Vector3.UP*0.5))
+		masts += 1
+	floodlight_count = masts
+	if masts==0: return
+	var frame := MeshInstance3D.new()
+	steel.set_material(material(Color("#5f6668")))
+	frame.mesh = steel.commit()
+	frame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	floodlights.add_child(frame)
+	var glow := StandardMaterial3D.new()
+	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	glow.albedo_color = Color("#fff4d8")
+	var heads := MeshInstance3D.new()
+	lamps.set_material(glow)
+	heads.mesh = lamps.commit()
+	heads.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	floodlights.add_child(heads)
 
 func set_start_lights(count: int) -> void:
 	for k in range(start_lamps.size()):

@@ -73,6 +73,10 @@ func begin() -> void:
 	fresh_profile()
 	race.select_circuit("cima",false)
 	race.start_rng.seed = 1
+	check_team_preview()
+	if OS.get_cmdline_user_args().has("selector_only"):
+		quit(1 if failures else 0)
+		return
 	check_team_grid()
 	race.select_circuit("cima",false)
 	check_tie_break()
@@ -87,6 +91,37 @@ func begin() -> void:
 	race.menu_command("championship")
 	phase = "retire"
 	physics_frame.connect(step)
+
+func check_team_preview() -> void:
+	var player := race.cars[0]
+	var roster := race.team_ids.duplicate()
+	var saved_team: int = race.profile.options.team
+	for mode in [Window.MODE_WINDOWED,Window.MODE_MAXIMIZED]:
+		if DisplayServer.get_name()!="headless":
+			root.mode = mode
+			if mode==Window.MODE_WINDOWED: root.size = Vector2i(1013,637)
+		var before := root.size
+		var old_mode := root.mode
+		race.menu.show_page("teams")
+		var rows := race.menu.column.get_children().filter(func(row: Node) -> bool: return row is Button)
+		var team := (saved_team+1)%Profile.Teams.NAMES.size()
+		rows[team].mouse_entered.emit()
+		check(player.shell.mesh==player.Body.get_mesh(team),"hover previews the team's bodywork")
+		rows[(team+1)%Profile.Teams.NAMES.size()].grab_focus()
+		check(player.paint_material.albedo_color==Color(Profile.Teams.BASE[(team+1)%Profile.Teams.NAMES.size()]),"moving focus changes the showroom livery")
+		check(race.profile.options.team==saved_team and race.team_ids==roster,"browsing preserves the saved team and entrants")
+		race.menu.back()
+		check(player.shell.mesh==player.Body.get_mesh(saved_team),"Back restores the selected team car")
+		race.menu.show_page("teams")
+		rows = race.menu.column.get_children().filter(func(row: Node) -> bool: return row is Button)
+		rows[team].pressed.emit()
+		check(race.team_ids[0]==team and race.menu.page=="home","confirming commits the previewed team")
+		if DisplayServer.get_name()!="headless":
+			race.apply_options()
+			check(old_mode==mode and root.mode==old_mode and root.size==before,"the selector preserves the window size and mode")
+		race.menu.show_page("teams")
+		rows = race.menu.column.get_children().filter(func(row: Node) -> bool: return row is Button)
+		rows[saved_team].pressed.emit()
 
 func check_team_grid() -> void:
 	const Teams = Profile.Teams
@@ -174,8 +209,8 @@ func check_menu() -> void:
 	race.profile.season_round = 0
 	race.menu.show_page("circuits")
 	var shown := buttons()
-	check(shown.size()==8 and shown[1].begins_with("Monza"),"the circuit picker lists all seven circuits and Back")
-	check(race.menu.outlines.size()==7 and race.menu.outlines.values().all(func(points: PackedVector2Array) -> bool: return points.size()>20),"every circuit has an outline")
+	check(shown.size()==Profile.CIRCUITS.size()+1 and shown[1].begins_with("Monza"),"the circuit picker lists every circuit and Back")
+	check(race.menu.outlines.size()==Profile.CIRCUITS.size() and race.menu.outlines.values().all(func(points: PackedVector2Array) -> bool: return points.size()>20),"every circuit has an outline")
 	var before := race.track.get_instance_id()
 	race.menu_command("circuit_cima")
 	check(race.track.get_instance_id()==before and race.menu.page=="home","choosing the current circuit loads nothing")

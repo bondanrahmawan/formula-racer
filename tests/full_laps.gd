@@ -190,6 +190,10 @@ func report(id: String, done: bool) -> void:
 		check(highest-lowest>70,"%s player climbs the mapped height range" % id)
 	if id=="imola":
 		check(highest-lowest>28,"%s player climbs from Tosa to Piratella and back" % id)
+	if id=="bahrain":
+		check(highest-lowest>15,"%s player climbs from the line to Turn 4 and Turn 13" % id)
+	if id=="zandvoort":
+		check(highest-lowest>6,"%s player rides the dunes and the banking" % id)
 	if id=="interlagos":
 		check(highest-lowest>36,"%s player drops to the Lago and climbs back to the line" % id)
 	if id=="suzuka":

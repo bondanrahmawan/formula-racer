@@ -62,6 +62,8 @@ const DECK_HALF_WIDTH := 10.0
 var bridge_station := 0.0
 
 func build_layout() -> void:
+	# Ground height near the start line, SRTM through OpenTopoData, for the air density.
+	altitude_m = 30.0
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	pit_from = -240.0
 	pit_to = 220.0

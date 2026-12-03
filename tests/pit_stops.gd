@@ -26,6 +26,7 @@ var fastest_in_lane := 0.0
 var contacts := 0
 var stop_laps := []
 var wear_report := []
+const Tyres := Race.Tyres
 
 func _initialize() -> void:
 	call_deferred("begin")
@@ -44,6 +45,13 @@ func begin() -> void:
 	race.set_weather(false)
 	race.start_rng.seed = 1
 	for car in race.cars: car.struck.connect(func(other: Node, _closing: float) -> void: if other is StaticBody3D or other is Race.Car: contacts += 1)
+	race.menu.show_page("home")
+	press_menu("Starting tyres")
+	race.start_session("race")
+	check(race.cars[0].compound==Tyres.HARD and race.cars[0].tyre_grip()<1.0,"the chosen hard set changes starting grip")
+	race.start_session("trial")
+	check(race.cars[0].compound==Tyres.SOFT and race.cars[0].wear_per_metre==0.0,"time trials use the fixed reference tyres")
+	race.profile.options.start_tyre = Tyres.SOFT
 	physics_frame.connect(step)
 	next_circuit()
 
@@ -53,6 +61,13 @@ func check(ok: bool, description: String) -> void:
 	else:
 		push_error(description)
 		failures += 1
+
+func press_menu(prefix: String) -> void:
+	for item in race.menu.column.get_children():
+		if item is Button and item.text.begins_with(prefix):
+			item.pressed.emit()
+			return
+	check(false,"missing menu button "+prefix)
 
 func next_circuit() -> void:
 	index += 1
@@ -145,13 +160,23 @@ func step() -> void:
 	var from := Track.LINE+track.pit_from-RUN_UP
 	if started<0:
 		var lane := track.line_at(from)
-		player.place(track.road(from,lane),track.direction(from),from,lane)
+		# Placed square to the road surface, as the race places cars; the run-up can start in a banked bend.
+		player.place(track.road(from,lane),track.direction(from),from,lane,track.surface_up(from))
 		player.launch_at(track.target_speed(from)*0.9)
 		race.clocks[0].last_legal = from
 		contacts = 0
 		if phase=="stop":
 			player.wear.fill(0.6)
-			race.pit_called[0] = true
+			race.call_pit()
+			press_menu("Stay out")
+			check(not paused and not race.pit_called[0],"staying out resumes driving")
+			race.call_pit()
+			press_menu("Soft")
+			race.call_pit()
+			check(not race.pit_called[0],"a second pit call cancels before entry")
+			race.call_pit()
+			press_menu("Hard")
+			check(player.compound==Tyres.SOFT and race.next_compound[0]==Tyres.HARD,"calling a compound leaves the mounted set in place")
 		started = race.elapsed
 		return
 	var d := track.pit_approach(player.s)
@@ -170,7 +195,7 @@ func step() -> void:
 			var lost := taken-plain_time
 			print("  run without a stop ",snappedf(plain_time,0.01)," s, with a stop ",snappedf(taken,0.01)," s: ",snappedf(lost,0.1)," s lost; stopped ",snappedf(box_error,0.1)," m from the box; ",snappedf(fastest_in_lane*3.6,1)," km/h at most in the lane")
 			check(race.clocks[0].stops==1,"%s the called stop is made once" % id)
-			check(player.average_wear()<0.05,"%s the car leaves on new tyres" % id)
+			check(player.compound==Tyres.HARD and player.average_wear()<0.05,"%s the car leaves on new tyres" % id)
 			check(absf(box_error)<2.0,"%s the car stops at its own box" % id)
 			check(fastest_in_lane<Track.PIT_SPEED+0.5,"%s the car keeps to 80 km/h in the lane" % id)
 			check(lane_in_pit<Track.PIT_EDGE-1.0,"%s the car stays inside the paved pit lane" % id)
@@ -201,6 +226,7 @@ func race_step() -> void:
 			stop_laps[i].append(race.clocks[i].lap)
 	if clock.lap==4 and not race.pit_called[0] and race.pit_phase[0]==0 and race.clocks[0].stops==0:
 		race.call_pit()
+		press_menu("Hard")
 	if wear_report.size()<clock.lap and clock.lap>=1:
 		wear_report.append(snappedf(race.cars[0].average_wear(),0.01))
 	var all_done := true
@@ -217,7 +243,8 @@ func race_step() -> void:
 			if i>0 and race.clocks[i].stops>0: rivals_stopping += 1
 			if stop_laps[i].has(RACE_LAPS) or stop_laps[i].has(RACE_LAPS+1): last_lap_stop = true
 		check(race.clocks[0].stops==1,"the player's called stop is made in traffic")
-		check(rivals_stopping>=4,"most rivals stop in an eight-lap race")
+		check(rivals_stopping>=1,"rivals stop on worn soft tyres")
+		check(race.cars[3].compound==Tyres.HARD and race.clocks[3].stops==0,"the hard-start rival finishes eight laps on its original set")
 		check(not last_lap_stop,"nobody stops on the last lap")
 		var recoveries := 0
 		for c in race.clocks: recoveries += c.recoveries

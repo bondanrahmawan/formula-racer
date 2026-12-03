@@ -1,6 +1,6 @@
 extends SceneTree
 
-# The polish features on all seven circuits and in every mode: the racing-line guide, start
+# The polish features on all circuits and in every mode: the racing-line guide, start
 # lights and reaction time, live gaps and the lap delta, the driving school, the speed view
 # and camera shake, sparks from contact, the driver's name and car colour, rival name tags,
 # the menu showroom, music, crowd and wind. Only a test profile file of its own is written.
@@ -20,6 +20,7 @@ var lamp_counts: Array[int] = []
 var gantry_lit := 0
 var tags_seen := false
 var fastest_fov := 0.0
+var fastest_speed := 0.0
 var gaps_seen := ""
 var bursts_before := 0
 var deltas_seen := 0
@@ -120,7 +121,7 @@ func check_sounds() -> void:
 		check(absi(first-last)<6000,"a loop joins without a click (%d to %d)" % [last,first])
 
 func check_circuits() -> void:
-	for id in ["monza","spa","suzuka","imola","interlagos","silverstone","cima"]:
+	for id in Profile.CIRCUITS.keys():
 		race.select_circuit(id,false)
 		race.build_challenges()
 		var corners := race.track.slow_corners(race.player_plan)
@@ -133,6 +134,8 @@ func check_circuits() -> void:
 		check(race.track.crowd_spots.size()>=1 and race.crowd_voices.size()==race.track.crowd_spots.size(),"%s has a crowd by the stands" % id)
 		check(race.track.start_lamps.size()==5,"%s has five start lights on the gantry" % id)
 		check(race.guide.mesh!=null and race.guide.visible,"%s draws the racing line" % id)
+
+	race.select_circuit("cima",false)
 
 func check_guide() -> void:
 	var rival_lap := race.track.estimate_lap()
@@ -233,6 +236,7 @@ func lights_step() -> void:
 		print("Reaction ",snappedf(race.reaction,0.01)," s")
 		check(race.reaction>=0.29 and race.reaction<0.35 and race.message.begins_with("Reaction"),"the reaction time from lights out to throttle is shown")
 	fastest_fov = maxf(fastest_fov,race.fov_now)
+	fastest_speed = maxf(fastest_speed,race.cars[0].speed)
 	for tag in race.name_tags:
 		if tag.visible: tags_seen = true
 	if since==300:
@@ -257,8 +261,11 @@ func lights_step() -> void:
 	if since==365:
 		check(race.start_reported and race.message.begins_with("Start"),"the places gained or lost at the start are shown")
 	if since==720:
-		print("Widest view ",snappedf(fastest_fov,0.1)," degrees")
-		check(fastest_fov>68.0,"the view widens with speed")
+		# The chase view is 65 degrees at rest and widens by up to 10 degrees with speed; it eases
+		# toward its target, so it may trail the top speed by a little.
+		var wanted_fov := 65.0+10.0*clampf((fastest_speed-18.0)/52.0,0.0,1.0)
+		print("Widest view ",snappedf(fastest_fov,0.1)," degrees at up to ",snappedf(fastest_speed*3.6,1)," km/h (",snappedf(wanted_fov,0.1)," expected)")
+		check(fastest_speed>30.0 and fastest_fov>66.5 and absf(fastest_fov-wanted_fov)<1.0,"the view widens with speed")
 		check(tags_seen,"rival names float over nearby cars")
 		race.profile.options.name_tags = false
 		race.update_tags()
@@ -314,6 +321,36 @@ func trial_step() -> void:
 		check(trace.size()>=floori(race.track.length_m/race.TRACE_BIN)-2 and Profile.valid_trace(trace),"a personal-best lap saves its trace")
 		check(absf(trace[trace.size()-1]-race.profile.best)<1.0,"the trace ends near the lap time")
 		check(deltas_seen>60*20 and delta_label_seen,"the second lap shows the delta to the best lap")
+		# Telemetry: the personal-best lap keeps the car data, it survives a reload, and the
+		# Time Trial results draw it as a graph.
+		var data: Dictionary = race.profile.best_telemetry.get("cima",{})
+		var valid := Race.Telemetry.valid(data,race.track.length_m)
+		var fastest := 0.0
+		var braked := 0.0
+		var cornering := 0.0
+		if valid:
+			for value in data.speed: fastest = maxf(fastest,value)
+			for value in data.brake: braked = maxf(braked,value)
+			for value in data.lateral_g: cornering = maxf(cornering,absf(value))
+		print("Best-lap telemetry: ",Race.Telemetry.samples(data)," samples; top speed ",snappedf(fastest*3.6,0.1)," km/h, most brake ",snappedf(braked,0.01),", most lateral ",snappedf(cornering,0.01)," g")
+		check(valid and fastest>40.0 and braked>0.3 and cornering>1.0,"a personal-best lap saves its telemetry: speed, brake and cornering")
+		# The race here saves nothing; a test profile of its own writes the file and reads it back.
+		var writer := Profile.new()
+		writer.file = TEST_FILE
+		writer.best_telemetry["cima"] = data
+		var written := writer.save_telemetry()
+		var reloaded := Profile.new()
+		reloaded.file = TEST_FILE
+		reloaded.load_telemetry()
+		check(written and Race.Telemetry.valid(reloaded.best_telemetry.get("cima"),race.track.length_m),"the personal-best telemetry is read back from its file")
+		for suffix in ["",".new"]:
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(writer.telemetry_file()+suffix))
+		var graph := race.telemetry_graph()
+		check(not graph.is_empty() and (graph.planned as PackedFloat32Array).size()==Race.Telemetry.samples(graph.best),"the Time Trial graph has the best lap and the planned speed")
+		race.menu.mode = "trial"
+		race.menu.graph = graph
+		race.menu.show_page("results")
+		check(race.menu.column.get_children().any(func(item: Node) -> bool: return item is Race.Menu.TelemetryGraph),"the results page draws the telemetry graph")
 		race.menu_command("home")
 		race.menu_command("school_menu")
 		check(race.menu.page=="school" and buttons().filter(func(text: String) -> bool: return text.contains("target")).size()==3,"the school page lists three challenges with targets")

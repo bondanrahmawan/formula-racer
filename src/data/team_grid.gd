@@ -12,6 +12,18 @@ const SHAPE := [
 	Vector3(0.22,0.41,0.33), Vector3(0.24,0.46,0.36)
 ]
 
+# Each team's driving style when a rival drives it: share of the road's width their line
+# uses, metres later (+) or earlier (-) than the racing line they turn in and apex, share of
+# the rivals' braking limit they use (above 1 brakes later and harder, and then carries less
+# speed through the bend so the planned lap stays the same), and brake pedal response (brake
+# per m/s over the target speed: low squeezes the brake on, high stamps on it).
+const STYLE := [
+	Vector4(1.00,3.0,1.04,0.50), Vector4(0.96,-2.0,0.96,0.32), Vector4(1.00,5.0,1.07,0.60),
+	Vector4(0.98,1.0,1.02,0.45), Vector4(0.92,-3.0,0.95,0.30), Vector4(0.97,4.0,1.05,0.55),
+	Vector4(0.94,-1.0,0.97,0.35), Vector4(0.99,2.0,1.06,0.58), Vector4(0.93,0.0,0.94,0.30),
+	Vector4(1.00,-4.0,0.98,0.40), Vector4(0.95,6.0,1.03,0.48)
+]
+
 static func entrants(player: int, count: int) -> Array:
 	var result := [player]
 	for team in range(NAMES.size()):

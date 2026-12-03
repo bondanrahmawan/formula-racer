@@ -1,6 +1,8 @@
 extends CanvasLayer
 
 signal requested(action: String)
+signal team_previewed(team: int)
+signal team_selected
 signal settings_changed
 
 const Profile := preload("res://src/data/driver_profile.gd")
@@ -25,10 +27,14 @@ var heading: Label
 var first_button: Button
 var summary := ""
 var report := ""
+# Telemetry for the results page (race.gd telemetry_graph()); empty draws no graph.
+var graph := {}
 var focus_after := ""
 # Set by the race: a championship round is in progress, and the circuit of the next round.
 var championship := false
 var season_next := ""
+# Whether the selected circuit is a night race, for the Time of day row.
+var night_circuit := false
 # Set by the race while a championship round waits for cars still racing: the results then
 # offer no way out, so every exit scores the same finished classification.
 var awaiting := ""
@@ -55,7 +61,7 @@ class Logo extends Control:
 			var x := 2.0+k*9.0
 			draw_colored_polygon(PackedVector2Array([Vector2(x+12,y),Vector2(x+74,y),Vector2(x+68,y+10),Vector2(x+6,y+10)]),colours[k])
 		draw_string(font,Vector2(102,40),"FORMULA RACER",HORIZONTAL_ALIGNMENT_LEFT,-1,36,Color("#fff2d2"))
-		draw_string(font,Vector2(104,60),"SEVEN CIRCUITS  ·  ONE SEASON",HORIZONTAL_ALIGNMENT_LEFT,-1,13,Color("#ffcb64"))
+		draw_string(font,Vector2(104,60),"ELEVEN CIRCUITS  ·  ONE SEASON",HORIZONTAL_ALIGNMENT_LEFT,-1,13,Color("#ffcb64"))
 
 # Set by the race: each circuit's outline as map points, for the circuit picker.
 var outlines := {}
@@ -76,6 +82,61 @@ class CourseOutline extends Control:
 		shape.append(shape[0])
 		draw_polyline(shape,Color("#ffcb64") if selected else Color("#a5c1b4"),2.5,true)
 		draw_circle(shape[0],3.5,Color("#fff2d2"))
+
+# Car data along a lap: speed in km/h in the upper panel, throttle and brake below, against
+# distance from the line in km. data holds "length" (m), "best" and "reference" (telemetry.gd
+# laps; reference may be empty) and "planned" (m/s at the same spacing; may be empty).
+class TelemetryGraph extends Control:
+	const BIN := 2.0
+	const LEFT := 40.0
+	const BOTTOM := 18.0
+	const SPLIT := 0.68
+	var data := {}
+
+	func _draw() -> void:
+		var best: Dictionary = data.get("best",{})
+		var speeds: PackedFloat32Array = best.get("speed",PackedFloat32Array())
+		if speeds.size()<2: return
+		var font := get_theme_default_font()
+		var length := float(data.get("length",speeds.size()*BIN))
+		var plot := Rect2(LEFT,4.0,size.x-LEFT-4.0,size.y-BOTTOM-4.0)
+		var upper := Rect2(plot.position,Vector2(plot.size.x,plot.size.y*SPLIT-6.0))
+		var lower := Rect2(plot.position+Vector2(0,plot.size.y*SPLIT),Vector2(plot.size.x,plot.size.y*(1.0-SPLIT)))
+		var faint := Color("#fff2d2")
+		draw_rect(upper,Color("#0d2226"))
+		draw_rect(lower,Color("#0d2226"))
+		var top := 0.0
+		for value in speeds: top = maxf(top,value)
+		var reference: Dictionary = data.get("reference",{})
+		for value in reference.get("speed",PackedFloat32Array()): top = maxf(top,value)
+		var ceiling := ceilf(top*3.6/50.0)*50.0
+		# Speed lines every 50 km/h and distance marks every kilometre.
+		for kmh in range(50,int(ceiling)+1,50):
+			var y := upper.end.y-upper.size.y*kmh/ceiling
+			draw_line(Vector2(upper.position.x,y),Vector2(upper.end.x,y),Color(faint,0.10),1.0)
+			draw_string(font,Vector2(2,y+5),str(kmh),HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color(faint,0.7))
+		for km in range(1,int(length/1000.0)+1):
+			var x := plot.position.x+plot.size.x*km*1000.0/length
+			draw_line(Vector2(x,plot.position.y),Vector2(x,plot.end.y),Color(faint,0.10),1.0)
+			draw_string(font,Vector2(x-12,size.y-3),"%d km" % km,HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color(faint,0.7))
+		var scale_speed := func(value: float) -> float: return upper.end.y-upper.size.y*clampf(value*3.6/ceiling,0.0,1.0)
+		var planned: PackedFloat32Array = data.get("planned",PackedFloat32Array())
+		draw_trace(planned,upper,length,scale_speed,Color(faint,0.35),1.5)
+		draw_trace(reference.get("speed",PackedFloat32Array()),upper,length,scale_speed,Color("#6fb6d9"),1.5)
+		draw_trace(speeds,upper,length,scale_speed,Color("#ffcb64"),2.0)
+		var scale_pedal := func(value: float) -> float: return lower.end.y-2.0-(lower.size.y-4.0)*clampf(value,0.0,1.0)
+		draw_trace(best.get("throttle",PackedFloat32Array()),lower,length,scale_pedal,Color("#6fcf7f"),1.5)
+		draw_trace(best.get("brake",PackedFloat32Array()),lower,length,scale_pedal,Color("#e86643"),1.5)
+
+	func draw_trace(values: PackedFloat32Array, area: Rect2, length: float, place: Callable, colour: Color, width: float) -> void:
+		if values.size()<2: return
+		# One point per screen pixel is enough; a long lap has thousands of samples.
+		var step := maxi(1,floori(values.size()/maxf(area.size.x,1.0)))
+		var points := PackedVector2Array()
+		for k in range(0,values.size(),step):
+			if not is_finite(values[k]): continue
+			points.append(Vector2(area.position.x+area.size.x*minf(k*BIN/length,1.0),place.call(values[k])))
+		if points.size()>=2: draw_polyline(points,colour,width,true)
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -144,6 +205,8 @@ func command(caption: String, action: String) -> void:
 	button(caption,func(): requested.emit(action))
 
 func show_page(which: String) -> void:
+	if page=="teams" and which!=page:
+		team_previewed.emit(profile.options.team)
 	page = which
 	capture = ""
 	visible = true
@@ -161,7 +224,7 @@ func show_page(which: String) -> void:
 		column.add_child(logo)
 	else:
 		text_row("FORMULA RACER",16,GOLD)
-	var titles := {"home":"Race weekend","pause":"Paused","settings":"Settings","controls":"Controls","results":"Results","credits":"Credits","school":"Driving school","driver":"Driver","circuits":"Circuit","teams":"Team car"}
+	var titles := {"home":"Race weekend","pause":"Paused","settings":"Settings","controls":"Controls","results":"Results","credits":"Credits","school":"Driving school","driver":"Driver","circuits":"Circuit","teams":"Team car","pit_tyres":"Choose pit tyres"}
 	heading = text_row(titles.get(page,"Formula Racer"),39,CREAM)
 	heading.add_theme_font_override("font",heavy)
 	match page:
@@ -179,9 +242,14 @@ func show_page(which: String) -> void:
 			if profile.season_round==0:
 				command("Championship   ·   %d rounds" % Profile.SEASON.size(),"championship")
 			option("grid_size","Cars including you",range(2,Profile.Teams.NAMES.size()+1))
+			option("start_tyre","Starting tyres",[Profile.Tyres.SOFT,Profile.Tyres.HARD])
 			command("Race laps    %d   ›" % laps,"change_laps")
 			command("Qualifying    %s   ›" % ("On" if profile.options.qualifying else "Off"),"toggle_qualifying")
 			command("Weather    %s   ›" % Profile.WEATHER_NAMES[int(profile.options.weather)],"change_weather")
+			var time := int(profile.options.time_of_day)
+			var shown_time: String = Profile.TIME_NAMES[time]
+			if time==0: shown_time += " (night)" if night_circuit else " (day)"
+			command("Time of day    %s   ›" % shown_time,"change_time")
 			command("Time Trial   ·   Solo laps","trial")
 			command("Opening-sector sprint","sprint")
 			command("Driving school   ·   3 challenges","school_menu")
@@ -239,8 +307,7 @@ func show_page(which: String) -> void:
 			text_row("Quick Race, Time Trial, the sprint and the driving school use this circuit.",16,CREAM)
 			for id: String in Profile.CIRCUITS:
 				var best: float = profile.best_laps.get(id,0.0)
-				var item := button("%s
-%s" % [Profile.CIRCUITS[id],"Best lap    "+Profile.clock_time(best) if best>0 else "No lap set"],func():
+				var item := button("%s\n%s" % [Profile.CIRCUITS[id],"Best lap    "+Profile.clock_time(best) if best>0 else "No lap set"],func():
 					focus_after = "Circuit"
 					requested.emit("circuit_"+id)
 				)
@@ -267,15 +334,16 @@ func show_page(which: String) -> void:
 				command("%d   %s   ·   target %s%s" % [k+1,item.title,Profile.clock_time(target),mark],"school_%d" % k)
 				text_row(str(item.brief),15,CREAM)
 			button("Back",back)
+		"pit_tyres":
+			command(Profile.Tyres.description(Profile.Tyres.SOFT),"box_soft")
+			command(Profile.Tyres.description(Profile.Tyres.HARD),"box_hard")
+			command("Stay out","resume")
 		"teams":
+			text_row("Hover or move through the teams to preview. Select a team to drive its car.",16,CREAM)
 			for team in range(Profile.Teams.NAMES.size()):
-				var item := button(Profile.Teams.NAMES[team],func():
-					profile.options.team = team
-					settings_changed.emit()
-					profile.save_driver()
-					focus_after = "Team car"
-					show_page("home")
-				)
+				var item := button(Profile.Teams.NAMES[team],select_team.bind(team))
+				item.focus_entered.connect(team_previewed.emit.bind(team))
+				item.mouse_entered.connect(item.grab_focus)
 				if team==profile.options.team: item.grab_focus()
 			button("Back",back)
 		"driver":
@@ -299,6 +367,13 @@ func show_page(which: String) -> void:
 			details.add_theme_constant_override("separation",4)
 			column.add_child(details)
 			refresh_report()
+			if not graph.is_empty():
+				var key := "Speed along your best lap:  gold this session  ·  blue personal best" if not (graph.reference as Dictionary).is_empty() else "Speed along your best lap:  gold this session"
+				text_row(key+"  ·  faint the planned speed. Below: throttle green, brake red.",15,CREAM)
+				var drawing := TelemetryGraph.new()
+				drawing.data = graph
+				drawing.custom_minimum_size = Vector2(0,250)
+				column.add_child(drawing)
 			if mode=="school":
 				command("Try again","restart")
 				if school_next: command("Next challenge","school_next")
@@ -314,7 +389,7 @@ func show_page(which: String) -> void:
 				command("Race again" if mode!="trial" else "Drive again","restart")
 			if not (championship and mode=="race" and awaiting!=""): command("Main menu","home")
 		"credits":
-			text_row("Cima, car models, scenery and audio created for Formula Racer. Monza, Spa, Suzuka, Imola, Interlagos and Silverstone layouts adapted from Tomislav Bacinger’s f1-circuits maps. Spa elevations follow the circuit operator’s published altitude markers. Imola elevations come from EU-DEM, produced using Copernicus data and information funded by the European Union. Interlagos elevations come from NASA SRTM data. Both were sampled through OpenTopoData.",18,CREAM)
+			text_row("Cima, car models, scenery and audio created for Formula Racer. Monza, Spa, Suzuka, Imola, Interlagos, Silverstone, Monaco, Zandvoort, Mexico City and Bahrain layouts adapted from Tomislav Bacinger’s f1-circuits maps. Spa elevations follow the circuit operator’s published altitude markers. Imola elevations and the altitudes of Monza and Silverstone come from EU-DEM, produced using Copernicus data and information funded by the European Union. Zandvoort elevations come from AHN, the Dutch national height model (Rijkswaterstaat and the water boards, CC0), read through PDOK. Interlagos, Mexico City and Bahrain elevations and Suzuka's altitude come from NASA SRTM data. EU-DEM and SRTM were sampled through OpenTopoData.",18,CREAM)
 			button("Back",back)
 			var licenses := TextEdit.new()
 			licenses.custom_minimum_size.y = 355
@@ -352,8 +427,7 @@ func refresh_report() -> void:
 	for child in details.get_children():
 		details.remove_child(child)
 		child.queue_free()
-	var lines := report.split("
-")
+	var lines := report.split("\n")
 	var k := 0
 	while k<lines.size():
 		if not lines[k].contains("	"):
@@ -398,6 +472,7 @@ func option(key: String, title: String, values: Array) -> void:
 	var val: Variant = profile.options[key]
 	var shown := str(val)
 	match key:
+		"start_tyre": shown = Profile.Tyres.description(int(val))
 		"detail": shown = "Standard" if val else "Low"
 		"rival_skill": shown = str(Profile.SKILL_NAMES[int(val)])
 		"fullscreen","steering_aid","traction_aid","abs","stability_aid","vibration","camera_shake","name_tags","fps_counter": shown = "On" if val else "Off"
@@ -413,19 +488,30 @@ func option(key: String, title: String, values: Array) -> void:
 		show_page(page)
 	)
 
+func select_team(team: int) -> void:
+	if profile.options.team!=team:
+		profile.options.team = team
+		team_selected.emit()
+		profile.save_driver()
+	focus_after = "Team car"
+	show_page("home")
+
 func back() -> void:
 	play_ui("back")
 	notice = ""
 	match page:
 		"settings": show_page(return_page)
 		"controls": show_page("settings")
-		"credits","school","driver","teams":
+		"teams":
+			focus_after = "Team car"
+			show_page("home")
+		"credits","school","driver":
 			if page=="driver": profile.save_driver()
 			show_page("home")
 		"circuits":
 			focus_after = "Circuit"
 			show_page("home")
-		"pause": requested.emit("resume")
+		"pause","pit_tyres": requested.emit("resume")
 		"results":
 			if not (championship and mode=="race" and awaiting!=""): requested.emit("home")
 
@@ -482,6 +568,6 @@ func _input(event: InputEvent) -> void:
 	elif page=="results" and (event.is_action_pressed("key_restart") or event.is_action_pressed("pad_restart")):
 		requested.emit("restart")
 		get_viewport().set_input_as_handled()
-	elif event.is_action_pressed("ui_cancel") or (event is InputEventJoypadButton and event.pressed and event.button_index==JOY_BUTTON_START and page=="pause"):
+	elif event.is_action_pressed("ui_cancel") or (event is InputEventJoypadButton and event.pressed and event.button_index==JOY_BUTTON_START and page in ["pause","pit_tyres"]):
 		back()
 		get_viewport().set_input_as_handled()
