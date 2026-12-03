@@ -72,7 +72,7 @@ func build_ground() -> void:
 			hill_heights[z*hill_columns+x] = height-1.5
 	var terrain := SurfaceTool.new()
 	terrain.begin(Mesh.PRIMITIVE_TRIANGLES)
-	terrain.set_material(material(grass_color))
+	terrain.set_material(ground_material(grass_color))
 	for z in range(hill_rows-1):
 		for x in range(hill_columns-1):
 			add_quad(terrain,hill_vertex(x,z),hill_vertex(x+1,z),hill_vertex(x,z+1),hill_vertex(x+1,z+1))
@@ -80,7 +80,7 @@ func build_ground() -> void:
 
 	var shoulder := SurfaceTool.new()
 	shoulder.begin(Mesh.PRIMITIVE_TRIANGLES)
-	shoulder.set_material(material(verge_color))
+	shoulder.set_material(ground_material(verge_color))
 	var faces := PackedVector3Array()
 	for i in range(centres.size()-1):
 		var s := i*STEP

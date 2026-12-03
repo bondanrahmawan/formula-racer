@@ -19,12 +19,12 @@ func begin() -> void:
 	race = preload("res://src/race/race.tscn").instantiate()
 	root.add_child(race)
 	race.profile.persist = false
-	# Run on Cima with default controls, whatever the local save holds. Nothing here saves.
+	# Run on Monza with default controls, whatever the local save holds. Nothing here saves.
 	race.profile.options = Profile.DEFAULTS.duplicate()
 	race.profile.keys = Profile.KEYS.duplicate()
 	race.profile.pads = Profile.PADS.duplicate()
 	race.apply_options()
-	race.select_circuit("cima",false)
+	race.select_circuit("monza",false)
 	# A fixed start-light hold keeps every run the same.
 	race.start_rng.seed = 1
 	race.start_session("sprint")
@@ -58,7 +58,8 @@ func step() -> void:
 	var car := race.cars[0]
 	if ticks==150:
 		check(absf(car.s-Track.START)<0.20,"countdown holds grid with throttle pressed")
-		var curb := race.track.road(180,Track.HALF_WIDTH+0.52)
+		var bend: Vector2 = race.track.bends[0]
+		var curb := race.track.road((bend.x+bend.y)*0.5,Track.HALF_WIDTH+0.52)
 		var space := race.get_world_3d().direct_space_state
 		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(curb+Vector3.UP,curb+Vector3.DOWN))
 		check(not hit.is_empty() and absf(hit.position.y-0.04)<0.01,"wheel-contact surface includes the raised curb")
@@ -84,7 +85,7 @@ func step() -> void:
 		for i in range(1,6):
 			var rival := race.cars[i]
 			print("Rival ",i," station=",snappedf(rival.s,0.1)," lateral=",snappedf(rival.lane,0.1))
-			check(race.results.has(i),"rival %d completes both corners and finishes" % i)
+			check(race.results.has(i),"rival %d completes the sprint and finishes" % i)
 		print("Maximum rival lateral distance in metres: ",snappedf(largest_rival_offset,0.1))
 		check(largest_rival_offset < Track.HALF_WIDTH+1.1,"rivals stay on the road or curb")
 		key(KEY_R,true)

@@ -43,7 +43,7 @@ func begin() -> void:
 	judge_contacts()
 	race.menu_command("home")
 	race.menu_command("championship")
-	check(race.championship and race.current_round==1 and race.profile.circuit=="cima" and race.mode=="race","Championship starts round one at Cima")
+	check(race.championship and race.current_round==1 and race.profile.circuit=="monza" and race.mode=="race","Championship starts round one at Monza")
 	start_fuel = race.cars[0].fuel
 	print("Fuel for one lap plus margin: ",snappedf(start_fuel,0.01)," kg")
 	check(is_equal_approx(race.cars[0].mass,race.cars[0].MASS_KG+start_fuel),"the fuel load adds to the car's mass")
@@ -56,7 +56,7 @@ func place(i: int, station: float, lane: float, along: float, across: float) -> 
 	car.linear_velocity = race.track.direction(station)*along+right*across
 
 func judge_contacts() -> void:
-	race.select_circuit("cima",false)
+	race.select_circuit("monza",false)
 	race.start_session("race")
 	race.countdown = 0
 	# Sol runs into the back of Vale at 10 m/s more.
@@ -91,11 +91,12 @@ func step() -> void:
 	drive_player()
 	var player := race.cars[0]
 	if race.current_round==1:
-		# Move the player just past the road edge for two ticks, three times, then back to
-		# the same spot so the move cannot land on another car.
+		# Move the player just past the left road edge for two ticks, three times, then back
+		# to the same spot so the move cannot land on another car. The pit lane, which counts
+		# as track, runs on the right.
 		if off_track_at.has(ticks):
 			left_from = player.global_position
-			player.global_position = race.track.road(player.s,10.8)+Vector3.UP*0.3
+			player.global_position = race.track.road(player.s,-10.8)+Vector3.UP*0.3
 			returning = ticks+2
 		elif ticks==returning:
 			player.global_position = left_from
@@ -114,7 +115,7 @@ func step() -> void:
 			check(tread<0.9 and tread>0.7,"a lap wears the tyres")
 			check(race.menu.report.contains("incl. +5 s"),"the results show the penalty")
 			check(race.profile.season_round==2,"the championship moves to round two")
-			check(race.menu.column.get_children().any(func(item: Node) -> bool: return item is Button and item.text.contains("Next round") and item.text.contains("Monza")),"the results offer the next round at Monza")
+			check(race.menu.column.get_children().any(func(item: Node) -> bool: return item is Button and item.text.contains("Next round") and item.text.contains("Spa-Francorchamps")),"the results offer the next round at Spa-Francorchamps")
 		if race.profile.season_round>0:
 			race.menu_command("championship")
 			ticks = 0

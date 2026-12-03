@@ -1,12 +1,12 @@
 extends SceneTree
 
-# Race options on Cima: rival skill changes the plan, the lap count cycles, a qualifying lap
+# Race options on Monza: rival skill changes the plan, the lap count cycles, a qualifying lap
 # sets the grid, and a one-lap race finishes after one lap. Then the driving feedback:
 # shadows, the nose camera, shift lights, skid marks, dust and controller vibration. Nothing here saves.
 const Race := preload("res://src/race/race.gd")
 const Track := preload("res://src/tracks/track.gd")
 const Profile := preload("res://src/data/driver_profile.gd")
-const LIMIT_TICKS := 60*150
+const LIMIT_TICKS := 60*420
 var race: Race
 var failures := 0
 var phase := "qualify"
@@ -114,7 +114,7 @@ func begin() -> void:
 	check_driving_audio()
 	# A fixed start-light hold keeps every run the same.
 	race.start_rng.seed = 1
-	race.select_circuit("cima",false)
+	race.select_circuit("monza",false)
 	var planned := []
 	for skill in range(Profile.SKILL_NAMES.size()):
 		race.profile.options.rival_skill = skill
@@ -230,7 +230,8 @@ func step() -> void:
 		var launching := ticks<60*6
 		# A short lift at high revs before the turn.
 		var lifting := ticks>60*5.3 and ticks<60*5.8
-		axes(0.0 if launching else 1.0,0.0 if lifting else 1.0,0.0)
+		# Full lock to the left: the pit lane, which is paved, runs on the right of the straight.
+		axes(0.0 if launching else -1.0,0.0 if lifting else 1.0,0.0)
 		# Headless runs skip the sound update, so the test drives it.
 		race.cars[0].update_audio(false,1.0/60.0)
 		# The countdown takes the first 3 s.
@@ -257,7 +258,7 @@ func step() -> void:
 			race.menu_command("change_weather")
 			check(race.profile.options.weather==1 and race.wet,"Weather switches to rain")
 			check(race.menu.column.get_children().any(func(item: Node) -> bool: return item is Button and item.text.begins_with("Weather    Rain")),"the main menu shows the rain choice")
-			print("Planned rival lap at Cima: dry ",snappedf(dry_plan,0.01)," s, wet ",snappedf(race.track.estimate_lap(),0.01)," s")
+			print("Planned rival lap at Monza: dry ",snappedf(dry_plan,0.01)," s, wet ",snappedf(race.track.estimate_lap(),0.01)," s")
 			check(race.track.estimate_lap()>dry_plan*1.08,"rivals plan slower laps in the rain")
 			race.menu_command("trial")
 			check(race.wet and is_equal_approx(race.cars[0].weather_grip,race.cars[0].WET_GRIP),"the car has wet grip in the rain")

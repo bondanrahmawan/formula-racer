@@ -86,18 +86,52 @@ func build_layout() -> void:
 	sprint_finish = bends[3].y+18
 	grass_color = Color("#756d64")
 	verge_color = Color("#777571")
+	tunnel_start = floorf(bends[7].y+16)
+	tunnel_end = tunnel_start+10.0*ceilf((floorf(bends[8].y)-tunnel_start)/10.0)
+
+# The escape road on the outside of Sainte Devote.
+func has_outside_runoff(s: float) -> bool:
+	return s>=bends[0].x-12 and s<bends[0].y+10
+
+var tunnel_start: float
+var tunnel_end: float
+
+func tunnel_cover(s: float) -> float:
+	var station := fposmod(s,length_m)
+	return smoothstep(0.0,18.0,minf(station-tunnel_start,tunnel_end-station))
+
+func asphalt_color(s: float) -> Color:
+	# Keep the portal gradient visible on graphics settings without sun shadows.
+	return super.asphalt_color(s).darkened(snappedf(tunnel_cover(s),0.125)*0.35)
 
 func build_scenery() -> void:
 	build_start_bridge("M O N A C O")
+	build_pit_garages(Color("#a84d43"))
 	build_corner_boards(BENDS,[0,4,5,9,13])
 	build_rails()
 	# Follow the road through the tunnel so the portals and roof clear both lanes.
-	for s in range(int(bends[7].y+16),int(bends[8].y),10):
+	var lamp := StandardMaterial3D.new()
+	lamp.emission_enabled = true
+	lamp.emission = Color("#ffe3af")
+	lamp.emission_energy_multiplier = 2.0
+	for s in range(int(tunnel_start),int(tunnel_end),10):
 		var middle := road(s+5)
-		var roof := block(Vector3(23,1.2,11),middle+Vector3.UP*7.2,Color("#9e968d"))
+		var roof := block(Vector3(23,1.2,11),middle+Vector3.UP*7.2,Color("#625e58"))
 		roof.look_at(road(s+15)+Vector3.UP*7.2)
 		var pillar := block(Vector3(0.9,7,1.4),road(s+5,10.7)+Vector3.UP*3.4,Color("#d7c8b4"))
 		pillar.rotation.y = roof.rotation.y
+		var strip := block(Vector3(0.45,0.12,6.4),road(s+5,-3.6)+Vector3.UP*6.52,Color("#ffe3af"))
+		strip.basis = roof.basis
+		strip.material_override = lamp
+		strip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if (s-int(tunnel_start))%30==10:
+			var light := OmniLight3D.new()
+			light.position = strip.position-Vector3.UP*0.3
+			light.light_color = lamp.emission
+			light.light_energy = 1.3
+			light.omni_range = 19.0
+			light.omni_attenuation = 0.75
+			add_child(light)
 	var facades := [Color("#d4ad92"),Color("#e2d4bd"),Color("#d7b591")]
 	var windows := SurfaceTool.new()
 	windows.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -132,7 +166,13 @@ func build_scenery() -> void:
 		cabin.rotation.y = water.rotation.y
 		var mast := block(Vector3(0.16,8,0.16),at+Vector3.UP*4.4,Color("#52585a"))
 		mast.rotation.y = water.rotation.y
+		var upper := block(Vector3(2.8,0.65,4.4),cabin.position+Vector3.UP*1.10,Color("#385f70"))
+		upper.rotation.y = cabin.rotation.y
+		var pennant := block(Vector3(1.15,0.42,0.05),mast.position+Vector3.UP*3.66+water.basis.x*0.52,Color("#c04c43"))
+		pennant.rotation.y = mast.rotation.y
 	crowd_spots.append(road(bends[3].x,-23))
+	for offset: float in [-22.0,0.0,22.0]:
+		grandstand(harbour+offset,16,18,3,Color("#a44b45"))
 	crowd_spots.append(road(harbour,20))
 
 func build_rails() -> void:

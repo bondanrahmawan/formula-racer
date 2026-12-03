@@ -2,7 +2,7 @@ extends "res://src/tracks/hill_track.gd"
 
 # Autodromo Hermanos Rodriguez, Mexico City: projected longitude/latitude in metres, rotated to put the start/finish straight along -Z.
 # https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/mx-1962.geojson
-# The trace starts at the map's first point on the main straight and runs clockwise.
+# The mapped trace runs clockwise; build_layout aligns its origin with the race grid.
 const LAP_METRES := 4304.0
 const POINTS := [
 	Vector2(0,0), Vector2(0,-361.39), Vector2(-0.88,-478.48), Vector2(-6.79,-601.12),
@@ -48,8 +48,10 @@ const PROFILE := [
 # Entry and exit point indices on the mapped trace, in driving order.
 const BENDS := [
 	[7,11,"CURVA 1"], [12,14,"CURVA 2"], [16,18,"CURVA 3"], [25,28,"CURVA 4"],
-	[29,32,"CURVA 5"], [34,39,"CURVA 6"], [41,62,"LAS ESES"], [67,70,"FORO SOL"],
-	[73,82,"ESTADIO"], [86,90,"CURVA 16"], [91,98,"PERALTADA"]
+	[29,32,"CURVA 5"], [34,39,"CURVA 6"], [41,45,"ESES 7"], [46,49,"ESES 8"],
+	[50,54,"ESES 9"], [55,59,"ESES 10"], [60,66,"ESES 11"], [67,70,"ESTADIO 12"],
+	[73,78,"HORQUILLA 13"], [79,82,"CURVA 14"], [83,85,"CURVA 15"], [86,90,"CURVA 16"],
+	[91,98,"MANSELL 17"]
 ]
 
 func build_layout() -> void:
@@ -59,6 +61,17 @@ func build_layout() -> void:
 	pit_box_from = 0.0
 	# The profile's mean height, about 2235 m, sets the thin air.
 	apply_profile(PROFILE,LAP_METRES)
+	# The survey starts near Turn 17. Align the grid with the roughly 830 m run from pole to T1.
+	var steps := roundi((bends[0].x-grid_station(5)-830.0)/STEP)
+	var n := centres.size()-1
+	var old_centres := centres.duplicate()
+	var old_headings := headings.duplicate()
+	for i in range(n+1):
+		centres[i] = old_centres[(i+steps)%n]
+		headings[i] = old_headings[(i+steps)%n]
+	for i in range(bends.size()): bends[i] -= Vector2.ONE*steps*STEP
+	# FIA circuit map locates S1 before Turn 4 and S2 before Turn 12.
+	sector_splits = Vector2(bends[3].x-136.0-LINE,bends[11].x-242.0-LINE)/length_m
 	# The sprint ends after the first three corners.
 	sprint_finish = bends[2].y+50
 
@@ -69,14 +82,14 @@ func _init() -> void:
 
 func has_outside_runoff(s: float) -> bool:
 	# Runoff on the outside of the braking zones at the end of the long straights.
-	for i in [0, 3, 5, 7]:
+	for i in [0, 3, 5, 11]:
 		if s>=bends[i].x-12 and s<bends[i].y+10: return true
 	return false
 
 func tree_excluded(s: float,side: float) -> bool:
 	if s<LINE+300 or s>length_m-200 or in_landmark_zone(s,side): return true
 	# The stadium section is open ground inside its stands.
-	return s>bends[7].x-40 and s<bends[8].y+40
+	return s>bends[11].x-40 and s<bends[15].y+40
 
 # Beyond the back straight, the city's tower blocks rise above the park.
 func build_landmarks() -> void:
@@ -92,32 +105,18 @@ func build_landmarks() -> void:
 
 func build_scenery() -> void:
 	build_start_bridge("C I U D A D   D E   M E X I C O")
-	build_corner_boards(BENDS,[0, 3, 5, 7])
+	build_corner_boards(BENDS,[0, 3, 5, 11])
 	# Pit garages on the right of the start straight and a grandstand on the left.
-	for i in range(14):
-		var s := LINE-40+i*13
-		var garage := block(Vector3(9,4.5,12.5),road(s,22)+Vector3.UP*2.25,Color("#e4e0d4"))
-		garage.rotation.y = atan2(-direction(s).x,-direction(s).z)
-		var roof := block(Vector3(10.2,0.4,12.8),garage.position+Vector3.UP*2.4,Color("#1f7a4d"))
-		roof.rotation.y = garage.rotation.y
-	for row in range(5):
-		for section in range(5):
-			var s := LINE-50+section*29
-			var height := 1.3+row*0.9
-			var seats := block(Vector3(2.3,height,27.5),road(s,-18-row*2.3)+Vector3.UP*height/2,Color("#a8a496"))
-			seats.rotation.y = atan2(-direction(s).x,-direction(s).z)
+	build_pit_garages(Color("#1f7a4d"))
+	for section in range(5):
+		grandstand(LINE-50+section*29,-18,27.5,5,Color("#317453"),true)
 	crowd_spots.append(road(LINE+20,-26)+Vector3.UP*3.0)
 	# The Foro Sol stadium: tall stands close around both sides of the stadium bends.
 	var palette := [Color("#c8402f"),Color("#e3dccb"),Color("#2f7a52")]
-	for s in range(int(bends[7].x),int(bends[8].y),22):
+	for s in range(int(bends[11].x),int(bends[15].y),22):
 		for side in [-1.0,1.0]:
-			for row in range(6):
-				var height := 1.4+row*1.1
-				var at := road(s,side*(17+row*2.3))
-				if not clear_of_road(at,HALF_WIDTH+5.0): continue
-				var seats := block(Vector3(2.3,height,20.0),forest_floor(at)+Vector3.UP*height/2,palette[(int(s/22.0)+row)%3])
-				seats.rotation.y = atan2(-direction(s).x,-direction(s).z)
-	var stadium := (bends[7].y+bends[8].x)*0.5
+			grandstand(s,side*20,19,9,palette[int(s/22.0)%3])
+	var stadium := (bends[12].y+bends[13].x)*0.5
 	crowd_spots.append(road(stadium,-26)+Vector3.UP*4.0)
 	crowd_spots.append(road(stadium,26)+Vector3.UP*4.0)
 	build_landmarks()

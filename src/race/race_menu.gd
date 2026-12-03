@@ -61,7 +61,7 @@ class Logo extends Control:
 			var x := 2.0+k*9.0
 			draw_colored_polygon(PackedVector2Array([Vector2(x+12,y),Vector2(x+74,y),Vector2(x+68,y+10),Vector2(x+6,y+10)]),colours[k])
 		draw_string(font,Vector2(102,40),"FORMULA RACER",HORIZONTAL_ALIGNMENT_LEFT,-1,36,Color("#fff2d2"))
-		draw_string(font,Vector2(104,60),"ELEVEN CIRCUITS  ·  ONE SEASON",HORIZONTAL_ALIGNMENT_LEFT,-1,13,Color("#ffcb64"))
+		draw_string(font,Vector2(104,60),"TEN CIRCUITS  ·  ONE SEASON",HORIZONTAL_ALIGNMENT_LEFT,-1,13,Color("#ffcb64"))
 
 # Set by the race: each circuit's outline as map points, for the circuit picker.
 var outlines := {}
@@ -389,7 +389,7 @@ func show_page(which: String) -> void:
 				command("Race again" if mode!="trial" else "Drive again","restart")
 			if not (championship and mode=="race" and awaiting!=""): command("Main menu","home")
 		"credits":
-			text_row("Cima, car models, scenery and audio created for Formula Racer. Monza, Spa, Suzuka, Imola, Interlagos, Silverstone, Monaco, Zandvoort, Mexico City and Bahrain layouts adapted from Tomislav Bacinger’s f1-circuits maps. Spa elevations follow the circuit operator’s published altitude markers. Imola elevations and the altitudes of Monza and Silverstone come from EU-DEM, produced using Copernicus data and information funded by the European Union. Zandvoort elevations come from AHN, the Dutch national height model (Rijkswaterstaat and the water boards, CC0), read through PDOK. Interlagos, Mexico City and Bahrain elevations and Suzuka's altitude come from NASA SRTM data. EU-DEM and SRTM were sampled through OpenTopoData.",18,CREAM)
+			text_row("Car models, scenery and audio created for Formula Racer. Monza, Spa, Suzuka, Imola, Interlagos, Silverstone, Monaco, Zandvoort, Mexico City and Bahrain layouts adapted from Tomislav Bacinger’s f1-circuits maps. Spa elevations follow the circuit operator’s published altitude markers. Imola elevations and the altitudes of Monza and Silverstone come from EU-DEM, produced using Copernicus data and information funded by the European Union. Zandvoort elevations come from AHN, the Dutch national height model (Rijkswaterstaat and the water boards, CC0), read through PDOK. Interlagos, Mexico City and Bahrain elevations and Suzuka's altitude come from NASA SRTM data. EU-DEM and SRTM were sampled through OpenTopoData.",18,CREAM)
 			button("Back",back)
 			var licenses := TextEdit.new()
 			licenses.custom_minimum_size.y = 355

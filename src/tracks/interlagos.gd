@@ -104,33 +104,24 @@ func build_landmarks() -> void:
 		# A darker band of windows near the top of each block.
 		var band := block(Vector3(16.4,3.0,16.4),tower.position+Vector3.UP*(float(spec[2])*0.5-5.0),Color("#3b4a52"))
 		band.rotation.y = tower.rotation.y
+		for floor_row in range(3):
+			var glazing := block(Vector3(16.2,1.2,16.2),tower.position+Vector3.UP*(floor_row*4.0),Color("#82969a"))
+			glazing.basis = band.basis
 	landmark_zones.append(Vector3(lago.x-110.0,lago.x+90.0,side))
 
 func build_scenery() -> void:
 	build_start_bridge("I N T E R L A G O S")
 	build_corner_boards(BENDS,[0, 2, 3, 5, 6, 8])
 	# Pit garages on one side of the start straight and a grandstand on the other.
-	for i in range(12):
-		var s := LINE-110+i*13
-		var garage := block(Vector3(9,4.5,12.5),road(s,22)+Vector3.UP*2.25,Color("#e0dccd"))
-		garage.rotation.y = atan2(-direction(s).x,-direction(s).z)
-		var roof := block(Vector3(10.2,0.4,12.8),garage.position+Vector3.UP*2.4,Color("#2f7a5a"))
-		roof.rotation.y = garage.rotation.y
-	for row in range(5):
-		for section in range(4):
-			var s := LINE-60+section*29
-			var height := 1.3+row*0.9
-			var seats := block(Vector3(2.3,height,27.5),road(s,-18-row*2.3)+Vector3.UP*height/2,Color("#a7a28f"))
-			seats.rotation.y = atan2(-direction(s).x,-direction(s).z)
+	build_pit_garages(Color("#2f7a5a"))
+	for section in range(4):
+		grandstand(LINE-60+section*29,-18,27.5,5,Color("#488369"),true)
 	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
 	# A second stand on the outside of the Senna S.
 	var corner := bends[0]
 	var middle := (corner.x+corner.y)*0.5
 	var outside := 1.0 if Vector2(direction(corner.x).x,direction(corner.x).z).cross(Vector2(direction(corner.y).x,direction(corner.y).z))<0 else -1.0
-	for row in range(4):
-		var height := 1.2+row*0.9
-		var seats := block(Vector3(2.3,height,24.0),road(middle,outside*(30+row*2.3))+Vector3.UP*height/2,Color("#a7a28f"))
-		seats.rotation.y = atan2(-direction(middle).x,-direction(middle).z)
+	grandstand(middle,outside*30,24,4,Color("#488369"))
 	crowd_spots.append(road(middle,outside*34)+Vector3.UP*3.0)
 	build_landmarks()
 	var rng := RandomNumberGenerator.new()

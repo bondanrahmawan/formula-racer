@@ -19,13 +19,13 @@ const LINE_NAMES := ["Off","Braking","Full"]
 const FRAME_NAMES := ["VSync","30 FPS","60 FPS","Unlimited"]
 const NAME_LENGTH := 12
 # Championship rounds in order, and points by finishing place.
-const SEASON := ["cima","monza","spa","suzuka","imola","interlagos","silverstone","monaco","zandvoort","mexico","bahrain"]
+const SEASON := ["monza","spa","suzuka","imola","interlagos","silverstone","monaco","zandvoort","mexico","bahrain"]
 const POINTS := [10,7,5,3,2,1]
 var options := DEFAULTS.duplicate()
 var keys := KEYS.duplicate()
 var pads := PADS.duplicate()
-const CIRCUITS := {"cima":"Cima Circuit","monza":"Monza","spa":"Spa-Francorchamps","suzuka":"Suzuka","imola":"Imola","interlagos":"Interlagos","silverstone":"Silverstone","monaco":"Monaco","zandvoort":"Zandvoort","mexico":"Mexico City","bahrain":"Bahrain"}
-var circuit := "cima"
+const CIRCUITS := {"monza":"Monza","spa":"Spa-Francorchamps","suzuka":"Suzuka","imola":"Imola","interlagos":"Interlagos","silverstone":"Silverstone","monaco":"Monaco","zandvoort":"Zandvoort","mexico":"Mexico City","bahrain":"Bahrain"}
+var circuit := "monza"
 var best_laps := {}
 var race_results := {}
 var best: float:
@@ -103,7 +103,7 @@ func load_driver() -> void:
 		if loaded.size()==defaults.size():
 			if group=="keys": keys = loaded
 			else: pads = loaded
-	var selected: Variant = cfg.get_value("settings","circuit","cima")
+	var selected: Variant = cfg.get_value("settings","circuit","monza")
 	if selected is String and CIRCUITS.has(selected):
 		circuit = selected
 	var round: Variant = cfg.get_value("championship","round",0)
@@ -142,7 +142,7 @@ func load_driver() -> void:
 		if last is String:
 			race_results[course] = last.left(90)
 		var trace: Variant = cfg.get_value(course,"trace",PackedFloat32Array())
-		if trace is PackedFloat32Array and valid_trace(trace):
+		if trace is PackedFloat32Array and valid_trace(trace) and (course!="mexico" or cfg.get_value(course,"grid_aligned",false)==true):
 			best_traces[course] = trace
 		var school: Variant = cfg.get_value(course,"school",[])
 		if school is Array and school.size()==3 and school.all(func(value: Variant) -> bool: return (value is float or value is int) and is_finite(float(value)) and float(value)>=0):
@@ -159,6 +159,7 @@ func load_telemetry() -> void:
 	var data: Variant = stored.get_var()
 	if not data is Dictionary: return
 	for course: String in CIRCUITS:
+		if course=="mexico" and not best_traces.has(course): continue
 		if Telemetry.valid(data.get(course)): best_telemetry[course] = data[course]
 
 # Writes every circuit's personal-best telemetry. Returns false when the file could not be written.
@@ -194,6 +195,7 @@ func save_driver() -> void:
 	cfg.set_value("championship","last_season",last_season)
 	cfg.set_value("driver","name",driver_name)
 	for course: String in CIRCUITS:
+		if course=="mexico": cfg.set_value(course,"grid_aligned",true)
 		cfg.set_value(course,"best",best_laps.get(course,0.0))
 		cfg.set_value(course,"last_race",race_results.get(course,""))
 		if best_traces.has(course): cfg.set_value(course,"trace",best_traces[course])

@@ -63,19 +63,16 @@ func build_scenery() -> void:
 	build_start_bridge("M O N Z A")
 	build_corner_boards(BENDS,[0,2,3,4,6,7])
 	# The pit buildings and main stand flank the start/finish straight.
-	for i in range(16):
-		var s := LINE-125+i*13
-		var garage := block(Vector3(9,4.5,12.5),road(s,22)+Vector3.UP*2.25,Color("#d3cebc"))
-		garage.rotation.y = atan2(-direction(s).x,-direction(s).z)
-		var roof := block(Vector3(10.2,0.4,12.8),garage.position+Vector3.UP*2.4,Color("#a94c42"))
-		roof.rotation.y = garage.rotation.y
-	for row in range(5):
-		for section in range(5):
-			var s := LINE-68+section*29
-			var height := 1.3+row*0.9
-			var seats := block(Vector3(2.3,height,27.5),road(s,-18-row*2.3)+Vector3.UP*height/2,Color("#879a88"))
-			seats.rotation.y = atan2(-direction(s).x,-direction(s).z)
+	build_pit_garages(Color("#a94c42"))
+	for section in range(5):
+		grandstand(LINE-68+section*29,-18,27.5,5,Color("#b4483b"),true)
 	crowd_spots.append(road(LINE-10,-26)+Vector3.UP*3.0)
+	# A tall timing pylon gives the first chicane a silhouette on the long approach.
+	var pylon := landmark_block(Vector3(3.4,12,1.8),bends[0].x+8,-26,0,Color("#263c35"))
+	if pylon!=null:
+		for row in range(4):
+			var band := block(Vector3(3.5,0.35,1.9),pylon.position+Vector3.UP*(2.0+row),Color("#ead8a3"))
+			band.rotation.y = pylon.rotation.y
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1922
 	build_forest(rng,720)

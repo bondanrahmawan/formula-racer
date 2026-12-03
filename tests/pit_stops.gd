@@ -3,7 +3,7 @@ extends SceneTree
 # Pit stops. On every circuit the pit lane clears the scenery and the bends, and the player's
 # car, sent in on worn tyres, drives in under the limit, stops at its own box, leaves on new
 # tyres without touching anything and loses a realistic time against the same run without a
-# stop. Then an eight-lap race at Cima: rivals plan their own stops, nobody stops on the last
+# stop. Then an eight-lap race at Monza: rivals plan their own stops, nobody stops on the last
 # lap, the player's called stop works in traffic and every car finishes. Nothing here saves.
 const Race := preload("res://src/race/race.gd")
 const Track := preload("res://src/tracks/track.gd")
@@ -210,8 +210,8 @@ func step() -> void:
 		next_circuit()
 
 func start_long_race() -> void:
-	print("== cima, %d-lap race" % RACE_LAPS)
-	race.select_circuit("cima",false)
+	print("== monza, %d-lap race" % RACE_LAPS)
+	race.select_circuit("monza",false)
 	race.profile.options.laps = RACE_LAPS
 	phase = "race"
 	ticks = 0
@@ -232,7 +232,7 @@ func race_step() -> void:
 	var all_done := true
 	for c in race.clocks:
 		if c.finished_at<0: all_done = false
-	if all_done or ticks>60*900:
+	if all_done or ticks>60*1500:
 		print("  player tyre wear at each lap start: ",wear_report)
 		for i in range(race.cars.size()):
 			print("  ",race.driver_name(i),"  stops on laps ",stop_laps[i],"  finished ",Profile.clock_time(race.clocks[i].total_time()),"  recoveries ",race.clocks[i].recoveries)

@@ -89,18 +89,9 @@ func build_scenery() -> void:
 	build_start_bridge("Z A N D V O O R T")
 	build_corner_boards(BENDS,[0, 2, 8, 9])
 	# Pit garages on the right of the start straight and a grandstand on the left.
-	for i in range(12):
-		var s := LINE-100+i*13
-		var garage := block(Vector3(9,4.5,12.5),road(s,22)+Vector3.UP*2.25,Color("#e6e2d6"))
-		garage.rotation.y = atan2(-direction(s).x,-direction(s).z)
-		var roof := block(Vector3(10.2,0.4,12.8),garage.position+Vector3.UP*2.4,Color("#e07a1f"))
-		roof.rotation.y = garage.rotation.y
-	for row in range(5):
-		for section in range(4):
-			var s := LINE-60+section*29
-			var height := 1.3+row*0.9
-			var seats := block(Vector3(2.3,height,27.5),road(s,-18-row*2.3)+Vector3.UP*height/2,Color("#a9a796"))
-			seats.rotation.y = atan2(-direction(s).x,-direction(s).z)
+	build_pit_garages(Color("#e07a1f"))
+	for section in range(4):
+		grandstand(LINE-60+section*29,-18,27.5,5,Color("#dc782a"),true)
 	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
 	# Stands on the dunes outside the two banked bends, rising with the bank.
 	for bend_index in [2, 11]:
@@ -109,11 +100,13 @@ func build_scenery() -> void:
 		# The outside of a banked bend is its high side. Hugenholtz turns nearly half a circle, so
 		# comparing its entry and exit directions would not tell the side.
 		var outside := signf(bank_at(middle))
-		for row in range(4):
-			var height := 1.2+row*0.9
-			var base := road(middle,outside*(30+row*2.3))
-			var seats := block(Vector3(2.3,height,24.0),forest_floor(base)+Vector3.UP*height/2,Color("#e07a1f") if row%2==0 else Color("#a9a796"))
-			seats.rotation.y = atan2(-direction(middle).x,-direction(middle).z)
+		grandstand(middle,outside*30,24,4,Color("#dc782a"))
+		if bend_index==2:
+			for k in range(5):
+				var pole := landmark_block(Vector3(0.16,8,0.16),middle-16+k*8,outside*40,0,Color("#c0bbb0"))
+				if pole!=null:
+					var banner := block(Vector3(2.8,1.36,0.10),pole.to_global(Vector3(1.35,3.1,0)),Color("#ec812f"))
+					banner.basis = pole.basis
 		crowd_spots.append(road(middle,outside*34)+Vector3.UP*3.0)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1948

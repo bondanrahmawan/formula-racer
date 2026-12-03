@@ -23,6 +23,7 @@ var was_outside := false
 var lap_times := PackedFloat32Array()
 var lap_clean: Array[bool] = []
 # Sectors end at these gates: about the first 35%, the next 35% and the last 30% of the lap.
+var sector_splits := Vector2(0.35,0.70)
 const SECTOR_GATES := [0,7,14]
 # The current lap's sector times so far, the best clean time for each sector this session,
 # the sectors of the session's best lap, and the sector finished at the last gate (-1 when
@@ -37,8 +38,16 @@ var sector_mark := 0.0
 func total_time() -> float:
 	return finished_at+penalty if finished_at>=0 else -1.0
 
+func next_station(line: float,length_m: float) -> float:
+	var local := next_gate%GATES
+	var fraction: float
+	if local<=7: fraction = sector_splits.x*local/7.0
+	elif local<=14: fraction = lerpf(sector_splits.x,sector_splits.y,(local-7)/7.0)
+	else: fraction = lerpf(sector_splits.y,1.0,(local-14)/6.0)
+	return line+(floorf(float(next_gate)/GATES)+fraction)*length_m
+
 func advance(previous: float, current: float, line: float, length_m: float, time: float, dt: float) -> bool:
-	var gate := line+next_gate*(length_m/GATES)
+	var gate := next_station(line,length_m)
 	if previous>=gate or current<gate or current<=previous:
 		return false
 	var crossing := time-dt+dt*(gate-previous)/(current-previous)
@@ -83,4 +92,4 @@ func ideal_lap() -> float:
 	return best_sectors[0]+best_sectors[1]+best_sectors[2]
 
 func classified_distance(station: float, line: float, length_m: float) -> float:
-	return minf(minf(station,last_legal),line+next_gate*length_m/GATES)
+	return minf(minf(station,last_legal),next_station(line,length_m))

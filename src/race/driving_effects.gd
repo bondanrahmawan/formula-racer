@@ -232,7 +232,7 @@ func new_puff() -> CPUParticles3D:
 	puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return puff
 
-func update_car(car: Car) -> void:
+func update_car(car: Car,view := Vector3.INF) -> void:
 	if not last_points.has(car):
 		last_points[car] = [Vector3(NAN,0,0),Vector3(NAN,0,0),Vector3(NAN,0,0),Vector3(NAN,0,0)]
 		hold[car] = [0,0,0,0]
@@ -269,5 +269,10 @@ func update_car(car: Car) -> void:
 	if throwing:
 		cloud.global_position = car.global_transform*Vector3(0,0.35,-1.5)
 		cloud.direction = car.global_transform.basis*Vector3(0,0.35,-1)
-		cloud.color = Color(0.82,0.85,0.88,clampf((car.speed-10.0)/45.0,0.08,0.45))
+		var density := 0.50
+		if view.is_finite():
+			var offset := car.to_local(view)
+			var overlap := (1.0-smoothstep(0.9,3.6,absf(offset.x)))*(1.0-smoothstep(2.5,5.0,absf(offset.y)))
+			density += 0.44*overlap*smoothstep(1.0,6.0,-offset.z)*(1.0-smoothstep(20.0,55.0,-offset.z))
+		cloud.color = Color(0.82,0.85,0.88,density*smoothstep(9.0,48.0,car.speed))
 	cloud.emitting = throwing

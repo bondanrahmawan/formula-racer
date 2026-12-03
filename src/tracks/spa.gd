@@ -79,19 +79,15 @@ func tree_excluded(s: float,_side: float) -> bool:
 func build_scenery() -> void:
 	build_start_bridge("S P A   /   F R A N C O R C H A M P S")
 	build_corner_boards(BENDS,[0,3,5,7,8,12])
+	var chalet := landmark_block(Vector3(9,4,14),bends[1].x+18,-32,0,Color("#e2d4b6"))
+	if chalet!=null:
+		for side: float in [-1.0,1.0]:
+			var roof := block(Vector3(5.6,0.5,15),chalet.to_global(Vector3(side*2.4,3.0,0)),Color("#983c39"))
+			roof.basis = chalet.basis*Basis(Vector3.BACK,-side*0.40)
 	sign_at(bends[2].y+160,14,"KEMMEL",7,1.55)
-	for i in range(13):
-		var s := LINE-123+i*13.0
-		var garage := block(Vector3(9.2,5.2,12.7),road(s,22)+Vector3.UP*2.55,Color("#aaa99d"))
-		garage.rotation.y = atan2(-direction(s).x,-direction(s).z)
-		var roof := block(Vector3(10.5,0.4,13),garage.position+Vector3.UP*2.7,Color("#823f33"))
-		roof.rotation.y = garage.rotation.y
-	for row in range(4):
-		for bay in range(5):
-			var s := bends[2].y-76+bay*16
-			var height := 1.4+row*1.25
-			var seats := block(Vector3(2.5,height,15),road(s,-22-row*2.5)+Vector3.UP*height/2,Color("#a89c81"))
-			seats.rotation.y = atan2(-direction(s).x,-direction(s).z)
+	build_pit_garages(Color("#823f33"))
+	for section in range(5):
+		grandstand(bends[2].y-76+section*16,-22,15,4,Color("#436985"),true)
 	crowd_spots.append(road(bends[2].y-44,-29)+Vector3.UP*3.0)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1925

@@ -6,6 +6,12 @@ static var team_meshes := {}
 
 static func get_mesh(team := 0) -> ArrayMesh:
 	if team_meshes.has(team): return team_meshes[team]
+	# Wing centre span, tip rise, sidepod flash length and dorsal fin height in metres.
+	const LIVERY := [Vector4(0.70,0.07,0.80,0.20),Vector4(0.96,0.03,1.28,0.10),
+		Vector4(0.44,0.13,0.66,0.24),Vector4(1.12,0.04,0.52,0.14),Vector4(0.62,0.10,1.05,0.25),
+		Vector4(0.82,0.12,0.72,0.16),Vector4(1.00,0.06,1.22,0.18),Vector4(0.50,0.04,0.92,0.15),
+		Vector4(0.56,0.11,1.12,0.27),Vector4(0.88,0.08,0.98,0.12),Vector4(1.22,0.10,0.64,0.22)]
+	var trim: Vector4 = LIVERY[team]
 	var shape: Vector3 = Teams.SHAPE[team]
 	var body := SurfaceTool.new()
 	var carbon := SurfaceTool.new()
@@ -18,12 +24,16 @@ static func get_mesh(team := 0) -> ArrayMesh:
 	box_part(Vector3(0.08,0.02,1.35),Vector3(0,0.555,1.05),stripe)
 	for side in [-1.0,1.0]:
 		tapered_body(Vector3(side*0.48,0.46,-0.34),0.17,shape.y,1.55,0.29,body)
-		box_part(Vector3(0.14,0.035,1.0),Vector3(side*0.47,0.56,-0.31),stripe)
+		var flash := BoxMesh.new()
+		flash.size = Vector3(shape.y*0.53,0.034,trim.z)
+		stripe.append_from(flash,0,Transform3D(Basis(Vector3.UP,side*0.09),Vector3(side*0.48,0.61,-0.30)))
+		var tip := (1.57-trim.x)*0.5
+		box_part(Vector3(tip,0.15,0.46),Vector3(side*(trim.x+tip)*0.5,1.03+trim.y,-1.67),body)
 		box_part(Vector3(0.07,0.35,0.43),Vector3(side*0.93,0.37,1.8),body)
 		box_part(Vector3(0.08,0.43,0.53),Vector3(side*0.79,0.88,-1.67),body)
 		box_part(Vector3(0.06,0.40,0.14),Vector3(side*0.34,0.62,-1.66),carbon)
 	box_part(Vector3(1.81,0.10,0.42),Vector3(0,0.25,1.8),carbon)
-	box_part(Vector3(1.57,0.13,0.46),Vector3(0,1.03,-1.67),stripe)
+	box_part(Vector3(trim.x,0.16,0.46),Vector3(0,1.03,-1.67),stripe)
 	box_part(Vector3(0.63,0.19,0.66),Vector3(0,0.77,0.06),carbon)
 	var helmet := SphereMesh.new()
 	helmet.radius = 0.19
@@ -32,6 +42,7 @@ static func get_mesh(team := 0) -> ArrayMesh:
 	helmet.rings = 5
 	stripe.append_from(helmet,0,Transform3D(Basis.IDENTITY,Vector3(0,0.88,0.02)))
 	tapered_body(Vector3(0,0.82,-0.75),0.12,0.38,0.99,shape.z,body)
+	tapered_body(Vector3(0,0.90,-1.07),0.055,0.09,0.69,trim.w+0.16,stripe)
 	for x in [-0.48,-0.24,0,0.24,0.48]:
 		box_part(Vector3(0.032,0.15,0.52),Vector3(x,0.28,-1.63),carbon)
 

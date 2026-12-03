@@ -75,6 +75,10 @@ func has_outside_runoff(s: float) -> bool:
 		if s>=bends[i].x-12 and s<bends[i].y+10: return true
 	return false
 
+# No scrub on the pit garages, the main grandstand or the tower beside the line.
+func tree_excluded(s: float,side: float) -> bool:
+	return (s>LINE-120 and s<LINE+140) or in_landmark_zone(s,side)
+
 # The circuit's tower stands behind the pit garages, beside the start line.
 func build_landmarks() -> void:
 	var at := LINE+40.0
@@ -85,32 +89,23 @@ func build_landmarks() -> void:
 			band.rotation.y = tower.rotation.y
 		var crown := block(Vector3(20,1.4,20),tower.position+Vector3.UP*17.6,Color("#efe6d3"))
 		crown.rotation.y = tower.rotation.y
+		for k in range(3):
+			var ring := block(Vector3(19-k*3,0.72,19-k*3),tower.position+Vector3.UP*(19+k*1.55),Color("#bd7d55"))
+			ring.basis = crown.basis
 
 func build_scenery() -> void:
 	build_start_bridge("B A H R A I N")
 	build_corner_boards(BENDS,[0, 3, 7, 9, 10, 13])
 	# Pit garages on the right of the start straight and a grandstand on the left.
-	for i in range(12):
-		var s := LINE-100+i*13
-		var garage := block(Vector3(9,4.5,12.5),road(s,22)+Vector3.UP*2.25,Color("#ebe4d4"))
-		garage.rotation.y = atan2(-direction(s).x,-direction(s).z)
-		var roof := block(Vector3(10.2,0.4,12.8),garage.position+Vector3.UP*2.4,Color("#b8945a"))
-		roof.rotation.y = garage.rotation.y
-	for row in range(5):
-		for section in range(4):
-			var s := LINE-60+section*29
-			var height := 1.3+row*0.9
-			var seats := block(Vector3(2.3,height,27.5),road(s,-18-row*2.3)+Vector3.UP*height/2,Color("#b3ab98"))
-			seats.rotation.y = atan2(-direction(s).x,-direction(s).z)
+	build_pit_garages(Color("#b8945a"))
+	for section in range(4):
+		grandstand(LINE-60+section*29,-18,27.5,5,Color("#aa7542"),true)
 	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
 	# A stand on the outside of Turn 1.
 	var corner := bends[0]
 	var middle := (corner.x+corner.y)*0.5
 	var outside := outside_of(corner)
-	for row in range(4):
-		var height := 1.2+row*0.9
-		var seats := block(Vector3(2.3,height,26.0),forest_floor(road(middle,outside*(32+row*2.3)))+Vector3.UP*height/2,Color("#b3ab98"))
-		seats.rotation.y = atan2(-direction(middle).x,-direction(middle).z)
+	grandstand(middle,outside*32,26,4,Color("#aa7542"))
 	crowd_spots.append(road(middle,outside*36)+Vector3.UP*3.0)
 	build_landmarks()
 	# Low desert scrub, sparse and well back from the road.

@@ -93,6 +93,11 @@ func build_landmarks() -> void:
 	cone.rings = 0
 	cone.material = material(Color("#5c2a22"))
 	roof.mesh = cone
+	for face in range(4):
+		var clock_face := block(Vector3(2.0,2.0,0.13),tower.to_global(Basis(Vector3.UP,face*PI/2)*Vector3(0,14.8,3.5)),Color("#f1dfbf"))
+		clock_face.basis = tower.basis*Basis(Vector3.UP,face*PI/2)
+		var hand := block(Vector3(0.15,0.78,0.12),clock_face.to_global(Vector3(0,0.28,0.12)),Color("#383632"))
+		hand.basis = clock_face.basis
 	roof.position = tower.position+Vector3.UP*(13.0+4.5+3.5)
 	roof.rotation.y = tower.rotation.y+PI/4
 	add_child(roof)
@@ -120,27 +125,15 @@ func build_scenery() -> void:
 	build_start_bridge("I M O L A")
 	build_corner_boards(BENDS,[0, 1, 2, 3, 5, 6])
 	# Pit garages on one side of the start straight and a grandstand on the other.
-	for i in range(14):
-		var s := LINE-110+i*13
-		var garage := block(Vector3(9,4.5,12.5),road(s,22)+Vector3.UP*2.25,Color("#d6cfbd"))
-		garage.rotation.y = atan2(-direction(s).x,-direction(s).z)
-		var roof := block(Vector3(10.2,0.4,12.8),garage.position+Vector3.UP*2.4,Color("#b8463c"))
-		roof.rotation.y = garage.rotation.y
-	for row in range(5):
-		for section in range(4):
-			var s := LINE-60+section*29
-			var height := 1.3+row*0.9
-			var seats := block(Vector3(2.3,height,27.5),road(s,-18-row*2.3)+Vector3.UP*height/2,Color("#8d9e8a"))
-			seats.rotation.y = atan2(-direction(s).x,-direction(s).z)
+	build_pit_garages(Color("#b8463c"))
+	for section in range(4):
+		grandstand(LINE-60+section*29,-18,27.5,5,Color("#9d453e"),true)
 	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
 	# A second stand on the outside of Tosa.
 	var corner := bends[2]
 	var middle := (corner.x+corner.y)*0.5
 	var outside := 1.0 if Vector2(direction(corner.x).x,direction(corner.x).z).cross(Vector2(direction(corner.y).x,direction(corner.y).z))<0 else -1.0
-	for row in range(4):
-		var height := 1.2+row*0.9
-		var seats := block(Vector3(2.3,height,24.0),road(middle,outside*(30+row*2.3))+Vector3.UP*height/2,Color("#8d9e8a"))
-		seats.rotation.y = atan2(-direction(middle).x,-direction(middle).z)
+	grandstand(middle,outside*30,24,4,Color("#9d453e"))
 	crowd_spots.append(road(middle,outside*34)+Vector3.UP*3.0)
 	build_landmarks()
 	var rng := RandomNumberGenerator.new()

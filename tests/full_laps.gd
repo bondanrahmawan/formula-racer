@@ -184,8 +184,7 @@ func report(id: String, done: bool) -> void:
 	for clock in race.clocks: recoveries += clock.recoveries
 	check(recoveries==0,"%s no car needs a recovery" % id)
 	check(widest_lane<Track.HALF_WIDTH+1.1,"%s every car stays on the road or curb" % id)
-	if id!="cima":
-		check(top_gear>=5,"%s cars reach fifth gear or higher" % id)
+	check(top_gear>=5,"%s cars reach fifth gear or higher" % id)
 	if id=="spa":
 		check(highest-lowest>70,"%s player climbs the mapped height range" % id)
 	if id=="imola":

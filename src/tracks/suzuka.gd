@@ -136,6 +136,9 @@ func build_ground() -> void:
 			var high := left+Vector3.UP*0.8
 			var next_high := right+Vector3.UP*0.8
 			land_quad(low,high,next_low,next_high,concrete)
+			if absf(s-bridge_station)<DECK_HALF_SPAN:
+				var outward: Vector3 = across(s)*side*0.04
+				land_quad(left+outward,low+outward,right+outward,next_low+outward,Color("#ad4135") if i%8<4 else Color("#eee9d5"))
 			solid_quad(faces,low,high,next_low,next_high)
 	var shape := ConcavePolygonShape3D.new()
 	shape.backface_collision = true
@@ -178,15 +181,9 @@ func build_scenery() -> void:
 	build_start_bridge("S U Z U K A")
 	build_ferris_wheel()
 	build_corner_boards(BENDS,[0,3,5,6,8])
-	for i in range(12):
-		var station := LINE-100+i*14
-		var garage := block(Vector3(9,4.5,13.6),road(station,22)+Vector3.UP*2.25,Color("#d8d6ca"))
-		garage.rotation.y = atan2(-direction(station).x,-direction(station).z)
-		var roof := block(Vector3(10,0.4,14),garage.position+Vector3.UP*2.4,Color("#984b47"))
-		roof.rotation.y = garage.rotation.y
-	for row in range(5):
-		var height := 1.2+row
-		block(Vector3(2.4,height,115),road(LINE,-20-row*2.4)+Vector3.UP*height/2,Color("#a4b3af"))
+	build_pit_garages(Color("#984b47"))
+	for section in range(4):
+		grandstand(LINE-43+section*29,-20,27.5,5,Color("#ad4d48"),true)
 	crowd_spots.append(road(LINE,-25)+Vector3.UP*3.0)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1962

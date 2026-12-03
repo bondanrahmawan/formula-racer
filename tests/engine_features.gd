@@ -54,7 +54,6 @@ func altitude() -> void:
 		print(id,"  altitude ",roundi(track.altitude_m)," m  air ",snappedf(density*100,0.1),"%  planned lap ",Profile.clock_time(lap),"  at sea level ",Profile.clock_time(sea_lap))
 		check(race.cars.all(func(car) -> bool: return is_equal_approx(car.air_density,density)),"%s every car breathes the circuit's air" % id)
 		match id:
-			"cima": check(is_equal_approx(density,1.0),"cima stays at sea level")
 			"interlagos": check(density>0.90 and density<0.95,"interlagos air is 5 to 10% thinner")
 			"spa": check(density>0.94 and density<0.97,"spa air is 3 to 6% thinner")
 			"mexico": check(density>0.78 and density<0.82,"mexico city air is about 20% thinner")

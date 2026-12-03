@@ -10,7 +10,7 @@ const Profile := preload("res://src/data/driver_profile.gd")
 const Sound := preload("res://src/car/motor_sound.gd")
 const Guide := preload("res://src/race/racing_guide.gd")
 const TEST_FILE := "user://polish_test_driver.cfg"
-const LIMIT_TICKS := 60*150
+const LIMIT_TICKS := 60*420
 var race: Race
 var failures := 0
 var phase := "showroom"
@@ -70,7 +70,7 @@ func begin() -> void:
 	race.apply_options()
 	race.start_rng.seed = 1
 	race.set_weather(false)
-	race.select_circuit("cima",false)
+	race.select_circuit("monza",false)
 	check_profile()
 	check_sounds()
 	check_circuits()
@@ -135,7 +135,7 @@ func check_circuits() -> void:
 		check(race.track.start_lamps.size()==5,"%s has five start lights on the gantry" % id)
 		check(race.guide.mesh!=null and race.guide.visible,"%s draws the racing line" % id)
 
-	race.select_circuit("cima",false)
+	race.select_circuit("monza",false)
 
 func check_guide() -> void:
 	var rival_lap := race.track.estimate_lap()
@@ -144,7 +144,7 @@ func check_guide() -> void:
 	var kinds := Guide.classify(race.track,plan)
 	var counts := [0,0,0]
 	for kind in kinds: counts[kind] += 1
-	print("Racing line at Cima: accelerate ",counts[0]*2," m, corner ",counts[1]*2," m, brake ",counts[2]*2," m")
+	print("Racing line at Monza: accelerate ",counts[0]*2," m, corner ",counts[1]*2," m, brake ",counts[2]*2," m")
 	check(counts[0]>0 and counts[1]>0 and counts[2]>0,"the line shows accelerating, cornering and braking")
 	# The braking part begins before the first corner's boards and ends before its apex.
 	var corner: float = race.track.slow_corners(plan)[0]
@@ -316,14 +316,14 @@ func trial_step() -> void:
 		deltas_seen += 1
 		if race.hud.gap_label.text.begins_with("DELTA"): delta_label_seen = true
 	if race.clocks[0].lap>=3:
-		var trace: PackedFloat32Array = race.profile.best_traces.get("cima",PackedFloat32Array())
+		var trace: PackedFloat32Array = race.profile.best_traces.get("monza",PackedFloat32Array())
 		print("Best-lap trace: ",trace.size()," points; delta shown on ",deltas_seen," ticks; laps ",race.clocks[0].last_lap," and best ",race.clocks[0].session_best)
 		check(trace.size()>=floori(race.track.length_m/race.TRACE_BIN)-2 and Profile.valid_trace(trace),"a personal-best lap saves its trace")
 		check(absf(trace[trace.size()-1]-race.profile.best)<1.0,"the trace ends near the lap time")
 		check(deltas_seen>60*20 and delta_label_seen,"the second lap shows the delta to the best lap")
 		# Telemetry: the personal-best lap keeps the car data, it survives a reload, and the
 		# Time Trial results draw it as a graph.
-		var data: Dictionary = race.profile.best_telemetry.get("cima",{})
+		var data: Dictionary = race.profile.best_telemetry.get("monza",{})
 		var valid := Race.Telemetry.valid(data,race.track.length_m)
 		var fastest := 0.0
 		var braked := 0.0
@@ -337,12 +337,12 @@ func trial_step() -> void:
 		# The race here saves nothing; a test profile of its own writes the file and reads it back.
 		var writer := Profile.new()
 		writer.file = TEST_FILE
-		writer.best_telemetry["cima"] = data
+		writer.best_telemetry["monza"] = data
 		var written := writer.save_telemetry()
 		var reloaded := Profile.new()
 		reloaded.file = TEST_FILE
 		reloaded.load_telemetry()
-		check(written and Race.Telemetry.valid(reloaded.best_telemetry.get("cima"),race.track.length_m),"the personal-best telemetry is read back from its file")
+		check(written and Race.Telemetry.valid(reloaded.best_telemetry.get("monza"),race.track.length_m),"the personal-best telemetry is read back from its file")
 		for suffix in ["",".new"]:
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(writer.telemetry_file()+suffix))
 		var graph := race.telemetry_graph()

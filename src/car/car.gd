@@ -103,6 +103,7 @@ var gear := 1
 var rpm := IDLE_RPM
 var wheel_angle := 0.0
 var gas := 0.0
+var front_scrub := 0.0
 var slipped := 0.0
 var body_slip := 0.0
 var aids := {"steering":true,"traction":true,"abs":true,"stability":true}
@@ -133,6 +134,8 @@ var engine_gain := 0.8
 var effects_gain := 0.8
 var delivered_load := 0.0
 var player_audio := false
+var tunnel_bus: StringName
+var tunnel_delay: AudioEffectDelay
 var car_contacts := 0
 signal touched(other: Node)
 # Any contact, with the closing speed in m/s; the race throws sparks from the harder ones.
@@ -178,6 +181,7 @@ var aero_front := DOWNFORCE_FRONT_SHARE
 var aero_scale := 1.0
 var shifts := 0
 var last_shift_up := true
+var rain_flash := 0.0
 var rear_lamp: MeshInstance3D
 var lamp_on := StandardMaterial3D.new()
 var lamp_off := StandardMaterial3D.new()
@@ -215,7 +219,7 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 	lamp_on.emission_enabled = true
 	lamp_on.emission = Color("#fa3928")
 	lamp_off.albedo_color = Color("#66302a")
-	rear_lamp = part(Vector3(0.20,0.14,0.07),Vector3(0,0.53,-1.79),lamp_off)
+	rear_lamp = part(Vector3(0.28,0.19,0.08),Vector3(0,0.53,-1.88),lamp_off)
 	var tire := CylinderMesh.new()
 	tire.top_radius = WHEEL_RADIUS
 	tire.bottom_radius = WHEEL_RADIUS
@@ -378,6 +382,7 @@ func place(at: Vector3, ahead: Vector3, station: float, offset: float, up := Vec
 	delivered_load = 0.0
 	gas = 0
 	slipped = 0
+	front_scrub = 0.0
 	body_slip = 0
 	shift_timer = 0
 	traction_cut = 1.0
@@ -639,8 +644,12 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 	# Apply the averaged tyre forces. At very low speed each force is limited to what
 	# stops that corner of the car within one tick, so a parked car does not creep or jitter.
 	var corner_mass := MASS_KG*0.25
+	var scrub := 0.0
 	for i in range(4):
 		if not grounded[i]: continue
+		if i<2 and wheel_surface[i]!=2:
+			var lateral := absf(side_speed[i])/maxf(absf(long_speed[i]),SLIP_REFERENCE_SPEED)
+			scrub = maxf(scrub,smoothstep(0.55,1.14,lateral/tan(PEAK_SLIP_ANGLE)))
 		var along := sum_long[i]/SUBSTEPS
 		var across := sum_side[i]/SUBSTEPS
 		across = clampf(across,-corner_mass*absf(side_speed[i])/dt,corner_mass*absf(side_speed[i])/dt)
@@ -648,6 +657,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		if along*long_speed[i]<0 and absf(spin[i]*WHEEL_RADIUS)<=absf(long_speed[i]):
 			along = clampf(along,-corner_mass*absf(long_speed[i])/dt,corner_mass*absf(long_speed[i])/dt)
 		apply_force(axis_forward[i]*along+axis_left[i]*across,contacts[i]-global_position)
+	front_scrub = move_toward(front_scrub,scrub,dt*(13.0 if scrub>front_scrub else 6.0))
 	slipped = clampf((most_slip-0.9)*2.0,0,1)
 	for i in range(4):
 		wheel_grounded[i] = grounded[i]
@@ -670,7 +680,8 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		if i<2: wheel_nodes[i].rotation.y = wheel_angle
 		turned[i] = fposmod(turned[i]+spin[i]*dt,TAU)
 		spin_nodes[i].rotation.x = turned[i]
-	rear_lamp.material_override = lamp_on if pedal > 0.15 else lamp_off
+	rain_flash = fmod(rain_flash+dt,0.46)
+	rear_lamp.material_override = lamp_on if pedal>0.15 or (weather_grip<1.0 and rain_flash<0.29) else lamp_off
 
 func shift(dt: float) -> void:
 	shift_timer = maxf(0,shift_timer-dt)
@@ -686,9 +697,40 @@ func shift(dt: float) -> void:
 		shifts += 1
 		last_shift_up = false
 
+func set_tunnel_echo(amount: float) -> void:
+	if amount <= 0.0:
+		if tunnel_delay != null: clear_tunnel_echo()
+		return
+	if tunnel_delay == null:
+		tunnel_bus = StringName("TunnelEngine%d" % get_instance_id())
+		AudioServer.add_bus()
+		var index := AudioServer.bus_count-1
+		AudioServer.set_bus_name(index,tunnel_bus)
+		tunnel_delay = AudioEffectDelay.new()
+		tunnel_delay.tap1_delay_ms = 58
+		tunnel_delay.tap2_delay_ms = 107
+		tunnel_delay.tap1_pan = -0.25
+		tunnel_delay.tap2_pan = 0.30
+		AudioServer.add_bus_effect(index,tunnel_delay)
+		for voice in [engine_voice,engine_off_voice,exhaust_voice,shift_voice,pop_voice]:
+			voice.bus = tunnel_bus
+	tunnel_delay.tap1_level_db = linear_to_db(maxf(0.0001,0.26*amount))
+	tunnel_delay.tap2_level_db = linear_to_db(maxf(0.0001,0.13*amount))
+
+func clear_tunnel_echo() -> void:
+	for voice in [engine_voice,engine_off_voice,exhaust_voice,shift_voice,pop_voice]:
+		voice.bus = &"Master"
+	var index := AudioServer.get_bus_index(tunnel_bus)
+	if index > 0: AudioServer.remove_bus(index)
+	tunnel_delay = null
+
+func _exit_tree() -> void:
+	if tunnel_delay != null: clear_tunnel_echo()
+
 func stop_audio() -> void:
 	for voice in [engine_voice,engine_off_voice,shift_voice,pop_voice,tire_voice,impact_voice,exhaust_voice,curb_voice]:
 		voice.stop()
+	set_tunnel_echo(0.0)
 	heard_shifts = shifts
 	held_gas = 0.0
 	load_mix = 0.0
@@ -711,12 +753,13 @@ func update_audio(curbed_section := false, dt := 0.016667, nose_view := false) -
 	engine_voice.volume_db = -7.0+revs*2.0+level+linear_to_db(maxf(load_mix,0.00001))
 	engine_off_voice.volume_db = -8.0+revs*2.0+level+linear_to_db(maxf(1.0-load_mix,0.00001))
 	var resonance := smoothstep(6800.0,UPSHIFT_RPM,rpm)*load_mix
-	exhaust_voice.volume_db = -13.0+level+linear_to_db(maxf(resonance,0.00001))
+	var exhaust_focus := (-4.0 if nose_view else 1.5) if player_audio else 0.0
+	exhaust_voice.volume_db = -13.0+exhaust_focus+level+linear_to_db(maxf(resonance,0.00001))
 	if shifts!=heard_shifts:
 		heard_shifts = shifts
 		if engine_gain>0:
 			shift_voice.pitch_scale = 1.0 if last_shift_up else 0.85
-			shift_voice.volume_db = level-(9.0 if last_shift_up else 13.0)
+			shift_voice.volume_db = level+(3.0 if player_audio else 0.0)-(9.0 if last_shift_up else 13.0)
 			shift_voice.play()
 			shift_sounds += 1
 	# Lifting sharply at high revs pops the exhaust.
@@ -726,7 +769,11 @@ func update_audio(curbed_section := false, dt := 0.016667, nose_view := false) -
 		pop_voice.play()
 		pop_sounds += 1
 	held_gas = gas if gas>held_gas else move_toward(held_gas,gas,dt*2.5)
-	tire_voice.volume_db = linear_to_db(maxf(0.0003,slipped*clampf(speed/14.0,0,1)*0.16*effects_gain))
+	var tyre_mix := slipped*0.16
+	if player_audio:
+		tyre_mix = maxf(tyre_mix,front_scrub*(0.24 if nose_view else 0.14))
+		tire_voice.pitch_scale = 0.84+front_scrub*0.34
+	tire_voice.volume_db = linear_to_db(maxf(0.00001,tyre_mix*clampf(speed/14.0,0,1)*effects_gain))
 	var wheels := 0
 	if curbed_section and speed>3.0 and effects_gain>0:
 		for i in range(4):

@@ -2,9 +2,8 @@ extends Node3D
 
 # Coordinates are measured in metres along the road and to the driver's right.
 const HALF_WIDTH := 8.5
+var sector_splits := Vector2(0.35,0.70)
 const START := 34.0
-const TURN_IN := 174.0
-const FINISH := 400.0
 const LINE := 63.0
 const STEP := 2.0
 # Car limits measured with every aid on; tests/car_handling.gd checks them against the car.
@@ -66,7 +65,8 @@ const PIT_JOIN := 6.5
 const PIT_SPEED := 22.2
 const PIT_BOX_GAP := 10.0
 var length_m := 0.0
-var sprint_finish := FINISH
+# Where the opening sprint ends, in metres along the lap; each circuit sets it.
+var sprint_finish := 0.0
 var pit_from := -130.0
 var pit_to := 95.0
 var pit_taper := 80.0
@@ -80,9 +80,6 @@ var line := PackedFloat32Array()
 var line_curvature := PackedFloat32Array()
 var line_length := PackedFloat32Array()
 var curb_reference := PackedFloat32Array()
-# Centreline stations for the marked bends, measured from the same curve as the road.
-var marked_apexes := PackedFloat32Array()
-const RETURN_CORNERS := {1:"PINE RIDGE", 4:"THE ESSES", 7:"HOME TURN"}
 var centres := PackedVector3Array()
 var headings := PackedFloat32Array()
 # Start lights under the gantry, and where the crowd sits, for the race to light and to play.
@@ -90,6 +87,15 @@ var start_lamps: Array[MeshInstance3D] = []
 var lamp_lit := StandardMaterial3D.new()
 var lamp_dark := StandardMaterial3D.new()
 var crowd_spots := PackedVector3Array()
+enum Pavement { NONE, ASPHALT, KERB }
+const ROAD_SHADER := preload("res://src/tracks/road_surface.gdshader")
+var pavement_materials := {}
+var mast_heads: Array[Vector3] = []
+var wet_lights: Array[OmniLight3D] = []
+var last_light_view := Vector3.INF
+const GROUND_SHADER := preload("res://src/tracks/trackside_ground.gdshader")
+var ground_materials := {}
+var tree_material := StandardMaterial3D.new()
 var batches := {}
 var materials := {}
 
@@ -105,55 +111,13 @@ func _ready() -> void:
 	build_road()
 	build_scenery()
 
+# Each circuit builds its own centreline, headings and lap length.
 func build_layout() -> void:
-	# Cima's straight is short and starts out of a bend, so its pit lane tapers quickly.
-	pit_taper = 50.0
-	var point := Vector3.ZERO
-	var heading := 0.0
-	for i in range(235):
-		centres.append(point)
-		headings.append(heading)
-		var s := i * STEP
-		var curve := 0.0
-		if s >= TURN_IN and s < 212.0:
-			curve = 1.0 / 25.0
-		elif s >= 265.0 and s < 321.0:
-			curve = -1.0 / 77.0
-		var mid := heading + curve * STEP * 0.5
-		point += Vector3(sin(mid), 0, -cos(mid)) * STEP
-		heading += curve * STEP
-	close_loop()
-
-func close_loop() -> void:
-	var path := Curve3D.new()
-	var last := centres[centres.size()-1]
-	var h := headings[headings.size()-1]
-	path.add_point(last, Vector3.ZERO, Vector3(sin(h),0,-cos(h))*48)
-	path.add_point(Vector3(292,0,-380),Vector3(-45,0,-12),Vector3(44,0,12))
-	path.add_point(Vector3(342,0,-253),Vector3(0,0,-45),Vector3(0,0,49))
-	path.add_point(Vector3(314,0,-152),Vector3(29,0,-27),Vector3(-11,0,11))
-	path.add_point(Vector3(285,0,-106),Vector3(0,0,-20),Vector3(0,0,20))
-	path.add_point(Vector3(300,0,-62),Vector3(0,0,-18),Vector3(0,0,24))
-	path.add_point(Vector3(227,0,56),Vector3(26,0,-30),Vector3(-34,0,38))
-	path.add_point(Vector3(83,0,113),Vector3(43,0,0),Vector3(-49,0,0))
-	path.add_point(Vector3.ZERO,Vector3(0,0,53),Vector3.ZERO)
-	var return_start := (centres.size()-1)*STEP
-	var metres := path.get_baked_length()
-	var count := ceili(metres/STEP)
-	for i in range(1,count+1):
-		var station := metres*i/count
-		centres.append(path.sample_baked(station,true))
-		var heading := path.sample_baked(minf(station+0.5,metres))-path.sample_baked(maxf(station-0.5,0))
-		headings.append(atan2(heading.x,-heading.z))
-	for point_index: int in RETURN_CORNERS:
-		var offset := path.get_closest_offset(path.get_point_position(point_index))
-		marked_apexes.append(return_start+offset/metres*count*STEP)
-	headings[headings.size()-1] = 0.0
-	length_m = (centres.size()-1)*STEP
+	pass
 
 func build_curb_reference() -> void:
-	# Cima's return-loop curbs mark bends tighter than this fixed speed rule. It is
-	# independent of the rivals so that tuning them never moves a curb.
+	# Curbs mark bends tighter than this fixed speed rule. It is independent of the
+	# rivals so that tuning them never moves a curb.
 	var segments := centres.size()-1
 	curb_reference.resize(segments)
 	for i in range(segments):
@@ -250,10 +214,7 @@ func styled_driver(width: float, apex_shift: float, grip: float, braking: float,
 
 # Named corners as [station, name], for the Time Trial debrief.
 func corner_marks() -> Array:
-	var marks := [[TURN_IN,"TURN 1"]]
-	var names := RETURN_CORNERS.values()
-	for k in range(marked_apexes.size()): marks.append([marked_apexes[k],names[k]])
-	return marks
+	return []
 
 # The first named corner between two stations, or "" when there is none.
 func corner_between(from_s: float, to_s: float) -> String:
@@ -518,24 +479,48 @@ func paint(m: StandardMaterial3D, color: Color) -> void:
 	if wet:
 		m.roughness = 0.28 if color.get_luminance()<0.32 or color==Color("#f2f0d8") else 0.6
 
+func ground_material(color: Color) -> ShaderMaterial:
+	if not ground_materials.has(color):
+		var m := ShaderMaterial.new()
+		m.shader = GROUND_SHADER
+		m.set_shader_parameter("ground_color",color)
+		m.set_shader_parameter("wet",wet)
+		ground_materials[color] = m
+	return ground_materials[color]
+
 func set_wet(value: bool) -> void:
 	wet = value
+	paint(tree_material,Color.WHITE)
 	for color: Color in materials:
 		paint(materials[color],color)
+	for ground: ShaderMaterial in ground_materials.values():
+		ground.set_shader_parameter("wet",wet)
+	for m: ShaderMaterial in pavement_materials.values():
+		m.set_shader_parameter("wet",wet)
+	if not wet: hide_wet_lights()
 
-func ribbon(s: float, end: float, left: float, right: float, height: float, color: Color) -> void:
+func ribbon(s: float, end: float, left: float, right: float, height: float, color: Color, pavement := Pavement.NONE) -> void:
 	# On a banked road, wide strips are drawn in pieces that match the collision strips.
 	if not banks.is_empty() and right-left>BANK_REACH*0.5+0.01:
 		var pieces := ceili((right-left)/(BANK_REACH*0.5))
 		for k in range(pieces):
-			ribbon(s,end,lerpf(left,right,float(k)/pieces),lerpf(left,right,float(k+1)/pieces),height,color)
+			ribbon(s,end,lerpf(left,right,float(k)/pieces),lerpf(left,right,float(k+1)/pieces),height,color,pavement)
 		return
-	if not batches.has(color):
+	var key: Variant = color if pavement==Pavement.NONE else pavement
+	if not batches.has(key):
 		var surface := SurfaceTool.new()
 		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-		surface.set_material(material(color))
-		batches[color] = surface
-	var st: SurfaceTool = batches[color]
+		if pavement==Pavement.NONE:
+			surface.set_material(material(color))
+		else:
+			var m := ShaderMaterial.new()
+			m.shader = ROAD_SHADER
+			m.set_shader_parameter("wet",wet)
+			m.set_shader_parameter("kerb",pavement==Pavement.KERB)
+			pavement_materials[pavement] = m
+			surface.set_material(m)
+		batches[key] = surface
+	var st: SurfaceTool = batches[key]
 	var lift := Vector3.UP * height
 	var a := road(s,left) + lift
 	var b := road(s,right) + lift
@@ -543,13 +528,37 @@ func ribbon(s: float, end: float, left: float, right: float, height: float, colo
 	var d := road(end,right) + lift
 	# Banked road faces tilt; a flat one keeps a straight-up normal.
 	var normal := Vector3.UP
-	if not banks.is_empty():
+	var reverse_faces := false
+	if pavement!=Pavement.NONE or not banks.is_empty():
 		normal = (c-a).cross(b-a).normalized()
-		if normal.y<0: normal = -normal
+		if normal.y<0:
+			reverse_faces = true
+			normal = -normal
 		if not normal.is_finite(): normal = Vector3.UP
-	for v in [a,b,c,b,d,c]:
-		st.set_normal(normal)
-		st.add_vertex(v)
+	var vertices := [a,b,c,b,d,c]
+	if pavement!=Pavement.NONE:
+		var entry := wear_at(s)
+		var exit := wear_at(end)
+		var lanes := [left,right,left,right,right,left]
+		var order := [0,2,1,3,5,4] if reverse_faces else [0,1,2,3,4,5]
+		for j: int in order:
+			var at_end := j==2 or j>=4
+			st.set_color(color)
+			st.set_uv(Vector2(lanes[j],end if at_end else s))
+			st.set_uv2(exit if at_end else entry)
+			st.set_normal(normal)
+			st.add_vertex(vertices[j])
+	else:
+		for v: Vector3 in vertices:
+			st.set_normal(normal)
+			st.add_vertex(v)
+
+# UV2 carries the racing line offset and braking intensity at each end of a road segment.
+func wear_at(s: float) -> Vector2:
+	var before := target_speed(s-8.0)
+	var after := target_speed(s+8.0)
+	var deceleration := (before*before-after*after)/32.0
+	return Vector2(line_at(s),smoothstep(1.2,8.0,deceleration))
 
 func block(size: Vector3, pos: Vector3, color: Color) -> MeshInstance3D:
 	var item := MeshInstance3D.new()
@@ -594,11 +603,12 @@ func landmark_block(size: Vector3, s: float, lane: float, lift: float, color: Co
 	item.name = "Landmark%d" % landmark_count
 	return item
 
-func has_outside_runoff(s: float) -> bool:
-	return s>=148 and s<228
+func has_outside_runoff(_s: float) -> bool:
+	return false
 
 func build_ground() -> void:
-	block(ground_size,ground_centre+Vector3.DOWN*0.535, Color("#939b66"))
+	var turf := block(ground_size,ground_centre+Vector3.DOWN*0.535,Color("#939b66"))
+	turf.material_override = ground_material(Color("#939b66"))
 	var ground := StaticBody3D.new()
 	var shape := CollisionShape3D.new()
 	var box := BoxShape3D.new()
@@ -608,6 +618,12 @@ func build_ground() -> void:
 	ground.add_child(shape)
 	add_child(ground)
 
+func tunnel_cover(_s: float) -> float:
+	return 0.0
+
+func asphalt_color(_s: float) -> Color:
+	return Color("#454953")
+
 func build_road() -> void:
 	build_ground()
 	var chalk := Color("#f2f0d8")
@@ -615,12 +631,12 @@ func build_road() -> void:
 	var runoff_side := -1.0
 	for i in range(segments):
 		var s := i * STEP
-		ribbon(s,s+STEP,-HALF_WIDTH,HALF_WIDTH,0.012,Color("#454953"))
+		ribbon(s,s+STEP,-HALF_WIDTH,HALF_WIDTH,0.012,asphalt_color(s+STEP*0.5),Pavement.ASPHALT)
 		for side in [-1.0, 1.0]:
 			ribbon(s,s+STEP,side*(HALF_WIDTH-0.18),side*HALF_WIDTH,0.022,chalk)
 			if has_curb(s):
 				var curb := chalk if i % 4 < 2 else Color("#e66c4e")
-				ribbon(s,s+STEP,side*HALF_WIDTH,side*(HALF_WIDTH+1.05),0.024,curb)
+				ribbon(s,s+STEP,side*HALF_WIDTH,side*(HALF_WIDTH+1.05),0.024,curb,Pavement.KERB)
 		if has_outside_runoff(s):
 			# Runoff lies outside the local bend: left of a right-hander, right of a left-hander.
 			var turn := angle_difference(headings[posmod(i-4,segments)],headings[(i+4)%segments])
@@ -713,17 +729,39 @@ func build_pit_surface(chalk: Color) -> void:
 			st.set_normal(Vector3.UP)
 			st.add_vertex(v+Vector3.UP*0.011)
 		if d>=pit_taper and d<span-pit_taper:
+			ribbon(s,s+STEP,edge,PIT_EDGE+0.65,0.012,tarmac)
 			ribbon(s,s+STEP,PIT_WALL+0.45,PIT_WALL+0.6,0.02,chalk)
 			ribbon(s,s+STEP,PIT_EDGE-0.15,PIT_EDGE,0.02,chalk)
+			if k%4==0: ribbon(s,s+STEP,PIT_BOX-1.65,PIT_BOX-1.48,0.026,chalk)
+		elif edge>HALF_WIDTH+0.45 and next_edge>HALF_WIDTH+0.45:
+			var border: SurfaceTool = batches[chalk]
+			for v: Vector3 in [b,b-across(s)*0.18,e,e,b-across(s)*0.18,e-across(s+STEP)*0.18]:
+				border.set_normal(Vector3.UP)
+				border.add_vertex(v+Vector3.UP*0.027)
 	# The player uses the gold box.
 	for i in range(11):
 		var s := LINE+pit_from+pit_box_at(i)
 		var near := PIT_BOX-1.4
 		var far := PIT_EDGE-0.15
-		if i==0: ribbon(s-3.0,s+3.0,near,far,0.018,Color("#c99a45"))
+		var box_color := Color("#c99a45") if i==0 else Color("#666b6f")
+		ribbon(s-3.0,s+3.0,near,far,0.018,box_color)
+		ribbon(s+1.5,s+1.75,near+0.25,near+1.1,0.027,chalk)
+		ribbon(s+1.5,s+1.75,far-1.1,far-0.25,0.027,chalk)
 		ribbon(s-3.0,s-2.85,near,far,0.024,chalk)
 		ribbon(s+2.85,s+3.0,near,far,0.024,chalk)
 		ribbon(s-3.0,s+3.0,near,near+0.15,0.024,chalk)
+
+func build_pit_garages(accent: Color) -> void:
+	var garages := preload("res://src/tracks/pit_garages.gd").new()
+	garages.name = "PitGarages"
+	add_child(garages)
+	var width := pit_box_at(1)-pit_box_at(0)-0.35
+	for i in range(11):
+		var s := LINE+pit_from+pit_box_at(i)
+		var side := across(s)
+		var frame := Transform3D(Basis(side,Vector3.UP,side.cross(Vector3.UP)),road(s,PIT_EDGE+0.65))
+		garages.bay(frame,width,i,accent)
+	garages.finish()
 
 func build_pit_wall() -> void:
 	var span := pit_length()
@@ -735,7 +773,9 @@ func build_pit_wall() -> void:
 		wall.rotation.y = atan2(-direction(s).x,-direction(s).z)
 		wall.create_convex_collision()
 		d += piece
-	sign_at(LINE+pit_from-12.0,18.5,"PIT",3.0,1.3)
+	sign_at(LINE+pit_from-12.0,18.5,"PIT IN",4.5,1.3)
+	sign_at(LINE+pit_from+pit_taper,18.5,"%d" % roundi(PIT_SPEED*3.6),2.0,1.2)
+	sign_at(LINE+pit_to-pit_taper*0.4,18.5,"PIT EXIT",4.8,1.25)
 
 func curb_collision(start: int, end: int, side: float) -> void:
 	# The bevel rises 4 cm across the painted strip. One mesh covers each
@@ -761,12 +801,12 @@ func curb_collision(start: int, end: int, side: float) -> void:
 	body.add_child(shape)
 	add_child(body)
 
-func sign_at(s: float, lane: float, caption: String, width: float, height: float) -> void:
+func sign_at(s: float, lane: float, caption: String, width: float, height: float, braking := false) -> Node3D:
 	var sign_root := Node3D.new()
 	add_child(sign_root)
 	sign_root.position = road(s,lane)
 	sign_root.rotation.y = atan2(-direction(s).x,-direction(s).z)
-	var plate := block(Vector3(width,height,0.20),Vector3.ZERO,Color("#193436"))
+	var plate := block(Vector3(width,height,0.20),Vector3.ZERO,Color("#f4edce") if braking else Color("#193436"))
 	plate.reparent(sign_root,false)
 	plate.position.y = 1.1+height*0.5
 	var post := block(Vector3(0.16,1.3,0.18),Vector3.ZERO,Color("#717974"))
@@ -776,49 +816,37 @@ func sign_at(s: float, lane: float, caption: String, width: float, height: float
 	label.text = caption
 	label.font_size = 68
 	label.pixel_size = height/100.0
-	label.modulate = Color("#fff4ce")
+	label.modulate = Color("#121921") if braking else Color("#fff4ce")
 	label.outline_size = 0
 	plate.add_child(label)
 	label.position.z = 0.12
+	if braking:
+		var bars := clampi(roundi(float(caption)/50.0),1,3)
+		for i in range(bars):
+			var marker := block(Vector3(0.17,0.15,0.05),Vector3.ZERO,Color("#18212b"))
+			marker.reparent(plate,false)
+			marker.position = Vector3(width*0.39,-0.34+i*0.23,0.12)
+	return sign_root
 
-func mark_corner(apex: float, title: String) -> void:
-	var approach := direction(apex-14.0)
-	var exit_direction := direction(apex+14.0)
-	# Road headings increase clockwise in the X/Z plane.
-	var turn := Vector2(approach.x,approach.z).cross(Vector2(exit_direction.x,exit_direction.z))
-	var outside := -10.8 if turn>0 else 10.8
-	var arrow := "→" if turn>0 else "←"
-	sign_at(apex-50,outside,"50",3.2,1.55)
-	sign_at(apex-25,outside,"25   "+arrow,4.0,1.55)
-	sign_at(apex,outside*1.3,title,8.0,1.55)
+# Each circuit places its own gantry, boards, stands and trees.
+const Grandstand := preload("res://src/tracks/grandstand.gd")
+
+func grandstand(s: float,lane: float,length_m: float,rows: int,accent: Color,covered := false) -> void:
+	var front := road(s,lane)
+	var outward := across(s)*signf(lane)
+	var along := outward.cross(Vector3.UP)
+	for x: float in [-1.2,rows*0.72,rows*1.45]:
+		for z in range(ceili(length_m/4.0)+1):
+			var offset := minf(z*4.0,length_m)-length_m*0.5
+			if not clear_of_road(front+outward*x+along*offset,HALF_WIDTH+1.8): return
+	var stand := Grandstand.new()
+	stand.name = "Grandstand"
+	stand.transform = Transform3D(Basis(outward,Vector3.UP,along),front)
+	add_child(stand,true)
+	stand.populate(length_m,rows,accent,covered,roundi(s*10.0+lane*31.0))
 
 func build_scenery() -> void:
-	build_start_bridge()
-	for distance in [100, 50, 25]:
-		sign_at(TURN_IN-distance, -10.4, str(distance), 3.2, 1.55)
-	sign_at(149, 14, "CIMA   /   01", 11, 2.1)
-	crowd_spots.append(road(184,-28)+Vector3.UP*3.0)
-	sign_at(FINISH, -11, "S1", 3.0, 1.4)
-	var corner_names := RETURN_CORNERS.values()
-	for i in range(marked_apexes.size()):
-		mark_corner(marked_apexes[i],corner_names[i])
-	for i in range(7):
-		var garage := block(Vector3(7.5,3.6,5.0),road(23+i*8,20.5)+Vector3.UP*1.8,Color("#d3c4a4"))
-		garage.rotation.y = PI*0.5
-		block(Vector3(5.6,0.23,7.8),garage.position+Vector3.UP*1.92,Color("#356f69"))
-		block(Vector3(0.15,2.5,5.6),garage.position+Vector3(-2.52,-0.60,0),Color("#475d59"))
-	# A stepped spectator stand marks the outside of the first turn.
-	for i in range(5):
-		block(Vector3(27,1.0+i*0.65,2.2),road(184,-24-i*2.1)+Vector3.UP*(0.5+i*0.325),Color("#bec5ae"))
-	for i in range(12):
-		var p := road(156+i*5.0,-20)
-		var fence := block(Vector3(0.8,0.95,4.8),p+Vector3.UP*0.475,Color("#f0dfb5") if i%2==0 else Color("#387670"))
-		fence.rotation.y = atan2(-direction(156+i*5.0).x,-direction(156+i*5.0).z)
-		fence.create_convex_collision()
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 831
-	build_forest(rng,360)
-	build_mountains(rng)
+	pass
 
 func forest_floor(location: Vector3) -> Vector3:
 	return location
@@ -842,46 +870,55 @@ func build_forest(rng: RandomNumberGenerator, count: int) -> void:
 			continue
 		var tree_scale := Vector3(height*0.42,height,height*0.42)
 		trees.append(Transform3D(Basis(Vector3.UP,rng.randf_range(0,TAU)).scaled(tree_scale),forest_floor(location)+Vector3.UP*(height*0.48)))
-	var pine := CylinderMesh.new()
-	pine.top_radius = 0
-	pine.bottom_radius = 0.49
-	pine.height = 1
-	pine.radial_segments = 7
-	pine.rings = 0
-	pine.material = material(Color("#426e5d"))
-	var grove := MultiMesh.new()
-	grove.transform_format = MultiMesh.TRANSFORM_3D
-	grove.use_colors = true
-	grove.mesh = pine
-	grove.instance_count = trees.size()
-	for i in range(trees.size()):
-		grove.set_instance_transform(i,trees[i])
-		var tint := rng.randf_range(0.74,1)
-		grove.set_instance_color(i,Color(tint,tint,0.94))
-	pine.material.vertex_color_use_as_albedo = true
-	var forest := MultiMeshInstance3D.new()
-	forest.multimesh = grove
-	add_child(forest)
+	tree_material.vertex_color_use_as_albedo = true
+	tree_material.vertex_color_is_srgb = true
+	paint(tree_material,Color.WHITE)
+	for species in range(2):
+		var grove := MultiMesh.new()
+		grove.transform_format = MultiMesh.TRANSFORM_3D
+		grove.use_colors = true
+		grove.mesh = tree_mesh(species==0)
+		grove.instance_count = floori((trees.size()+1-species)*0.5)
+		for i in range(grove.instance_count):
+			grove.set_instance_transform(i,trees[2*i+species])
+			var tint := rng.randf_range(0.79,1.0)
+			grove.set_instance_color(i,Color(tint,tint,0.92))
+		var forest := MultiMeshInstance3D.new()
+		forest.multimesh = grove
+		add_child(forest)
+
+# Both profiles share a short exposed trunk. Ring heights are fractions of tree height.
+func tree_mesh(conifer: bool) -> ArrayMesh:
+	var profile := [Vector2(0.055,-0.48),Vector2(0.045,-0.23),Vector2(0.52,-0.21),
+		Vector2(0.30,0.05),Vector2(0.40,0.02),Vector2(0.01,0.52)] if conifer else [
+		Vector2(0.065,-0.48),Vector2(0.055,-0.20),Vector2(0.39,-0.16),
+		Vector2(0.61,0.02),Vector2(0.50,0.22),Vector2(0.24,0.34),Vector2(0.01,0.36)]
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var foliage := Color("#3e6654") if conifer else Color("#587747")
+	for band in range(profile.size()-1):
+		for side in range(7):
+			var points := PackedVector3Array()
+			for ring: int in [band,band+1]:
+				var section: Vector2 = profile[ring]
+				for k in range(2):
+					var angle := TAU*((side+k)%7)/7.0
+					var radius := section.x*(1.0+0.09*sin(3.0*angle+ring))
+					points.append(Vector3(cos(angle)*radius,section.y,sin(angle)*radius))
+			var normal := (points[2]-points[0]).cross(points[1]-points[0]).normalized()
+			var shade := Color("#695548") if band==0 else foliage.lightened(0.035*band)
+			for j: int in [0,1,2,1,3,2]:
+				surface.set_color(shade)
+				surface.set_normal(normal)
+				surface.add_vertex(points[j])
+	surface.set_material(tree_material)
+	surface.index()
+	return surface.commit()
 
 func tree_excluded(s: float,side: float) -> bool:
-	return (s>150 and s<231 and side<0) or (s>120 and s<240 and side>0) or in_landmark_zone(s,side)
+	return in_landmark_zone(s,side)
 
-func build_mountains(rng: RandomNumberGenerator) -> void:
-	for i in range(46):
-		var angle := TAU*i/46
-		var peak := MeshInstance3D.new()
-		var cone := CylinderMesh.new()
-		cone.radial_segments = 6
-		cone.rings = 0
-		cone.top_radius = 0
-		cone.bottom_radius = rng.randf_range(65,145)
-		cone.height = rng.randf_range(50,118)
-		cone.material = material(Color("#738b80") if i%2==0 else Color("#91a297"))
-		peak.mesh = cone
-		peak.position = Vector3(140+sin(angle)*650,cone.height*0.42,-125+cos(angle)*650)
-		add_child(peak)
-
-func build_start_bridge(caption := "C I M A     /     G R A N D   P R I X") -> void:
+func build_start_bridge(caption: String) -> void:
 	var s := 63.0
 	var ink := Color("#224843")
 	for side in [-1.0,1.0]:
@@ -917,6 +954,33 @@ func build_start_bridge(caption := "C I M A     /     G R A N D   P R I X") -> v
 func set_night(value: bool) -> void:
 	if value and floodlights==null: build_floodlights()
 	if floodlights!=null: floodlights.visible = value
+	if not value: hide_wet_lights()
+
+func hide_wet_lights() -> void:
+	for light in wet_lights: light.hide()
+	last_light_view = Vector3.INF
+
+# Reuse four lamps near the camera so a full lap of masts fits the compatibility renderer.
+func update_wet_lights(view: Vector3) -> void:
+	if not wet or floodlights==null or not floodlights.visible or mast_heads.is_empty(): return
+	if view.distance_squared_to(last_light_view)<36.0: return
+	last_light_view = view
+	var nearby: Array[Vector3] = []
+	for head in mast_heads:
+		if view.distance_squared_to(head)<100.0*100.0: nearby.append(head)
+	nearby.sort_custom(func(a: Vector3,b: Vector3) -> bool: return view.distance_squared_to(a)<view.distance_squared_to(b))
+	var count := mini(nearby.size(),4)
+	while wet_lights.size()<count:
+		var light := OmniLight3D.new()
+		light.light_color = Color("#fff1cf")
+		light.light_energy = 1.25
+		light.omni_range = 43.0
+		light.omni_attenuation = 0.65
+		add_child(light)
+		wet_lights.append(light)
+	for i in range(wet_lights.size()):
+		wet_lights[i].visible = i<count
+		if i<count: wet_lights[i].position = nearby[i]
 
 const MAST_SPACING := 46.0
 const MAST_LANE := 23.0
@@ -947,7 +1011,9 @@ func build_floodlights() -> void:
 		var top := base+Vector3.UP*MAST_HEIGHT
 		steel.append_from(box,0,Transform3D(facing*Basis.from_scale(Vector3(0.45,MAST_HEIGHT,0.45)),base+Vector3.UP*MAST_HEIGHT*0.5))
 		steel.append_from(box,0,Transform3D(facing*Basis.from_scale(Vector3(3.2,0.3,0.3)),top+toward_road*1.4))
-		lamps.append_from(box,0,Transform3D(facing*Basis.from_scale(Vector3(1.2,0.7,3.4)),top+toward_road*2.4-Vector3.UP*0.5))
+		var head := top+toward_road*2.4-Vector3.UP*0.5
+		mast_heads.append(head)
+		lamps.append_from(box,0,Transform3D(facing*Basis.from_scale(Vector3(1.2,0.7,3.4)),head))
 		masts += 1
 	floodlight_count = masts
 	if masts==0: return

@@ -71,14 +71,14 @@ func begin() -> void:
 	race = preload("res://src/race/race.tscn").instantiate()
 	root.add_child(race)
 	fresh_profile()
-	race.select_circuit("cima",false)
+	race.select_circuit("monza",false)
 	race.start_rng.seed = 1
 	check_team_preview()
 	if OS.get_cmdline_user_args().has("selector_only"):
 		quit(1 if failures else 0)
 		return
 	check_team_grid()
-	race.select_circuit("cima",false)
+	race.select_circuit("monza",false)
 	check_tie_break()
 	check_menu()
 	check_timing()
@@ -86,7 +86,7 @@ func begin() -> void:
 	check_settings()
 	check_landmarks()
 	check_interrupted()
-	race.select_circuit("cima",false)
+	race.select_circuit("monza",false)
 	race.menu_command("home")
 	race.menu_command("championship")
 	phase = "retire"
@@ -209,14 +209,14 @@ func check_menu() -> void:
 	race.profile.season_round = 0
 	race.menu.show_page("circuits")
 	var shown := buttons()
-	check(shown.size()==Profile.CIRCUITS.size()+1 and shown[1].begins_with("Monza"),"the circuit picker lists every circuit and Back")
+	check(shown.size()==Profile.CIRCUITS.size()+1 and shown[0].begins_with("Monza"),"the circuit picker lists every circuit and Back")
 	check(race.menu.outlines.size()==Profile.CIRCUITS.size() and race.menu.outlines.values().all(func(points: PackedVector2Array) -> bool: return points.size()>20),"every circuit has an outline")
 	var before := race.track.get_instance_id()
-	race.menu_command("circuit_cima")
-	check(race.track.get_instance_id()==before and race.menu.page=="home","choosing the current circuit loads nothing")
 	race.menu_command("circuit_monza")
-	check(race.profile.circuit=="monza" and race.track.length_m>5700,"choosing a circuit loads it once")
-	race.select_circuit("cima",false)
+	check(race.track.get_instance_id()==before and race.menu.page=="home","choosing the current circuit loads nothing")
+	race.menu_command("circuit_spa")
+	check(race.profile.circuit=="spa" and race.track.length_m>7000,"choosing a circuit loads it once")
+	race.select_circuit("monza",false)
 	check(Sound.ui_sample("move").data.size()>0 and Sound.ui_sample("confirm").data.size()>0,"the menu has sounds")
 	check(str(ProjectSettings.get_setting("gui/theme/custom_font",""))=="res://assets/ui_font.tres","the interface uses the game font")
 
@@ -344,7 +344,7 @@ func step() -> void:
 				check(points[0]==0 and points.reduce(func(a,b): return a+b)==27,"retiring scores nothing and the rivals score by running order")
 				check(race.profile.season_round==2 and race.menu.notice.begins_with("Retired"),"retiring moves the championship on")
 				fresh_profile()
-				race.select_circuit("cima",false)
+				race.select_circuit("monza",false)
 				race.menu_command("championship")
 				phase = "close"
 				ticks = 0
@@ -360,7 +360,7 @@ func step() -> void:
 				check(race.profile.season_points.reduce(func(a,b): return a+b)==27,"a second close request scores nothing more")
 				race.open_home()
 				race.profile.season_round = 0
-				race.select_circuit("cima",false)
+				race.select_circuit("monza",false)
 				race.menu_command("championship")
 				phase = "classify"
 				ticks = 0
@@ -395,8 +395,8 @@ func step() -> void:
 				race.menu_command("sprint")
 				phase = "sprint"
 				ticks = 0
-			elif ticks>60*80:
-				check(false,"the round is classified within 80 s")
+			elif ticks>60*200:
+				check(false,"the round is classified within 200 s")
 				finish()
 		"sprint":
 			if ticks==2:

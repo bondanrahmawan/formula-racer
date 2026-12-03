@@ -103,13 +103,42 @@ func has_curb(station: float) -> bool:
 
 
 func build_corner_boards(corner_ranges: Array, braking_corners: Array) -> void:
+	reflector_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	reflector_material.albedo_color = Color("#f2cf76")
 	for i in range(corner_ranges.size()):
 		var entry := bends[i].x
 		var approach := direction(entry-12)
 		var turn := direction(entry+18)
 		var side := -1.0 if Vector2(approach.x,approach.z).cross(Vector2(turn.x,turn.z))>0 else 1.0
 		if braking_corners.has(i):
-			for distance in [150,100,50]:
-				sign_at(entry-distance,side*11,str(distance),3.4,1.55)
+			for distance: int in [150,100,50]:
+				var station := entry-distance
+				var lane := cue_lane(station,side)
+				if lane==0.0: continue
+				sign_at(station,lane,str(distance),3.0,1.5,true)
+			var lane := cue_lane(entry-20,side)
+			if lane!=0.0:
+				var panel := sign_at(entry-20,lane,"",1.35,0.76)
+				# An idle marshal panel with a white locator strip, visible under floodlights.
+				var strip := block(Vector3(0.98,0.09,0.05),Vector3.ZERO,Color("#eee4cc"))
+				strip.reparent(panel,false)
+				strip.position = Vector3(0,1.22,0.13)
+			for offset: int in [65,40,15]:
+				var station := entry-offset
+				var marker_lane := cue_lane(station,side)
+				if marker_lane==0.0: continue
+				var post := block(Vector3(0.18,0.72,0.14),road(station,marker_lane)+Vector3.UP*0.36,Color("#384451"))
+				var reflector := block(Vector3(0.22,0.18,0.16),post.position+Vector3.UP*0.22,Color.WHITE)
+				reflector.material_override = reflector_material
 		sign_at(entry+3,side*16,corner_ranges[i][2],10,1.6)
 	sign_at(sprint_finish,-12,"SPRINT",4.8,1.4)
+
+var reflector_material := StandardMaterial3D.new()
+
+func cue_lane(s: float,side: float) -> float:
+	var first := -1.0 if paved_right(s)>0.0 else side
+	for preferred: float in [first,-first]:
+		var lane := preferred*12.0
+		if lane>0 and paved_right(s)>0: continue
+		if clear_of_road(road(s,lane),HALF_WIDTH+2.0): return lane
+	return 0.0
