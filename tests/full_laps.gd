@@ -2,10 +2,10 @@ extends SceneTree
 
 # Every car, the player included, drives one full Quick Race lap on each circuit.
 # The player follows the rival driving logic through controller axis events. Nothing here saves.
-const Race := preload("res://race.gd")
-const Track := preload("res://track.gd")
-const Profile := preload("res://driver_profile.gd")
-const Suzuka := preload("res://suzuka.gd")
+const Race := preload("res://src/race/race.gd")
+const Track := preload("res://src/tracks/track.gd")
+const Profile := preload("res://src/data/driver_profile.gd")
+const Suzuka := preload("res://src/tracks/suzuka.gd")
 const LIMIT_SECONDS := 420
 var race: Race
 var circuits: Array = Profile.CIRCUITS.keys()
@@ -37,19 +37,22 @@ func begin() -> void:
 	# "worn" runs every car on 60% worn tyres with fuel for eight laps, the hardest condition.
 	# "rain" runs on a wet track.
 	var chosen: Array = []
+	var count := 6
 	var skill := 1
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("skill="): skill = int(argument.trim_prefix("skill="))
+		elif argument.begins_with("cars="): count = int(argument.trim_prefix("cars="))
 		elif argument=="worn": worn = true
 		elif argument=="rain": rain = true
 		else: chosen.append(argument)
 	if not chosen.is_empty():
 		circuits = chosen
-	race = preload("res://race.tscn").instantiate()
+	race = preload("res://src/race/race.tscn").instantiate()
 	root.add_child(race)
 	race.profile.persist = false
 	race.profile.options = Profile.DEFAULTS.duplicate()
 	race.profile.options.rival_skill = skill
+	race.profile.options.grid_size = count
 	print("Rival skill ",Profile.SKILL_NAMES[skill],"  worn tyres and full tank" if worn else "","  rain" if rain else "")
 	race.profile.keys = Profile.KEYS.duplicate()
 	race.profile.pads = Profile.PADS.duplicate()
@@ -72,7 +75,10 @@ func next_circuit() -> void:
 	if index>=circuits.size():
 		# One lap is a small sample for one circuit, so overtaking is checked over the whole run.
 		print("Place changes over all circuits: ",all_passes)
-		check(all_passes>=circuits.size(),"cars change places at least once a lap on average")
+		# The pack-racing benchmark was set for the six-car field. A head-to-head
+		# race can finish cleanly in grid order when the leader is faster.
+		if race.cars.size()>=6:
+			check(all_passes>=circuits.size(),"cars change places at least once a lap on average")
 		quit(1 if failures else 0)
 		return
 	var id: String = circuits[index]
@@ -99,7 +105,8 @@ func next_circuit() -> void:
 	passes = 0
 	ticks = 0
 	widest_lane = 0
-	seen_recoveries = [0,0,0,0,0,0]
+	seen_recoveries.resize(race.cars.size())
+	seen_recoveries.fill(0)
 	top_speed = 0
 	top_gear = 1
 	highest = -INF
@@ -139,10 +146,10 @@ func step() -> void:
 		var car := race.cars[i]
 		if absf(car.lane)>widest_lane:
 			widest_lane = absf(car.lane)
-			widest_at = "%s at station %d" % [Race.DRIVERS[i],roundi(fposmod(car.s,race.track.length_m))]
+			widest_at = "%s at station %d" % [race.driver_name(i),roundi(fposmod(car.s,race.track.length_m))]
 		if race.clocks[i].recoveries>seen_recoveries[i]:
 			seen_recoveries[i] = race.clocks[i].recoveries
-			print("  recovery: ",Race.DRIVERS[i]," returned at station ",roundi(fposmod(car.s,race.track.length_m)))
+			print("  recovery: ",race.driver_name(i)," returned at station ",roundi(fposmod(car.s,race.track.length_m)))
 		top_speed = maxf(top_speed,car.speed)
 		top_gear = maxi(top_gear,car.gear)
 		if race.clocks[i].lap<2: done = false
@@ -164,7 +171,7 @@ func step() -> void:
 func report(id: String, done: bool) -> void:
 	for i in range(race.cars.size()):
 		var clock: Variant = race.clocks[i]
-		print("  ",Race.DRIVERS[i],"  lap ",Profile.clock_time(clock.last_lap),"  laps started ",clock.lap,"  recoveries ",clock.recoveries,"  station ",snappedf(race.cars[i].s,0.1))
+		print("  ",race.driver_name(i),"  lap ",Profile.clock_time(clock.last_lap),"  laps started ",clock.lap,"  recoveries ",clock.recoveries,"  station ",snappedf(race.cars[i].s,0.1))
 	print("  top speed ",snappedf(top_speed*3.6,1)," km/h  top gear ",top_gear,"  widest lane ",snappedf(widest_lane,0.1)," m (",widest_at,")  player height ",snappedf(lowest,0.1)," to ",snappedf(highest,0.1)," m")
 	var contacts := 0
 	for car in race.cars: contacts += car.car_contacts

@@ -1,0 +1,385 @@
+extends SceneTree
+
+# The finishing work: championship scoring and its tie-break, retiring from a round, results
+# held until every car is classified, controller Start pausing everywhere, control hints that
+# follow the device, the side-by-side markers, the circuit picker and first focus, the results
+# tables and Time Trial debrief, sector timing, frame settings, the export setup, the logo and
+# menu sounds, the landmarks, and a round the game ended during. Only a scratch file is saved.
+const Race := preload("res://src/race/race.gd")
+const Track := preload("res://src/tracks/track.gd")
+const Profile := preload("res://src/data/driver_profile.gd")
+const Timing := preload("res://src/race/lap_timing.gd")
+const Sound := preload("res://src/car/motor_sound.gd")
+const TEST_FILE := "user://finish_polish_test_driver.cfg"
+var race: Race
+var failures := 0
+var phase := ""
+var ticks := 0
+
+func _initialize() -> void:
+	call_deferred("begin")
+
+func check(ok: bool, description: String) -> void:
+	if ok:
+		print("PASS ",description)
+	else:
+		push_error(description)
+		failures += 1
+
+func buttons() -> Array:
+	return race.menu.column.get_children().filter(func(item: Node) -> bool: return item is Button).map(func(item: Button) -> String: return item.text)
+
+func press(button: JoyButton) -> void:
+	var event := InputEventJoypadButton.new()
+	event.button_index = button
+	event.pressed = true
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+	event = InputEventJoypadButton.new()
+	event.button_index = button
+	event.pressed = false
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+func key(code: Key) -> void:
+	var event := InputEventKey.new()
+	event.physical_keycode = code
+	event.keycode = code
+	event.pressed = true
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+	event = event.duplicate()
+	event.pressed = false
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+func fresh_profile() -> void:
+	race.profile.persist = false
+	race.profile.options = Profile.DEFAULTS.duplicate()
+	race.profile.keys = Profile.KEYS.duplicate()
+	race.profile.pads = Profile.PADS.duplicate()
+	race.profile.options.laps = 1
+	race.profile.season_round = 0
+	race.profile.season_points = [0,0,0,0,0,0]
+	race.profile.season_places = Profile.new_places()
+	race.profile.last_season = ""
+	race.profile.best_laps.clear()
+	race.profile.best_traces.clear()
+	race.apply_options()
+
+func begin() -> void:
+	race = preload("res://src/race/race.tscn").instantiate()
+	root.add_child(race)
+	fresh_profile()
+	race.select_circuit("cima",false)
+	race.start_rng.seed = 1
+	check_team_grid()
+	race.select_circuit("cima",false)
+	check_tie_break()
+	check_menu()
+	check_timing()
+	check_tables()
+	check_settings()
+	check_landmarks()
+	check_interrupted()
+	race.select_circuit("cima",false)
+	race.menu_command("home")
+	race.menu_command("championship")
+	phase = "retire"
+	physics_frame.connect(step)
+
+func check_team_grid() -> void:
+	const Teams = Profile.Teams
+	for team in range(Teams.NAMES.size()):
+		race.menu.show_page("teams")
+		for item in race.menu.column.get_children():
+			if item is Button and item.text==Teams.NAMES[team]:
+				item.pressed.emit()
+				break
+		check(race.team_ids[0]==team and race.menu.page=="home","choose "+Teams.NAMES[team]+" from the garage")
+	for step_index in range(10):
+		for item in race.menu.column.get_children():
+			if item is Button and item.text.begins_with("Cars including you"):
+				item.pressed.emit()
+				break
+		var count: int = race.profile.options.grid_size
+		check(Teams.valid(race.team_ids,count) and race.cars.size()==count,"distinct entrants for a field of %d cars" % count)
+	race.profile.options.grid_size = 11
+	race.profile.options.qualifying = true
+	race.menu_command("race")
+	race.finish_qualifying()
+	check(race.grid_order.size()==11,"qualifying ranks eleven entrants")
+	race.menu_command("start_race")
+	check(race.cars.all(func(car: Node3D) -> bool: return car.visible),"all qualified cars take the start")
+	race.menu_command("home")
+	race.profile.options.qualifying = false
+	race.menu_command("championship")
+	check(race.cars.size()==11 and race.clocks.size()==11,"eleven cars start the championship")
+	for car in race.cars:
+		check(car.s<Track.LINE,"every grid slot starts behind the timing line")
+	race.menu_command("home")
+	race.profile.options.grid_size = 2
+	race.profile.options.team = 0
+	race.menu_command("race")
+	check(race.cars.size()==2,"a two-car quick race uses its own field")
+	race.menu_command("home")
+	race.menu_command("championship")
+	check(race.cars.size()==11 and race.team_ids[0]==10,"continuing the season restores all teams and the player seat")
+	race.menu_command("home")
+	var saved := race.profile
+	var original_file := saved.file
+	saved.file = TEST_FILE
+	saved.persist = true
+	saved.save_driver()
+	var loaded := Profile.new()
+	loaded.file = TEST_FILE
+	loaded.load_driver()
+	check(loaded.season_teams==saved.season_teams and loaded.season_points==saved.season_points and loaded.season_places==saved.season_places,"championship field and results survive a reload")
+	var legacy := ConfigFile.new()
+	legacy.set_value("championship","round",3)
+	legacy.set_value("championship","points",[10,7,5,3,2,1])
+	legacy.save(TEST_FILE)
+	loaded = Profile.new()
+	loaded.file = TEST_FILE
+	loaded.load_driver()
+	check(loaded.season_round==3 and loaded.season_teams.size()==6 and loaded.season_points[1]==7,"a legacy six-car season retains its round and points")
+	saved.persist = false
+	saved.file = original_file
+	for suffix in ["",".bak",".new"]:
+		if FileAccess.file_exists(TEST_FILE+suffix): DirAccess.remove_absolute(ProjectSettings.globalize_path(TEST_FILE+suffix))
+	fresh_profile()
+
+func check_tie_break() -> void:
+	var profile := race.profile
+	profile.season_points = [12,0,0,12,0,12]
+	profile.season_places = Profile.new_places()
+	profile.season_places[0] = [1,0,1,0,0,0]
+	profile.season_places[3] = [1,1,0,0,0,0]
+	profile.season_places[5] = [1,0,1,0,0,0]
+	profile.season_last_order = [5,1,2,3,4,0]
+	var table := profile.standings()
+	check(table[0]==3,"equal points go to the driver with more of the next-best finishes")
+	check(table[1]==5 and table[2]==0,"identical finishes go to the driver ahead in the latest round")
+	profile.reset_season()
+	check(profile.season_round==1 and profile.season_points.max()==0 and profile.season_places[3][0]==0,"a new championship clears points and finishes")
+	profile.season_round = 0
+
+func check_menu() -> void:
+	race.menu.show_page("home")
+	check(race.menu.first_button.text.begins_with("Quick Race"),"Quick Race has first focus on the main menu")
+	check(race.menu.column.get_child(0) is Control and not race.menu.column.get_child(0) is Label,"the main menu shows the logo")
+	race.profile.season_round = 3
+	race.menu.show_page("home")
+	check(race.menu.first_button.text.begins_with("Championship   ·   Round 3"),"a championship in progress has first focus")
+	race.profile.season_round = 0
+	race.menu.show_page("circuits")
+	var shown := buttons()
+	check(shown.size()==8 and shown[1].begins_with("Monza"),"the circuit picker lists all seven circuits and Back")
+	check(race.menu.outlines.size()==7 and race.menu.outlines.values().all(func(points: PackedVector2Array) -> bool: return points.size()>20),"every circuit has an outline")
+	var before := race.track.get_instance_id()
+	race.menu_command("circuit_cima")
+	check(race.track.get_instance_id()==before and race.menu.page=="home","choosing the current circuit loads nothing")
+	race.menu_command("circuit_monza")
+	check(race.profile.circuit=="monza" and race.track.length_m>5700,"choosing a circuit loads it once")
+	race.select_circuit("cima",false)
+	check(Sound.ui_sample("move").data.size()>0 and Sound.ui_sample("confirm").data.size()>0,"the menu has sounds")
+	check(str(ProjectSettings.get_setting("gui/theme/custom_font",""))=="res://assets/ui_font.tres","the interface uses the game font")
+
+func check_timing() -> void:
+	# A 2000 m lap at 50 m/s from the line at 0: gates every 100 m.
+	var clock := Timing.new()
+	var t := 0.0
+	var s := -10.0
+	var dt := 0.1
+	for k in range(900):
+		t += dt
+		var previous := s
+		s += 5.0
+		clock.advance(previous,s,0.0,2000.0,t,dt)
+	check(clock.lap_times.size()==2 and absf(clock.lap_times[0]-40.0)<0.01,"each completed lap time is kept")
+	check(absf(clock.best_sectors[0]-14.0)<0.01 and absf(clock.best_sectors[1]-14.0)<0.01 and absf(clock.best_sectors[2]-12.0)<0.01,"sectors split the lap at 35% and 70%")
+	check(absf(clock.ideal_lap()-40.0)<0.01 and absf(clock.fastest_lap()-40.0)<0.01,"the ideal and fastest laps add up")
+
+func check_tables() -> void:
+	race.mode = "trial"
+	race.start_session("trial")
+	var clock := race.clocks[0]
+	clock.session_best = 61.0
+	clock.best_lap_sectors = PackedFloat32Array([21.0,22.0,18.0])
+	clock.best_sectors = PackedFloat32Array([20.8,22.0,18.0])
+	race.profile.best = 61.5
+	var bins := floori(race.track.length_m/Race.TRACE_BIN)
+	race.trial_reference = PackedFloat32Array()
+	race.session_trace = PackedFloat32Array()
+	for k in range(bins):
+		var along := float(k)/bins
+		race.trial_reference.append(61.5*along)
+		# The session lap loses 0.4 s around a fifth of the lap, then gains 0.9 s later on.
+		race.session_trace.append(61.0*along+0.4*smoothstep(0.18,0.24,along)-0.9*smoothstep(0.6,0.68,along))
+	race.trial_reference_best = 61.5
+	var debrief := race.trial_debrief()
+	print(debrief.replace("\t"," | "))
+	check(debrief.contains("Ideal lap") and debrief.contains("Sector\tBest lap\tBest sector\tTo personal best"),"the Time Trial debrief has the ideal lap and a sector table")
+	check(debrief.contains("Most time gained") and debrief.contains("Most time lost"),"the debrief names where time was gained and lost")
+	race.finish_session()
+	check(race.menu.page=="results" and race.menu.details.get_children().any(func(item: Node) -> bool: return item is GridContainer),"the results draw the sector table as a grid")
+	race.menu_command("home")
+	race.start_session("race")
+	for i in range(race.cars.size()):
+		race.clocks[i].finished_at = 100.0+i*2.5
+		race.clocks[i].lap_times = PackedFloat32Array([100.0+i*2.5])
+	race.clocks[2].lap_times = PackedFloat32Array([98.0])
+	race.clocks[4].penalty = 5.0
+	race.elapsed = 120.0
+	race.menu.show_page("results")
+	race.update_results()
+	print(race.menu.report.replace("\t"," | "))
+	check(race.menu.report.contains("+2.500") and race.menu.report.contains("fastest lap") and race.menu.report.contains("incl. +5 s"),"race results show gaps, the fastest lap and penalties")
+	var grid: GridContainer = race.menu.details.get_children().filter(func(item: Node) -> bool: return item is GridContainer)[0]
+	var time_cell: Label = grid.get_child(grid.columns*2+2)
+	check(grid.columns==5 and time_cell.horizontal_alignment==HORIZONTAL_ALIGNMENT_RIGHT,"result times line up in a right-aligned column")
+	race.menu_command("home")
+
+func check_settings() -> void:
+	race.profile.options.frame_limit = 2
+	race.profile.options.fps_counter = true
+	race.apply_options()
+	check(Engine.max_fps==60 and race.hud.fps_enabled,"the frame limit and frame counter apply")
+	race.menu.show_page("settings")
+	check(buttons().has("Frame limit    60 FPS") and buttons().has("Frame counter    On"),"Settings offers the frame limit and frame counter")
+	race.profile.options.frame_limit = 0
+	race.profile.options.fps_counter = false
+	race.apply_options()
+	check(Engine.max_fps==0,"VSync leaves the frame rate uncapped by the engine")
+	check(str(ProjectSettings.get_setting("application/config/icon",""))=="res://assets/icon.svg" and FileAccess.file_exists("res://assets/icon.ico") and FileAccess.file_exists("res://export_presets.cfg"),"the game has an icon and a Windows export preset")
+
+func check_landmarks() -> void:
+	for id in ["imola","interlagos","silverstone"]:
+		race.select_circuit(id,false)
+		var marks := race.track.get_children().filter(func(item: Node) -> bool: return str(item.name).begins_with("Landmark"))
+		var names := marks.map(func(item: Node) -> String: return str(item.name))
+		print(id," landmarks: ",names)
+		check(marks.size()>=2,"%s has a landmark at a braking approach" % id)
+		var clear := marks.all(func(item: Node3D) -> bool: return str(item.name)=="LandmarkBridge" or race.track.clear_of_road(item.global_position,12.0))
+		check(clear,"%s landmarks stand clear of the road" % id)
+
+func check_interrupted() -> void:
+	var saved := Profile.new()
+	saved.file = TEST_FILE
+	saved.season_round = 3
+	saved.running_round = 3
+	saved.running_order = [2,0,1,3,4,5]
+	saved.save_driver()
+	var loaded := Profile.new()
+	loaded.file = TEST_FILE
+	loaded.load_driver()
+	check(loaded.running_round==3 and loaded.running_order==[2,0,1,3,4,5] and not loaded.running_finished,"a running championship race is kept in the save")
+	for suffix in ["",".bak",".new"]:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(TEST_FILE+suffix))
+	var profile := race.profile
+	profile.season_round = 3
+	profile.season_points = [0,0,0,0,0,0]
+	profile.season_places = Profile.new_places()
+	profile.running_round = 3
+	profile.running_order = [2,0,1,3,4,5]
+	profile.running_finished = false
+	var notice := race.score_interrupted_round()
+	check(notice.begins_with("Retired from round 3") and profile.season_points==[0,7,10,5,3,2] and profile.season_round==4 and profile.running_round==0,"a race the game ended during is scored as a retirement on the next launch")
+	check(race.score_interrupted_round()=="" and profile.season_points[2]==10,"that round is scored only once")
+	profile.season_points = [0,0,0,0,0,0]
+	profile.running_round = 4
+	profile.running_finished = true
+	race.score_interrupted_round()
+	check(profile.season_points==[7,5,10,3,2,1] and profile.season_round==5,"a player who had finished keeps the place")
+	profile.running_round = 2
+	check(race.score_interrupted_round()=="" and profile.season_round==5,"a mark from another round is ignored")
+	profile.season_round = 0
+	profile.season_points = [0,0,0,0,0,0]
+	profile.season_places = Profile.new_places()
+	profile.running_round = 0
+
+func step() -> void:
+	ticks += 1
+	match phase:
+		"retire":
+			if ticks==60*7:
+				check(race.countdown<=0 and race.session_active,"the championship round is racing")
+				race.menu_command("home")
+				var points: Array = race.profile.season_points
+				check(points[0]==0 and points.reduce(func(a,b): return a+b)==27,"retiring scores nothing and the rivals score by running order")
+				check(race.profile.season_round==2 and race.menu.notice.begins_with("Retired"),"retiring moves the championship on")
+				fresh_profile()
+				race.select_circuit("cima",false)
+				race.menu_command("championship")
+				phase = "close"
+				ticks = 0
+		"close":
+			if ticks==60*7:
+				check(race.countdown<=0 and race.session_active,"the second championship round is racing")
+				check(race.profile.running_round==1 and race.profile.running_order.size()==6 and not race.profile.running_finished,"the running championship race is marked for saving")
+				race.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+				check(race.profile.running_round==0,"scoring the round clears the mark")
+				var points: Array = race.profile.season_points
+				check(race.awarded and points[0]==0 and points.reduce(func(a,b): return a+b)==27 and race.profile.season_round==2,"closing the window mid-race scores the round as a retirement")
+				race.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+				check(race.profile.season_points.reduce(func(a,b): return a+b)==27,"a second close request scores nothing more")
+				race.open_home()
+				race.profile.season_round = 0
+				race.select_circuit("cima",false)
+				race.menu_command("championship")
+				phase = "classify"
+				ticks = 0
+		"classify":
+			if ticks==60*5:
+				race.hud.using_pad = false
+				key(KEY_W)
+				check(not race.hud.using_pad,"a key press switches the hints to the keyboard")
+				press(JOY_BUTTON_A)
+				check(race.hud.using_pad,"a controller button switches the hints to the controller")
+				race.refresh_hud()
+				check(race.hud.inputs_label.text.contains("Start  Pause"),"the controller hints name Start for pause")
+				place_beside(2.9)
+				check(race.hud.side_right.visible and not race.hud.side_left.visible,"a car alongside on the right lights the right marker")
+				place_beside(-2.9)
+				check(race.hud.side_left.visible and not race.hud.side_right.visible,"a car alongside on the left lights the left marker")
+				race.cars[1].place(race.track.road(race.cars[0].s+40,0),race.track.direction(race.cars[0].s+40),race.cars[0].s+40,0)
+				race.refresh_hud()
+				check(not race.hud.side_left.visible and not race.hud.side_right.visible,"the markers clear when no car is alongside")
+				# The player crosses the line: the results wait for the rivals.
+				race.clocks[0].finished_at = race.elapsed
+			if ticks==60*5+30:
+				check(race.finished and race.menu.page=="results","the player's finish opens the results")
+				check(race.menu.awaiting.begins_with("Waiting for 5 cars") and not buttons().has("Main menu") and not buttons().any(func(text: String) -> bool: return text.begins_with("Next round")),"the results offer no exit until every car is classified")
+				race.menu.back()
+				check(race.menu.page=="results" and race.session_active and not race.awarded,"going back does not leave unscored results")
+			if ticks>60*5+30 and race.awarded:
+				check(buttons().any(func(text: String) -> bool: return text.begins_with("Next round")) and buttons().has("Main menu"),"once every car is classified the round is scored and the exits return")
+				check(race.profile.season_places[0][0]==1,"the finishing places are counted for the tie-break")
+				race.menu_command("home")
+				race.profile.season_round = 0
+				race.menu_command("sprint")
+				phase = "sprint"
+				ticks = 0
+			elif ticks>60*80:
+				check(false,"the round is classified within 80 s")
+				finish()
+		"sprint":
+			if ticks==2:
+				race.refresh_hud()
+				check(race.hud.inputs_label.text.contains("Throttle"),"the driving controls are shown before the start")
+			if ticks==60*6:
+				press(JOY_BUTTON_START)
+				check(race.menu.visible and race.menu.page=="pause" and race.countdown<=0,"controller Start pauses the sprint instead of restarting it")
+				race.menu_command("resume")
+				finish()
+
+func place_beside(lane_offset: float) -> void:
+	var player := race.cars[0]
+	var station := player.s
+	var lane := player.lane+lane_offset
+	race.cars[1].place(race.track.road(station,lane),race.track.direction(station),station,lane)
+	race.refresh_hud()
+
+func finish() -> void:
+	race.profile.persist = false
+	quit(1 if failures else 0)

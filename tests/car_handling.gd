@@ -2,8 +2,8 @@ extends SceneTree
 
 # One car on flat ground: speed, braking, keyboard steering, curb, grass and rest checks.
 # Inputs follow the keyboard path: steering builds toward full lock at 3.7 per second.
-const Car := preload("res://car.gd")
-const Sound := preload("res://motor_sound.gd")
+const Car := preload("res://src/car/car.gd")
+const Sound := preload("res://src/car/motor_sound.gd")
 const DT := 1.0/60
 var car: Car
 var failures := 0
@@ -22,7 +22,7 @@ func _initialize() -> void:
 	root.add_child(ground)
 	build_curb()
 	car = Car.new()
-	car.setup(Color.RED,{"engine":Sound.engine_sample(true),"engine_off":Sound.engine_sample(false),"shift":Sound.shift_sample(),"pop":Sound.pop_sample(),"tires":Sound.tire_sample(),"impact":Sound.impact_sample()})
+	car.setup(Color.RED,{"engine":Sound.engine_sample(true),"engine_off":Sound.engine_sample(false),"exhaust":Sound.exhaust_sample(),"curb":Sound.curb_sample(),"shift":Sound.shift_sample(),"pop":Sound.pop_sample(),"tires":Sound.tire_sample(),"impact":Sound.impact_sample()})
 	root.add_child(car)
 	run.call_deferred()
 

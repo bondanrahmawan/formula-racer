@@ -3,9 +3,9 @@ extends SceneTree
 # Race options on Cima: rival skill changes the plan, the lap count cycles, a qualifying lap
 # sets the grid, and a one-lap race finishes after one lap. Then the driving feedback:
 # shadows, the nose camera, shift lights, skid marks, dust and controller vibration. Nothing here saves.
-const Race := preload("res://race.gd")
-const Track := preload("res://track.gd")
-const Profile := preload("res://driver_profile.gd")
+const Race := preload("res://src/race/race.gd")
+const Track := preload("res://src/tracks/track.gd")
+const Profile := preload("res://src/data/driver_profile.gd")
 const LIMIT_TICKS := 60*150
 var race: Race
 var failures := 0
@@ -28,14 +28,90 @@ func check(ok: bool, description: String) -> void:
 		push_error(description)
 		failures += 1
 
+func mean_square(stream: AudioStreamWAV) -> float:
+	var data := stream.data
+	var energy := 0.0
+	for offset in range(0,data.size(),2):
+		energy += pow(data.decode_s16(offset)/32768.0,2)
+	return energy/(data.size()/2)
+
+func check_rain_audio() -> void:
+	var stream := race.rain_voice.stream as AudioStreamWAV
+	var data := stream.data
+	var previous := data.decode_s16(data.size()-2)
+	var max_step := 0
+	for offset in range(0,data.size(),2):
+		var sample := data.decode_s16(offset)
+		max_step = maxi(max_step,absi(sample-previous))
+		previous = sample
+	var rms := sqrt(mean_square(stream))
+	check(rms>0.04 and max_step/32768.0<2.0*rms,"rain stays audible without sharp sample jumps, including the loop seam")
+
+func check_driving_audio() -> void:
+	var car := race.cars[0]
+	var low_air := mean_square(race.wind_voice.stream)
+	var upper_air := mean_square(race.fast_wind_voice.stream)
+	var powered := car.engine_voice.stream.data as PackedByteArray
+	var coast := car.engine_off_voice.stream.data as PackedByteArray
+	var exhaust := car.exhaust_voice.stream.data as PackedByteArray
+	var minimum_margin := INF
+	for view in [0,1]:
+		race.profile.options.camera = view
+		var previous := -INF
+		for speed_kmh in [0,160,220,249,270,295]:
+			car.speed = speed_kmh/3.6
+			car.launch_at(car.speed)
+			race.update_wind()
+			if speed_kmh>=220:
+				check(race.fast_wind_voice.volume_db>previous,"upper airflow rises at %d km/h in view %d" % [speed_kmh,view])
+			previous = race.fast_wind_voice.volume_db
+			var wind_power := low_air*pow(db_to_linear(race.wind_voice.volume_db),2)+upper_air*pow(db_to_linear(previous),2)
+			for load_value in [0.0,0.5,1.0]:
+				car.delivered_load = load_value
+				car.update_audio(false,1.0,view==1)
+				var on_gain := db_to_linear(car.engine_voice.volume_db)
+				var off_gain := db_to_linear(car.engine_off_voice.volume_db)
+				var high_gain := db_to_linear(car.exhaust_voice.volume_db)
+				var energy := 0.0
+				for offset in range(0,powered.size(),2):
+					var sample := powered.decode_s16(offset)*on_gain+coast.decode_s16(offset)*off_gain+exhaust.decode_s16(offset)*high_gain
+					energy += pow(sample/32768.0,2)
+				var motor_power := energy/(powered.size()/2)
+				minimum_margin = minf(minimum_margin,linear_to_db(sqrt(motor_power/wind_power)))
+	check(minimum_margin>=6.0,"engine leads combined wind by at least 6 dB across road speeds, loads and cameras (minimum %.1f dB)" % minimum_margin)
+	car.rpm = 6800
+	car.update_audio()
+	var soft_exhaust := car.exhaust_voice.volume_db
+	car.rpm = 9300
+	car.update_audio()
+	check(car.exhaust_voice.volume_db>soft_exhaust+12,"exhaust harmonics strengthen near the upshift")
+	var powered_level := car.engine_voice.volume_db
+	car.shift_timer = car.SHIFT_TIME
+	car.delivered_load = 0.0
+	car.update_audio()
+	check(car.engine_voice.volume_db<powered_level-10,"the gear cut drops the powered note within one physics tick")
+	car.shift_timer = 0
+	check(car.engine_voice.panning_strength==0 and race.cars[1].engine_voice.panning_strength>0,"the driver motor stays centred and rivals keep directional sound")
+	car.wheel_grounded[0] = true
+	car.wheel_surface[0] = 1
+	car.update_audio(true)
+	check(car.curb_voice.playing and not car.impact_voice.playing,"a grounded wheel on the curb rumbles independently of collisions")
+	car.wheel_grounded[0] = false
+	car.update_audio(true)
+	check(not car.curb_voice.playing,"leaving the curb stops the rumble")
+	car.stop_audio()
+	race.profile.options.camera = 0
+
 func begin() -> void:
-	race = preload("res://race.tscn").instantiate()
+	race = preload("res://src/race/race.tscn").instantiate()
 	root.add_child(race)
 	race.profile.persist = false
 	race.profile.options = Profile.DEFAULTS.duplicate()
 	race.profile.keys = Profile.KEYS.duplicate()
 	race.profile.pads = Profile.PADS.duplicate()
 	race.apply_options()
+	check_rain_audio()
+	check_driving_audio()
 	# A fixed start-light hold keeps every run the same.
 	race.start_rng.seed = 1
 	race.select_circuit("cima",false)

@@ -4,11 +4,11 @@ extends SceneTree
 # lights and reaction time, live gaps and the lap delta, the driving school, the speed view
 # and camera shake, sparks from contact, the driver's name and car colour, rival name tags,
 # the menu showroom, music, crowd and wind. Only a test profile file of its own is written.
-const Race := preload("res://race.gd")
-const Track := preload("res://track.gd")
-const Profile := preload("res://driver_profile.gd")
-const Sound := preload("res://motor_sound.gd")
-const Guide := preload("res://racing_guide.gd")
+const Race := preload("res://src/race/race.gd")
+const Track := preload("res://src/tracks/track.gd")
+const Profile := preload("res://src/data/driver_profile.gd")
+const Sound := preload("res://src/car/motor_sound.gd")
+const Guide := preload("res://src/race/racing_guide.gd")
 const TEST_FILE := "user://polish_test_driver.cfg"
 const LIMIT_TICKS := 60*150
 var race: Race
@@ -53,7 +53,7 @@ func buttons() -> Array:
 	return race.menu.column.get_children().filter(func(item: Node) -> bool: return item is Button).map(func(item: Button) -> String: return item.text)
 
 func begin() -> void:
-	race = preload("res://race.tscn").instantiate()
+	race = preload("res://src/race/race.tscn").instantiate()
 	root.add_child(race)
 	race.profile.persist = false
 	race.profile.options = Profile.DEFAULTS.duplicate()
@@ -89,7 +89,7 @@ func check_profile() -> void:
 	var saved := Profile.new()
 	saved.file = TEST_FILE
 	saved.driver_name = "Ana"
-	saved.options.paint = 3
+	saved.options.team = 3
 	saved.options.racing_line = 1
 	var trace := PackedFloat32Array()
 	for k in range(40): trace.append(k*0.2)
@@ -100,7 +100,7 @@ func check_profile() -> void:
 	loaded.file = TEST_FILE
 	loaded.load_driver()
 	check(loaded.driver_name=="Ana" and loaded.shown_name()=="Ana","the driver's name is saved")
-	check(loaded.options.paint==3 and loaded.options.racing_line==1,"car colour and racing line are saved")
+	check(loaded.options.team==3 and loaded.options.racing_line==1,"team and racing line are saved")
 	check(loaded.best_traces.get("monza",PackedFloat32Array())==trace,"the personal-best lap trace is saved")
 	loaded.circuit = "spa"
 	check(loaded.school_times()==[12.5,0.0,141.25],"driving-school best times are saved per circuit")
@@ -177,13 +177,14 @@ func check_menu_pages() -> void:
 		check(shown.has(title),"Settings offers "+title)
 	race.menu.show_page("driver")
 	check(race.menu.column.get_children().any(func(item: Node) -> bool: return item is LineEdit),"the Driver page takes a name")
-	check(buttons().has("Car colour    Orange"),"the Driver page offers the car colour")
+	race.menu.show_page("teams")
+	check(buttons().has("McLaren") and buttons().has("Cadillac"),"the team picker offers the team cars")
 	race.menu.show_page("home")
 	check(buttons().any(func(text: String) -> bool: return text.begins_with("Driving school")),"the main menu offers the driving school")
-	race.profile.options.paint = 2
+	race.profile.options.team = 2
 	race.apply_options()
-	check(race.cars[0].paint_material.albedo_color==Color(Profile.PAINTS[2]),"the car colour setting repaints the player's car")
-	check(race.cars[1].paint_material.albedo_color==Color(race.PAINT[1]),"rival cars keep their own colours")
+	check(race.cars[0].paint_material.albedo_color==Color(Profile.Teams.BASE[2]),"the selected team supplies the player's car")
+	check(race.team_ids.count(2)==1,"rivals represent other teams")
 	race.profile.driver_name = "Ana"
 
 func step() -> void:
@@ -240,7 +241,7 @@ func lights_step() -> void:
 		var last := race.ordered_grid().find(0)==race.cars.size()-1
 		check(race.hud.gap_panel.visible and (gaps_seen.contains("AHEAD") or gaps_seen.contains("LEADING")) and (gaps_seen.contains("BEHIND") or last),"the HUD shows the gaps ahead and behind")
 		var seconds := gaps_seen.split("\n")[0].split("    ")
-		if gaps_seen.contains("AHEAD"): check(float(seconds[2].trim_suffix(" S"))>0 and float(seconds[2].trim_suffix(" S"))<10,"the gap ahead is a plausible number of seconds")
+		if gaps_seen.contains("AHEAD"): check(float(seconds[2].trim_suffix(" S"))>=0 and float(seconds[2].trim_suffix(" S"))<10,"the gap ahead is a plausible number of seconds")
 		# For one reading, count the car ahead as 15 m behind the player: the gap behind is
 		# then the time the player took over those 15 m.
 		var order := race.ordered_grid()

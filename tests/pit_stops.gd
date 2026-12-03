@@ -1,0 +1,226 @@
+extends SceneTree
+
+# Pit stops. On every circuit the pit lane clears the scenery and the bends, and the player's
+# car, sent in on worn tyres, drives in under the limit, stops at its own box, leaves on new
+# tyres without touching anything and loses a realistic time against the same run without a
+# stop. Then an eight-lap race at Cima: rivals plan their own stops, nobody stops on the last
+# lap, the player's called stop works in traffic and every car finishes. Nothing here saves.
+const Race := preload("res://src/race/race.gd")
+const Track := preload("res://src/tracks/track.gd")
+const Profile := preload("res://src/data/driver_profile.gd")
+const RUN_UP := 300.0
+const RUN_OUT := 150.0
+const RACE_LAPS := 8
+var race: Race
+var circuits: Array = Profile.CIRCUITS.keys()
+var index := -1
+var failures := 0
+var phase := ""
+var ticks := 0
+var started := -1.0
+var plain_time := 0.0
+var box_error := NAN
+var lane_in_pit := 0.0
+var lane_outside := 0.0
+var fastest_in_lane := 0.0
+var contacts := 0
+var stop_laps := []
+var wear_report := []
+
+func _initialize() -> void:
+	call_deferred("begin")
+
+func begin() -> void:
+	race = preload("res://src/race/race.tscn").instantiate()
+	root.add_child(race)
+	race.profile.persist = false
+	race.profile.options = Profile.DEFAULTS.duplicate()
+	race.profile.keys = Profile.KEYS.duplicate()
+	race.profile.pads = Profile.PADS.duplicate()
+	race.profile.options.engine = 0.0
+	race.profile.options.effects = 0.0
+	race.profile.options.music = 0.0
+	race.apply_options()
+	race.set_weather(false)
+	race.start_rng.seed = 1
+	for car in race.cars: car.struck.connect(func(other: Node, _closing: float) -> void: if other is StaticBody3D or other is Race.Car: contacts += 1)
+	physics_frame.connect(step)
+	next_circuit()
+
+func check(ok: bool, description: String) -> void:
+	if ok:
+		print("PASS ",description)
+	else:
+		push_error(description)
+		failures += 1
+
+func next_circuit() -> void:
+	index += 1
+	if index>=circuits.size():
+		start_long_race()
+		return
+	var id: String = circuits[index]
+	race.select_circuit(id,false)
+	print("== ",id)
+	check_layout(id)
+	begin_pass("plain")
+
+# The pit lane follows the road through bends no tighter than it can, keeps its boxes on the
+# level part, and no scenery stands in it apart from the pit wall.
+func check_layout(id: String) -> void:
+	var track := race.track
+	var span := track.pit_length()
+	var tightest := INF
+	for k in range(int(span/Track.STEP)):
+		var s := Track.LINE+track.pit_from+k*Track.STEP
+		tightest = minf(tightest,Track.bend_radius(track.road(s-6),track.road(s),track.road(s+6)))
+	print("  pit lane ",roundi(span)," m from ",roundi(track.pit_from)," to +",roundi(track.pit_to)," m; tightest road radius beside it ",roundi(tightest)," m")
+	check(tightest>Track.PIT_EDGE+20.0,"%s the pit lane does not fold in a bend" % id)
+	check(track.pit_box_at(0)>=track.pit_taper+20.0 and track.pit_box_at(10)<=span-track.pit_taper,"%s every box is on the level part of the lane" % id)
+	var blocked := []
+	var line_point := track.road(Track.LINE)
+	for child in track.get_children():
+		if not (child is MeshInstance3D and child.mesh is BoxMesh): continue
+		var size: Vector3 = child.mesh.size
+		if size.x>200 or child.global_position.distance_to(line_point)>span+150: continue
+		if is_equal_approx(size.x,0.5) and is_equal_approx(size.y,0.9): continue
+		for corner in [Vector3(-1,-1,-1),Vector3(1,-1,-1),Vector3(-1,-1,1),Vector3(1,-1,1),Vector3(0,-1,0)]:
+			var world: Vector3 = child.global_transform*(size*0.5*corner)
+			var s := nearest_station(world)
+			var d := track.pit_progress(s)
+			if d<0.0 or d>span: continue
+			var centre := track.road(s)
+			var lane := (world-centre).dot(track.road(s,1)-centre)
+			if lane>Track.PIT_WALL+0.4 and lane<Track.PIT_EDGE:
+				blocked.append("%s at %d m, %.1f m right" % [size,roundi(d),lane])
+				break
+	check(blocked.is_empty(),"%s no scenery stands in the pit lane %s" % [id,str(blocked.slice(0,3))])
+
+func nearest_station(world: Vector3) -> float:
+	var best := INF
+	var station := 0.0
+	var points := race.track.centres
+	for i in range(0,points.size(),2):
+		var gap := Vector2(points[i].x-world.x,points[i].z-world.z).length_squared()
+		if gap<best:
+			best = gap
+			station = i*Track.STEP
+	return race.track.progress(world,station)
+
+func begin_pass(kind: String) -> void:
+	phase = kind
+	ticks = 0
+	started = -1.0
+	box_error = NAN
+	lane_in_pit = 0.0
+	lane_outside = 0.0
+	fastest_in_lane = 0.0
+	race.profile.options.laps = 3
+	race.start_session("race")
+	for k in range(1,race.cars.size()):
+		var other := race.cars[k]
+		other.visible = false
+		other.freeze = true
+		other.collision_layer = 0
+		other.collision_mask = 0
+
+func axes(command: Vector3) -> void:
+	for pair in [[JOY_AXIS_LEFT_X,command.x],[JOY_AXIS_TRIGGER_RIGHT,command.y],[JOY_AXIS_TRIGGER_LEFT,command.z]]:
+		var event := InputEventJoypadMotion.new()
+		event.axis = pair[0]
+		event.axis_value = pair[1]
+		Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+func step() -> void:
+	if phase=="" or race.track==null: return
+	ticks += 1
+	var player := race.cars[0]
+	axes(race.rival_input(player))
+	if phase=="race":
+		race_step()
+		return
+	if race.countdown>0: return
+	var track := race.track
+	var from := Track.LINE+track.pit_from-RUN_UP
+	if started<0:
+		var lane := track.line_at(from)
+		player.place(track.road(from,lane),track.direction(from),from,lane)
+		player.launch_at(track.target_speed(from)*0.9)
+		race.clocks[0].last_legal = from
+		contacts = 0
+		if phase=="stop":
+			player.wear.fill(0.6)
+			race.pit_called[0] = true
+		started = race.elapsed
+		return
+	var d := track.pit_approach(player.s)
+	if race.pit_phase[0]==2 and is_nan(box_error): box_error = d-track.pit_box_at(0)
+	if race.pit_phase[0]>0: lane_in_pit = maxf(lane_in_pit,player.lane)
+	elif d<-1.0 or d>track.pit_length(): lane_outside = maxf(lane_outside,absf(player.lane))
+	if race.pit_phase[0]>0 and d>track.pit_taper+3.0 and d<track.pit_length()-track.pit_taper*0.5: fastest_in_lane = maxf(fastest_in_lane,player.speed)
+	if player.s>Track.LINE+track.pit_to+RUN_OUT:
+		var taken := race.elapsed-started
+		var id: String = circuits[index]
+		if phase=="plain":
+			plain_time = taken
+			check(race.clocks[0].stops==0 and race.pit_phase[0]==0,"%s no stop unless one is called" % id)
+			begin_pass("stop")
+		else:
+			var lost := taken-plain_time
+			print("  run without a stop ",snappedf(plain_time,0.01)," s, with a stop ",snappedf(taken,0.01)," s: ",snappedf(lost,0.1)," s lost; stopped ",snappedf(box_error,0.1)," m from the box; ",snappedf(fastest_in_lane*3.6,1)," km/h at most in the lane")
+			check(race.clocks[0].stops==1,"%s the called stop is made once" % id)
+			check(player.average_wear()<0.05,"%s the car leaves on new tyres" % id)
+			check(absf(box_error)<2.0,"%s the car stops at its own box" % id)
+			check(fastest_in_lane<Track.PIT_SPEED+0.5,"%s the car keeps to 80 km/h in the lane" % id)
+			check(lane_in_pit<Track.PIT_EDGE-1.0,"%s the car stays inside the paved pit lane" % id)
+			check(lost>10.0 and lost<32.0,"%s a stop costs 10 to 32 s" % id)
+			check(contacts==0,"%s the stop touches nothing" % id)
+			check(race.clocks[0].recoveries==0 and race.clocks[0].strikes==0,"%s the stop breaks no track limits" % id)
+			check(race.pit_phase[0]==0,"%s control returns after the pit exit" % id)
+			next_circuit()
+		return
+	if race.elapsed-started>240.0:
+		check(false,"%s the run reaches the pit exit within 240 s" % circuits[index])
+		next_circuit()
+
+func start_long_race() -> void:
+	print("== cima, %d-lap race" % RACE_LAPS)
+	race.select_circuit("cima",false)
+	race.profile.options.laps = RACE_LAPS
+	phase = "race"
+	ticks = 0
+	stop_laps = [[],[],[],[],[],[]]
+	wear_report = []
+	race.start_session("race")
+
+func race_step() -> void:
+	var clock := race.clocks[0]
+	for i in range(race.cars.size()):
+		if race.pit_phase[i]==2 and (stop_laps[i].is_empty() or stop_laps[i][-1]!=race.clocks[i].lap):
+			stop_laps[i].append(race.clocks[i].lap)
+	if clock.lap==4 and not race.pit_called[0] and race.pit_phase[0]==0 and race.clocks[0].stops==0:
+		race.call_pit()
+	if wear_report.size()<clock.lap and clock.lap>=1:
+		wear_report.append(snappedf(race.cars[0].average_wear(),0.01))
+	var all_done := true
+	for c in race.clocks:
+		if c.finished_at<0: all_done = false
+	if all_done or ticks>60*900:
+		print("  player tyre wear at each lap start: ",wear_report)
+		for i in range(race.cars.size()):
+			print("  ",race.driver_name(i),"  stops on laps ",stop_laps[i],"  finished ",Profile.clock_time(race.clocks[i].total_time()),"  recoveries ",race.clocks[i].recoveries)
+		check(all_done,"every car finishes %d laps" % RACE_LAPS)
+		var rivals_stopping := 0
+		var last_lap_stop := false
+		for i in range(race.cars.size()):
+			if i>0 and race.clocks[i].stops>0: rivals_stopping += 1
+			if stop_laps[i].has(RACE_LAPS) or stop_laps[i].has(RACE_LAPS+1): last_lap_stop = true
+		check(race.clocks[0].stops==1,"the player's called stop is made in traffic")
+		check(rivals_stopping>=4,"most rivals stop in an eight-lap race")
+		check(not last_lap_stop,"nobody stops on the last lap")
+		var recoveries := 0
+		for c in race.clocks: recoveries += c.recoveries
+		check(recoveries==0,"no car needs a recovery")
+		check(race.menu.report.contains("1 stop"),"the results show the stops")
+		quit(1 if failures else 0)

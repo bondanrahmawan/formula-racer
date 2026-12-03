@@ -1,0 +1,86 @@
+extends RefCounted
+
+const GATES := 20
+var lap := 0
+var next_gate := 0
+var last_legal := 0.0
+var lap_start := 0.0
+var last_lap := 0.0
+var session_best := 0.0
+var finished_at := -1.0
+var valid := true
+var last_was_valid := true
+var off_time := 0.0
+var stalled := 0.0
+var recoveries := 0
+# Race penalties: seconds added to the finishing time, and times off the track.
+var penalty := 0.0
+var strikes := 0
+# Pit stops made in this race.
+var stops := 0
+var was_outside := false
+# Every completed lap's time, and whether it was clean.
+var lap_times := PackedFloat32Array()
+var lap_clean: Array[bool] = []
+# Sectors end at these gates: about the first 35%, the next 35% and the last 30% of the lap.
+const SECTOR_GATES := [0,7,14]
+# The current lap's sector times so far, the best clean time for each sector this session,
+# the sectors of the session's best lap, and the sector finished at the last gate (-1 when
+# none) with its difference from the best before it.
+var sectors := PackedFloat32Array([0,0,0])
+var best_sectors := PackedFloat32Array([0,0,0])
+var best_lap_sectors := PackedFloat32Array([0,0,0])
+var sector_done := -1
+var sector_delta := NAN
+var sector_mark := 0.0
+
+func total_time() -> float:
+	return finished_at+penalty if finished_at>=0 else -1.0
+
+func advance(previous: float, current: float, line: float, length_m: float, time: float, dt: float) -> bool:
+	var gate := line+next_gate*(length_m/GATES)
+	if previous>=gate or current<gate or current<=previous:
+		return false
+	var crossing := time-dt+dt*(gate-previous)/(current-previous)
+	next_gate += 1
+	var local := (next_gate-1)%GATES
+	sector_done = -1
+	sector_delta = NAN
+	if lap>0 and SECTOR_GATES.has(local):
+		var k := (SECTOR_GATES.find(local)+2)%3
+		sectors[k] = crossing-sector_mark
+		sector_mark = crossing
+		sector_done = k
+		if best_sectors[k]>0: sector_delta = sectors[k]-best_sectors[k]
+		if valid and (best_sectors[k]<=0 or sectors[k]<best_sectors[k]): best_sectors[k] = sectors[k]
+	if local!=0:
+		return false
+	if lap>0:
+		last_lap = crossing-lap_start
+		last_was_valid = valid
+		lap_times.append(last_lap)
+		lap_clean.append(valid)
+		if valid and (session_best<=0 or last_lap<session_best):
+			session_best = last_lap
+			best_lap_sectors = sectors.duplicate()
+	lap += 1
+	lap_start = crossing
+	sector_mark = crossing
+	sectors.fill(0.0)
+	valid = true
+	return true
+
+# The fastest completed lap, clean or not; 0 when none.
+func fastest_lap() -> float:
+	var best := 0.0
+	for t in lap_times:
+		if best<=0 or t<best: best = t
+	return best
+
+# The sum of the best clean sectors: the lap this session's driving could make.
+func ideal_lap() -> float:
+	if best_sectors[0]<=0 or best_sectors[1]<=0 or best_sectors[2]<=0: return 0.0
+	return best_sectors[0]+best_sectors[1]+best_sectors[2]
+
+func classified_distance(station: float, line: float, length_m: float) -> float:
+	return minf(minf(station,last_legal),line+next_gate*length_m/GATES)

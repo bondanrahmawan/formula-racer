@@ -3,9 +3,9 @@ extends SceneTree
 # Who gets a contact penalty, then a one-lap championship over all seven rounds. In round one
 # the player leaves the track three times for a track-limits penalty, and the race burns fuel
 # and wears the tyres. Nothing here saves.
-const Race := preload("res://race.gd")
-const Track := preload("res://track.gd")
-const Profile := preload("res://driver_profile.gd")
+const Race := preload("res://src/race/race.gd")
+const Track := preload("res://src/tracks/track.gd")
+const Profile := preload("res://src/data/driver_profile.gd")
 const LIMIT_TICKS := 60*300
 var race: Race
 var failures := 0
@@ -27,7 +27,7 @@ func check(ok: bool, description: String) -> void:
 		failures += 1
 
 func begin() -> void:
-	race = preload("res://race.tscn").instantiate()
+	race = preload("res://src/race/race.tscn").instantiate()
 	root.add_child(race)
 	race.profile.persist = false
 	race.profile.options = Profile.DEFAULTS.duplicate()
@@ -111,7 +111,7 @@ func step() -> void:
 			var tread := 1.0-(player.wear[0]+player.wear[1]+player.wear[2]+player.wear[3])*0.25
 			print("After one lap: fuel ",snappedf(player.fuel,0.01)," kg, tyre life ",snappedf(tread*100,0.1),"%, rear wear ",snappedf(player.wear[2],0.001))
 			check(player.fuel<start_fuel-3.0 and player.fuel>0,"a lap burns fuel without running dry")
-			check(tread<0.97 and tread>0.85,"a lap wears the tyres")
+			check(tread<0.9 and tread>0.7,"a lap wears the tyres")
 			check(race.menu.report.contains("incl. +5 s"),"the results show the penalty")
 			check(race.profile.season_round==2,"the championship moves to round two")
 			check(race.menu.column.get_children().any(func(item: Node) -> bool: return item is Button and item.text.contains("Next round") and item.text.contains("Monza")),"the results offer the next round at Monza")

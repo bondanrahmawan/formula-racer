@@ -1,0 +1,148 @@
+extends "res://src/tracks/hill_track.gd"
+
+# Imola, Autodromo Enzo e Dino Ferrari: projected longitude/latitude in metres, rotated to put the start/finish straight along -Z.
+# https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/it-1953.geojson
+# The trace starts on the start/finish line and runs anticlockwise.
+const LAP_METRES := 4909.0
+const POINTS := [
+	Vector2(0,0), Vector2(0,-32.61), Vector2(40.92,-236.6), Vector2(47.6,-309.3),
+	Vector2(47.47,-351.61), Vector2(25.56,-563.57), Vector2(-0.54,-667.48), Vector2(-9.28,-680.32),
+	Vector2(-17.04,-686.42), Vector2(-24.18,-688.15), Vector2(-57.53,-695.33), Vector2(-68.17,-700.84),
+	Vector2(-77.35,-713.67), Vector2(-127.47,-808.9), Vector2(-143.67,-823), Vector2(-529.37,-972.5),
+	Vector2(-539.63,-974.19), Vector2(-552.07,-973.78), Vector2(-611.45,-956.59), Vector2(-620.9,-956.46),
+	Vector2(-632.53,-961.63), Vector2(-640.51,-967.48), Vector2(-799.78,-1148.55), Vector2(-808.86,-1153.67),
+	Vector2(-819.56,-1155.43), Vector2(-830.98,-1152.97), Vector2(-844.56,-1146.03), Vector2(-851.89,-1137.18),
+	Vector2(-854.76,-1127.2), Vector2(-854.33,-1111.93), Vector2(-811.94,-817.06), Vector2(-809.14,-783.46),
+	Vector2(-811.24,-733.72), Vector2(-815.98,-697.63), Vector2(-824.65,-648.44), Vector2(-833.19,-597.99),
+	Vector2(-837.95,-571.84), Vector2(-834.39,-555.42), Vector2(-827.99,-543.02), Vector2(-812.1,-527.1),
+	Vector2(-782.52,-511.27), Vector2(-720.03,-487.23), Vector2(-692.71,-481.8), Vector2(-661.78,-480.39),
+	Vector2(-630.38,-485.67), Vector2(-460.31,-524.02), Vector2(-449.63,-523.69), Vector2(-437.33,-518.77),
+	Vector2(-404.02,-498.23), Vector2(-360.95,-471.38), Vector2(-356.73,-463.4), Vector2(-355.47,-452.76),
+	Vector2(-358.6,-445.32), Vector2(-374.39,-404.47), Vector2(-375.88,-391.96), Vector2(-367.29,33.96),
+	Vector2(-369.55,39.48), Vector2(-382.16,44.98), Vector2(-393.22,49.11), Vector2(-395.94,53.76),
+	Vector2(-396.04,62.74), Vector2(-323.67,231.87), Vector2(-311.37,253.17), Vector2(-261.48,323.35),
+	Vector2(-224.01,363.4), Vector2(-184.01,402.14), Vector2(-88.64,496.76), Vector2(-74.59,515.97),
+	Vector2(-63.96,536.9), Vector2(-6.54,661.61), Vector2(2.81,670.95), Vector2(17.4,672.1),
+	Vector2(28.93,669.4), Vector2(108.46,630.46), Vector2(115.9,621.53), Vector2(118.77,611.79),
+	Vector2(119.14,598.18), Vector2(116.22,587.33), Vector2(49.87,419.55), Vector2(25.93,359.99),
+	Vector2(13.7,327.55), Vector2(6.86,299.25), Vector2(3.15,280.14)
+]
+# Lap distance and altitude in metres: EU-DEM 25 m elevation sampled every 20 m along the
+# mapped trace through OpenTopoData, smoothed over about 50 m and kept every 100 m.
+# https://www.opentopodata.org/datasets/eudem/
+const PROFILE := [
+	Vector2(0,41.4), Vector2(100,42.7), Vector2(200,43.1), Vector2(300,42.3), Vector2(400,44.6), Vector2(500,44.6),
+	Vector2(600,43.8), Vector2(700,44.4), Vector2(800,44.8), Vector2(900,43.5), Vector2(1000,43), Vector2(1100,44),
+	Vector2(1200,43.9), Vector2(1300,44.1), Vector2(1400,45.5), Vector2(1500,46.7), Vector2(1600,48), Vector2(1700,52.5),
+	Vector2(1800,57.6), Vector2(1900,61.2), Vector2(2000,65.1), Vector2(2100,68.8), Vector2(2200,72), Vector2(2300,73),
+	Vector2(2400,70.7), Vector2(2500,65.8), Vector2(2600,60.6), Vector2(2700,56.8), Vector2(2800,55.4), Vector2(2900,55.8),
+	Vector2(3000,59.1), Vector2(3100,62.3), Vector2(3200,64.5), Vector2(3300,68.2), Vector2(3400,70.8), Vector2(3500,69.9),
+	Vector2(3600,68.5), Vector2(3700,65.6), Vector2(3800,63.6), Vector2(3900,61.1), Vector2(4000,54.1), Vector2(4100,45.3),
+	Vector2(4200,41.8), Vector2(4300,40.5), Vector2(4400,39.8), Vector2(4500,40.6), Vector2(4600,40.7), Vector2(4700,39.7),
+	Vector2(4800,40), Vector2(4900,41.2), Vector2(4909,41.4)
+]
+# Entry and exit point indices on the mapped trace, in driving order.
+const BENDS := [
+	[6,14,"TAMBURELLO"], [15,21,"VILLENEUVE"], [22,29,"TOSA"],
+	[36,43,"PIRATELLA"], [45,54,"ACQUE MINERALI"], [55,60,"VARIANTE ALTA"],
+	[69,72,"RIVAZZA 1"], [73,77,"RIVAZZA 2"]
+]
+
+func build_layout() -> void:
+	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	pit_from = -250.0
+	pit_to = 170.0
+	pit_box_from = -100.0
+	apply_profile(PROFILE,LAP_METRES)
+	# The sprint ends after the Villeneuve chicane.
+	sprint_finish = bends[1].y+50
+
+func _init() -> void:
+	grass_color = Color("#939b66")
+	verge_color = Color("#8f9862")
+
+func has_outside_runoff(s: float) -> bool:
+	# Runoff on the outside of the heavy braking zones.
+	for i in [0, 1, 2, 5, 6]:
+		if s>=bends[i].x-12 and s<bends[i].y+10: return true
+	return false
+
+func tree_excluded(s: float,side: float) -> bool:
+	return s<LINE+220 or s>length_m-260 or in_landmark_zone(s,side)
+
+# Braking for Tosa: a yellow footbridge over the road 170 m before the corner, then a brick
+# bell tower on the outside.
+func build_landmarks() -> void:
+	var tosa := bends[2]
+	var side := outside_of(tosa)
+	var bridge_at := tosa.x-170.0
+	var ahead := direction(bridge_at)
+	# The bridge stands only where both pillars are well clear of every part of the road.
+	if clear_of_road(road(bridge_at,-18.0),13.0) and clear_of_road(road(bridge_at,18.0),13.0): build_footbridge(bridge_at,ahead)
+	var tower_at := tosa.x-95.0
+	var lane := side*40.0
+	var tower := landmark_block(Vector3(6,26,6),tower_at,lane,0.0,Color("#a8553e"))
+	if tower==null: return
+	landmark_block(Vector3(6.8,4.5,6.8),tower_at,lane,26.0,Color("#7f3e2e"))
+	var roof := MeshInstance3D.new()
+	var cone := CylinderMesh.new()
+	cone.top_radius = 0.0
+	cone.bottom_radius = 5.0
+	cone.height = 7.0
+	cone.radial_segments = 4
+	cone.rings = 0
+	cone.material = material(Color("#5c2a22"))
+	roof.mesh = cone
+	roof.position = tower.position+Vector3.UP*(13.0+4.5+3.5)
+	roof.rotation.y = tower.rotation.y+PI/4
+	add_child(roof)
+	landmark_zones.append(Vector3(tower_at-30.0,tower_at+30.0,side))
+
+func build_footbridge(bridge_at: float, ahead: Vector3) -> void:
+	var deck := block(Vector3(38,1.1,2.8),road(bridge_at)+Vector3.UP*7.4,Color("#f2c230"))
+	deck.rotation.y = atan2(-ahead.x,-ahead.z)
+	deck.name = "LandmarkBridge"
+	for lane in [-18.0,18.0]:
+		var pillar := block(Vector3(1.3,12,1.3),road(bridge_at,lane)+Vector3.UP*1.4,Color("#c9a02a"))
+		pillar.rotation.y = deck.rotation.y
+		pillar.create_convex_collision()
+	var title := Label3D.new()
+	title.text = "TOSA"
+	title.font_size = 72
+	title.pixel_size = 0.02
+	title.modulate = Color("#24302f")
+	title.outline_size = 0
+	title.position = road(bridge_at)+Vector3.UP*7.4-ahead*1.45
+	title.rotation.y = deck.rotation.y
+	add_child(title)
+
+func build_scenery() -> void:
+	build_start_bridge("I M O L A")
+	build_corner_boards(BENDS,[0, 1, 2, 3, 5, 6])
+	# Pit garages on one side of the start straight and a grandstand on the other.
+	for i in range(14):
+		var s := LINE-110+i*13
+		var garage := block(Vector3(9,4.5,12.5),road(s,22)+Vector3.UP*2.25,Color("#d6cfbd"))
+		garage.rotation.y = atan2(-direction(s).x,-direction(s).z)
+		var roof := block(Vector3(10.2,0.4,12.8),garage.position+Vector3.UP*2.4,Color("#b8463c"))
+		roof.rotation.y = garage.rotation.y
+	for row in range(5):
+		for section in range(4):
+			var s := LINE-60+section*29
+			var height := 1.3+row*0.9
+			var seats := block(Vector3(2.3,height,27.5),road(s,-18-row*2.3)+Vector3.UP*height/2,Color("#8d9e8a"))
+			seats.rotation.y = atan2(-direction(s).x,-direction(s).z)
+	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
+	# A second stand on the outside of Tosa.
+	var corner := bends[2]
+	var middle := (corner.x+corner.y)*0.5
+	var outside := 1.0 if Vector2(direction(corner.x).x,direction(corner.x).z).cross(Vector2(direction(corner.y).x,direction(corner.y).z))<0 else -1.0
+	for row in range(4):
+		var height := 1.2+row*0.9
+		var seats := block(Vector3(2.3,height,24.0),road(middle,outside*(30+row*2.3))+Vector3.UP*height/2,Color("#8d9e8a"))
+		seats.rotation.y = atan2(-direction(middle).x,-direction(middle).z)
+	crowd_spots.append(road(middle,outside*34)+Vector3.UP*3.0)
+	build_landmarks()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1953
+	build_forest(rng,640)

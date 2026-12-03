@@ -1,8 +1,8 @@
 extends SceneTree
 
-const Race := preload("res://race.gd")
-const Track := preload("res://track.gd")
-const Profile := preload("res://driver_profile.gd")
+const Race := preload("res://src/race/race.gd")
+const Track := preload("res://src/tracks/track.gd")
+const Profile := preload("res://src/data/driver_profile.gd")
 var race: Race
 var ticks := 0
 var failures := 0
@@ -16,7 +16,7 @@ func _initialize() -> void:
 	call_deferred("begin")
 
 func begin() -> void:
-	race = preload("res://race.tscn").instantiate()
+	race = preload("res://src/race/race.tscn").instantiate()
 	root.add_child(race)
 	race.profile.persist = false
 	# Run on Cima with default controls, whatever the local save holds. Nothing here saves.
@@ -107,11 +107,11 @@ func step() -> void:
 		check(race.finished and race.results.has(0),"controller axis events drive the player through the sector finish")
 		check(player_peak_speed>16.0 and highest_gear>=2,"player reaches racing speed through automatic gears")
 		check(race.frozen_result>=1 and race.frozen_result<=6,"sector result records a valid finishing place")
-		var start := InputEventJoypadButton.new()
-		start.button_index = JOY_BUTTON_START
-		start.pressed = true
-		Input.parse_input_event(start)
+		var restart := InputEventJoypadButton.new()
+		restart.button_index = JOY_BUTTON_X
+		restart.pressed = true
+		Input.parse_input_event(restart)
 		Input.flush_buffered_events()
 	if ticks==5110:
-		check(not race.finished and race.countdown>2.5,"controller Start resets the completed sector")
+		check(not race.finished and race.countdown>2.5,"the controller restart button resets the completed sector")
 		quit(1 if failures else 0)
