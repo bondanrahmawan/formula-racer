@@ -1,6 +1,6 @@
 extends SceneTree
 
-# Who gets a contact penalty, then a one-lap championship over all four rounds. In round one
+# Who gets a contact penalty, then a one-lap championship over all seven rounds. In round one
 # the player leaves the track three times for a track-limits penalty, and the race burns fuel
 # and wears the tyres. Nothing here saves.
 const Race := preload("res://race.gd")
@@ -38,6 +38,8 @@ func begin() -> void:
 	race.profile.season_points = [0,0,0,0,0,0]
 	race.profile.last_season = ""
 	race.apply_options()
+	# A fixed start-light hold keeps the start, and so the contacts in it, the same every run.
+	race.start_rng.seed = 1
 	judge_contacts()
 	race.menu_command("home")
 	race.menu_command("championship")
@@ -117,11 +119,11 @@ func step() -> void:
 			race.menu_command("championship")
 			ticks = 0
 		else:
-			check(rounds_seen==4,"the championship ends after four rounds")
+			check(rounds_seen==7,"the championship ends after seven rounds")
 			check(race.menu.report.contains("Champion"),"the final results name the champion")
 			check(race.profile.last_season.begins_with("Last championship"),"the season result is kept")
 			race.menu_command("home")
-			check(race.menu.column.get_children().any(func(item: Node) -> bool: return item is Button and item.text.begins_with("Championship   ·   4 rounds")),"a new championship can start from the main menu")
+			check(race.menu.column.get_children().any(func(item: Node) -> bool: return item is Button and item.text.begins_with("Championship   ·   7 rounds")),"a new championship can start from the main menu")
 			quit(1 if failures else 0)
 	elif ticks>LIMIT_TICKS:
 		check(false,"round %d finishes within %d s" % [race.current_round,LIMIT_TICKS/60])

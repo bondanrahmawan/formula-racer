@@ -182,6 +182,7 @@ func build_scenery() -> void:
 	for row in range(5):
 		var height := 1.2+row
 		block(Vector3(2.4,height,115),road(LINE,-20-row*2.4)+Vector3.UP*height/2,Color("#a4b3af"))
+	crowd_spots.append(road(LINE,-25)+Vector3.UP*3.0)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1962
 	build_forest(rng,640)

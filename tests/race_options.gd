@@ -16,6 +16,7 @@ var saw_flying_lap := false
 var most_lights := 0
 var dust_seen := false
 var rumble_seen := Vector2.ZERO
+var spray_seen := false
 
 func _initialize() -> void:
 	call_deferred("begin")
@@ -35,6 +36,8 @@ func begin() -> void:
 	race.profile.keys = Profile.KEYS.duplicate()
 	race.profile.pads = Profile.PADS.duplicate()
 	race.apply_options()
+	# A fixed start-light hold keeps every run the same.
+	race.start_rng.seed = 1
 	race.select_circuit("cima",false)
 	var planned := []
 	for skill in range(Profile.SKILL_NAMES.size()):
@@ -170,5 +173,31 @@ func step() -> void:
 			check(rumble_seen.x>0.1 and rumble_seen.y>0.1,"slides and grass drive both vibration motors")
 			race.menu_command("restart")
 			check(race.effects.mark_count==0,"a restart clears the skid marks")
+			axes(0,0,0)
+			# Rain: the same launch on a wet road.
+			race.menu_command("home")
+			var dry_plan := race.track.estimate_lap()
+			check(race.profile.options.weather==0 and not race.wet,"the weather is dry by default")
+			race.menu_command("change_weather")
+			check(race.profile.options.weather==1 and race.wet,"Weather switches to rain")
+			check(race.menu.column.get_children().any(func(item: Node) -> bool: return item is Button and item.text.begins_with("Weather    Rain")),"the main menu shows the rain choice")
+			print("Planned rival lap at Cima: dry ",snappedf(dry_plan,0.01)," s, wet ",snappedf(race.track.estimate_lap(),0.01)," s")
+			check(race.track.estimate_lap()>dry_plan*1.08,"rivals plan slower laps in the rain")
+			race.menu_command("trial")
+			check(race.wet and is_equal_approx(race.cars[0].weather_grip,race.cars[0].WET_GRIP),"the car has wet grip in the rain")
+			check(race.rain.emitting and not race.sun.shadow_enabled,"rain falls under an overcast sky")
+			phase = "rain"
+			ticks = 0
+	elif phase=="rain":
+		axes(0.0,1.0,0.0)
+		for cloud in race.effects.spray.values():
+			if cloud.emitting: spray_seen = true
+		if ticks==60*8:
+			check(race.effects.mark_count==0,"wheelspin on a wet road leaves no rubber marks")
+			check(spray_seen,"a car at speed throws spray in the rain")
+			check(race.hud.condition_label.text=="RAIN","the HUD shows rain")
+			race.menu_command("home")
+			race.menu_command("change_weather")
+			check(race.profile.options.weather==2,"Weather offers random rain")
 			axes(0,0,0)
 			quit(1 if failures else 0)

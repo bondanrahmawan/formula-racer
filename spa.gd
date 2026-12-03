@@ -214,6 +214,7 @@ func build_scenery() -> void:
 			var height := 1.4+row*1.25
 			var seats := block(Vector3(2.5,height,15),road(s,-22-row*2.5)+Vector3.UP*height/2,Color("#a89c81"))
 			seats.rotation.y = atan2(-direction(s).x,-direction(s).z)
+	crowd_spots.append(road(bends[2].y-44,-29)+Vector3.UP*3.0)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1925
 	build_forest(rng,1150)

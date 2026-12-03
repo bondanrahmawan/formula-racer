@@ -34,6 +34,11 @@ var marked_apexes := PackedFloat32Array()
 const RETURN_CORNERS := {1:"PINE RIDGE", 4:"THE ESSES", 7:"HOME TURN"}
 var centres := PackedVector3Array()
 var headings := PackedFloat32Array()
+# Start lights under the gantry, and where the crowd sits, for the race to light and to play.
+var start_lamps: Array[MeshInstance3D] = []
+var lamp_lit := StandardMaterial3D.new()
+var lamp_dark := StandardMaterial3D.new()
+var crowd_spots := PackedVector3Array()
 var batches := {}
 var materials := {}
 
@@ -163,6 +168,45 @@ func plan_speeds(grip: float, braking: float) -> void:
 		decel += next*(3.5+0.835*next)/CAR_MASS
 		speed_limits[j] = minf(speed_limits[j],sqrt(next*next+2.0*decel*line_length[j]))
 
+# A speed plan for other limits, leaving the rivals' plan in speed_limits unchanged.
+func speed_plan(grip: float, braking: float) -> PackedFloat32Array:
+	var kept := speed_limits.duplicate()
+	plan_speeds(grip,braking)
+	var plan := speed_limits.duplicate()
+	speed_limits = kept
+	return plan
+
+# Seconds to drive a stretch of the racing line that follows a plan, from a given speed.
+func estimate_run(plan: PackedFloat32Array, from_s: float, distance: float, start_speed: float) -> float:
+	var n := plan.size()
+	var v := start_speed
+	var seconds := 0.0
+	var i := floori(fposmod(from_s,length_m)/STEP)
+	for step in range(ceili(distance/STEP)):
+		var j := (i+step)%n
+		var drive := minf(CAR_DRIVE_ACCEL,CAR_DRIVE_POWER/(CAR_MASS*maxf(v,1.0)))-v*(3.5+0.835*v)/CAR_MASS
+		var after := minf(plan[(j+1)%n],sqrt(v*v+2.0*maxf(drive,0.0)*line_length[j]))
+		seconds += line_length[j]*2.0/maxf(v+after,0.5)
+		v = after
+	return seconds
+
+# Stations of the slow corners, in order from the start line: places where the plan has its
+# lowest speed within 80 m either way and well below top speed.
+func slow_corners(plan: PackedFloat32Array) -> PackedFloat32Array:
+	var n := plan.size()
+	var found := PackedFloat32Array()
+	for k in range(n):
+		var i := (k+floori(LINE/STEP))%n
+		if plan[i]>CAR_TOP_SPEED*0.78: continue
+		var lowest := true
+		for d in range(-40,41):
+			var j := posmod(i+d,n)
+			if plan[j]<plan[i] or (plan[j]==plan[i] and d<0):
+				lowest = false
+				break
+		if lowest: found.append(LINE+k*STEP)
+	return found
+
 func estimate_lap() -> float:
 	# Seconds for one flying lap that follows the speed plan and the car's acceleration.
 	var n := speed_limits.size()
@@ -233,14 +277,27 @@ func progress(position_3d: Vector3, previous: float) -> float:
 			result = (raw+f)*STEP
 	return result
 
+var wet := false
+
 func material(color: Color) -> StandardMaterial3D:
 	if not materials.has(color):
 		var m := StandardMaterial3D.new()
-		m.albedo_color = color
-		m.roughness = 0.87
 		m.cull_mode = BaseMaterial3D.CULL_DISABLED
 		materials[color] = m
+		paint(m,color)
 	return materials[color]
+
+# Water darkens every surface; the road and its paint also turn glossy.
+func paint(m: StandardMaterial3D, color: Color) -> void:
+	m.albedo_color = color.darkened(0.22) if wet else color
+	m.roughness = 0.87
+	if wet:
+		m.roughness = 0.28 if color.get_luminance()<0.32 or color==Color("#f2f0d8") else 0.6
+
+func set_wet(value: bool) -> void:
+	wet = value
+	for color: Color in materials:
+		paint(materials[color],color)
 
 func ribbon(s: float, end: float, left: float, right: float, height: float, color: Color) -> void:
 	if not batches.has(color):
@@ -392,6 +449,7 @@ func build_scenery() -> void:
 	for distance in [100, 50, 25]:
 		sign_at(TURN_IN-distance, -10.4, str(distance), 3.2, 1.55)
 	sign_at(149, 14, "CIMA   /   01", 11, 2.1)
+	crowd_spots.append(road(184,-28)+Vector3.UP*3.0)
 	sign_at(FINISH, -11, "S1", 3.0, 1.4)
 	var corner_names := RETURN_CORNERS.values()
 	for i in range(marked_apexes.size()):
@@ -491,3 +549,20 @@ func build_start_bridge(caption := "C I M A     /     G R A N D   P R I X") -> v
 	title.modulate = Color("#fff4d3")
 	title.position = road(s)+Vector3(0,6.05,0.52)
 	add_child(title)
+	# Five start lights hang under the beam, facing the grid.
+	lamp_dark.albedo_color = Color("#3a1d1b")
+	lamp_lit.albedo_color = Color("#ff3b2f")
+	lamp_lit.emission_enabled = true
+	lamp_lit.emission = Color("#ff2a1c")
+	lamp_lit.emission_energy_multiplier = 2.2
+	var ahead := direction(s)
+	for k in range(5):
+		var lamp := block(Vector3(0.78,0.78,0.30),road(s,(k-2)*1.25)+Vector3.UP*4.75-ahead*0.55,Color.BLACK)
+		lamp.rotation.y = atan2(-ahead.x,-ahead.z)
+		lamp.material_override = lamp_dark
+		lamp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		start_lamps.append(lamp)
+
+func set_start_lights(count: int) -> void:
+	for k in range(start_lamps.size()):
+		start_lamps[k].material_override = lamp_lit if k<count else lamp_dark

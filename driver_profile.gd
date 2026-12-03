@@ -1,7 +1,7 @@
 extends RefCounted
 
 const FILE := "user://driver.cfg"
-const DEFAULTS := {"sensitivity":1.0,"dead_zone":0.12,"engine":0.8,"effects":0.8,"detail":1,"fullscreen":false,"steering_aid":true,"traction_aid":true,"abs":true,"stability_aid":true,"rival_skill":1,"laps":3,"qualifying":false,"vibration":true,"camera":0}
+const DEFAULTS := {"sensitivity":1.0,"dead_zone":0.12,"engine":0.8,"effects":0.8,"detail":1,"fullscreen":false,"steering_aid":true,"traction_aid":true,"abs":true,"stability_aid":true,"rival_skill":1,"laps":3,"qualifying":false,"vibration":true,"camera":0,"weather":0,"racing_line":2,"camera_shake":true,"name_tags":true,"music":0.4,"paint":0}
 const KEYS := {"gas":KEY_W,"brake":KEY_S,"left":KEY_A,"right":KEY_D,"restart":KEY_R,"recover":KEY_F,"camera":KEY_C}
 # Axes are encoded above the controller button range, with direction in the low binary digit.
 const PADS := {"gas":111,"brake":109,"left":100,"right":101,"restart":JOY_BUTTON_X,"recover":JOY_BUTTON_Y,"camera":JOY_BUTTON_RIGHT_SHOULDER}
@@ -9,13 +9,19 @@ const TITLES := {"gas":"Accelerate","brake":"Brake","left":"Steer left","right":
 const ARROWS := {"gas":KEY_UP,"brake":KEY_DOWN,"left":KEY_LEFT,"right":KEY_RIGHT}
 const SKILL_NAMES := ["Easy","Medium","Hard","Expert"]
 const LAP_CHOICES := [1,2,3,5,8]
+const WEATHER_NAMES := ["Dry","Rain","Random"]
+const LINE_NAMES := ["Off","Braking","Full"]
+# Player car colours, each unlike the five rival cars.
+const PAINTS := ["#e86643","#d63a3a","#3fa34d","#e46fae","#8a4fc7","#2b2f36","#b5d334","#5ab8e8"]
+const PAINT_NAMES := ["Orange","Red","Green","Pink","Purple","Black","Lime","Sky blue"]
+const NAME_LENGTH := 12
 # Championship rounds in order, and points by finishing place.
-const SEASON := ["cima","monza","spa","suzuka"]
+const SEASON := ["cima","monza","spa","suzuka","imola","interlagos","silverstone"]
 const POINTS := [10,7,5,3,2,1]
 var options := DEFAULTS.duplicate()
 var keys := KEYS.duplicate()
 var pads := PADS.duplicate()
-const CIRCUITS := {"cima":"Cima Circuit","monza":"Monza","spa":"Spa-Francorchamps","suzuka":"Suzuka"}
+const CIRCUITS := {"cima":"Cima Circuit","monza":"Monza","spa":"Spa-Francorchamps","suzuka":"Suzuka","imola":"Imola","interlagos":"Interlagos","silverstone":"Silverstone"}
 var circuit := "cima"
 var best_laps := {}
 var race_results := {}
@@ -30,14 +36,21 @@ var save_error := false
 var season_round := 0
 var season_points := [0,0,0,0,0,0]
 var last_season := ""
+# The player's name in results; empty shows "You".
+var driver_name := ""
+# Per circuit: lap time at every 10 m of the personal-best lap, and best driving-school times.
+var best_traces := {}
+var school_best := {}
+# Where the profile is kept; tests that check saving point it at a file of their own.
+var file := FILE
 # Tests turn this off so they never overwrite the player's saved settings and records.
 var persist := true
 
 func load_driver() -> void:
 	var cfg := ConfigFile.new()
-	if cfg.load(FILE)!=OK:
+	if cfg.load(file)!=OK:
 		cfg = ConfigFile.new()
-		if cfg.load(FILE+".bak")!=OK:
+		if cfg.load(file+".bak")!=OK:
 			return
 	for key in DEFAULTS:
 		var value: Variant = cfg.get_value("settings",key,DEFAULTS[key])
@@ -51,7 +64,11 @@ func load_driver() -> void:
 			"rival_skill": options[key] = clampi(value,0,SKILL_NAMES.size()-1)
 			"laps": if LAP_CHOICES.has(value): options[key] = value
 			"camera": options[key] = clampi(value,0,1)
-			"fullscreen","steering_aid","traction_aid","abs","stability_aid","qualifying","vibration": options[key] = value
+			"weather": options[key] = clampi(value,0,WEATHER_NAMES.size()-1)
+			"racing_line": options[key] = clampi(value,0,LINE_NAMES.size()-1)
+			"paint": options[key] = clampi(value,0,PAINTS.size()-1)
+			"music": options[key] = clampf(value,0,1)
+			"fullscreen","steering_aid","traction_aid","abs","stability_aid","qualifying","vibration","camera_shake","name_tags": options[key] = value
 	for group in ["keys","pads"]:
 		var defaults: Dictionary = KEYS if group=="keys" else PADS
 		var loaded := {}
@@ -72,6 +89,8 @@ func load_driver() -> void:
 	if round is int and round>=1 and round<=SEASON.size() and points is Array and points.size()==6 and points.all(func(value: Variant) -> bool: return value is int and value>=0):
 		season_round = round
 		season_points = points.duplicate()
+	var saved_name: Variant = cfg.get_value("driver","name","")
+	if saved_name is String: driver_name = clean_name(saved_name)
 	var season_text: Variant = cfg.get_value("championship","last_season","")
 	if season_text is String:
 		last_season = season_text.left(90)
@@ -82,6 +101,12 @@ func load_driver() -> void:
 		var last: Variant = cfg.get_value(course,"last_race","")
 		if last is String:
 			race_results[course] = last.left(90)
+		var trace: Variant = cfg.get_value(course,"trace",PackedFloat32Array())
+		if trace is PackedFloat32Array and valid_trace(trace):
+			best_traces[course] = trace
+		var school: Variant = cfg.get_value(course,"school",[])
+		if school is Array and school.size()==3 and school.all(func(value: Variant) -> bool: return (value is float or value is int) and is_finite(float(value)) and float(value)>=0):
+			school_best[course] = [float(school[0]),float(school[1]),float(school[2])]
 
 func save_driver() -> void:
 	if not persist: return
@@ -96,16 +121,19 @@ func save_driver() -> void:
 	cfg.set_value("championship","round",season_round)
 	cfg.set_value("championship","points",season_points)
 	cfg.set_value("championship","last_season",last_season)
+	cfg.set_value("driver","name",driver_name)
 	for course: String in CIRCUITS:
 		cfg.set_value(course,"best",best_laps.get(course,0.0))
 		cfg.set_value(course,"last_race",race_results.get(course,""))
+		if best_traces.has(course): cfg.set_value(course,"trace",best_traces[course])
+		if school_best.has(course): cfg.set_value(course,"school",school_best[course])
 	save_error = true
-	if cfg.save(FILE+".new")!=OK:
+	if cfg.save(file+".new")!=OK:
 		return
-	var path := ProjectSettings.globalize_path(FILE)
-	if FileAccess.file_exists(FILE):
+	var path := ProjectSettings.globalize_path(file)
+	if FileAccess.file_exists(file):
 		var old := ConfigFile.new()
-		if old.load(FILE)==OK:
+		if old.load(file)==OK:
 			if DirAccess.copy_absolute(path,path+".bak")!=OK:
 				return
 		if DirAccess.remove_absolute(path)!=OK:
@@ -157,6 +185,27 @@ func binding_name(group: String, action: String) -> String:
 	if code>=100:
 		return "Axis %d %s" % [(code-100)/2,"+" if code%2 else "−"]
 	return "Button %d" % code
+
+# Lap times rise from zero at every 10 m; anything else is ignored.
+static func valid_trace(trace: PackedFloat32Array) -> bool:
+	if trace.size()<20 or trace[0]!=0.0: return false
+	for i in range(1,trace.size()):
+		if not is_finite(trace[i]) or trace[i]<trace[i-1]: return false
+	return true
+
+# Printable characters only, no surrounding spaces, at most NAME_LENGTH characters.
+static func clean_name(value: String) -> String:
+	var kept := ""
+	for character in value:
+		if character.unicode_at(0)>=32 and character.unicode_at(0)!=127: kept += character
+	return kept.strip_edges().left(NAME_LENGTH)
+
+func shown_name() -> String:
+	return driver_name if driver_name!="" else "You"
+
+# Best driving-school times on the selected circuit; 0 means not yet completed.
+func school_times() -> Array:
+	return school_best.get(circuit,[0.0,0.0,0.0])
 
 static func clock_time(seconds: float) -> String:
 	if seconds<=0:

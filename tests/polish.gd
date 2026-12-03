@@ -1,0 +1,368 @@
+extends SceneTree
+
+# The polish features on all seven circuits and in every mode: the racing-line guide, start
+# lights and reaction time, live gaps and the lap delta, the driving school, the speed view
+# and camera shake, sparks from contact, the driver's name and car colour, rival name tags,
+# the menu showroom, music, crowd and wind. Only a test profile file of its own is written.
+const Race := preload("res://race.gd")
+const Track := preload("res://track.gd")
+const Profile := preload("res://driver_profile.gd")
+const Sound := preload("res://motor_sound.gd")
+const Guide := preload("res://racing_guide.gd")
+const TEST_FILE := "user://polish_test_driver.cfg"
+const LIMIT_TICKS := 60*150
+var race: Race
+var failures := 0
+var phase := "showroom"
+var ticks := 0
+var showroom_start := Vector3.ZERO
+var lamp_counts: Array[int] = []
+var gantry_lit := 0
+var tags_seen := false
+var fastest_fov := 0.0
+var gaps_seen := ""
+var bursts_before := 0
+var deltas_seen := 0
+var delta_label_seen := false
+var school_step := 0
+var launch_speed := -1.0
+
+func _initialize() -> void:
+	call_deferred("begin")
+
+func check(ok: bool, description: String) -> void:
+	if ok:
+		print("PASS ",description)
+	else:
+		push_error(description)
+		failures += 1
+
+func axes(steer: float, gas: float, brake: float) -> void:
+	for pair in [[JOY_AXIS_LEFT_X,steer],[JOY_AXIS_TRIGGER_RIGHT,gas],[JOY_AXIS_TRIGGER_LEFT,brake]]:
+		var event := InputEventJoypadMotion.new()
+		event.axis = pair[0]
+		event.axis_value = pair[1]
+		Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+func drive_player() -> void:
+	var command := race.rival_input(race.cars[0])
+	axes(command.x,command.y,command.z)
+
+func buttons() -> Array:
+	return race.menu.column.get_children().filter(func(item: Node) -> bool: return item is Button).map(func(item: Button) -> String: return item.text)
+
+func begin() -> void:
+	race = preload("res://race.tscn").instantiate()
+	root.add_child(race)
+	race.profile.persist = false
+	race.profile.options = Profile.DEFAULTS.duplicate()
+	race.profile.keys = Profile.KEYS.duplicate()
+	race.profile.pads = Profile.PADS.duplicate()
+	race.profile.best_laps.clear()
+	race.profile.best_traces.clear()
+	race.profile.school_best.clear()
+	race.profile.driver_name = ""
+	# Hard rivals plan with the same grip as the player's plan, so the test driver can pass.
+	race.profile.options.rival_skill = 2
+	race.profile.options.laps = 1
+	race.apply_options()
+	race.start_rng.seed = 1
+	race.set_weather(false)
+	race.select_circuit("cima",false)
+	check_profile()
+	check_sounds()
+	check_circuits()
+	check_guide()
+	check_menu_pages()
+	race.menu_command("home")
+	check(race.cars.slice(1).all(func(car: Node3D) -> bool: return not car.visible) and race.cars[0].visible,"the menu shows the player's car alone")
+	check(race.camera.global_position.distance_to(race.cars[0].global_position)<9.0,"the menu camera looks at the car from close by")
+	check(race.music_wanted,"menu music plays on the main menu")
+	showroom_start = race.camera.global_position
+	physics_frame.connect(step)
+
+func check_profile() -> void:
+	check(Profile.clean_name("  Ana\tMaria Lopez Garcia ")=="AnaMaria Lop","names keep printable characters and at most 12 of them")
+	check(Profile.clean_name("\n ")=="","a blank name stays empty")
+	check(not Profile.valid_trace(PackedFloat32Array([0.0,1.0,0.5])),"a lap trace that runs backwards is ignored")
+	var saved := Profile.new()
+	saved.file = TEST_FILE
+	saved.driver_name = "Ana"
+	saved.options.paint = 3
+	saved.options.racing_line = 1
+	var trace := PackedFloat32Array()
+	for k in range(40): trace.append(k*0.2)
+	saved.best_traces["monza"] = trace
+	saved.school_best["spa"] = [12.5,0.0,141.25]
+	saved.save_driver()
+	var loaded := Profile.new()
+	loaded.file = TEST_FILE
+	loaded.load_driver()
+	check(loaded.driver_name=="Ana" and loaded.shown_name()=="Ana","the driver's name is saved")
+	check(loaded.options.paint==3 and loaded.options.racing_line==1,"car colour and racing line are saved")
+	check(loaded.best_traces.get("monza",PackedFloat32Array())==trace,"the personal-best lap trace is saved")
+	loaded.circuit = "spa"
+	check(loaded.school_times()==[12.5,0.0,141.25],"driving-school best times are saved per circuit")
+	for suffix in ["",".bak",".new"]:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(TEST_FILE+suffix))
+
+func check_sounds() -> void:
+	var music := Sound.music_sample()
+	check(music.loop_mode==AudioStreamWAV.LOOP_FORWARD and music.data.size()==Sound.RATE*8*2,"the menu music is an 8 s loop")
+	var crowd := Sound.crowd_sample()
+	var wind := Sound.wind_sample()
+	check(crowd.loop_mode==AudioStreamWAV.LOOP_FORWARD and wind.loop_mode==AudioStreamWAV.LOOP_FORWARD,"crowd and wind sounds loop")
+	# The first and last samples of a loop meet without a jump.
+	for clip in [music,crowd,wind]:
+		var first: int = clip.data.decode_s16(0)
+		var last: int = clip.data.decode_s16(clip.data.size()-2)
+		check(absi(first-last)<6000,"a loop joins without a click (%d to %d)" % [last,first])
+
+func check_circuits() -> void:
+	for id in ["monza","spa","suzuka","imola","interlagos","silverstone","cima"]:
+		race.select_circuit(id,false)
+		race.build_challenges()
+		var corners := race.track.slow_corners(race.player_plan)
+		var ordered := true
+		for challenge in race.challenges:
+			if challenge.finish<=challenge.start or challenge.target<=0: ordered = false
+		print(id,": ",corners.size()," slow corners, school targets ",race.challenges.map(func(c: Dictionary) -> float: return c.target)," s")
+		check(corners.size()>=3,"%s has slow corners for the school" % id)
+		check(race.challenges.size()==3 and ordered,"%s has three school challenges with targets" % id)
+		check(race.track.crowd_spots.size()>=1 and race.crowd_voices.size()==race.track.crowd_spots.size(),"%s has a crowd by the stands" % id)
+		check(race.track.start_lamps.size()==5,"%s has five start lights on the gantry" % id)
+		check(race.guide.mesh!=null and race.guide.visible,"%s draws the racing line" % id)
+
+func check_guide() -> void:
+	var rival_lap := race.track.estimate_lap()
+	var plan := race.track.speed_plan(0.9,0.84)
+	check(is_equal_approx(rival_lap,race.track.estimate_lap()),"the player's plan leaves the rivals' plan unchanged")
+	var kinds := Guide.classify(race.track,plan)
+	var counts := [0,0,0]
+	for kind in kinds: counts[kind] += 1
+	print("Racing line at Cima: accelerate ",counts[0]*2," m, corner ",counts[1]*2," m, brake ",counts[2]*2," m")
+	check(counts[0]>0 and counts[1]>0 and counts[2]>0,"the line shows accelerating, cornering and braking")
+	# The braking part begins before the first corner's boards and ends before its apex.
+	var corner: float = race.track.slow_corners(plan)[0]
+	var braking_before := false
+	for back in range(10,120,2):
+		if kinds[floori(fposmod(corner-back,race.track.length_m)/Track.STEP)]==2: braking_before = true
+	check(braking_before,"the line is red on the way into the first corner")
+	var full := race.guide.mesh.get_faces().size()
+	race.profile.options.racing_line = 1
+	race.apply_options()
+	check(race.guide.mesh!=null and race.guide.mesh.get_faces().size()<full,"Braking shows only the braking and cornering parts")
+	race.profile.options.racing_line = 0
+	race.apply_options()
+	check(not race.guide.visible,"the racing line can be switched off")
+	race.profile.options.racing_line = 2
+	race.apply_options()
+	var dry_faces := race.guide.mesh.get_faces().size()
+	race.set_weather(true)
+	race.refresh_guide()
+	var wet_kinds := Guide.classify(race.track,race.player_plan)
+	var wet_brake := 0
+	for kind in wet_kinds:
+		if kind==2: wet_brake += 1
+	check(wet_brake>counts[2],"braking zones are longer in the rain")
+	race.set_weather(false)
+	race.refresh_guide()
+	check(race.guide.mesh.get_faces().size()==dry_faces,"the dry line comes back")
+
+func check_menu_pages() -> void:
+	race.menu.show_page("settings")
+	var shown := buttons()
+	for title in ["Racing line    Full","Camera shake    On","Rival name tags    On","Menu music    40%"]:
+		check(shown.has(title),"Settings offers "+title)
+	race.menu.show_page("driver")
+	check(race.menu.column.get_children().any(func(item: Node) -> bool: return item is LineEdit),"the Driver page takes a name")
+	check(buttons().has("Car colour    Orange"),"the Driver page offers the car colour")
+	race.menu.show_page("home")
+	check(buttons().any(func(text: String) -> bool: return text.begins_with("Driving school")),"the main menu offers the driving school")
+	race.profile.options.paint = 2
+	race.apply_options()
+	check(race.cars[0].paint_material.albedo_color==Color(Profile.PAINTS[2]),"the car colour setting repaints the player's car")
+	check(race.cars[1].paint_material.albedo_color==Color(race.PAINT[1]),"rival cars keep their own colours")
+	race.profile.driver_name = "Ana"
+
+func step() -> void:
+	ticks += 1
+	match phase:
+		"showroom": showroom_step()
+		"lights": lights_step()
+		"trial": trial_step()
+		"school": school_step_tick()
+
+func showroom_step() -> void:
+	if ticks==30:
+		check(race.camera.global_position.distance_to(showroom_start)>0.01,"the menu camera circles the car while the game is paused")
+		race.menu_command("race")
+		check(race.mode=="race" and not race.music_wanted and race.ambience_on,"a race stops the menu music and starts the crowd and wind")
+		check(race.countdown_total>=3.2 and race.countdown_total<=4.2,"the lights stay on for a random hold of 0.2 to 1.2 s")
+		phase = "lights"
+		ticks = 0
+
+func lights_step() -> void:
+	var player := race.cars[0]
+	if race.countdown>0:
+		lamp_counts.append(race.lit_lamps())
+		var lit := 0
+		for lamp in race.track.start_lamps:
+			if lamp.material_override==race.track.lamp_lit: lit += 1
+		gantry_lit = maxi(gantry_lit,lit)
+		axes(0,0,0)
+		return
+	if race.elapsed<0.3:
+		if lamp_counts.size()>0 and lamp_counts[-1]!=-1:
+			var rising := true
+			for k in range(1,lamp_counts.size()):
+				if lamp_counts[k]<lamp_counts[k-1]: rising = false
+			check(rising and lamp_counts.min()==0 and lamp_counts.max()==5,"the five lights come on one by one")
+			check(lamp_counts.count(5)>=12,"all five stay on before they go out")
+			check(gantry_lit==5,"the lights on the gantry follow the HUD")
+			check(race.lit_lamps()==0 and race.hud.start_panel.visible,"all lights go out at the start")
+			lamp_counts.append(-1)
+		axes(0,0,0)
+		return
+	drive_player()
+	# Ticks since the lights went out.
+	var since := roundi(race.elapsed*60.0)
+	if since==25:
+		print("Reaction ",snappedf(race.reaction,0.01)," s")
+		check(race.reaction>=0.29 and race.reaction<0.35 and race.message.begins_with("Reaction"),"the reaction time from lights out to throttle is shown")
+	fastest_fov = maxf(fastest_fov,race.fov_now)
+	for tag in race.name_tags:
+		if tag.visible: tags_seen = true
+	if since==300:
+		gaps_seen = race.hud.gap_label.text
+		print("Gaps at 5 s: ",gaps_seen.replace("\n"," / "))
+		var last := race.ordered_grid().find(0)==race.cars.size()-1
+		check(race.hud.gap_panel.visible and (gaps_seen.contains("AHEAD") or gaps_seen.contains("LEADING")) and (gaps_seen.contains("BEHIND") or last),"the HUD shows the gaps ahead and behind")
+		var seconds := gaps_seen.split("\n")[0].split("    ")
+		if gaps_seen.contains("AHEAD"): check(float(seconds[2].trim_suffix(" S"))>0 and float(seconds[2].trim_suffix(" S"))<10,"the gap ahead is a plausible number of seconds")
+		# For one reading, count the car ahead as 15 m behind the player: the gap behind is
+		# then the time the player took over those 15 m.
+		var order := race.ordered_grid()
+		var other := race.cars[order[maxi(order.find(0)-1,0)]] if order.find(0)>0 else race.cars[order[1]]
+		var kept := other.s
+		other.s = race.cars[0].s-15.0
+		var reading := race.live_gaps()
+		other.s = kept
+		var behind_line := Array(reading.split("\n")).filter(func(row: String) -> bool: return row.begins_with("BEHIND"))
+		var expected := 15.0/maxf(race.cars[0].speed,1.0)
+		print("Gap with a car 15 m behind: ",reading.replace("\n"," / "),"    expected about ",snappedf(expected,0.01)," s")
+		check(behind_line.size()==1 and absf(float(str(behind_line[0]).split("    ")[2].trim_suffix(" S"))-expected)<0.3,"the gap behind is the time the player took over the distance between them")
+	if since==365:
+		check(race.start_reported and race.message.begins_with("Start"),"the places gained or lost at the start are shown")
+	if since==720:
+		print("Widest view ",snappedf(fastest_fov,0.1)," degrees")
+		check(fastest_fov>68.0,"the view widens with speed")
+		check(tags_seen,"rival names float over nearby cars")
+		race.profile.options.name_tags = false
+		race.update_tags()
+		check(race.name_tags.all(func(tag: Label3D) -> bool: return not tag.visible),"rival name tags can be switched off")
+		race.profile.options.name_tags = true
+		player.impact = 1.0
+		race.update_camera(1.0/60.0,false)
+		check(race.shake_offset.length()>0.05,"a hard impact shakes the camera")
+		race.profile.options.camera_shake = false
+		race.update_camera(1.0/60.0,false)
+		check(race.shake_offset==Vector3.ZERO,"camera shake can be switched off")
+		race.profile.options.camera_shake = true
+		player.impact = 0.0
+		# A rival slows in front of the player, who keeps full throttle into it.
+		bursts_before = race.effects.bursts
+		var station := player.s+12.0
+		var rival := race.cars[1]
+		rival.place(race.track.road(station,player.lane),race.track.direction(station),station,player.lane)
+		rival.linear_velocity = race.track.direction(station)*8.0
+		player.linear_velocity = race.track.direction(player.s)*30.0
+	if since>720 and since<840:
+		axes(0,1,0)
+	if since==840:
+		print("Spark bursts from the contact: ",race.effects.bursts-bursts_before,", with debris: ",race.effects.debris_bursts)
+		check(race.effects.bursts>bursts_before,"a hard hit throws sparks")
+		check(race.effects.debris_bursts>0,"a hard hit throws pieces of carbon")
+		var before := race.effects.bursts
+		race.contact_burst(race.cars[2],3.0,player)
+		check(race.effects.bursts==before,"a light touch throws no sparks")
+		race.contact_burst(race.cars[3],9.0,player)
+		race.contact_burst(race.cars[3],9.0,player)
+		check(race.effects.bursts==before+1,"one touch throws one burst")
+		race.clocks[0].finished_at = race.elapsed
+		race.update_results()
+		check(race.menu.report.contains("Ana"),"the driver's name appears in the results")
+		race.menu_command("home")
+		race.profile.best_laps.clear()
+		race.profile.best_traces.clear()
+		race.menu_command("trial")
+		check(race.countdown_total==3.0,"Time Trial keeps a fixed three-second start")
+		phase = "trial"
+		ticks = 0
+	if ticks>LIMIT_TICKS: fail("the race phase ends within %d s" % (LIMIT_TICKS/60))
+
+func trial_step() -> void:
+	drive_player()
+	if not is_nan(race.delta):
+		deltas_seen += 1
+		if race.hud.gap_label.text.begins_with("DELTA"): delta_label_seen = true
+	if race.clocks[0].lap>=3:
+		var trace: PackedFloat32Array = race.profile.best_traces.get("cima",PackedFloat32Array())
+		print("Best-lap trace: ",trace.size()," points; delta shown on ",deltas_seen," ticks; laps ",race.clocks[0].last_lap," and best ",race.clocks[0].session_best)
+		check(trace.size()>=floori(race.track.length_m/race.TRACE_BIN)-2 and Profile.valid_trace(trace),"a personal-best lap saves its trace")
+		check(absf(trace[trace.size()-1]-race.profile.best)<1.0,"the trace ends near the lap time")
+		check(deltas_seen>60*20 and delta_label_seen,"the second lap shows the delta to the best lap")
+		race.menu_command("home")
+		race.menu_command("school_menu")
+		check(race.menu.page=="school" and buttons().filter(func(text: String) -> bool: return text.contains("target")).size()==3,"the school page lists three challenges with targets")
+		race.menu_command("school_0")
+		phase = "school"
+		ticks = 0
+	elif ticks>LIMIT_TICKS: fail("two Time Trial laps end within %d s" % (LIMIT_TICKS/60))
+
+func school_step_tick() -> void:
+	var results := race.menu.visible and race.menu.page=="results"
+	if not results:
+		if race.countdown>0: axes(0,0,0)
+		else: drive_player()
+		if school_step==0 and roundi(race.elapsed*60.0)==60:
+			var before := race.cars[0].global_position
+			race.recover(0)
+			race.open_pause()
+			check(race.cars[0].global_position==before and not buttons().has("Return car to track"),"a school challenge has no return to the track")
+			race.menu_command("resume")
+		if school_step==1 and race.countdown<=0 and launch_speed<0:
+			launch_speed = race.cars[0].speed
+			print("Rolling start at ",snappedf(launch_speed*3.6,0.1)," km/h, planned ",snappedf(race.challenges[1].speed*3.6,0.1))
+			check(absf(launch_speed-race.challenges[1].speed)<1.5,"a rolling challenge starts at its planned speed")
+		if school_step==1 and race.elapsed>2.0:
+			var car := race.cars[0]
+			car.global_position = race.track.road(car.s,11.5)+Vector3.UP*0.3
+	else:
+		axes(0,0,0)
+		print("School challenge ",race.school_index+1,": ",race.menu.summary,"    ",race.menu.report.replace("\n"," / "))
+		match school_step:
+			0:
+				check(race.menu.summary.begins_with("Passed"),"the first-corner challenge is passed by a driver on the plan")
+				check(race.profile.school_times()[0]>0,"the challenge time is kept as the best")
+				check(buttons().has("Next challenge") and buttons().has("Try again"),"the result offers another try and the next challenge")
+				race.menu_command("school_next")
+			1:
+				check(race.menu.summary.begins_with("Off the track"),"leaving the track ends a challenge")
+				check(race.profile.school_times()[1]==0,"a failed run keeps no time")
+				race.menu_command("school_2")
+			2:
+				check(race.menu.summary.begins_with("Passed"),"the clean-lap challenge is passed by a driver on the plan")
+				check(not buttons().has("Next challenge"),"the last challenge offers no next one")
+				race.menu_command("home")
+				check(race.music_wanted and not race.ambience_on,"the main menu brings the music back and stops the crowd")
+				quit(1 if failures else 0)
+				return
+		school_step += 1
+		ticks = 0
+	if ticks>LIMIT_TICKS: fail("the school challenge ends within %d s" % (LIMIT_TICKS/60))
+
+func fail(description: String) -> void:
+	check(false,description)
+	quit(1)

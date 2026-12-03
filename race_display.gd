@@ -23,6 +23,16 @@ var flash := 0
 # Tyres, fuel and penalties during a race.
 var condition_label := Label.new()
 var condition_panel: ColorRect
+# Start lights: five red lamps light one by one and all go out at the start.
+var start_panel := ColorRect.new()
+var start_lamps: Array[Panel] = []
+var lamp_on := StyleBoxFlat.new()
+var lamp_off := StyleBoxFlat.new()
+# Gaps to the cars ahead and behind in a race, or the delta to the best lap when timing laps.
+var gap_label := Label.new()
+var gap_panel: ColorRect
+const AHEAD_GREEN := Color("#7ee08f")
+const BEHIND_RED := Color("#ff8a7a")
 
 class CourseMap extends Control:
 	var outline := PackedVector2Array()
@@ -95,6 +105,29 @@ func _ready() -> void:
 	panel(Vector2(240,650),Vector2(372,46),INK)
 	condition_panel = get_child(get_child_count()-1)
 	place_label(condition_label,Vector2(256,661),16,CREAM)
+	panel(Vector2(988,104),Vector2(268,58),INK)
+	gap_panel = get_child(get_child_count()-1)
+	place_label(gap_label,Vector2(1004,110),16,CREAM)
+	start_panel.position = Vector2(500,24)
+	start_panel.size = Vector2(280,64)
+	start_panel.color = INK
+	start_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(start_panel)
+	for style in [lamp_on,lamp_off]:
+		style.set_corner_radius_all(20)
+		style.set_border_width_all(3)
+		style.border_color = Color("#0b1a1c")
+	lamp_on.bg_color = Color("#ff3b2f")
+	lamp_off.bg_color = Color("#3a2422")
+	for k in range(5):
+		var lamp := Panel.new()
+		lamp.position = Vector2(14+k*53,12)
+		lamp.size = Vector2(40,40)
+		lamp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		lamp.add_theme_stylebox_override("panel",lamp_off)
+		start_panel.add_child(lamp)
+		start_lamps.append(lamp)
+	start_panel.visible = false
 	panel(Vector2(875,650),Vector2(381,46),INK)
 	place_label(inputs_label,Vector2(891,661),16,CREAM)
 	signal_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -134,6 +167,17 @@ func show_lights(rpm: float) -> void:
 	for k in range(lights.size()):
 		var on := k<lit and (not limiter or flash<4)
 		lights[k].color = Color(LIGHT_COLORS[k]) if on else LIGHT_OFF
+
+func show_start_lights(count: int, shown: bool) -> void:
+	start_panel.visible = shown
+	for k in range(start_lamps.size()):
+		start_lamps[k].add_theme_stylebox_override("panel",lamp_on if k<count else lamp_off)
+
+func show_gaps(text: String, color := CREAM) -> void:
+	gap_label.text = text
+	gap_label.add_theme_color_override("font_color",color)
+	gap_label.visible = text!=""
+	gap_panel.visible = text!=""
 
 func show_race(position_text: String,lap: String,time: String,record: String,banner: String,speed: float,gear: int,rpm := 0.0,condition := "") -> void:
 	show_lights(rpm)

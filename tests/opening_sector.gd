@@ -25,6 +25,8 @@ func begin() -> void:
 	race.profile.pads = Profile.PADS.duplicate()
 	race.apply_options()
 	race.select_circuit("cima",false)
+	# A fixed start-light hold keeps every run the same.
+	race.start_rng.seed = 1
 	race.start_session("sprint")
 	check(race.cars.size()==6,"six cars on grid")
 	check(race.cars[0].s < race.cars[1].s,"player starts at the back")

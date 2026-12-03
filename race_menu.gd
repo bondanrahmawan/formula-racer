@@ -24,6 +24,10 @@ var focus_after := ""
 # Set by the race: a championship round is in progress, and the circuit of the next round.
 var championship := false
 var season_next := ""
+# Set by the race for the driving school: each challenge's title, brief, target and best time,
+# and whether a challenge follows the one just driven.
+var school_list: Array = []
+var school_next := false
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -94,7 +98,7 @@ func show_page(which: String) -> void:
 		column.remove_child(child)
 		child.queue_free()
 	text_row("FORMULA RACER",16,GOLD)
-	var titles := {"home":"Race weekend","pause":"Paused","settings":"Settings","controls":"Controls","results":"Results","credits":"Credits"}
+	var titles := {"home":"Race weekend","pause":"Paused","settings":"Settings","controls":"Controls","results":"Results","credits":"Credits","school":"Driving school","driver":"Driver"}
 	heading = text_row(titles.get(page,"Formula Racer"),39,CREAM)
 	match page:
 		"home":
@@ -111,8 +115,11 @@ func show_page(which: String) -> void:
 				command("Championship   ·   %d rounds" % Profile.SEASON.size(),"championship")
 			command("Race laps    %d   ›" % laps,"change_laps")
 			command("Qualifying    %s   ›" % ("On" if profile.options.qualifying else "Off"),"toggle_qualifying")
+			command("Weather    %s   ›" % Profile.WEATHER_NAMES[int(profile.options.weather)],"change_weather")
 			command("Time Trial   ·   Solo laps","trial")
 			command("Opening-sector sprint","sprint")
+			command("Driving school   ·   3 challenges","school_menu")
+			button("Driver    %s   ·   %s   ›" % [profile.shown_name(),Profile.PAINT_NAMES[int(profile.options.paint)]],show_page.bind("driver"))
 			button("Settings",show_page.bind("settings"))
 			button("Credits",show_page.bind("credits"))
 			command("Quit","quit")
@@ -126,7 +133,7 @@ func show_page(which: String) -> void:
 		"pause":
 			return_page = "pause"
 			command("Resume","resume")
-			command("Return car to track","recover")
+			if mode!="school": command("Return car to track","recover")
 			if not (championship and mode=="race"): command("Restart session","restart")
 			if mode=="trial": command("Finish Time Trial","end_trial")
 			if mode=="qualify": command("Finish qualifying","end_qualifying")
@@ -145,6 +152,10 @@ func show_page(which: String) -> void:
 			option("abs","Anti-lock brakes",[true,false])
 			option("stability_aid","Stability aid",[true,false])
 			option("vibration","Controller vibration",[true,false])
+			option("racing_line","Racing line",[0,1,2])
+			option("camera_shake","Camera shake",[true,false])
+			option("name_tags","Rival name tags",[true,false])
+			option("music","Menu music",[0.0,0.2,0.4,0.6,0.8,1.0])
 			button("Remap driving controls",show_page.bind("controls"))
 			button("Back",back)
 		"controls":
@@ -155,10 +166,40 @@ func show_page(which: String) -> void:
 			button("Restore defaults",restore_controls)
 			button("Back",back)
 			text_row("Arrow keys also drive. Escape or controller Start opens pause during a circuit session.",15,CREAM)
+		"school":
+			text_row("Short challenges on "+str(Profile.CIRCUITS[profile.circuit])+". Beat the target time without leaving the track. Driven in the dry.",16,CREAM)
+			for k in range(school_list.size()):
+				var item: Dictionary = school_list[k]
+				var best: float = item.best
+				var target: float = item.target
+				var mark := ""
+				if best>0: mark = "   ·   Passed" if best<=target else "   ·   Best "+Profile.clock_time(best)
+				command("%d   %s   ·   target %s%s" % [k+1,item.title,Profile.clock_time(target),mark],"school_%d" % k)
+				text_row(str(item.brief),15,CREAM)
+			button("Back",back)
+		"driver":
+			text_row("Name in results and standings",16,GOLD)
+			var entry := LineEdit.new()
+			entry.max_length = Profile.NAME_LENGTH
+			entry.text = profile.driver_name
+			entry.placeholder_text = "You"
+			entry.custom_minimum_size.y = 42
+			entry.add_theme_font_size_override("font_size",19)
+			entry.text_changed.connect(func(value: String) -> void:
+				profile.driver_name = Profile.clean_name(value)
+				profile.save_driver()
+			)
+			column.add_child(entry)
+			option("paint","Car colour",range(Profile.PAINTS.size()))
+			button("Back",back)
 		"results":
 			text_row(summary,22,GOLD)
 			details = text_row(report,17,CREAM)
-			if mode=="qualify":
+			if mode=="school":
+				command("Try again","restart")
+				if school_next: command("Next challenge","school_next")
+				command("Driving school","school_menu")
+			elif mode=="qualify":
 				command("Start race","start_race")
 				command("Qualify again","restart")
 			elif championship:
@@ -167,7 +208,7 @@ func show_page(which: String) -> void:
 				command("Race again" if mode!="trial" else "Drive again","restart")
 			command("Main menu","home")
 		"credits":
-			text_row("Cima, car models, scenery and audio created for Formula Racer. Monza, Spa and Suzuka layouts adapted from Tomislav Bacinger’s f1-circuits maps. Spa elevations follow the circuit operator’s published altitude markers.",18,CREAM)
+			text_row("Cima, car models, scenery and audio created for Formula Racer. Monza, Spa, Suzuka, Imola, Interlagos and Silverstone layouts adapted from Tomislav Bacinger’s f1-circuits maps. Spa elevations follow the circuit operator’s published altitude markers.",18,CREAM)
 			button("Back",back)
 			var licenses := TextEdit.new()
 			licenses.custom_minimum_size.y = 355
@@ -197,15 +238,17 @@ func option(key: String, title: String, values: Array) -> void:
 	match key:
 		"detail": shown = "Standard" if val else "Low"
 		"rival_skill": shown = str(Profile.SKILL_NAMES[int(val)])
-		"fullscreen","steering_aid","traction_aid","abs","stability_aid","vibration": shown = "On" if val else "Off"
-		"effects","engine","dead_zone": shown = "%d%%" % roundi(float(val)*100)
+		"fullscreen","steering_aid","traction_aid","abs","stability_aid","vibration","camera_shake","name_tags": shown = "On" if val else "Off"
+		"effects","engine","dead_zone","music": shown = "%d%%" % roundi(float(val)*100)
+		"racing_line": shown = str(Profile.LINE_NAMES[int(val)])
+		"paint": shown = str(Profile.PAINT_NAMES[int(val)])
 		"sensitivity": shown = "%.2f×" % val
 	button(title+"    "+shown,func():
 		profile.options[key] = values[(values.find(val)+1)%values.size()]
 		settings_changed.emit()
 		profile.save_driver()
 		focus_after = title
-		show_page("settings")
+		show_page(page)
 	)
 
 func back() -> void:
@@ -213,7 +256,7 @@ func back() -> void:
 	match page:
 		"settings": show_page(return_page)
 		"controls": show_page("settings")
-		"credits": show_page("home")
+		"credits","school","driver": show_page("home")
 		"pause": requested.emit("resume")
 		"results": requested.emit("home")
 

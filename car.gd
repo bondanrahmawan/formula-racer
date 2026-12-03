@@ -65,6 +65,8 @@ const GRASS_GRIP := 0.62
 const GRASS_DRAG := 0.18
 # A fully worn tyre has this much less grip than a new one.
 const WEAR_GRIP_LOSS := 0.14
+# Share of dry grip on a wet road.
+const WET_GRIP := 0.72
 
 var s := 0.0
 var lane := 0.0
@@ -105,6 +107,9 @@ var effects_gain := 0.8
 var curb_phase := 0.0
 var car_contacts := 0
 signal touched(other: Node)
+# Any contact, with the closing speed in m/s; the race throws sparks from the harder ones.
+signal struck(other: Node, closing: float)
+var paint_material := StandardMaterial3D.new()
 # Read by the effects: each wheel's ground contact, combined slip (1 is peak grip) and
 # surface (0 road, 1 curb, 2 grass), the latest impact strength from 0 to 1, and gear shifts.
 var wheel_grounded := [false,false,false,false]
@@ -118,6 +123,8 @@ var fuel := 0.0
 var burn_per_metre := 0.0
 var wear := PackedFloat32Array([0,0,0,0])
 var wear_per_metre := 0.0
+# 1 in the dry, WET_GRIP in the rain; the race sets it for every car.
+var weather_grip := 1.0
 var shifts := 0
 var last_shift_up := true
 var rear_lamp: MeshInstance3D
@@ -142,7 +149,7 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 	chassis.shape = collider
 	chassis.position.y = 0.47
 	add_child(chassis)
-	var body := StandardMaterial3D.new()
+	var body := paint_material
 	body.albedo_color = paint
 	body.metallic = 0.27
 	body.roughness = 0.38
@@ -213,11 +220,26 @@ func on_contact(body: Node) -> void:
 		touched.emit(body)
 	var relative := linear_velocity
 	if body is RigidBody3D: relative -= body.linear_velocity
+	struck.emit(body,relative.length())
 	impact = maxf(impact,clampf((relative.length()-2.0)/25.0,0.15,1.0))
 	if speed>3.5 and not impact_voice.playing and effects_gain>0:
 		impact_voice.volume_db = linear_to_db(effects_gain*clampf(speed/38,0.09,0.7))
 		impact_voice.pitch_scale = 0.95
 		impact_voice.play()
+
+func set_paint(color: Color) -> void:
+	paint_material.albedo_color = color
+
+# Sets the car rolling straight ahead at a speed, in the gear that suits it.
+func launch_at(value: float) -> void:
+	linear_velocity = global_transform.basis.z*value
+	speed = value
+	for i in range(4): spin[i] = value/WHEEL_RADIUS
+	var wheel_rpm := value/WHEEL_RADIUS*60.0/TAU
+	gear = 1
+	while gear<GEAR_RATIOS.size() and wheel_rpm*GEAR_RATIOS[gear-1]>UPSHIFT_RPM-300:
+		gear += 1
+	rpm = maxf(IDLE_RPM,wheel_rpm*GEAR_RATIOS[gear-1])
 
 # Sets the fuel load and the burn and wear rates for a session, on new tyres.
 func prepare(fuel_kg: float, burn: float, wear_rate: float) -> void:
@@ -298,7 +320,7 @@ static func tyre_force(slip_ratio: float, slip_tan: float, peak: float) -> Vecto
 func steer_limit() -> float:
 	if aids.steering:
 		# Full lock asks the front tyres for just over their peak grip at this speed.
-		var grip_accel := GRIP*(GRAVITY+DOWNFORCE*speed*speed/MASS_KG)*0.92
+		var grip_accel := GRIP*weather_grip*(GRAVITY+DOWNFORCE*speed*speed/MASS_KG)*0.92
 		return minf(0.45,PEAK_SLIP_ANGLE+WHEELBASE*grip_accel/maxf(speed*speed,1.0))
 	return lerpf(0.45,0.10,clampf(speed/70.0,0,1))
 
@@ -329,7 +351,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 	var corrective := PackedFloat32Array([0,0,0,0])
 	if aids.stability and speed>5.0:
 		var yaw := angular_velocity.dot(up)
-		var grip_accel := GRIP*(GRAVITY+DOWNFORCE*speed*speed/MASS_KG)
+		var grip_accel := GRIP*weather_grip*(GRAVITY+DOWNFORCE*speed*speed/MASS_KG)
 		var wanted := clampf(speed*wheel_angle/WHEELBASE,-grip_accel/speed,grip_accel/speed)
 		var excess := 0.0
 		if yaw>0: excess = yaw-maxf(wanted,0.0)
@@ -407,7 +429,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 			surface = CURB_GRIP
 			wheel_surface[i] = 1
 		var sensitivity := clampf(1.0-LOAD_SENSITIVITY*(loads[i]/NOMINAL_LOAD-1.0),0.6,1.2)
-		peak[i] = GRIP*surface*sensitivity*loads[i]*(REAR_GRIP_BIAS if i>=2 else 1.0)*(1.0-WEAR_GRIP_LOSS*wear[i])
+		peak[i] = GRIP*surface*sensitivity*loads[i]*(REAR_GRIP_BIAS if i>=2 else 1.0)*(1.0-WEAR_GRIP_LOSS*wear[i])*weather_grip
 	var ratio := GEAR_RATIOS[gear-1]
 	var sum_long := PackedFloat32Array([0,0,0,0])
 	var sum_side := PackedFloat32Array([0,0,0,0])
