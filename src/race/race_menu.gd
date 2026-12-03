@@ -100,11 +100,17 @@ class TelemetryGraph extends Control:
 		var font := get_theme_default_font()
 		var length := float(data.get("length",speeds.size()*BIN))
 		var plot := Rect2(LEFT,4.0,size.x-LEFT-4.0,size.y-BOTTOM-4.0)
-		var upper := Rect2(plot.position,Vector2(plot.size.x,plot.size.y*SPLIT-6.0))
-		var lower := Rect2(plot.position+Vector2(0,plot.size.y*SPLIT),Vector2(plot.size.x,plot.size.y*(1.0-SPLIT)))
+		var gaps: PackedFloat32Array = data.get("delta",PackedFloat32Array())
+		# Shares of the height: speed, then time against the personal best when there is one,
+		# then the pedals.
+		var shares := Vector3(SPLIT,0.0,1.0-SPLIT) if gaps.size()<2 else Vector3(0.50,0.24,0.26)
+		var upper := Rect2(plot.position,Vector2(plot.size.x,plot.size.y*shares.x-6.0))
+		var middle := Rect2(plot.position+Vector2(0,plot.size.y*shares.x),Vector2(plot.size.x,plot.size.y*shares.y-6.0))
+		var lower := Rect2(plot.position+Vector2(0,plot.size.y*(shares.x+shares.y)),Vector2(plot.size.x,plot.size.y*shares.z))
 		var faint := Color("#fff2d2")
 		draw_rect(upper,Color("#0d2226"))
 		draw_rect(lower,Color("#0d2226"))
+		if gaps.size()>=2: draw_gaps(gaps,float(data.get("delta_bin",10.0)),middle,length,font,faint)
 		var top := 0.0
 		for value in speeds: top = maxf(top,value)
 		var reference: Dictionary = data.get("reference",{})
@@ -128,15 +134,30 @@ class TelemetryGraph extends Control:
 		draw_trace(best.get("throttle",PackedFloat32Array()),lower,length,scale_pedal,Color("#6fcf7f"),1.5)
 		draw_trace(best.get("brake",PackedFloat32Array()),lower,length,scale_pedal,Color("#e86643"),1.5)
 
-	func draw_trace(values: PackedFloat32Array, area: Rect2, length: float, place: Callable, colour: Color, width: float) -> void:
+	func draw_trace(values: PackedFloat32Array, area: Rect2, length: float, place: Callable, colour: Color, width: float, spacing := BIN) -> void:
 		if values.size()<2: return
 		# One point per screen pixel is enough; a long lap has thousands of samples.
 		var step := maxi(1,floori(values.size()/maxf(area.size.x,1.0)))
 		var points := PackedVector2Array()
 		for k in range(0,values.size(),step):
 			if not is_finite(values[k]): continue
-			points.append(Vector2(area.position.x+area.size.x*minf(k*BIN/length,1.0),place.call(values[k])))
+			points.append(Vector2(area.position.x+area.size.x*minf(k*spacing/length,1.0),place.call(values[k])))
 		if points.size()>=2: draw_polyline(points,colour,width,true)
+
+	# Seconds behind (above the middle line) or ahead of the personal best along the lap, on a
+	# scale that fits the largest gap, in steps of a tenth of a second.
+	func draw_gaps(gaps: PackedFloat32Array, spacing: float, area: Rect2, length: float, font: Font, faint: Color) -> void:
+		draw_rect(area,Color("#0d2226"))
+		var widest := 0.1
+		for value in gaps:
+			if is_finite(value): widest = maxf(widest,absf(value))
+		widest = ceilf(widest*10.0)/10.0
+		var middle := area.position.y+area.size.y*0.5
+		draw_line(Vector2(area.position.x,middle),Vector2(area.end.x,middle),Color(faint,0.35),1.0)
+		draw_string(font,Vector2(2,area.position.y+12),"+%.1f" % widest,HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color(faint,0.7))
+		draw_string(font,Vector2(2,area.end.y-2),"-%.1f" % widest,HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color(faint,0.7))
+		var scale_gap := func(value: float) -> float: return middle-(area.size.y*0.5-2.0)*clampf(value/widest,-1.0,1.0)
+		draw_trace(gaps,area,length,scale_gap,Color("#ffcb64"),2.0,spacing)
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -369,10 +390,12 @@ func show_page(which: String) -> void:
 			refresh_report()
 			if not graph.is_empty():
 				var key := "Speed along your best lap:  gold this session  ·  blue personal best" if not (graph.reference as Dictionary).is_empty() else "Speed along your best lap:  gold this session"
-				text_row(key+"  ·  faint the planned speed. Below: throttle green, brake red.",15,CREAM)
+				var gaps: PackedFloat32Array = graph.get("delta",PackedFloat32Array())
+				var middle := "  Then seconds behind the personal best (up) or ahead of it (down)." if gaps.size()>=2 else ""
+				text_row(key+"  ·  faint the planned speed."+middle+"  Below: throttle green, brake red.",15,CREAM)
 				var drawing := TelemetryGraph.new()
 				drawing.data = graph
-				drawing.custom_minimum_size = Vector2(0,250)
+				drawing.custom_minimum_size = Vector2(0,310 if gaps.size()>=2 else 250)
 				column.add_child(drawing)
 			if mode=="school":
 				command("Try again","restart")

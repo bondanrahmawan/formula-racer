@@ -62,6 +62,8 @@ const HUGENHOLTZ_BANK := 19.0
 const LUYENDYK_BANK := 18.0
 
 func build_layout() -> void:
+	# Typical air temperature on race day, in °C.
+	usual_temp_c = 19.0
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	pit_from = -200.0
 	pit_to = 150.0
@@ -103,6 +105,8 @@ func build_scenery() -> void:
 		grandstand(middle,outside*30,24,4,Color("#dc782a"))
 		if bend_index==2:
 			for k in range(5):
+				# Hugenholtz lies behind the pit straight: no pole or banner in the pits.
+				if in_pits(road(middle-16+k*8,outside*40),3.0): continue
 				var pole := landmark_block(Vector3(0.16,8,0.16),middle-16+k*8,outside*40,0,Color("#c0bbb0"))
 				if pole!=null:
 					var banner := block(Vector3(2.8,1.36,0.10),pole.to_global(Vector3(1.35,3.1,0)),Color("#ec812f"))

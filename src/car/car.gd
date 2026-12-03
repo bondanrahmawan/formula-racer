@@ -79,12 +79,22 @@ const WAKE_RANGE := 25.0
 const AIR_NEAR := 5.0
 const AIR_WIDTH := 1.2
 const AIR_EDGE := 2.6
+# The front wing sits lowest in the wake, so it loses more than the floor: the front share of
+# the downforce moves rearward by WAKE_BALANCE times the wake. At full wake the front loses
+# about 44% and the rear about 12%, and the car understeers.
+const WAKE_BALANCE := 0.4
 # Surfaces by distance from the centreline in metres.
 const CURB_START := 8.5
 const ROAD_EDGE := 9.55
 const CURB_GRIP := 0.95
 const GRASS_GRIP := 0.62
 const GRASS_DRAG := 0.18
+# A gravel trap: loose stones give little grip and drag hard at the wheels, so a car slows
+# quickly in it and, once nearly stopped, has too little grip to drive out.
+const GRAVEL_GRIP := 0.50
+const GRAVEL_DRAG := 0.60
+# Wheel surfaces, as wheel_surface reports them.
+enum { ROAD, CURB, GRASS, GRAVEL }
 # A fully worn tyre has this much less grip than a new one, before the cliff.
 const WEAR_GRIP_LOSS := 0.14
 # Past this much wear the tyre falls off a cliff: up to CLIFF_GRIP_LOSS more grip is lost by
@@ -93,6 +103,52 @@ const CLIFF_WEAR := Tyres.CLIFF
 const CLIFF_GRIP_LOSS := 0.14
 # Share of dry grip on a wet road.
 const WET_GRIP := 0.72
+# Damage. A hit is measured as the car's sideways and lengthways velocity change from a contact
+# with another car or a barrier, after the car's own tyre, spring and air forces are taken out,
+# summed over HIT_TICKS physics ticks so a hit the solver spreads over two ticks counts once.
+# Each part runs from 0 (intact) to 1 (destroyed): a part takes (change - start) / span of
+# the change above its start, in m/s. The values are game tuning loosely based on real
+# open-wheel cars.
+const BARRIER_GROUP := &"barrier"
+const HIT_TICKS := 3
+const FRONT_WING_HIT := Vector2(1.5,6.0)
+const REAR_WING_HIT := Vector2(3.0,8.0)
+const NOSE_SUSPENSION_HIT := Vector2(7.0,9.0)
+const TAIL_SUSPENSION_HIT := Vector2(8.0,9.0)
+const WHEEL_HIT := Vector2(2.5,7.0)
+const ENDPLATE_HIT := Vector2(2.0,14.0)
+const FLOOR_HIT := Vector2(2.5,10.0)
+const COOLING_HIT := Vector2(3.0,8.0)
+# A velocity change of this many m/s (about 80 km/h) breaks the car.
+const ACCIDENT_HIT := 22.0
+# Wheel-to-wheel contact can cut a tyre: the chance per hit grows by 1 for every
+# PUNCTURE_SPAN m/s above the start; barriers need a harder hit.
+const PUNCTURE_CAR_START := 2.5
+const PUNCTURE_BARRIER_START := 4.0
+const PUNCTURE_SPAN := 10.0
+# What a destroyed part costs: shares of the front and rear downforce, of all the downforce
+# (floor), of air drag, of a wheel's grip (suspension) and of engine torque (cooling).
+const FRONT_WING_DOWNFORCE := 0.55
+const REAR_WING_DOWNFORCE := 0.45
+const FLOOR_DOWNFORCE := 0.15
+const FRONT_WING_DRAG := 0.03
+const REAR_WING_DRAG := 0.12
+const SUSPENSION_GRIP := 0.30
+const COOLING_TORQUE := 0.10
+# A bent suspension arm turns its wheel outward by up to TOE radians, so the car pulls.
+const TOE := 0.04
+# A flat tyre keeps PUNCTURE_GRIP of its grip, drags PUNCTURE_DRAG × its load, and above
+# PUNCTURE_FLOOR_SPEED m/s its flailing rubber breaks the floor at PUNCTURE_FLOOR per metre.
+const PUNCTURE_GRIP := 0.30
+const PUNCTURE_DRAG := 0.06
+const PUNCTURE_FLOOR_SPEED := 25.0
+const PUNCTURE_FLOOR := 0.00015
+# Cooling damage above COOLING_SAFE overheats the engine: heat rises by the excess per
+# ENGINE_LIFE_M metres, faster at full throttle, and the engine fails at 1.
+const COOLING_SAFE := 0.35
+const ENGINE_LIFE_M := 4000.0
+# A wing at or past this damage has broken off.
+const WING_LOST := 0.8
 
 var s := 0.0
 var lane := 0.0
@@ -140,6 +196,8 @@ var car_contacts := 0
 signal touched(other: Node)
 # Any contact, with the closing speed in m/s; the race throws sparks from the harder ones.
 signal struck(other: Node, closing: float)
+# A wing broke off at this point; the race throws its pieces.
+signal part_lost(at: Vector3)
 var shell := MeshInstance3D.new()
 var paint_material := StandardMaterial3D.new()
 # Read by the effects: each wheel's ground contact, combined slip (1 is peak grip) and
@@ -164,11 +222,18 @@ var paved_right := 0.0
 var weather_grip := 1.0
 # Share of sea-level air density at the circuit; downforce and air drag scale with it.
 var air_density := 1.0
+# Wind in m/s, pointing the way the air moves. Drag and downforce follow the car's speed
+# through the air.
+var wind := Vector3.ZERO
 # The race sets these each tick: the road's level direction to the driver's right (zero off a
 # circuit, where the car's own right is used), whether a curb lines the road beside the car,
 # and the share of drag (tow) and downforce (wake) lost to a car ahead.
 var road_right := Vector3.ZERO
 var curb_beside := true
+# The side (-1 left, 1 right, 0 none) where run-off lies beside the car, and whether that
+# run-off is paved; unpaved run-off is a gravel trap. The race sets them each tick.
+var runoff_side := 0.0
+var runoff_paved := false
 var tow := 0.0
 var wake := 0.0
 # For telemetry: the brake pedal, the acceleration along and across the car in m/s², and the
@@ -185,6 +250,32 @@ var rain_flash := 0.0
 var rear_lamp: MeshInstance3D
 var lamp_on := StandardMaterial3D.new()
 var lamp_off := StandardMaterial3D.new()
+# Damage: each part from 0 (intact) to 1 (destroyed), wheels in MOUNTS order. toe holds each
+# wheel's outward turn in radians. engine_heat runs to 1, when the engine fails. retired names
+# what stopped the car ("accident", "suspension" or "engine"); it is empty while it runs.
+var front_wing := 0.0
+var rear_wing := 0.0
+var floor_damage := 0.0
+var cooling := 0.0
+var engine_heat := 0.0
+var suspension := PackedFloat32Array([0,0,0,0])
+var toe := PackedFloat32Array([0,0,0,0])
+var punctured := [false,false,false,false]
+var retired := ""
+var damage_rng := RandomNumberGenerator.new()
+var front_wing_part := MeshInstance3D.new()
+var rear_wing_part := MeshInstance3D.new()
+# Hit sensing: the last HIT_TICKS contact velocity changes in m/s, the largest sum already
+# turned into damage in this contact, the ticks since the last contact, the velocity change
+# this car's own forces cause in one tick, and the latest hit's size and contact point.
+var hit_ring := PackedVector3Array([Vector3.ZERO,Vector3.ZERO,Vector3.ZERO])
+var hit_slot := 0
+var hit_peak := 0.0
+var quiet_ticks := 0
+var own_change := Vector3.ZERO
+var last_hit := 0.0
+var last_hit_at := Vector3.ZERO
+var hardest_hit := 0.0
 
 func setup(paint: Color, sounds: Dictionary) -> void:
 	mass = MASS_KG
@@ -215,6 +306,15 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 	shell.mesh = Body.get_mesh()
 	shell.set_surface_override_material(Body.PAINT_SURFACE,body)
 	add_child(shell)
+	# The wings are separate parts so damage can bend them and a broken one can fall off.
+	front_wing_part.mesh = Body.get_front_wing()
+	front_wing_part.position = Body.FRONT_WING_AT
+	front_wing_part.set_surface_override_material(Body.PAINT_SURFACE,body)
+	add_child(front_wing_part)
+	rear_wing_part.mesh = Body.get_rear_wing()
+	rear_wing_part.position = Body.REAR_WING_AT
+	rear_wing_part.set_surface_override_material(Body.PAINT_SURFACE,body)
+	add_child(rear_wing_part)
 	lamp_on.albedo_color = Color("#ff472f")
 	lamp_on.emission_enabled = true
 	lamp_on.emission = Color("#fa3928")
@@ -293,30 +393,58 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 	tire_voice.volume_db = -70
 	impact_voice.stream = sounds.impact
 	contact_monitor = true
-	max_contacts_reported = 3
+	max_contacts_reported = 6
 	body_entered.connect(on_contact)
 
+# The signal arrives after the physics step has resolved the contact, so the car's speed is
+# already the speed after it. The hit is the velocity change over that step that the car's
+# own forces did not cause.
 func on_contact(body: Node) -> void:
 	if body is RigidBody3D:
 		car_contacts += 1
 		touched.emit(body)
-	var relative := linear_velocity
-	if body is RigidBody3D: relative -= body.linear_velocity
-	struck.emit(body,relative.length())
-	impact = maxf(impact,clampf((relative.length()-2.0)/25.0,0.15,1.0))
+	var change := contact_change()
+	struck.emit(body,change.length())
+	impact = maxf(impact,clampf((change.length()-2.0)/25.0,0.15,1.0))
 	if speed>3.5 and not impact_voice.playing and effects_gain>0:
 		impact_voice.volume_db = linear_to_db(effects_gain*clampf(speed/38,0.09,0.7))
 		impact_voice.pitch_scale = 0.95
 		impact_voice.play()
 
+# The velocity change over the last physics step that this car's own forces and gravity did
+# not cause, across the car's floor only, so a landing or a curb does not count.
+func contact_change() -> Vector3:
+	var change := linear_velocity-last_velocity-own_change
+	var up := global_transform.basis.y
+	return change-up*change.dot(up)
+
+# Where this car touches a body, averaged over the contact points; the car's centre when the
+# physics step reported none.
+func contact_point(body: Object) -> Vector3:
+	var state := PhysicsServer3D.body_get_direct_state(get_rid())
+	var total := Vector3.ZERO
+	var count := 0
+	if state!=null:
+		for k in range(state.get_contact_count()):
+			if state.get_contact_collider_object(k)==body:
+				total += state.get_contact_local_position(k)
+				count += 1
+	return total/count if count>0 else global_position
+
+static func is_barrier(body: Object) -> bool:
+	return body is Node and (body as Node).is_in_group(BARRIER_GROUP)
+
 func set_team(team: int) -> void:
 	shell.mesh = Body.get_mesh(team)
+	front_wing_part.mesh = Body.get_front_wing(team)
+	rear_wing_part.mesh = Body.get_rear_wing(team)
 	paint_material.albedo_color = Color(Body.Teams.BASE[team])
 
 # Sets the car rolling straight ahead at a speed, in the gear that suits it.
 func launch_at(value: float) -> void:
 	linear_velocity = global_transform.basis.z*value
 	last_velocity = linear_velocity
+	clear_hits()
 	speed = value
 	for i in range(4): spin[i] = value/WHEEL_RADIUS
 	var wheel_rpm := value/WHEEL_RADIUS*60.0/TAU
@@ -332,6 +460,36 @@ func prepare(fuel_kg: float, burn: float, wear_rate: float, starting_compound :=
 	wear_per_metre = wear_rate
 	fit_new_tyres(starting_compound)
 	mass = MASS_KG+fuel
+	repair_all()
+
+# A fresh car for a new session.
+func repair_all() -> void:
+	repair_front_wing()
+	rear_wing = 0.0
+	floor_damage = 0.0
+	cooling = 0.0
+	engine_heat = 0.0
+	suspension.fill(0.0)
+	toe.fill(0.0)
+	retired = ""
+	hardest_hit = 0.0
+	rear_wing_part.visible = true
+	rear_wing_part.rotation = Vector3.ZERO
+	# Each car's tyre cuts follow its own fixed sequence, so a session replays the same way.
+	damage_rng.seed = 7919+get_index()
+	clear_hits()
+
+func repair_front_wing() -> void:
+	front_wing = 0.0
+	front_wing_part.visible = true
+	front_wing_part.rotation = Vector3.ZERO
+
+func clear_hits() -> void:
+	hit_ring.fill(Vector3.ZERO)
+	hit_peak = 0.0
+	last_hit = 0.0
+	quiet_ticks = HIT_TICKS
+	own_change = Vector3.ZERO
 
 # Share of grip a tyre with this much wear has lost.
 static func wear_loss(amount: float) -> float:
@@ -350,11 +508,59 @@ func fit_new_tyres(new_compound: int) -> void:
 	compound = new_compound
 	sidewall.albedo_color = Tyres.COLOURS[compound]
 	wear.fill(0.0)
+	punctured = [false,false,false,false]
 
-# How much slower than the speed plan this car can corner: worn tyres grip less, and fuel
-# adds weight that the tyres carry but the downforce does not help with.
+# How much slower than the speed plan this car can corner: worn tyres grip less, fuel adds
+# weight that the tyres carry but the downforce does not help with, and damage costs grip.
 func condition_pace() -> float:
-	return sqrt(tyre_grip())*(1.0-0.5*fuel/MASS_KG)
+	return sqrt(tyre_grip())*(1.0-0.5*fuel/MASS_KG)*damage_pace()
+
+# Share of a wheel's grip its damage leaves.
+func wheel_keep(i: int) -> float:
+	return (1.0-SUSPENSION_GRIP*suspension[i])*(PUNCTURE_GRIP if punctured[i] else 1.0)
+
+# Share of mechanical grip left on the weaker axle, which limits the car in a bend.
+func mechanical_keep() -> float:
+	return minf(wheel_keep(0)+wheel_keep(1),wheel_keep(2)+wheel_keep(3))*0.5
+
+func front_downforce_keep() -> float:
+	return 1.0-FRONT_WING_DOWNFORCE*front_wing
+
+func rear_downforce_keep() -> float:
+	return 1.0-REAR_WING_DOWNFORCE*rear_wing
+
+# Share of cornering downforce left: the weaker end limits the car.
+func aero_keep() -> float:
+	return (1.0-FLOOR_DOWNFORCE*floor_damage)*minf(front_downforce_keep(),rear_downforce_keep())
+
+# Cornering speed scales with the square root of grip; this averages the mechanical and
+# aerodynamic losses, which matter about equally over a lap. A flat tyre has to be nursed
+# back to the pits.
+func damage_pace() -> float:
+	var pace := sqrt(0.5*mechanical_keep()+0.5*aero_keep())
+	if punctured.has(true): pace *= 0.6
+	return pace
+
+# Damage the team would repair at a stop: a bent or missing front wing, or a flat tyre.
+func needs_repair() -> bool:
+	return front_wing>=0.35 or punctured.has(true)
+
+# The damage the driver sees, in short words; empty when the car is intact.
+func damage_text() -> String:
+	var parts := PackedStringArray()
+	if front_wing>=0.05: parts.append("FRONT WING %d%%" % roundi(front_wing*100.0) if front_wing<WING_LOST else "NO FRONT WING")
+	if rear_wing>=0.05: parts.append("REAR WING %d%%" % roundi(rear_wing*100.0) if rear_wing<WING_LOST else "NO REAR WING")
+	if floor_damage>=0.05: parts.append("FLOOR %d%%" % roundi(floor_damage*100.0))
+	var corners := ["FL","FR","RL","RR"]
+	for i in range(4):
+		if punctured[i]: parts.append("PUNCTURE "+corners[i])
+		elif suspension[i]>=0.05: parts.append("SUSPENSION %s %d%%" % [corners[i],roundi(suspension[i]*100.0)])
+	if engine_heat>0.0: parts.append("ENGINE HOT %d%%" % roundi(engine_heat*100.0))
+	elif cooling>=0.05: parts.append("COOLING %d%%" % roundi(cooling*100.0))
+	return "   ".join(parts)
+
+func retire(reason: String) -> void:
+	if retired.is_empty(): retired = reason
 
 func part(size: Vector3, at: Vector3, mat: StandardMaterial3D) -> MeshInstance3D:
 	var shape := BoxMesh.new()
@@ -393,6 +599,7 @@ func place(at: Vector3, ahead: Vector3, station: float, offset: float, up := Vec
 	long_accel = 0.0
 	lateral_accel = 0.0
 	last_velocity = Vector3.ZERO
+	clear_hits()
 	aero_front = DOWNFORCE_FRONT_SHARE
 	aero_scale = 1.0
 	for i in range(4):
@@ -438,8 +645,9 @@ static func tyre_force(slip_ratio: float, slip_tan: float, peak: float) -> Vecto
 # road (the wheels' average contact normal leans) the slope carries part of the turn and adds
 # load. The aids use it as a ceiling, so it assumes the bend turns toward the low side.
 func cornering_accel() -> float:
-	var friction := GRIP*Tyres.GRIP[compound]*weather_grip
-	var aero := friction*DOWNFORCE*air_density*(1.0-wake)*speed*speed/MASS_KG
+	var friction := GRIP*Tyres.GRIP[compound]*weather_grip*mechanical_keep()
+	var airspeed := maxf((linear_velocity-wind).dot(global_transform.basis.z),0.0)
+	var aero := friction*DOWNFORCE*air_density*(1.0-wake)*aero_keep()*airspeed*airspeed/MASS_KG
 	var normal := Vector3.ZERO
 	for i in range(4):
 		if wheel_grounded[i]: normal += wheel_normal[i]
@@ -460,7 +668,100 @@ func steer_limit() -> float:
 		return minf(0.45,PEAK_SLIP_ANGLE+WHEELBASE*grip_accel/maxf(speed*speed,1.0))
 	return lerpf(0.45,0.10,clampf(speed/70.0,0,1))
 
+# Velocity change summed over the last HIT_TICKS ticks of a contact turns into damage as the
+# sum grows; a sum that stops growing fades so a second hit soon after counts again.
+func sense_hits() -> void:
+	var change := contact_change()
+	var state := PhysicsServer3D.body_get_direct_state(get_rid())
+	var contacts := 0
+	var point := Vector3.ZERO
+	var normal := Vector3.ZERO
+	var other: Object = null
+	if state!=null:
+		for k in range(state.get_contact_count()):
+			var body := state.get_contact_collider_object(k)
+			if body is RigidBody3D or is_barrier(body):
+				contacts += 1
+				point += state.get_contact_local_position(k)
+				normal += state.get_contact_local_normal(k)
+				other = body
+	hit_slot = (hit_slot+1)%HIT_TICKS
+	hit_ring[hit_slot] = change if contacts>0 else Vector3.ZERO
+	if contacts==0:
+		hit_peak *= 0.7
+		return
+	var total := Vector3.ZERO
+	for v in hit_ring: total += v
+	var size := total.length()
+	if size<=hit_peak:
+		hit_peak = maxf(size,hit_peak*0.7)
+		return
+	var before := hit_peak
+	hit_peak = size
+	hardest_hit = maxf(hardest_hit,size)
+	# The contact normal says which face was hit; friction along a wall would mislead the
+	# velocity change's own direction.
+	var push := normal if normal.length_squared()>0.01 else total
+	take_hit(to_local(point/contacts),global_transform.basis.inverse()*push,before,size,other)
+
+# Share of a part destroyed as a hit grows from before to size m/s; curve is (start, span).
+static func dose(before: float, size: float, curve: Vector2) -> float:
+	return (maxf(0.0,size-curve.x)-maxf(0.0,before-curve.x))/curve.y
+
+# A hit growing from before to size m/s at a point in car space, pushing the car along push
+# (car space). Hits on the nose and tail break the wings, then the suspension; hits on the
+# side bend the nearest wheel's suspension, can cut its tyre, or break the floor and cooling.
+func take_hit(at: Vector3, push: Vector3, before: float, size: float, other: Object) -> void:
+	last_hit = size
+	last_hit_at = global_transform*at
+	if not retired.is_empty(): return
+	if size>=ACCIDENT_HIT: retire("accident")
+	if absf(push.z)>=absf(push.x):
+		var nose := push.z<0.0
+		if nose: front_wing = minf(1.0,front_wing+dose(before,size,FRONT_WING_HIT))
+		else: rear_wing = minf(1.0,rear_wing+dose(before,size,REAR_WING_HIT))
+		var bent := dose(before,size,NOSE_SUSPENSION_HIT if nose else TAIL_SUSPENSION_HIT)
+		if bent>0.0:
+			var first := 0 if nose else 2
+			if at.x>-0.35: bend(first,bent)
+			if at.x<0.35: bend(first+1,bent)
+	else:
+		# The car is pushed away from the side that was hit; +X is the car's left.
+		var left := at.x>0.3 or (absf(at.x)<=0.3 and push.x<0.0)
+		var corner := -1
+		if at.z>0.75: corner = 0 if left else 1
+		elif at.z<-0.75: corner = 2 if left else 3
+		if corner<0:
+			floor_damage = minf(1.0,floor_damage+dose(before,size,FLOOR_HIT))
+			cooling = minf(1.0,cooling+dose(before,size,COOLING_HIT))
+		else:
+			bend(corner,dose(before,size,WHEEL_HIT))
+			if corner<2: front_wing = minf(1.0,front_wing+dose(before,size,ENDPLATE_HIT))
+			var start := PUNCTURE_CAR_START if other is RigidBody3D else PUNCTURE_BARRIER_START
+			if not punctured[corner] and damage_rng.randf()<dose(before,size,Vector2(start,PUNCTURE_SPAN)):
+				punctured[corner] = true
+	for i in range(4):
+		if suspension[i]>=1.0: retire("suspension")
+	show_wings()
+
+func bend(corner: int, amount: float) -> void:
+	if amount<=0.0: return
+	suspension[corner] = minf(1.0,suspension[corner]+amount)
+	toe[corner] = (TOE if corner%2==0 else -TOE)*suspension[corner]
+
+# A damaged wing sags to one side; a broken one is gone.
+func show_wings() -> void:
+	if front_wing_part.visible and front_wing>=WING_LOST: part_lost.emit(front_wing_part.global_position)
+	if rear_wing_part.visible and rear_wing>=WING_LOST: part_lost.emit(rear_wing_part.global_position)
+	front_wing_part.visible = front_wing<WING_LOST
+	front_wing_part.rotation = Vector3(0.06*front_wing,0,0.14*front_wing)
+	rear_wing_part.visible = rear_wing<WING_LOST
+	rear_wing_part.rotation = Vector3(-0.08*rear_wing,0,-0.12*rear_wing)
+
 func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
+	sense_hits()
+	if not retired.is_empty(): throttle = 0.0
+	var applied := Vector3.ZERO
 	var frame := global_transform.basis
 	var forward := frame.z
 	var left := frame.x
@@ -535,10 +836,14 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 	for i in range(4):
 		spring[i] = lengths[i]
 		loads[i] = maxf(0.0,loads[i])
-		if grounded[i]: apply_force(up*loads[i],global_transform*MOUNTS[i]-global_position)
+		if grounded[i]:
+			apply_force(up*loads[i],global_transform*MOUNTS[i]-global_position)
+			applied += up*loads[i]
 	# Air. Each axle's ride height is compared with where its springs settle on a straight at
 	# this speed, under its share of the weight and of the downforce.
-	var downforce := DOWNFORCE*air_density*(1.0-wake)*forward_speed*forward_speed
+	var air := velocity-wind
+	var airspeed := air.dot(forward)
+	var downforce := DOWNFORCE*air_density*(1.0-wake)*airspeed*airspeed
 	var heights := Vector2.ZERO
 	for axle in [0,1]:
 		var settled := SPRING_LENGTH
@@ -552,11 +857,17 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 				total += lengths[i]
 		heights[axle] = total/wheels-settled if wheels>0 else 0.0
 	aero_scale = clampf(1.0-RIDE_GAIN*(heights.x+heights.y)*0.5,1.0-RIDE_LIMIT,1.0+RIDE_LIMIT)
-	aero_front = DOWNFORCE_FRONT_SHARE+clampf(PITCH_SHIFT*(heights.y-heights.x),-PITCH_LIMIT,PITCH_LIMIT)
-	downforce *= aero_scale
-	apply_force(-up*downforce*aero_front,frame*Vector3(0,0.3,1.28))
-	apply_force(-up*downforce*(1.0-aero_front),frame*Vector3(0,0.3,-1.30))
-	apply_central_force(-velocity*(DRAG_LINEAR+velocity.length()*DRAG_SQUARE*air_density*(1.0-tow)))
+	aero_front = DOWNFORCE_FRONT_SHARE+clampf(PITCH_SHIFT*(heights.y-heights.x),-PITCH_LIMIT,PITCH_LIMIT)-WAKE_BALANCE*wake
+	downforce *= aero_scale*(1.0-FLOOR_DOWNFORCE*floor_damage)
+	# A damaged wing loses its end's downforce; the balance moves toward the other end.
+	var nose_force := -up*downforce*aero_front*front_downforce_keep()
+	var tail_force := -up*downforce*(1.0-aero_front)*rear_downforce_keep()
+	apply_force(nose_force,frame*Vector3(0,0.3,1.28))
+	apply_force(tail_force,frame*Vector3(0,0.3,-1.30))
+	var drag_keep := 1.0-FRONT_WING_DRAG*front_wing-REAR_WING_DRAG*rear_wing
+	var drag := -velocity*DRAG_LINEAR-air*air.length()*DRAG_SQUARE*air_density*(1.0-tow)*drag_keep
+	apply_central_force(drag)
+	applied += nose_force+tail_force+drag
 	# Tyres. Wheel spin is integrated in substeps; body forces are their average.
 	var axis_forward := PackedVector3Array([forward,forward,forward,forward])
 	var axis_left := PackedVector3Array([left,left,left,left])
@@ -566,7 +877,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 	var resist := PackedFloat32Array([0,0,0,0])
 	for i in range(4):
 		if not grounded[i]: continue
-		var heading := forward.rotated(up,wheel_angle) if i<2 else forward
+		var heading := forward.rotated(up,(wheel_angle if i<2 else 0.0)+toe[i])
 		var n := normals[i]
 		var wf := (heading-n*heading.dot(n)).normalized()
 		var wl := n.cross(wf)
@@ -581,10 +892,16 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		var signed_lane := lane+(contacts[i]-global_position).dot(across_road)
 		var wheel_lane := absf(signed_lane)
 		var surface := 1.0
-		resist[i] = ROLLING_RESISTANCE*loads[i]
+		resist[i] = (ROLLING_RESISTANCE+(PUNCTURE_DRAG if punctured[i] else 0.0))*loads[i]
 		wheel_surface[i] = 0
 		if signed_lane>CURB_START and signed_lane<paved_right:
 			pass
+		elif wheel_lane>ROAD_EDGE and runoff_side!=0.0 and signf(signed_lane)==runoff_side:
+			# Paved run-off drives like road; a gravel trap slows the car hard.
+			if not runoff_paved:
+				surface = GRAVEL_GRIP
+				resist[i] += GRAVEL_DRAG*loads[i]
+				wheel_surface[i] = GRAVEL
 		elif wheel_lane>ROAD_EDGE or (wheel_lane>CURB_START and not curb_beside):
 			# Where no curb lines the road, the grass starts at the road's edge.
 			surface = GRASS_GRIP
@@ -594,7 +911,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 			surface = CURB_GRIP
 			wheel_surface[i] = 1
 		var sensitivity := clampf(1.0-LOAD_SENSITIVITY*(loads[i]/NOMINAL_LOAD-1.0),0.6,1.2)
-		peak[i] = GRIP*Tyres.GRIP[compound]*surface*sensitivity*loads[i]*(REAR_GRIP_BIAS if i>=2 else 1.0)*(1.0-wear_loss(wear[i]))*weather_grip
+		peak[i] = GRIP*Tyres.GRIP[compound]*surface*sensitivity*loads[i]*(REAR_GRIP_BIAS if i>=2 else 1.0)*(1.0-wear_loss(wear[i]))*weather_grip*wheel_keep(i)
 	var ratio := GEAR_RATIOS[gear-1]
 	var sum_long := PackedFloat32Array([0,0,0,0])
 	var sum_side := PackedFloat32Array([0,0,0,0])
@@ -605,7 +922,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		var wheel_rpm := (spin[2]+spin[3])*0.5*60.0/TAU
 		rpm = maxf(IDLE_RPM,wheel_rpm*ratio)
 		delivered_load = 0.0 if shift_timer>0 or dry else command*traction_cut
-		var torque := delivered_load*engine_torque(rpm)
+		var torque := delivered_load*engine_torque(rpm)*(1.0-COOLING_TORQUE*cooling)
 		if wheel_rpm*ratio>IDLE_RPM: torque -= (1.0-command)*(30.0+rpm*0.004)
 		var axle_torque := torque*ratio*DRIVELINE_EFFICIENCY
 		var lock := clampf(DIFF_LOCKING*(spin[2]-spin[3])*0.5,-absf(axle_torque)*0.4-60.0,absf(axle_torque)*0.4+60.0)
@@ -647,7 +964,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 	var scrub := 0.0
 	for i in range(4):
 		if not grounded[i]: continue
-		if i<2 and wheel_surface[i]!=2:
+		if i<2 and wheel_surface[i]<GRASS:
 			var lateral := absf(side_speed[i])/maxf(absf(long_speed[i]),SLIP_REFERENCE_SPEED)
 			scrub = maxf(scrub,smoothstep(0.55,1.14,lateral/tan(PEAK_SLIP_ANGLE)))
 		var along := sum_long[i]/SUBSTEPS
@@ -657,6 +974,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		if along*long_speed[i]<0 and absf(spin[i]*WHEEL_RADIUS)<=absf(long_speed[i]):
 			along = clampf(along,-corner_mass*absf(long_speed[i])/dt,corner_mass*absf(long_speed[i])/dt)
 		apply_force(axis_forward[i]*along+axis_left[i]*across,contacts[i]-global_position)
+		applied += axis_forward[i]*along+axis_left[i]*across
 	front_scrub = move_toward(front_scrub,scrub,dt*(13.0 if scrub>front_scrub else 6.0))
 	slipped = clampf((most_slip-0.9)*2.0,0,1)
 	for i in range(4):
@@ -669,6 +987,13 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 	if burn_per_metre>0:
 		fuel = maxf(0.0,fuel-travelled*burn_per_metre*(0.35+0.65*throttle))
 		if absf(mass-(MASS_KG+fuel))>0.2: mass = MASS_KG+fuel
+	# An overheating engine fails after a distance; a flat tyre at speed breaks the floor.
+	if cooling>COOLING_SAFE and retired.is_empty():
+		engine_heat = minf(1.0,engine_heat+travelled*(cooling-COOLING_SAFE)*(0.4+0.6*throttle)/ENGINE_LIFE_M)
+		if engine_heat>=1.0: retire("engine")
+	if speed>PUNCTURE_FLOOR_SPEED:
+		for i in range(4):
+			if punctured[i] and grounded[i]: floor_damage = minf(1.0,floor_damage+travelled*PUNCTURE_FLOOR)
 	if wear_per_metre>0:
 		for i in range(4):
 			if grounded[i]:
@@ -682,6 +1007,8 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		spin_nodes[i].rotation.x = turned[i]
 	rain_flash = fmod(rain_flash+dt,0.46)
 	rear_lamp.material_override = lamp_on if pedal>0.15 or (weather_grip<1.0 and rain_flash<0.29) else lamp_off
+	# What this tick's forces and gravity will change the velocity by, for the next hit check.
+	own_change = (applied/mass+Vector3.DOWN*GRAVITY*gravity_scale)*dt
 
 func shift(dt: float) -> void:
 	shift_timer = maxf(0,shift_timer-dt)

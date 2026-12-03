@@ -43,6 +43,8 @@ const BENDS := [
 	[75,91,"ASCARI"], [95,117,"ALBORETO"]
 ]
 func build_layout() -> void:
+	# Typical air temperature on race day, in °C.
+	usual_temp_c = 26.0
 	# Ground height near the start line, EU-DEM through OpenTopoData, for the air density.
 	altitude_m = 184.0
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)

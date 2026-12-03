@@ -240,10 +240,12 @@ func update_car(car: Car,view := Vector3.INF) -> void:
 	var held: Array = hold[car]
 	var grass := 0
 	var curb := 0
+	var gravel := 0
 	for i in range(4):
 		var on_road: bool = car.visible and car.wheel_grounded[i] and car.wheel_surface[i]<2
 		if car.wheel_grounded[i] and car.speed>4:
 			if car.wheel_surface[i]==2: grass += 1
+			elif car.wheel_surface[i]==3: gravel += 1
 			elif car.wheel_surface[i]==1: curb += 1
 		var point: Vector3 = car.wheel_contact[i]
 		if car.wheel_slide[i]>MARK_SLIP and (car.speed>3 or absf(car.slip_ratios[i])>0.3): held[i] = MARK_HOLD
@@ -256,12 +258,14 @@ func update_car(car: Car,view := Vector3.INF) -> void:
 		else:
 			points[i] = Vector3(NAN,0,0)
 	var puff := dust_for(car)
-	var stirring := car.visible and not wet and (grass>0 or (curb>0 and car.speed>15))
+	var stirring := car.visible and (gravel>0 or (not wet and (grass>0 or (curb>0 and car.speed>15))))
 	if stirring:
 		puff.global_position = car.global_transform*Vector3(0,0.1,-1.4)
 		# Thicker dust at speed, and much lighter from curbs than from grass.
+		# Gravel throws stones even in the rain.
 		var tint := Color("#9a8a62") if grass>0 else Color("#cfc9bd")
-		tint.a = clampf(car.speed/30.0,0.3,1.0)*(1.0 if grass>0 else 0.35)
+		if gravel>0: tint = Color("#a8977a")
+		tint.a = clampf(car.speed/30.0,0.3,1.0)*(1.0 if grass>0 or gravel>0 else 0.35)
 		puff.color = tint
 	puff.emitting = stirring
 	var cloud := spray_for(car)

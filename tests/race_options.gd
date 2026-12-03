@@ -272,7 +272,8 @@ func step() -> void:
 		if ticks==60*8:
 			check(race.effects.mark_count==0,"wheelspin on a wet road leaves no rubber marks")
 			check(spray_seen,"a car at speed throws spray in the rain")
-			check(race.hud.condition_label.text=="RAIN","the HUD shows rain")
+			print("panel after 8 s on a wet road: ",race.hud.condition_label.text,", station ",roundi(race.cars[0].s),", lane ",snappedf(race.cars[0].lane,0.1))
+			check(race.hud.condition_label.text.begins_with("RAIN"),"the HUD shows rain")
 			race.menu_command("home")
 			race.menu_command("change_weather")
 			check(race.profile.options.weather==2,"Weather offers random rain")

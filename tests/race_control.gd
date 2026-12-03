@@ -1,0 +1,255 @@
+extends SceneTree
+
+# Gravel traps and race control. First a car on open ground: gravel slows a coasting car much
+# more than grass, and paved run-off drives like road. Then a race at Monza: retirements and
+# debris raise yellow flags, passing under them is a penalty, debris can puncture a tyre until
+# it is cleared, the virtual safety car holds a speed delta, the safety car queues the field
+# and calls worn cars in, and a car stopped in the gravel is stuck there. Nothing here saves.
+const Car := preload("res://src/car/car.gd")
+const Race := preload("res://src/race/race.gd")
+const Track := preload("res://src/tracks/track.gd")
+const RaceControl := preload("res://src/race/race_control.gd")
+const Profile := preload("res://src/data/driver_profile.gd")
+const Sound := preload("res://src/car/motor_sound.gd")
+const DT := 1.0/60
+const AREA := Vector3(50000,0,0)
+var failures := 0
+var made: Array[Node] = []
+
+func _initialize() -> void:
+	run.call_deferred()
+
+func check(ok: bool, description: String) -> void:
+	if ok:
+		print("PASS ",description)
+	else:
+		push_error(description)
+		failures += 1
+
+func wait(seconds: float) -> void:
+	for k in range(roundi(seconds/DT)):
+		await physics_frame
+
+func run() -> void:
+	await open_ground()
+	for node in made: node.queue_free()
+	made.clear()
+	await physics_frame
+	await circuit()
+	print("FAILURES ",failures)
+	quit(1 if failures else 0)
+
+# Speed after coasting 2 s from 30 m/s with every wheel 12 m right of the centreline.
+func coast(car: Car, runoff: float, paved: bool) -> float:
+	car.place(AREA,Vector3(0,0,1),0,12.0)
+	car.prepare(0.0,0.0,0.0)
+	car.lane = 12.0
+	car.runoff_side = runoff
+	car.runoff_paved = paved
+	await physics_frame
+	await physics_frame
+	car.launch_at(30.0)
+	for k in range(120):
+		car.drive(0,0,0,DT)
+		await physics_frame
+	return car.speed
+
+func open_ground() -> void:
+	var ground := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	var form := BoxShape3D.new()
+	form.size = Vector3(4000,1,4000)
+	shape.shape = form
+	ground.add_child(shape)
+	ground.position = AREA+Vector3(0,-0.5,0)
+	root.add_child(ground)
+	made.append(ground)
+	var car := Car.new()
+	car.setup(Color.RED,{"engine":Sound.engine_sample(true),"engine_off":Sound.engine_sample(false),"exhaust":Sound.exhaust_sample(),"curb":Sound.curb_sample(),"shift":Sound.shift_sample(),"pop":Sound.pop_sample(),"tires":Sound.tire_sample(),"impact":Sound.impact_sample()})
+	root.add_child(car)
+	made.append(car)
+	car.paved_right = 0.0
+	var on_grass := await coast(car,-1.0,false)
+	var grass_surface := car.wheel_surface.duplicate()
+	var on_gravel := await coast(car,1.0,false)
+	var gravel_surface := car.wheel_surface.duplicate()
+	var on_paved := await coast(car,1.0,true)
+	var paved_surface := car.wheel_surface.duplicate()
+	print("speed after coasting 2 s from 30 m/s: grass %.1f, gravel %.1f, paved run-off %.1f m/s; surfaces %s %s %s" % [on_grass,on_gravel,on_paved,grass_surface,gravel_surface,paved_surface])
+	check(gravel_surface.count(Car.GRAVEL)==4 and grass_surface.count(Car.GRASS)==4 and paved_surface.count(Car.ROAD)==4,"run-off on the car's side is gravel, or road where it is paved; the other side is grass")
+	check(on_gravel<on_grass-4.0,"a gravel trap slows a car much more than grass")
+	check(on_paved>on_grass+2.0,"paved run-off slows a car no more than road")
+
+# A station on a straight, after from: the direction changes little over the next 200 m.
+func straight_after(track: Track, from: float) -> float:
+	var s := from
+	while s<from+track.length_m:
+		if track.direction(s).dot(track.direction(s+200.0))>0.995 and track.direction(s).dot(track.direction(s+100.0))>0.998: return s
+		s += 10.0
+	return from
+
+func circuit() -> void:
+	var race: Race = preload("res://src/race/race.tscn").instantiate()
+	root.add_child(race)
+	race.profile.persist = false
+	race.profile.options = Profile.DEFAULTS.duplicate()
+	race.profile.options.engine = 0.0
+	race.profile.options.effects = 0.0
+	race.profile.options.music = 0.0
+	race.profile.options.laps = 3
+	race.apply_options()
+	race.set_weather(false)
+	race.start_rng.seed = 1
+	race.select_circuit("bahrain",false)
+	await physics_frame
+	check(race.track.runoff_paved and race.track.runoff_sides.count(0.0)<race.track.runoff_sides.size(),"bahrain's run-off is paved")
+	race.select_circuit("monza",false)
+	await physics_frame
+	var track := race.track
+	var gravel := track.runoff_sides.size()-track.runoff_sides.count(0.0)
+	check(not track.runoff_paved and gravel>20,"monza has gravel traps (%d m)" % roundi(gravel*Track.STEP))
+	var control := race.control
+	race.start_session("race")
+	while race.countdown>0: await physics_frame
+	await wait(2.0)
+	var player := race.cars[0]
+	# A mechanical retirement shows yellow flags but needs no safety car.
+	race.cars[2].retire("engine")
+	await wait(0.1)
+	check(control.state==RaceControl.GREEN and control.yellow_at(race.cars[2].s) and control.yellow_at(race.cars[2].s-150.0) and not control.yellow_at(race.cars[2].s+60.0),"a car that stops shows yellow flags from 200 m before it")
+	check(control.hazards.size()>=1 and control.hazards[0].flag.visible,"a marshal waves a yellow flag before the hazard")
+	check(control.rival_speed(race.cars[2].s,50.0)<50.0,"rivals slow in a yellow zone")
+	await wait(9.0)
+	check(race.cars[2].visible,"a stopped car stays until marshals clear it")
+	control.reset()
+	# Passing: green racing is free; a yellow zone, unless the car ahead is crawling, is not.
+	var saved := [race.cars[0].s,race.cars[1].s]
+	var penalty := race.clocks[0].penalty
+	pass_once(race,20.0)
+	check(race.clocks[0].penalty==penalty,"passing under green is no penalty")
+	control.add_hazard(FAR+50.0,0.0,30.0,"debris")
+	pass_once(race,20.0)
+	check(race.clocks[0].penalty==penalty+Race.PENALTY_SECONDS,"passing in a yellow zone is a penalty")
+	pass_once(race,5.0)
+	check(race.clocks[0].penalty==penalty+Race.PENALTY_SECONDS,"passing a crawling car in a yellow zone is allowed")
+	race.cars[0].s = saved[0]
+	race.cars[1].s = saved[1]
+	control.reset()
+	# Debris on a straight far ahead of the field, in the paths of the player's front wheels.
+	var s := straight_after(track,track.LINE+1500.0)
+	put(race,s,0.0)
+	await wait(0.1)
+	var wheel_lanes := []
+	for w in range(2): wheel_lanes.append((player.wheel_contact[w]-track.road(player.s)).dot(track.across(player.s)))
+	control.add_debris(player.global_position,player)
+	var heap: Dictionary = control.debris[0]
+	for p in range(heap.pieces.size()):
+		heap.pieces[p].position = track.road(s+15.0+p*5.0,wheel_lanes[p%2])+Vector3.UP*0.03
+	check(control.yellow_at(s+10.0),"debris on the road shows yellow flags")
+	player.launch_at(25.0)
+	await wait(2.0)
+	print("debris: wheel strikes %d, punctures %s" % [heap.struck.size(),player.punctured])
+	check(heap.struck.size()>=6,"the tyres run over the debris pieces")
+	check(player.punctured.has(true) and race.message.contains("Puncture"),"debris punctures a tyre")
+	heap.until = race.elapsed
+	for hazard in control.hazards: hazard.until = race.elapsed
+	await wait(0.1)
+	check(control.debris.is_empty() and control.hazards.is_empty() and not is_instance_valid(heap.pieces[0]),"marshals clear the debris")
+	player.fit_new_tyres(player.compound)
+	# The virtual safety car: a speed delta for the driver, a speed limit for the rivals.
+	control.add_hazard(player.s,0.0,30.0,"car")
+	control.deploy(RaceControl.VSC)
+	await wait(0.1)
+	race.refresh_hud()
+	check(control.state==RaceControl.VSC and race.hud.condition_label.text.contains("VSC"),"the dashboard shows the virtual safety car and its delta")
+	check(control.rival_speed(s+400.0,90.0)<=control.vsc_speed(s+400.0),"rivals keep to the VSC speed")
+	penalty = race.clocks[0].penalty
+	control.vsc_delta = -0.9
+	player.speed = control.vsc_speed(player.s)*3.0
+	control.update_flags(0.5)
+	check(race.clocks[0].penalty==penalty+Race.PENALTY_SECONDS and race.message.contains("VSC delta"),"driving too fast under the VSC is a penalty")
+	for hazard in control.hazards: hazard.until = race.elapsed
+	await wait(0.2)
+	check(control.state==RaceControl.VSC and control.ending and race.message.contains("VSC ENDING"),"the VSC ends once the hazard is cleared")
+	await wait(RaceControl.VSC_ENDING+0.3)
+	check(control.state==RaceControl.GREEN and race.message.contains("GREEN"),"racing resumes after the VSC")
+	# The safety car, with the player out of the way so a rival leads.
+	player.visible = false
+	player.freeze = true
+	player.collision_layer = 0
+	player.collision_mask = 0
+	for w in range(4): race.cars[4].wear[w] = 0.4
+	race.pit_called[4] = false
+	race.cars[5].retire("accident")
+	await wait(0.1)
+	var behind := true
+	for i in range(1,race.cars.size()):
+		if race.cars[i].visible and not race.clocks[i].out_of_race() and race.cars[i].s>=control.sc_s: behind = false
+	check(control.state==RaceControl.SAFETY_CAR and control.safety_car.visible and behind,"an accident brings the safety car out ahead of the field")
+	check(race.pit_called[4],"a rival on worn tyres stops under the safety car")
+	race.refresh_hud()
+	check(race.hud.condition_label.text.contains("SAFETY CAR"),"the dashboard shows the safety car")
+	var rival_penalties := 0.0
+	for i in range(1,race.cars.size()): rival_penalties += race.clocks[i].penalty
+	await wait(20.0)
+	var leader := control.leader()
+	var queued := true
+	var after := 0.0
+	for i in range(1,race.cars.size()):
+		after += race.clocks[i].penalty
+		if race.cars[i].visible and not race.clocks[i].out_of_race() and race.pit_phase[i]==0 and race.cars[i].s>=control.sc_s: queued = false
+	print("safety car: leader %d is %.0f m behind it" % [leader,control.sc_s-race.cars[leader].s])
+	check(queued and after==rival_penalties,"no rival passes the safety car or another car under it")
+	check(control.sc_s-race.cars[leader].s<60.0,"the leader catches the safety car")
+	for hazard in control.hazards: hazard.until = race.elapsed
+	await wait(0.1)
+	check(control.ending and race.message.contains("SAFETY CAR IN THIS LAP"),"the safety car comes in once the track is clear")
+	var entry := control.sc_s
+	while track.pit_approach(entry)<-110.0 or track.pit_approach(entry)>-100.0: entry += 2.0
+	control.sc_s = entry
+	for k in range(600):
+		if control.sc_gone: break
+		await physics_frame
+	check(control.sc_gone and not control.safety_car.visible and control.state==RaceControl.SAFETY_CAR,"the safety car leaves at the pit entry and no one passes until the line")
+	control.green_lap -= 1
+	await wait(0.1)
+	check(control.state==RaceControl.GREEN and race.message.contains("GREEN"),"racing resumes at the line")
+	# Stuck in the gravel: the player stops in a gravel trap and retires, under the VSC.
+	player.visible = true
+	player.freeze = false
+	player.collision_layer = 2
+	player.collision_mask = 3
+	var trap := track.LINE+track.pit_to+60.0
+	while track.runoff_at(trap)==0.0: trap += Track.STEP
+	trap += Track.STEP*2
+	var side := track.runoff_at(trap)
+	put(race,trap,side*12.0)
+	var recoveries := race.clocks[0].recoveries
+	await wait(Race.BEACHED_AFTER+1.0)
+	print("gravel at station %d: player surfaces %s, retired '%s'" % [roundi(trap),player.wheel_surface,race.clocks[0].retired])
+	check(race.clocks[0].retired=="beached" and race.clocks[0].recoveries==recoveries,"a car stopped in a gravel trap is stuck there and retires")
+	check(control.state==RaceControl.VSC,"a car stuck in the gravel brings out the virtual safety car")
+	check(race.message.contains("stuck in the gravel"),"the driver is told why the race ended")
+
+# Moves the player to station s, with the lap's timing gates up to there counted as crossed.
+func put(race: Race, s: float, lane: float) -> void:
+	var track := race.track
+	race.cars[0].place(track.road(s,lane),track.direction(s),s,lane)
+	var clock := race.clocks[0]
+	clock.last_legal = s
+	while clock.next_station(Track.LINE,track.length_m)<s: clock.next_gate += 1
+
+# Car 0 passes car 1 between two ticks, far from every other car: car 1 moving at the given
+# speed. The callers put both cars' stations back.
+const FAR := 100000.0
+func pass_once(race: Race, speed: float) -> void:
+	var control := race.control
+	var base := FAR
+	control.previous_s.resize(race.cars.size())
+	for i in range(race.cars.size()): control.previous_s[i] = race.cars[i].s
+	control.previous_s[0] = base-2.0
+	control.previous_s[1] = base
+	race.cars[0].s = base+2.0
+	race.cars[1].s = base+0.5
+	race.cars[1].speed = speed
+	control.judge_passes()

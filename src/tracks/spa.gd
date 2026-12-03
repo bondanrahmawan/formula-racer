@@ -61,6 +61,8 @@ const PROFILE := [
 ]
 
 func build_layout() -> void:
+	# Typical air temperature on race day, in °C.
+	usual_temp_c = 18.0
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	pit_from = -270.0
 	pit_to = 170.0

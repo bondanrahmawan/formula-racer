@@ -49,6 +49,8 @@ const BENDS := [
 ]
 
 func build_layout() -> void:
+	# Typical air temperature on race day, in °C.
+	usual_temp_c = 20.0
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	pit_from = -250.0
 	pit_to = 170.0
@@ -110,7 +112,7 @@ func build_footbridge(bridge_at: float, ahead: Vector3) -> void:
 	for lane in [-18.0,18.0]:
 		var pillar := block(Vector3(1.3,12,1.3),road(bridge_at,lane)+Vector3.UP*1.4,Color("#c9a02a"))
 		pillar.rotation.y = deck.rotation.y
-		pillar.create_convex_collision()
+		make_barrier(pillar)
 	var title := Label3D.new()
 	title.text = "TOSA"
 	title.font_size = 72

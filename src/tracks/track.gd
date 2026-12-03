@@ -16,6 +16,9 @@ const CAR_BRAKING_AERO := 0.0045
 const CAR_TOP_SPEED := 69.0
 const CAR_DRIVE_ACCEL := 10.5
 const CAR_DRIVE_POWER := 315000.0
+# In another car's wake the cornering grip from downforce falls by CAR_WAKE_LOSS times the wake
+# share: more than the wake share itself, because the front loses most and limits the car.
+const CAR_WAKE_LOSS := 1.3
 const CAR_MASS := CarModel.MASS_KG
 const GRAVITY := CarModel.GRAVITY
 # Downforce as a share of the car's weight per (m/s)², in the same measured units as
@@ -32,11 +35,21 @@ var grades := PackedFloat32Array()
 var dips := PackedFloat32Array()
 # Thinner air raises the top speed, up to what sixth gear reaches before the limiter cuts the torque.
 const GEARED_TOP_SPEED := 74.0
-# Air at the circuit's altitude, as a share of sea-level density (ISA standard atmosphere).
-# The car's downforce and air drag scale with it; the turbo engine keeps its power.
+# Air at the circuit's altitude and temperature, as a share of the ISA standard sea-level
+# density at 15 °C. The car's downforce and air drag scale with it; the turbo engine keeps its
+# power. usual_temp_c is the circuit's typical race-day air temperature (NAN: the standard
+# atmosphere's temperature at that altitude); a session sets its own air with set_air().
 var altitude_m := 0.0
+var usual_temp_c := NAN
+var air_temp_c := NAN
 var air_density := 1.0
 var top_speed := CAR_TOP_SPEED
+# Wind in m/s, level, pointing the way the air moves. tailwinds holds its share along the
+# direction of travel at each centreline station (positive pushes the car along, negative is a
+# headwind), and top_speeds the top speed there. Both are empty in still air.
+var wind := Vector3.ZERO
+var tailwinds := PackedFloat32Array()
+var top_speeds := PackedFloat32Array()
 # Banking: the road's cross-slope at each centreline station, in radians, positive where the
 # right side is higher. Across the road and curbs the surface tilts about its low edge, so the
 # low edge keeps the centreline height and nothing sinks below the ground; beyond the curbs the
@@ -60,9 +73,16 @@ const PIT_FAST := 12.0
 const PIT_BOX := 15.0
 const PIT_EDGE := 16.6
 const PIT_WALL := 10.2
+# The garages' back wall stands this far beyond PIT_EDGE (pit_garages.gd).
+const PIT_GARAGE_DEPTH := 8.1
 const PIT_JOIN := 6.5
 # 80 km/h in m/s.
 const PIT_SPEED := 22.2
+# Tyre walls stand this far from the centreline on both sides, beyond the run-off, BARRIER_HEIGHT
+# metres high. Cars hitting them, the pit wall or any other body in this group take damage.
+const BARRIER := 17.0
+const BARRIER_HEIGHT := 0.9
+const BARRIER_GROUP := &"barrier"
 const PIT_BOX_GAP := 10.0
 var length_m := 0.0
 # Where the opening sprint ends, in metres along the lap; each circuit sets it.
@@ -75,6 +95,10 @@ var pit_box_from := -42.0
 var ground_size := Vector3(1050,1,1050)
 var ground_centre := Vector3(0,0,-100)
 var speed_limits := PackedFloat32Array()
+# Run-off beside each centreline step: -1 on the left, 1 on the right, 0 none. It is a gravel
+# trap unless runoff_paved, when it is asphalt.
+var runoff_sides := PackedFloat32Array()
+var runoff_paved := false
 # Lateral offset of the racing line from the centreline, positive to the right, in metres.
 var line := PackedFloat32Array()
 var line_curvature := PackedFloat32Array()
@@ -101,14 +125,14 @@ var materials := {}
 
 func _ready() -> void:
 	build_layout()
-	air_density = density_at(altitude_m)
-	top_speed = minf(CAR_TOP_SPEED*pow(air_density,-1.0/3.0),GEARED_TOP_SPEED)
+	set_air(usual_temp_c,Vector3.ZERO)
 	build_bank_into()
 	build_elevation()
 	build_curb_reference()
 	build_racing_line()
 	plan_speeds(0.82,0.75)
 	build_road()
+	build_barriers()
 	build_scenery()
 
 # Each circuit builds its own centreline, headings and lap length.
@@ -229,17 +253,66 @@ func line_point(i: int) -> Vector3:
 func offset_point(i: int, offsets: PackedFloat32Array) -> Vector3:
 	return Vector3(centres[i].x+cos(headings[i])*offsets[i],0,centres[i].z+sin(headings[i])*offsets[i])
 
-# Share of sea-level air density at an altitude in metres (ISA standard atmosphere).
-static func density_at(metres: float) -> float:
-	return pow(1.0-2.25577e-5*metres,4.2559)
+# Share of the standard sea-level air density (15 °C) at an altitude in metres and an air
+# temperature in °C: the ISA standard pressure at that altitude, at that temperature. NAN
+# celsius uses the standard atmosphere's own temperature there.
+static func density_at(metres: float, celsius := NAN) -> float:
+	if is_nan(celsius): return pow(1.0-2.25577e-5*metres,4.2559)
+	return pow(1.0-2.25577e-5*metres,5.25588)*288.15/(273.15+celsius)
 
-# Deceleration in m/s² from air drag and the car's other speed-dependent losses.
-func air_drag(speed: float) -> float:
-	return speed*(CarModel.DRAG_LINEAR+CarModel.DRAG_SQUARE*air_density*speed)/CAR_MASS
+# Sets the session's air: temperature in °C (NAN for the standard atmosphere) and wind in m/s.
+# The caller plans the speeds again afterwards.
+func set_air(celsius: float, wind_velocity: Vector3) -> void:
+	air_temp_c = celsius
+	air_density = density_at(altitude_m,celsius)
+	top_speed = minf(CAR_TOP_SPEED*pow(air_density,-1.0/3.0),GEARED_TOP_SPEED)
+	wind = Vector3(wind_velocity.x,0,wind_velocity.z)
+	tailwinds.clear()
+	top_speeds.clear()
+	if wind.length_squared()<0.01 or centres.size()<2: return
+	var n := centres.size()-1
+	tailwinds.resize(n)
+	top_speeds.resize(n)
+	# The top speed scales from the measured one by the drag model's top speed in this wind.
+	var still := model_top_speed(0.0)
+	for i in range(n):
+		var along := centres[i+1]-centres[i]
+		along.y = 0.0
+		tailwinds[i] = wind.dot(along.normalized())
+		top_speeds[i] = minf(top_speed*model_top_speed(tailwinds[i])/still,GEARED_TOP_SPEED)
+
+# The speed in m/s where the drag model's power-limited drive runs out, with this tailwind.
+func model_top_speed(tail_wind: float) -> float:
+	var low := 20.0
+	var high := 120.0
+	for step in range(30):
+		var middle := (low+high)*0.5
+		if CAR_DRIVE_POWER/(CAR_MASS*middle)>air_drag(middle,tail_wind): low = middle
+		else: high = middle
+	return (low+high)*0.5
+
+# Wind along the direction of travel at station index i, in m/s; positive is a tailwind.
+func tail_at(i: int) -> float:
+	return tailwinds[i%tailwinds.size()] if not tailwinds.is_empty() else 0.0
+
+# Top speed in m/s at station index i.
+func top_at(i: int) -> float:
+	return top_speeds[i%top_speeds.size()] if not top_speeds.is_empty() else top_speed
+
+# Top speed in m/s at a station in metres.
+func top_speed_at(s: float) -> float:
+	return top_at(floori(fposmod(s,length_m)/STEP))
+
+# Deceleration in m/s² from air drag and the car's other speed-dependent losses. tail_wind is
+# the wind along the direction of travel: the air drag follows the car's speed through the air.
+# A crosswind adds under 1% to that speed at racing speeds and is left out.
+func air_drag(speed: float, tail_wind := 0.0) -> float:
+	var air := speed-tail_wind
+	return (speed*CarModel.DRAG_LINEAR+CarModel.DRAG_SQUARE*air_density*air*absf(air))/CAR_MASS
 
 # The car's net acceleration on the throttle at a speed, in m/s², on level road.
-func drive_accel(speed: float) -> float:
-	return minf(CAR_DRIVE_ACCEL,CAR_DRIVE_POWER/(CAR_MASS*maxf(speed,1.0)))-air_drag(speed)
+func drive_accel(speed: float, tail_wind := 0.0) -> float:
+	return minf(CAR_DRIVE_ACCEL,CAR_DRIVE_POWER/(CAR_MASS*maxf(speed,1.0)))-air_drag(speed,tail_wind)
 
 # Deceleration in m/s² that the slope at station index i adds; negative downhill.
 func climb(i: int) -> float:
@@ -275,9 +348,11 @@ static func dip_load(speed: float, curvature: float) -> float:
 # Horizontal cornering acceleration in m/s² the tyres allow at this speed. bank is the road's
 # slope toward the inside of the bend in radians: the slope carries part of the turn, and the
 # extra load it puts on the tyres adds grip. curvature is the road's vertical curvature (1/m):
-# a dip presses the car into the road and a crest lifts it.
-func lateral_limit(speed: float, grip: float, bank := 0.0, curvature := 0.0) -> float:
-	var aero := grip*CAR_LATERAL_AERO*air_density*speed*speed
+# a dip presses the car into the road and a crest lifts it. tail_wind is the wind along the
+# direction of travel: the downforce follows the car's speed through the air.
+func lateral_limit(speed: float, grip: float, bank := 0.0, curvature := 0.0, tail_wind := 0.0) -> float:
+	var air := maxf(speed-tail_wind,0.0)
+	var aero := grip*CAR_LATERAL_AERO*air_density*air*air
 	var load := dip_load(speed,curvature)
 	if bank==0.0: return grip*CAR_LATERAL*load+aero
 	var friction := grip*CAR_LATERAL/GRAVITY
@@ -285,15 +360,24 @@ func lateral_limit(speed: float, grip: float, bank := 0.0, curvature := 0.0) -> 
 
 # Highest speed in m/s for a bend of this curvature (1/m), at most the circuit's top speed.
 # Over a crest it is also the speed that keeps CREST_LOAD of the car's weight on the tyres.
-func corner_limit(bend: float, grip: float, bank := 0.0, curvature := 0.0) -> float:
+# tail_wind is the wind along the direction of travel, and top the top speed there.
+func corner_limit(bend: float, grip: float, bank := 0.0, curvature := 0.0, tail_wind := 0.0, top := -1.0) -> float:
 	var friction := grip*CAR_LATERAL/GRAVITY
-	var spare := bend*maxf(cos(bank)-friction*sin(bank),0.3)-grip*CAR_LATERAL_AERO*air_density
-	spare -= curvature*(friction*cos(bank)+sin(bank))
-	var limit := top_speed
-	if spare>0.0: limit = minf(sqrt((grip*CAR_LATERAL*cos(bank)+GRAVITY*sin(bank))/spare),top_speed)
-	var lift := -curvature-CAR_AERO_LOAD*air_density
-	if lift>0.0: limit = minf(limit,sqrt((1.0-CREST_LOAD)*GRAVITY/lift))
+	var need := bend*maxf(cos(bank)-friction*sin(bank),0.3)-curvature*(friction*cos(bank)+sin(bank))
+	var limit := top if top>0.0 else top_speed
+	limit = minf(limit,balance_speed(need,grip*CAR_LATERAL*cos(bank)+GRAVITY*sin(bank),grip*CAR_LATERAL_AERO*air_density,tail_wind))
+	limit = minf(limit,balance_speed(-curvature,(1.0-CREST_LOAD)*GRAVITY,CAR_AERO_LOAD*air_density,tail_wind))
 	return limit
+
+# The speed v in m/s at which need·v² equals grip+aero·(v-tail_wind)²: where a demand that
+# grows with the car's speed meets a supply that grows with its speed through the air. INF
+# when the supply always keeps up.
+static func balance_speed(need: float, grip: float, aero: float, tail_wind: float) -> float:
+	var a := need-aero
+	if a<=0.000001: return INF
+	var b := 2.0*aero*tail_wind
+	var c := -(grip+aero*tail_wind*tail_wind)
+	return (-b+sqrt(maxf(b*b-4.0*a*c,0.0)))/(2.0*a)
 
 func plan_speeds(grip: float, braking: float) -> void:
 	# Target speeds along the racing line. grip and braking are the shares of the car's
@@ -308,14 +392,15 @@ func plan_for(curvature: PackedFloat32Array, lengths: PackedFloat32Array, grip: 
 	plan.resize(n)
 	var banked := bank_into.size()==n
 	for i in range(n):
-		plan[i] = maxf(corner_limit(curvature[i],grip,bank_into[i] if banked else 0.0,dip(i)),8.0)
+		plan[i] = maxf(corner_limit(curvature[i],grip,bank_into[i] if banked else 0.0,dip(i),tail_at(i),top_at(i)),8.0)
 	for i in range(n*2-1,-1,-1):
 		var j := i%n
 		var next := plan[(j+1)%n]
-		var cornering := clampf(next*next*curvature[j]/lateral_limit(next,grip,bank_into[j] if banked else 0.0,dip(j)),0.0,1.0)
-		var decel := braking*(CAR_BRAKING*dip_load(next,dip(j))+CAR_BRAKING_AERO*air_density*next*next)*sqrt(1.0-cornering*cornering)
+		var cornering := clampf(next*next*curvature[j]/lateral_limit(next,grip,bank_into[j] if banked else 0.0,dip(j),tail_at(j)),0.0,1.0)
+		var air := maxf(next-tail_at(j),0.0)
+		var decel := braking*(CAR_BRAKING*dip_load(next,dip(j))+CAR_BRAKING_AERO*air_density*air*air)*sqrt(1.0-cornering*cornering)
 		# Air drag and an uphill slope help the brakes; a downhill slope works against them.
-		decel = maxf(decel+air_drag(next)+climb(j),1.0)
+		decel = maxf(decel+air_drag(next,tail_at(j))+climb(j),1.0)
 		plan[j] = minf(plan[j],sqrt(next*next+2.0*decel*lengths[j]))
 	return plan
 
@@ -335,7 +420,7 @@ func estimate_run(plan: PackedFloat32Array, from_s: float, distance: float, star
 	var i := floori(fposmod(from_s,length_m)/STEP)
 	for step in range(ceili(distance/STEP)):
 		var j := (i+step)%n
-		var drive := drive_accel(v)-climb(j)
+		var drive := drive_accel(v,tail_at(j))-climb(j)
 		var after := minf(plan[(j+1)%n],sqrt(v*v+2.0*maxf(drive,0.0)*line_length[j]))
 		seconds += line_length[j]*2.0/maxf(v+after,0.5)
 		v = after
@@ -369,7 +454,7 @@ func estimate_plan(plan: PackedFloat32Array, lengths: PackedFloat32Array) -> flo
 	reached.resize(n)
 	for lap in range(2):
 		for i in range(n):
-			var drive := drive_accel(v)-climb(i)
+			var drive := drive_accel(v,tail_at(i))-climb(i)
 			v = minf(plan[i],sqrt(v*v+2.0*maxf(drive,0.0)*lengths[i]))
 			reached[i] = v
 	var seconds := 0.0
@@ -629,6 +714,8 @@ func build_road() -> void:
 	var chalk := Color("#f2f0d8")
 	var segments := centres.size()-1
 	var runoff_side := -1.0
+	runoff_sides.resize(segments)
+	runoff_sides.fill(0.0)
 	for i in range(segments):
 		var s := i * STEP
 		ribbon(s,s+STEP,-HALF_WIDTH,HALF_WIDTH,0.012,asphalt_color(s+STEP*0.5),Pavement.ASPHALT)
@@ -642,7 +729,8 @@ func build_road() -> void:
 			var turn := angle_difference(headings[posmod(i-4,segments)],headings[(i+4)%segments])
 			if absf(turn)>0.02:
 				runoff_side = -1.0 if turn>0 else 1.0
-			ribbon(s,s+STEP,runoff_side*19,runoff_side*(HALF_WIDTH+1.1),0.006,Color("#c5ac85"))
+			ribbon(s,s+STEP,runoff_side*(BARRIER-0.3),runoff_side*(HALF_WIDTH+1.1),0.006,Color("#5a5d63") if runoff_paved else Color("#c5ac85"))
+			runoff_sides[i] = runoff_side
 	for i in range(-6,6):
 		var s := grid_station(i)
 		var lane := -2.4 if i%2==0 else 2.4
@@ -674,8 +762,27 @@ func build_road() -> void:
 			curb_collision(start,station,1.0)
 			start = -1
 
+# The run-off side at station s: -1 left, 1 right, 0 none.
+func runoff_at(s: float) -> float:
+	if runoff_sides.is_empty(): return 0.0
+	return runoff_sides[posmod(floori(fposmod(s,length_m)/STEP),runoff_sides.size())]
+
 func pit_length() -> float:
 	return pit_to-pit_from
+
+# True when a ground point lies within margin metres of the pit lane or its garages: beside the
+# pit straight, from the pit wall out to the garages' back wall.
+func in_pits(location: Vector3, margin := 0.0) -> bool:
+	for k in range(int(pit_length()/STEP)+1):
+		var s := LINE+pit_from+k*STEP
+		var offset := location-road(s)
+		offset.y = 0.0
+		var along := direction(s)
+		along.y = 0.0
+		if absf(offset.dot(along.normalized()))>STEP*0.5+margin: continue
+		var lane := offset.dot(across(s))
+		if lane>PIT_WALL-margin and lane<PIT_EDGE+PIT_GARAGE_DEPTH+margin: return true
+	return false
 
 # Metres along the pit lane from its entry; more than pit_length() outside it.
 func pit_progress(s: float) -> float:
@@ -771,11 +878,75 @@ func build_pit_wall() -> void:
 		var s := LINE+pit_from+d+piece*0.5
 		var wall := block(Vector3(0.5,0.9,piece),road(s,PIT_WALL)+Vector3.UP*0.45,Color("#d9d6c8"))
 		wall.rotation.y = atan2(-direction(s).x,-direction(s).z)
-		wall.create_convex_collision()
+		make_barrier(wall)
 		d += piece
 	sign_at(LINE+pit_from-12.0,18.5,"PIT IN",4.5,1.3)
 	sign_at(LINE+pit_from+pit_taper,18.5,"%d" % roundi(PIT_SPEED*3.6),2.0,1.2)
 	sign_at(LINE+pit_to-pit_taper*0.4,18.5,"PIT EXIT",4.8,1.25)
+
+# Gives a scenery piece a collision body that damages the cars that hit it.
+func make_barrier(item: MeshInstance3D, trimesh := false) -> void:
+	if trimesh: item.create_trimesh_collision()
+	else: item.create_convex_collision()
+	for child in item.get_children():
+		if child is StaticBody3D: child.add_to_group(BARRIER_GROUP)
+
+# Ground level beside the road, lane metres right of the centreline at station s.
+func verge_floor(s: float, lane: float) -> Vector3:
+	return road(s,lane)
+
+# Whether a tyre wall may stand at station s on a side (-1 left, 1 right).
+func barrier_allowed(s: float, side: float) -> bool:
+	return not (side>0 and pit_approach(s)>=-8.0 and pit_approach(s)<pit_length()+8.0)
+
+# Tyre walls along both sides of the lap, BARRIER metres out: a striped belt on the face toward
+# the road and dark tyres on top. A wall is left out beside the pit lane, and wherever it would
+# come within BARRIER-1.2 metres of the centreline of another part of the road, such as the
+# inside of a hairpin or a nearby straight, so it never stands on a road.
+func build_barriers() -> void:
+	var belts := [SurfaceTool.new(),SurfaceTool.new(),SurfaceTool.new()]
+	var colours := [Color("#c8423a"),Color("#ebe6d8"),Color("#26272b")]
+	for k in range(3):
+		belts[k].begin(Mesh.PRIMITIVE_TRIANGLES)
+		belts[k].set_material(material(colours[k]))
+	var faces := PackedVector3Array()
+	for side in [-1.0,1.0]:
+		for i in range(0,centres.size()-1,2):
+			var s := i*STEP
+			var end := mini(i+2,centres.size()-1)*STEP
+			if not barrier_allowed(s,side) or not barrier_allowed(end,side): continue
+			var a := verge_floor(s,side*BARRIER)+Vector3.DOWN*0.4
+			var b := verge_floor(end,side*BARRIER)+Vector3.DOWN*0.4
+			if not (clear_of_road(a,BARRIER-1.2) and clear_of_road(b,BARRIER-1.2)): continue
+			var rise := Vector3.UP*(BARRIER_HEIGHT+0.4)
+			var toward: Vector3 = -across((s+end)*0.5)*side
+			var depth: Vector3 = -toward*0.7
+			wall_face(belts[0 if i%4<2 else 1],a,b,a+rise,b+rise,toward)
+			wall_face(belts[2],a+rise,b+rise,a+rise+depth,b+rise+depth,Vector3.UP)
+			wall_face(belts[2],a+depth,b+depth,a+rise+depth,b+rise+depth,-toward)
+			faces.append_array(PackedVector3Array([a,b,a+rise,b,b+rise,a+rise]))
+	if faces.is_empty(): return
+	var walls := MeshInstance3D.new()
+	walls.name = "TyreWalls"
+	var mesh: ArrayMesh = null
+	for k in range(3):
+		mesh = belts[k].commit(mesh)
+	walls.mesh = mesh
+	add_child(walls)
+	var shape := ConcavePolygonShape3D.new()
+	shape.backface_collision = true
+	shape.set_faces(faces)
+	var collider := CollisionShape3D.new()
+	collider.shape = shape
+	var body := StaticBody3D.new()
+	body.add_child(collider)
+	body.add_to_group(BARRIER_GROUP)
+	walls.add_child(body)
+
+func wall_face(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, normal: Vector3) -> void:
+	for point in [a,b,c,b,d,c]:
+		surface.set_normal(normal)
+		surface.add_vertex(point)
 
 func curb_collision(start: int, end: int, side: float) -> void:
 	# The bevel rises 4 cm across the painted strip. One mesh covers each

@@ -211,6 +211,9 @@ func lights_step() -> void:
 	var player := race.cars[0]
 	if race.countdown>0:
 		lamp_counts.append(race.lit_lamps())
+		if lamp_counts.size()==2:
+			print("Start banner: ",race.hud.signal_label.text)
+			check(race.hud.signal_label.text==race.air_report and race.air_report.begins_with("Air ") and race.air_report.contains("°C"),"the start banner gives the air temperature and wind while the lights count down")
 		var lit := 0
 		for lamp in race.track.start_lamps:
 			if lamp.material_override==race.track.lamp_lit: lit += 1
@@ -351,6 +354,31 @@ func trial_step() -> void:
 		race.menu.graph = graph
 		race.menu.show_page("results")
 		check(race.menu.column.get_children().any(func(item: Node) -> bool: return item is Race.Menu.TelemetryGraph),"the results page draws the telemetry graph")
+		# Against a personal best 0.2 s slower at every mark, the graph's time line sits 0.2 s ahead.
+		check((graph.delta as PackedFloat32Array).is_empty(),"without a personal best the graph has no time line")
+		var kept_reference := race.trial_reference
+		race.trial_reference = PackedFloat32Array()
+		for value in race.session_trace: race.trial_reference.append(value+0.2)
+		var against := race.telemetry_graph()
+		var gaps: PackedFloat32Array = against.delta
+		check(gaps.size()==race.session_trace.size() and gaps.size()>10 and absf(gaps[gaps.size()/2]+0.2)<0.001,"the graph's time line is the session best's time minus the personal best's")
+		race.menu.graph = against
+		race.menu.show_page("results")
+		check(race.menu.column.get_children().any(func(item: Node) -> bool: return item is Race.Menu.TelemetryGraph and item.custom_minimum_size.y>250),"the graph grows a panel for the time line")
+		race.trial_reference = kept_reference
+		# Samples fall exactly on each 2 m mark: between ticks at 1 m (10 m/s) and 3 m (20 m/s)
+		# the 2 m sample reads 15 m/s.
+		var recorder := Race.Telemetry.new()
+		var probe := race.cars[0]
+		var kept_speed := probe.speed
+		probe.speed = 10.0
+		recorder.record(probe,1.0,-1.0)
+		probe.speed = 20.0
+		recorder.record(probe,3.0,1.0)
+		probe.speed = kept_speed
+		var sampled: PackedFloat32Array = recorder.lap.speed
+		print("Telemetry samples between ticks: ",sampled)
+		check(sampled.size()==2 and is_equal_approx(sampled[0],10.0) and is_equal_approx(sampled[1],15.0),"telemetry samples are interpolated to each 2 m mark")
 		race.menu_command("home")
 		race.menu_command("school_menu")
 		check(race.menu.page=="school" and buttons().filter(func(text: String) -> bool: return text.contains("target")).size()==3,"the school page lists three challenges with targets")

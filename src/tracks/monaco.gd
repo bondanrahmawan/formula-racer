@@ -64,6 +64,8 @@ const BENDS := [
 ]
 
 func build_layout() -> void:
+	# Typical air temperature on race day, in °C.
+	usual_temp_c = 22.0
 	# Broaden the hotel hairpin and its neighbouring streets together. Moving only
 	# one leg would put the return road or its embankment across the tunnel approach.
 	var layout := POINTS.duplicate()
@@ -175,6 +177,10 @@ func build_scenery() -> void:
 		grandstand(harbour+offset,16,18,3,Color("#a44b45"))
 	crowd_spots.append(road(harbour,20))
 
+# The streets are lined with steel rails instead of tyre walls.
+func build_barriers() -> void:
+	pass
+
 func build_rails() -> void:
 	var steel := SurfaceTool.new()
 	steel.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -196,4 +202,4 @@ func build_rails() -> void:
 	steel.generate_normals()
 	rails.mesh = steel.commit()
 	add_child(rails)
-	rails.create_trimesh_collision()
+	make_barrier(rails,true)

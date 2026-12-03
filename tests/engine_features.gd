@@ -32,6 +32,7 @@ func begin() -> void:
 	race.set_weather(false)
 	race.start_rng.seed = 1
 	altitude()
+	wind()
 	night()
 	await banking()
 	quit(1 if failures else 0)
@@ -41,6 +42,10 @@ func altitude() -> void:
 	var mexico := Track.density_at(2240.0)
 	print("air density at 2240 m: ",snappedf(mexico,0.001))
 	check(mexico>0.79 and mexico<0.81,"air at 2240 m is about 80% of sea level")
+	var hot := Track.density_at(0.0,35.0)
+	print("air at sea level and 35 °C: ",snappedf(hot,0.001))
+	check(absf(hot-288.15/308.15)<0.001,"air at 35 °C is about 6.5% thinner than at 15 °C")
+	check(absf(Track.density_at(2240.0,15.0-0.0065*2240.0)-mexico)<0.001,"at the standard temperature for its altitude the air matches the standard atmosphere")
 	for id: String in Profile.CIRCUITS:
 		race.select_circuit(id,false)
 		var track := race.track
@@ -51,13 +56,15 @@ func altitude() -> void:
 		var sea_lap := track.estimate_plan(track.speed_plan(0.82,0.75),track.line_length)
 		track.air_density = density
 		track.top_speed = minf(Track.CAR_TOP_SPEED*pow(density,-1.0/3.0),Track.GEARED_TOP_SPEED)
-		print(id,"  altitude ",roundi(track.altitude_m)," m  air ",snappedf(density*100,0.1),"%  planned lap ",Profile.clock_time(lap),"  at sea level ",Profile.clock_time(sea_lap))
+		print(id,"  altitude ",roundi(track.altitude_m)," m  usual ",track.usual_temp_c," °C  air ",snappedf(density*100,0.1),"%  planned lap ",Profile.clock_time(lap),"  at sea level ",Profile.clock_time(sea_lap))
 		check(race.cars.all(func(car) -> bool: return is_equal_approx(car.air_density,density)),"%s every car breathes the circuit's air" % id)
+		check(not is_nan(track.usual_temp_c) and is_equal_approx(density,Track.density_at(track.altitude_m,track.usual_temp_c)),"%s air follows its altitude and usual race-day temperature" % id)
+		# Against the standard 15 °C at sea level: altitude and warmer air both thin it.
 		match id:
-			"interlagos": check(density>0.90 and density<0.95,"interlagos air is 5 to 10% thinner")
-			"spa": check(density>0.94 and density<0.97,"spa air is 3 to 6% thinner")
-			"mexico": check(density>0.78 and density<0.82,"mexico city air is about 20% thinner")
-			_: check(density>0.97,"%s air is within 3%% of sea level" % id)
+			"interlagos": check(density>0.86 and density<0.91,"interlagos air is 9 to 14% thinner")
+			"spa": check(density>0.92 and density<0.96,"spa air is 4 to 8% thinner")
+			"mexico": check(density>0.72 and density<0.77,"mexico city air is about 25% thinner")
+			_: check(density>0.93,"%s air is within 7%% of sea level" % id)
 
 func night() -> void:
 	race.select_circuit("monza",false)
@@ -240,3 +247,25 @@ func axis(which: JoyAxis, value: float) -> void:
 	event.axis = which
 	event.axis_value = value
 	Input.parse_input_event(event)
+
+# Wind: the plan follows the car's speed through the air along each stretch of the lap.
+func wind() -> void:
+	race.select_circuit("monza",false)
+	var track := race.track
+	var still_lap := track.estimate_plan(track.speed_plan(0.82,0.75),track.line_length)
+	check(is_equal_approx(Track.balance_speed(0.02,14.3,0.0028,0.0),sqrt(14.3/(0.02-0.0028))),"in still air a bend's speed limit is the closed-form one")
+	var straight := track.direction(Track.LINE)
+	race.session_wind = -Vector3(straight.x,0,straight.z).normalized()*5.0
+	race.set_weather(false)
+	var main := floori(Track.LINE/Track.STEP)
+	var windy_lap := track.estimate_plan(track.speed_plan(0.82,0.75),track.line_length)
+	print("monza, 5 m/s headwind on the main straight: top speed there ",snappedf(track.top_at(main)*3.6,0.1)," km/h (still air ",snappedf(track.top_speed*3.6,0.1),"), planned lap ",Profile.clock_time(windy_lap)," (still air ",Profile.clock_time(still_lap),")")
+	print("  banner: ",race.air_report)
+	check(absf(track.tail_at(main)+5.0)<0.3,"the plan sees the headwind along the main straight")
+	check(track.top_at(main)<track.top_speed-1.0,"a headwind lowers the plan's top speed on that straight")
+	check(windy_lap!=still_lap and absf(windy_lap-still_lap)<still_lap*0.01,"a 5 m/s wind changes the planned lap by under 1%")
+	check(race.cars.all(func(car) -> bool: return car.wind.is_equal_approx(track.wind)),"every car feels the circuit's wind")
+	check(race.air_report.contains("headwind on the main straight") and race.air_report.contains("18 km/h"),"the start banner names the wind and its direction")
+	race.calm_air()
+	race.set_weather(false)
+	check(track.tailwinds.is_empty() and race.air_report.contains("still air"),"calm air leaves no wind in the plan")

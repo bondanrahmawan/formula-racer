@@ -11,13 +11,20 @@ var finished_at := -1.0
 var valid := true
 var last_was_valid := true
 var off_time := 0.0
+# Metres driven since leaving the track.
+var off_travel := 0.0
 var stalled := 0.0
+# Seconds stopped in a gravel trap; long enough and the car is stuck there.
+var beached := 0.0
 var recoveries := 0
 # Race penalties: seconds added to the finishing time, and times off the track.
 var penalty := 0.0
 var strikes := 0
 # Pit stops made in this race.
 var stops := 0
+# Why the car retired ("accident", "suspension", "engine"), empty while it runs, and when.
+var retired := ""
+var retired_at := -1.0
 var was_outside := false
 # Every completed lap's time, and whether it was clean.
 var lap_times := PackedFloat32Array()
@@ -37,6 +44,13 @@ var sector_mark := 0.0
 
 func total_time() -> float:
 	return finished_at+penalty if finished_at>=0 else -1.0
+
+# Whether the car has stopped racing, finished or retired, and when; -1 while it races.
+func out_of_race() -> bool:
+	return finished_at>=0 or not retired.is_empty()
+
+func left_at() -> float:
+	return finished_at if finished_at>=0 else retired_at
 
 func next_station(line: float,length_m: float) -> float:
 	var local := next_gate%GATES

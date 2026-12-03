@@ -1,0 +1,485 @@
+extends Node3D
+
+# Race control: hazards on the circuit and the flags they bring. A hazard is a stopped or
+# retired car, or wing debris on the road; each one shows waving yellow flags from 200 m
+# before it to 30 m after it, where no car may pass another. In a race, a car that retires
+# from an accident brings out the safety car, and one stuck in a gravel trap the virtual
+# safety car. Wing debris can puncture a tyre that runs over it until marshals clear it.
+
+const Car := preload("res://src/car/car.gd")
+const Track := preload("res://src/tracks/track.gd")
+const Tyres := preload("res://src/car/tyres.gd")
+
+enum { GREEN, VSC, SAFETY_CAR }
+# The yellow zone around a hazard, in metres before and after it.
+const YELLOW_BEFORE := 200.0
+const YELLOW_AFTER := 30.0
+# Seconds until marshals have cleared debris, a car that stopped, and a crashed car.
+const DEBRIS_CLEAR := 30.0
+const CAR_CLEAR := 25.0
+const CRASH_CLEAR := 40.0
+# Under the virtual safety car each car must stay slower than this share of the circuit's
+# target speed (never below VSC_LEAST m/s); the driver's delta starts at VSC_DELTA_START
+# seconds and one penalty follows when it drops below VSC_DELTA_LIMIT. The VSC ending phase
+# lasts VSC_ENDING seconds.
+const VSC_SHARE := 0.6
+const VSC_LEAST := 16.0
+const VSC_DELTA_START := 1.5
+const VSC_DELTA_MOST := 2.0
+const VSC_DELTA_LIMIT := -1.0
+const VSC_ENDING := 5.0
+# The safety car drives at this share of the target speed, between these limits in m/s, and
+# joins this many metres ahead of the leader.
+const SC_SHARE := 0.6
+const SC_SLOWEST := 16.0
+const SC_FASTEST := 45.0
+const SC_AHEAD := 120.0
+const SC_ACCEL := 8.0
+# Rivals drive at these shares of their pace: catching the queue behind the safety car, and
+# through a yellow zone.
+const SC_FIELD_SHARE := 0.8
+const YELLOW_SHARE := 0.88
+# Under a rival's tyre wear this, a stop under the safety car or VSC is not worth it.
+const CHEAP_STOP_WEAR := 0.30
+# A pass counts when the cars are this close; a car slower than SLOW_CAR m/s may be passed.
+const PASS_WINDOW := 30.0
+const SLOW_CAR := 8.0
+# A wheel within DEBRIS_REACH metres of a debris piece punctures with this chance, once per
+# wheel and piece.
+const DEBRIS_REACH := 0.5
+const DEBRIS_PUNCTURE := 0.35
+
+var race: Node
+var state := GREEN
+# The safety car or VSC is ending: it comes in this lap, or racing resumes after VSC_ENDING.
+var ending := false
+var ending_at := 0.0
+# Hazards: {s, lane, until, kind ("car" or "debris"), car (index or -1), flag (Node3D)}.
+var hazards: Array[Dictionary] = []
+# Debris: {pieces (Array of Node3D), until, struck (Dictionary)}.
+var debris: Array[Dictionary] = []
+var vsc_delta := VSC_DELTA_START
+var vsc_penalised := false
+# The safety car, kinematic, with its station, speed and lane; it has gone into the pit lane
+# once gone is true, and racing resumes when the leader next crosses the line.
+var safety_car := AnimatableBody3D.new()
+var lamp_bar: MeshInstance3D
+var lamp_on := StandardMaterial3D.new()
+var lamp_off := StandardMaterial3D.new()
+var sc_s := 0.0
+var sc_speed := 0.0
+var sc_lane := 0.0
+var sc_gone := false
+var sc_entering := false
+var green_lap := 0
+var passed_sc: Dictionary = {}
+var previous_s := PackedFloat32Array()
+var rng := RandomNumberGenerator.new()
+
+func _ready() -> void:
+	build_safety_car()
+	add_child(safety_car)
+	hide_safety_car()
+	rng.seed = 7
+
+func build_safety_car() -> void:
+	safety_car.sync_to_physics = false
+	safety_car.add_to_group(Track.BARRIER_GROUP)
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(1.95,1.2,4.6)
+	shape.shape = box
+	shape.position.y = 0.7
+	safety_car.add_child(shape)
+	part(Vector3(1.95,0.62,4.6),Vector3(0,0.55,0),Color("#c9ccd2"))
+	part(Vector3(1.6,0.48,2.1),Vector3(0,1.08,-0.35),Color("#2a3038"))
+	part(Vector3(1.97,0.10,4.62),Vector3(0,0.42,0),Color("#1f5f9e"))
+	for x in [-0.86,0.86]:
+		for z in [-1.45,1.45]:
+			var wheel := MeshInstance3D.new()
+			var tire := CylinderMesh.new()
+			tire.top_radius = 0.34
+			tire.bottom_radius = 0.34
+			tire.height = 0.26
+			tire.radial_segments = 12
+			tire.rings = 0
+			var rubber := StandardMaterial3D.new()
+			rubber.albedo_color = Color("#1d1e21")
+			tire.material = rubber
+			wheel.mesh = tire
+			wheel.rotation.z = PI/2
+			wheel.position = Vector3(x,0.34,z)
+			safety_car.add_child(wheel)
+	lamp_on.albedo_color = Color("#ffb21e")
+	lamp_on.emission_enabled = true
+	lamp_on.emission = Color("#ff9d00")
+	lamp_on.emission_energy_multiplier = 3.0
+	lamp_off.albedo_color = Color("#7a5a20")
+	lamp_bar = part(Vector3(1.2,0.12,0.26),Vector3(0,1.38,-0.4),Color.WHITE)
+	lamp_bar.material_override = lamp_on
+
+func part(size: Vector3, at: Vector3, color: Color) -> MeshInstance3D:
+	var piece := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mesh.material = mat
+	piece.mesh = mesh
+	piece.position = at
+	safety_car.add_child(piece)
+	return piece
+
+func hide_safety_car() -> void:
+	safety_car.visible = false
+	safety_car.collision_layer = 0
+	safety_car.collision_mask = 0
+	safety_car.position = Vector3(0,-200,0)
+
+func reset() -> void:
+	for hazard in hazards:
+		if is_instance_valid(hazard.flag): hazard.flag.queue_free()
+	hazards.clear()
+	for heap in debris:
+		for piece in heap.pieces:
+			if is_instance_valid(piece): piece.queue_free()
+	debris.clear()
+	state = GREEN
+	ending = false
+	sc_gone = false
+	sc_entering = false
+	passed_sc.clear()
+	previous_s.clear()
+	vsc_delta = VSC_DELTA_START
+	vsc_penalised = false
+	hide_safety_car()
+	rng.seed = 7
+
+# Seconds a retired car stays where it stopped before marshals have taken it away.
+static func clear_after(reason: String) -> float:
+	return CRASH_CLEAR if reason=="accident" else CAR_CLEAR
+
+func racing_session() -> bool:
+	return race.mode=="race" or race.mode=="sprint"
+
+func length_m() -> float:
+	return race.track.length_m
+
+# Whether station s lies in a yellow zone.
+func yellow_at(s: float) -> bool:
+	var half := length_m()/2
+	for hazard in hazards:
+		var d := wrapf(s-float(hazard.s),-half,half)
+		if d>=-YELLOW_BEFORE and d<=YELLOW_AFTER: return true
+	return false
+
+# Whether a car at station s may not pass another racing car.
+func no_passing(s: float) -> bool:
+	return state!=GREEN or yellow_at(s)
+
+func safety_car_out() -> bool:
+	return state==SAFETY_CAR and safety_car.visible
+
+# The fastest a car may drive at station s under the virtual safety car, in m/s.
+func vsc_speed(s: float) -> float:
+	return maxf(VSC_LEAST,VSC_SHARE*race.track.target_speed(s))
+
+# A rival's target speed under the flags, from the speed it would otherwise drive at.
+func rival_speed(s: float, target: float) -> float:
+	if state==VSC: target = minf(target,vsc_speed(s))
+	elif state==SAFETY_CAR: target *= SC_FIELD_SHARE
+	if yellow_at(s): target *= YELLOW_SHARE
+	return target
+
+func leader() -> int:
+	var best := -1
+	for i in range(race.cars.size()):
+		var car: Car = race.cars[i]
+		if not car.visible or race.clocks[i].out_of_race(): continue
+		if best<0 or car.s>race.cars[best].s: best = i
+	return best
+
+# A car retired: it is a hazard until cleared, and in a race an accident brings out the
+# safety car and a car stuck in the gravel the virtual safety car. Not on the last lap: then
+# the yellow flags are enough.
+func car_retired(i: int) -> void:
+	if not racing_session(): return
+	var car: Car = race.cars[i]
+	var reason: String = race.clocks[i].retired
+	add_hazard(car.s,car.lane,clear_after(reason),"car",i)
+	if race.mode!="race": return
+	var first := leader()
+	var last_lap: bool = first<0 or race.clocks[first].lap>=race.race_laps
+	if last_lap: return
+	if reason=="accident": deploy(SAFETY_CAR)
+	elif reason=="beached": deploy(VSC)
+
+func add_hazard(s: float, lane: float, clear: float, kind: String, car := -1) -> void:
+	var flag := yellow_flag()
+	add_child(flag)
+	hazards.append({"s":s,"lane":lane,"until":race.elapsed+clear,"kind":kind,"car":car,"flag":flag})
+	place_flag(hazards[hazards.size()-1])
+
+# A marshal's waving yellow flag on a pole.
+func yellow_flag() -> Node3D:
+	var flag := Node3D.new()
+	var pole := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(0.08,3.0,0.08)
+	var grey := StandardMaterial3D.new()
+	grey.albedo_color = Color("#b9b5a6")
+	mesh.material = grey
+	pole.mesh = mesh
+	pole.position = Vector3(0,1.5,0)
+	flag.add_child(pole)
+	var cloth := StandardMaterial3D.new()
+	cloth.albedo_color = Color("#ffd400")
+	cloth.emission_enabled = true
+	cloth.emission = Color("#ffd400")
+	cloth.emission_energy_multiplier = 0.4
+	for x in range(4):
+		var strip := MeshInstance3D.new()
+		var piece := BoxMesh.new()
+		piece.size = Vector3(0.26,0.8,0.05)
+		piece.material = cloth
+		strip.mesh = piece
+		strip.position = Vector3(0.17+x*0.25,2.55,0.08*sin(x*1.4))
+		flag.add_child(strip)
+	return flag
+
+func place_flag(hazard: Dictionary) -> void:
+	var at: float = float(hazard.s)-YELLOW_BEFORE
+	var track: Track = race.track
+	var flag: Node3D = hazard.flag
+	flag.position = track.road(at,-Track.HALF_WIDTH-2.6)
+	var ahead := track.direction(at)
+	flag.rotation.y = atan2(-ahead.x,-ahead.z)+0.5*sin(race.elapsed*7.0)
+
+func deploy(kind: int) -> void:
+	if kind==SAFETY_CAR:
+		if state==SAFETY_CAR and not sc_gone:
+			ending = false
+			sc_entering = false
+			return
+		state = SAFETY_CAR
+		ending = false
+		sc_gone = false
+		sc_entering = false
+		passed_sc.clear()
+		send_out_safety_car()
+		race.notify_driver("SAFETY CAR · no overtaking")
+	else:
+		if state==SAFETY_CAR: return
+		if state!=VSC:
+			vsc_delta = VSC_DELTA_START
+			vsc_penalised = false
+			race.notify_driver("VIRTUAL SAFETY CAR · keep the delta positive")
+		state = VSC
+		ending = false
+
+# The safety car joins ahead of the leader, where no car is close.
+func send_out_safety_car() -> void:
+	var first := leader()
+	var track: Track = race.track
+	var start: float = race.cars[first].s+SC_AHEAD if first>=0 else race.cars[0].s+SC_AHEAD
+	var half := length_m()/2
+	for attempt in range(12):
+		var clear := true
+		for car in race.cars:
+			if car.visible and absf(wrapf(car.s-start,-half,half))<25.0:
+				clear = false
+				break
+		if clear: break
+		start += 40.0
+	sc_s = start
+	sc_lane = track.line_at(sc_s)
+	sc_speed = sc_target(sc_s)
+	safety_car.visible = true
+	safety_car.collision_layer = 2
+	safety_car.collision_mask = 0
+	move_safety_car(0.0)
+	safety_car.reset_physics_interpolation()
+
+func sc_target(s: float) -> float:
+	return clampf(SC_SHARE*race.track.target_speed(s),SC_SLOWEST,SC_FASTEST)
+
+func move_safety_car(dt: float) -> void:
+	var track: Track = race.track
+	var wanted := sc_target(sc_s+sc_speed)
+	sc_speed = move_toward(sc_speed,wanted,SC_ACCEL*dt)
+	sc_s += sc_speed*dt
+	var lane := track.line_at(sc_s)
+	if ending:
+		# It comes in at the pit entry: across to the right, then off the circuit.
+		var d := track.pit_approach(sc_s)
+		if d>-100.0 and d<-20.0: sc_entering = true
+		if sc_entering:
+			lane = lerpf(lane,Track.PIT_JOIN,smoothstep(-100.0,-20.0,d))
+			if d>=0.0 and d<track.pit_length():
+				sc_gone = true
+				hide_safety_car()
+				var first := leader()
+				green_lap = race.clocks[first].lap if first>=0 else 0
+				return
+	sc_lane = move_toward(sc_lane,lane,dt*3.0)
+	var up := track.surface_up(sc_s)
+	safety_car.global_transform = Transform3D(Basis.looking_at(track.direction(sc_s),up,true),track.road(sc_s,sc_lane)+up*0.02)
+	lamp_bar.material_override = lamp_on if fmod(race.elapsed,0.5)<0.25 else lamp_off
+
+# Metres from a car to the safety car ahead of it; INF when it is not out or is behind.
+func gap_to_safety_car(car: Car) -> float:
+	if not safety_car_out(): return INF
+	var gap := wrapf(sc_s-car.s,-length_m()/2,length_m()/2)
+	return gap if gap>0.0 else INF
+
+func update(dt: float) -> void:
+	var elapsed: float = race.elapsed
+	# Hazards follow a retired car until it stops; marshals clear them in time.
+	for k in range(hazards.size()-1,-1,-1):
+		var hazard: Dictionary = hazards[k]
+		if hazard.car>=0 and race.cars[hazard.car].visible:
+			hazard.s = race.cars[hazard.car].s
+			hazard.lane = race.cars[hazard.car].lane
+		if elapsed>=float(hazard.until):
+			if is_instance_valid(hazard.flag): hazard.flag.queue_free()
+			hazards.remove_at(k)
+		else: place_flag(hazard)
+	update_debris(elapsed)
+	if racing_session():
+		update_flags(dt)
+		judge_passes()
+
+func update_flags(dt: float) -> void:
+	var elapsed: float = race.elapsed
+	var first := leader()
+	match state:
+		VSC:
+			var player: Car = race.cars[0]
+			if not race.clocks[0].out_of_race() and race.pit_phase[0]==0:
+				vsc_delta = minf(vsc_delta+dt*(1.0-player.speed/vsc_speed(player.s)),VSC_DELTA_MOST)
+				if vsc_delta<VSC_DELTA_LIMIT and not vsc_penalised:
+					vsc_penalised = true
+					race.add_penalty(0,"VSC delta")
+			if not ending and hazards.is_empty():
+				ending = true
+				ending_at = elapsed
+				race.notify_driver("VSC ENDING")
+			elif ending and elapsed-ending_at>=VSC_ENDING:
+				go_green()
+		SAFETY_CAR:
+			var last_lap: bool = first>=0 and race.clocks[first].lap>=race.race_laps
+			if not ending and (hazards.is_empty() or last_lap):
+				ending = true
+				race.notify_driver("SAFETY CAR IN THIS LAP")
+			if not sc_gone: move_safety_car(dt)
+			elif first<0 or race.clocks[first].lap>green_lap: go_green()
+	if state!=GREEN: stops_under_flags()
+
+func go_green() -> void:
+	state = GREEN
+	ending = false
+	hide_safety_car()
+	race.notify_driver("GREEN FLAG · racing resumes")
+
+# Under the safety car or VSC the field is slow, so a stop costs less: a rival on worn
+# tyres with at least two laps left boxes now.
+func stops_under_flags() -> void:
+	for i in range(1,race.cars.size()):
+		var car: Car = race.cars[i]
+		var clock = race.clocks[i]
+		if not car.visible or clock.out_of_race() or race.pit_called[i] or race.pit_phase[i]>0: continue
+		var laps_left: int = race.race_laps-clock.lap+1
+		if laps_left<2 or car.average_wear()<CHEAP_STOP_WEAR: continue
+		race.next_compound[i] = Tyres.SOFT if laps_left-1<=Tyres.estimated_laps(Tyres.SOFT) else Tyres.HARD
+		race.pit_called[i] = true
+
+# Overtaking is not allowed in a yellow zone or under the safety car or VSC: each pass of a
+# racing car moving faster than SLOW_CAR, and each pass of the safety car, is a penalty.
+func judge_passes() -> void:
+	var cars: Array = race.cars
+	if previous_s.size()!=cars.size():
+		previous_s.resize(cars.size())
+		for i in range(cars.size()): previous_s[i] = cars[i].s
+		return
+	var racing: Array[int] = []
+	for i in range(cars.size()):
+		if cars[i].visible and not race.clocks[i].out_of_race() and race.pit_phase[i]==0 and cars[i].s-previous_s[i]<5.0 and cars[i].s>=previous_s[i]-0.5:
+			racing.append(i)
+	for a in racing:
+		for b in racing:
+			if a==b: continue
+			var before: float = previous_s[a]-previous_s[b]
+			var now: float = cars[a].s-cars[b].s
+			if before<0.0 and now>0.0 and now<PASS_WINDOW and cars[b].speed>=SLOW_CAR and no_passing(cars[b].s):
+				race.add_penalty(a,pass_reason())
+		if safety_car_out() and not passed_sc.has(a):
+			var ahead: float = cars[a].s-sc_s
+			var was := previous_s[a]-sc_s
+			if was<0.0 and ahead>=0.0 and ahead<PASS_WINDOW:
+				passed_sc[a] = true
+				race.add_penalty(a,"passing the safety car")
+	for i in range(cars.size()): previous_s[i] = cars[i].s
+
+func pass_reason() -> String:
+	match state:
+		SAFETY_CAR: return "overtaking under the safety car"
+		VSC: return "overtaking under the VSC"
+	return "overtaking under yellow flags"
+
+# A wing that breaks off leaves carbon pieces where it fell. On the road in a race they are
+# a hazard under yellow flags until cleared; anywhere, they can puncture a tyre.
+func add_debris(at: Vector3, car: Car) -> void:
+	var track: Track = race.track
+	var s := track.progress(at,car.s)
+	var lane := (at-track.road(s)).dot(track.across(s))
+	var heading := car.linear_velocity.normalized() if car.linear_velocity.length()>1.0 else track.direction(s)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color("#1c2228")
+	var pieces: Array[Node3D] = []
+	for k in range(4):
+		var along := rng.randf_range(0.5,6.0)
+		var spot_s := s+along
+		var spot_lane := lane+rng.randf_range(-1.2,1.2)+heading.dot(track.across(s))*along*0.3
+		var ground := track.road(spot_s,spot_lane) if absf(spot_lane)<Track.HALF_WIDTH+1.1 else track.verge_floor(spot_s,spot_lane)
+		var piece := MeshInstance3D.new()
+		var mesh := BoxMesh.new()
+		mesh.size = Vector3(rng.randf_range(0.25,0.6),0.03,rng.randf_range(0.15,0.35))
+		mesh.material = mat
+		piece.mesh = mesh
+		piece.position = ground+Vector3.UP*0.03
+		piece.rotation.y = rng.randf_range(-PI,PI)
+		add_child(piece)
+		pieces.append(piece)
+	debris.append({"pieces":pieces,"until":race.elapsed+DEBRIS_CLEAR,"struck":{}})
+	if racing_session() and absf(lane)<Track.HALF_WIDTH+1.1:
+		add_hazard(s,lane,DEBRIS_CLEAR,"debris")
+
+func update_debris(elapsed: float) -> void:
+	for k in range(debris.size()-1,-1,-1):
+		var heap: Dictionary = debris[k]
+		if elapsed>=float(heap.until):
+			for piece in heap.pieces:
+				if is_instance_valid(piece): piece.queue_free()
+			debris.remove_at(k)
+			continue
+		for car in race.cars:
+			if not car.visible or car.speed<2.0: continue
+			for p in range(heap.pieces.size()):
+				var piece: Node3D = heap.pieces[p]
+				if car.global_position.distance_squared_to(piece.position)>9.0: continue
+				for w in range(4):
+					if not car.wheel_grounded[w] or car.punctured[w]: continue
+					if car.wheel_contact[w].distance_to(piece.position)>DEBRIS_REACH: continue
+					var key := "%d %d %d" % [car.get_instance_id(),w,p]
+					if heap.struck.has(key): continue
+					heap.struck[key] = true
+					if rng.randf()<DEBRIS_PUNCTURE:
+						car.punctured[w] = true
+						if car==race.cars[0]: race.notify_driver("Puncture · debris")
+
+# The flag state for the driver's display; empty under green.
+func flag_text(car: Car) -> String:
+	match state:
+		SAFETY_CAR: return "SAFETY CAR IN THIS LAP" if ending else "SAFETY CAR"
+		VSC: return "VSC ENDING" if ending else "VSC  DELTA %s%.1f" % ["+" if vsc_delta>=0 else "-",absf(vsc_delta)]
+	return "YELLOW FLAG" if yellow_at(car.s) else ""

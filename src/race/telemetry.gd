@@ -12,6 +12,8 @@ const G := 9.81
 var lap := {}
 var lap_number := -1
 var best := {}
+# Every channel's value at the previous tick, so samples fall exactly on each BIN mark.
+var previous := {}
 
 func _init() -> void:
 	lap = empty()
@@ -20,6 +22,7 @@ func reset() -> void:
 	lap = empty()
 	lap_number = -1
 	best = {}
+	previous = {}
 
 static func empty() -> Dictionary:
 	var data := {}
@@ -49,20 +52,29 @@ func next_lap(number: int, keep: bool) -> void:
 	lap = empty()
 	lap_number = number
 
-# Adds samples for every BIN metres the car has passed, up to distance metres into the lap.
-func record(car: Node, distance: float) -> void:
+# Called every tick with the car distance metres into the lap and before metres at the previous
+# tick. Adds a sample for every BIN mark passed before length_m, each channel interpolated
+# between the two ticks to the mark (gear: whichever tick is nearer).
+func record(car: Node, distance: float, before: float, length_m := INF) -> void:
+	var slide := 0.0
+	for i in range(4): slide = maxf(slide,car.wheel_slide[i])
+	var now := {"speed":car.speed,"throttle":car.gas,"brake":car.brake_pedal,"steer":car.wheel_angle,
+		"gear":float(car.gear),"rpm":car.rpm,"lateral_g":car.lateral_accel/G,"long_g":car.long_accel/G,
+		"slide":slide,"tow":car.tow,"aero_front":car.aero_front}
 	var count := samples(lap)
-	while count*BIN<=distance:
-		var slide := 0.0
-		for i in range(4): slide = maxf(slide,car.wheel_slide[i])
-		var values := {"speed":car.speed,"throttle":car.gas,"brake":car.brake_pedal,"steer":car.wheel_angle,
-			"gear":float(car.gear),"rpm":car.rpm,"lateral_g":car.lateral_accel/G,"long_g":car.long_accel/G,
-			"slide":slide,"tow":car.tow,"aero_front":car.aero_front}
+	while count*BIN<=distance and count*BIN<length_m:
+		var share := 1.0
+		if not previous.is_empty() and distance>before: share = clampf((count*BIN-before)/(distance-before),0.0,1.0)
 		for channel: String in CHANNELS:
+			var value: float = now[channel]
+			if share<1.0:
+				if channel=="gear": value = previous[channel] if share<0.5 else value
+				else: value = lerpf(previous[channel],value,share)
 			var stored: PackedFloat32Array = lap[channel]
-			stored.append(values[channel])
+			stored.append(value)
 			lap[channel] = stored
 		count += 1
+	previous = now
 
 # The value of a channel at a distance into the lap, interpolated; NAN beyond the samples.
 static func value_at(data: Dictionary, channel: String, distance: float) -> float:

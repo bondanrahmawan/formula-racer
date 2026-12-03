@@ -54,6 +54,8 @@ const BENDS := [
 ]
 
 func build_layout() -> void:
+	# Typical air temperature on race day, in °C.
+	usual_temp_c = 25.0
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	pit_from = -220.0
 	pit_to = 150.0
@@ -68,6 +70,8 @@ func _init() -> void:
 	# Desert sand and stone.
 	grass_color = Color("#c8ad7f")
 	verge_color = Color("#bba27a")
+	# The run-off at the heavy braking zones is paved, not gravel.
+	runoff_paved = true
 
 func has_outside_runoff(s: float) -> bool:
 	# Wide paved runoff at the heavy braking zones.

@@ -55,6 +55,8 @@ const BENDS := [
 ]
 
 func build_layout() -> void:
+	# Typical air temperature on race day, in °C.
+	usual_temp_c = 21.0
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	pit_from = -100.0
 	pit_to = 240.0

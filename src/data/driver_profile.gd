@@ -49,6 +49,8 @@ var season_last_order := [0,1,2,3,4,5]
 var running_round := 0
 var running_order := [0,1,2,3,4,5]
 var running_finished := false
+# Cars that had retired from that race; they score nothing.
+var running_out := []
 var last_season := ""
 # The player's name in results; empty shows "You".
 var driver_name := ""
@@ -129,6 +131,9 @@ func load_driver() -> void:
 			running_round = running
 			running_order = running_at.duplicate()
 			running_finished = running_done
+			var out_cars: Variant = cfg.get_value("championship","running_out",[])
+			if out_cars is Array and out_cars.all(func(i: Variant) -> bool: return i is int and i>=0 and i<count):
+				running_out = out_cars.duplicate()
 	var saved_name: Variant = cfg.get_value("driver","name","")
 	if saved_name is String: driver_name = clean_name(saved_name)
 	var season_text: Variant = cfg.get_value("championship","last_season","")
@@ -192,6 +197,7 @@ func save_driver() -> void:
 	cfg.set_value("championship","running_round",running_round)
 	cfg.set_value("championship","running_order",running_order)
 	cfg.set_value("championship","running_finished",running_finished)
+	cfg.set_value("championship","running_out",running_out)
 	cfg.set_value("championship","last_season",last_season)
 	cfg.set_value("driver","name",driver_name)
 	for course: String in CIRCUITS:

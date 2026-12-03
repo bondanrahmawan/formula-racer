@@ -222,6 +222,35 @@ func run() -> void:
 	print("slipstream: top speed ",snappedf(sea_top*3.6,0.1)," -> ",snappedf(towed_top*3.6,0.1)," km/h; dirty air at 60 m/s: peak lateral ",snappedf(sea_level.x,0.1)," -> ",snappedf(waked.x,0.1)," m/s2")
 	check(towed_top>sea_top+1.5,"a full slipstream raises the top speed")
 	check(waked.x<sea_level.x-0.5,"dirty air lowers grip in a fast bend")
+	var plan_60 := Track.CAR_LATERAL_AERO*3600.0
+	var predicted_wake := 1.0-Track.CAR_WAKE_LOSS*Car.WAKE_DOWNFORCE*plan_60/(Track.CAR_LATERAL+plan_60)
+	print("dirty air keeps ",snappedf(waked.x/sea_level.x*100,0.1),"% of the cornering grip at 60 m/s; the rivals' model says ",snappedf(predicted_wake*100,0.1),"%")
+	check(absf(waked.x/sea_level.x-predicted_wake)<0.03,"the rivals' dirty-air model is within 3% of the car's")
+	# Dirty air hits the front wing hardest, so the balance moves rearward.
+	await reset(60.0)
+	air_wake = Car.WAKE_DOWNFORCE
+	for i in range(120): await tick(0,hold(60).x,hold(60).y)
+	var waked_front := car.aero_front
+	air_wake = 0.0
+	print("aero front share in full dirty air at 60 m/s: ",snappedf(waked_front,0.001))
+	check(waked_front<Car.DOWNFORCE_FRONT_SHARE-0.07,"dirty air moves the aero balance rearward")
+	# Wind: drag and downforce follow the speed through the air. The car runs along -Z, so a
+	# headwind blows toward +Z. The plan's top speed in wind (track.gd) must match the car's.
+	var model := Track.new()
+	for blow: float in [-5.0,5.0]:
+		car.wind = Vector3(0,0,-blow)
+		var windy_top := await top_speed_from(55.0)
+		var windy_turn: Vector3 = await step_steer(60.0)
+		car.wind = Vector3.ZERO
+		var planned_top := sea_top*model.model_top_speed(blow)/model.model_top_speed(0.0)
+		var label := "tailwind" if blow>0 else "headwind"
+		print("5 m/s ",label,": top speed ",snappedf(windy_top*3.6,0.1)," km/h (plan ",snappedf(planned_top*3.6,0.1),"), full lock at 60 m/s peak lateral ",snappedf(windy_turn.x,0.1)," m/s2")
+		check(absf(windy_top-planned_top)<planned_top*0.015,"in a 5 m/s %s the plan's top speed is within 1.5%% of the car's" % label)
+		if blow<0:
+			check(windy_top<sea_top-1.0 and windy_turn.x>sea_level.x+0.5,"a headwind lowers the top speed and adds grip in a fast bend")
+		else:
+			check(windy_top>sea_top+1.0 and windy_turn.x<sea_level.x-0.5,"a tailwind raises the top speed and costs grip in a fast bend")
+	model.free()
 	# Ride-height aero: on a straight the aero runs at its design ride heights; braking dives
 	# the nose and moves the balance forward.
 	await reset(60.0)

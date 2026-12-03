@@ -124,6 +124,14 @@ func build_ground() -> void:
 	ground.add_child(collision)
 	add_child(ground)
 
+# Level verge out to VERGE metres, then the embankment down to the hillside.
+func verge_floor(s: float, lane: float) -> Vector3:
+	if absf(lane)<=VERGE: return road(s,lane)
+	var side := signf(lane)
+	var top := road(s,side*VERGE)
+	var bottom := forest_floor(road(s,side*embankment_width))
+	return top.lerp(bottom,clampf((absf(lane)-VERGE)/(embankment_width-VERGE),0.0,1.0))
+
 func hill_vertex(x: int,z: int) -> Vector3:
 	return Vector3(hill_origin.x+x*GRID,hill_heights[z*hill_columns+x],hill_origin.y+z*GRID)
 

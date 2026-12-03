@@ -34,7 +34,7 @@ static func reached_speeds(track: Track, plan: PackedFloat32Array) -> PackedFloa
 	reached.resize(n)
 	for lap in range(2):
 		for i in range(n):
-			var drive := track.drive_accel(v)-track.climb(i)
+			var drive := track.drive_accel(v,track.tail_at(i))-track.climb(i)
 			v = minf(plan[i],sqrt(v*v+2.0*maxf(drive,0.0)*track.line_length[i]))
 			reached[i] = v
 	return reached

@@ -62,6 +62,8 @@ const DECK_HALF_WIDTH := 10.0
 var bridge_station := 0.0
 
 func build_layout() -> void:
+	# Typical air temperature on race day, in °C.
+	usual_temp_c = 22.0
 	# Ground height near the start line, SRTM through OpenTopoData, for the air density.
 	altitude_m = 30.0
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
@@ -94,6 +96,10 @@ func find_bridge_station() -> float:
 				return (i+a.distance_to(crossing)/a.distance_to(b))*STEP
 	push_error("Suzuka mapped crossing is missing")
 	return bends[7].x-25
+
+# No tyre walls on the bridge or its ramps, which stand above the ground.
+func barrier_allowed(s: float, side: float) -> bool:
+	return super.barrier_allowed(s,side) and absf(wrapf(s-bridge_station,-length_m/2,length_m/2))>APPROACH+4.0
 
 func build_ground() -> void:
 	super.build_ground()
