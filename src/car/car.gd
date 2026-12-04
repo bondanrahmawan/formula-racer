@@ -24,7 +24,7 @@ const FRONT_ANTI_ROLL := 22000.0
 const REAR_ANTI_ROLL := 12000.0
 const BUMP_STOP_LENGTH := 0.04
 const BUMP_STOP_RATE := 250000.0
-# Tyres. Peak grip is GRIP Ã— load; it falls slightly as load rises.
+# Tyres. Peak grip is GRIP Ãƒâ€” load; it falls slightly as load rises.
 const GRIP := 1.95
 const REAR_GRIP_BIAS := 1.12
 const LOAD_SENSITIVITY := 0.10
@@ -54,7 +54,7 @@ const STABILITY_BRAKE := 1600.0
 # Brakes: total torque in newton-metres at full pedal.
 const BRAKE_TORQUE := 5200.0
 const BRAKE_FRONT_SHARE := 0.60
-# Air: drag force = velocity Ã— (DRAG_LINEAR + DRAG_SQUARE Ã— speed); downforce = DOWNFORCE Ã— speedÂ².
+# Air: drag force = velocity Ãƒâ€” (DRAG_LINEAR + DRAG_SQUARE Ãƒâ€” speed); downforce = DOWNFORCE Ãƒâ€” speedÃ‚Â².
 const DRAG_LINEAR := 3.5
 const DRAG_SQUARE := 0.835
 const DOWNFORCE := 1.5
@@ -104,9 +104,9 @@ const CLIFF_WEAR := Tyres.CLIFF
 const CLIFF_GRIP_LOSS := 0.14
 # Share of dry grip on a soaked road, on full wet tyres: the grip the rain speed plans assume.
 const WET_GRIP := 0.72
-# Tyre temperature in Â°C: heat from the tyre flexing at speed and from sliding under load,
+# Tyre temperature in Ã‚Â°C: heat from the tyre flexing at speed and from sliding under load,
 # lost toward the road's temperature faster at speed and much faster on a wet road. Tuned from
-# the rivals' measured tyre work so a soft tyre on a normal lap settles around 85 to 105 Â°C,
+# the rivals' measured tyre work so a soft tyre on a normal lap settles around 85 to 105 Ã‚Â°C,
 # the rears a little hotter than the fronts.
 const TYRE_ROLL_HEAT := 0.036
 const TYRE_SLIDE_HEAT := 0.062
@@ -151,7 +151,7 @@ const SUSPENSION_GRIP := 0.30
 const COOLING_TORQUE := 0.10
 # A bent suspension arm turns its wheel outward by up to TOE radians, so the car pulls.
 const TOE := 0.04
-# A flat tyre keeps PUNCTURE_GRIP of its grip, drags PUNCTURE_DRAG Ã— its load, and above
+# A flat tyre keeps PUNCTURE_GRIP of its grip, drags PUNCTURE_DRAG Ãƒâ€” its load, and above
 # PUNCTURE_FLOOR_SPEED m/s its flailing rubber breaks the floor at PUNCTURE_FLOOR per metre.
 const PUNCTURE_GRIP := 0.30
 const PUNCTURE_DRAG := 0.06
@@ -200,6 +200,7 @@ var curb_voice := AudioStreamPlayer3D.new()
 var turbo_voice := AudioStreamPlayer3D.new()
 var spool := 0.0
 var load_mix := 0.0
+var settled_throttle := 0.0
 var heard_shifts := 0
 var held_gas := 0.0
 var shift_sounds := 0
@@ -249,7 +250,7 @@ var wetness := 0.0
 var line_wetness := 0.0
 var line_lane := 0.0
 var road_c := 30.0
-# Each tyre's temperature in Â°C, and the water each wheel ran in on the last tick.
+# Each tyre's temperature in Ã‚Â°C, and the water each wheel ran in on the last tick.
 var tyre_temp := PackedFloat32Array([70,70,70,70])
 var wheel_water := PackedFloat32Array([0,0,0,0])
 # Share of sea-level air density at the circuit; downforce and air drag scale with it.
@@ -268,7 +269,7 @@ var runoff_side := 0.0
 var runoff_paved := false
 var tow := 0.0
 var wake := 0.0
-# For telemetry: the brake pedal, the acceleration along and across the car in m/sÂ², and the
+# For telemetry: the brake pedal, the acceleration along and across the car in m/sÃ‚Â², and the
 # aero's current front share and total relative to the design ride height.
 var brake_pedal := 0.0
 var long_accel := 0.0
@@ -569,7 +570,7 @@ func temperature_keep() -> float:
 	for i in range(4): keep += Tyres.temperature_keep(compound,tyre_temp[i])
 	return keep*0.25
 
-# Average tyre temperature, front pair and rear pair, in Â°C.
+# Average tyre temperature, front pair and rear pair, in Ã‚Â°C.
 func axle_temperatures() -> Vector2:
 	return Vector2((tyre_temp[0]+tyre_temp[1])*0.5,(tyre_temp[2]+tyre_temp[3])*0.5)
 
@@ -743,7 +744,7 @@ static func tyre_force(slip_ratio: float, slip_tan: float, peak: float) -> Vecto
 	var total := peak*share
 	return Vector3(total*sx/combined,-total*sy/combined,combined)
 
-# Horizontal cornering acceleration the tyres allow at the current speed, in m/sÂ². On a banked
+# Horizontal cornering acceleration the tyres allow at the current speed, in m/sÃ‚Â². On a banked
 # road (the wheels' average contact normal leans) the slope carries part of the turn and adds
 # load. The aids use it as a ceiling, so it assumes the bend turns toward the low side.
 func cornering_accel() -> float:
@@ -1171,6 +1172,7 @@ func stop_audio() -> void:
 	heard_shifts = shifts
 	held_gas = 0.0
 	load_mix = 0.0
+	settled_throttle = 0.0
 	spool = 0.0
 
 func update_audio(curbed_section := false, dt := 0.016667, nose_view := false) -> void:
@@ -1194,7 +1196,9 @@ func update_audio(curbed_section := false, dt := 0.016667, nose_view := false) -
 	var revs := clampf((rpm-IDLE_RPM)/(LIMITER_RPM-IDLE_RPM),0,1)
 	var perspective := (0.0 if nose_view else 1.5) if player_audio else -12.0
 	level += perspective
-	var mid_weight := smoothstep(4700.0,7400.0,rpm) if engine_low_voice.stream else 1.0
+	# At a held RPM, opening the throttle brings the loaded register in earlier.
+	var register_rpm := rpm+lerpf(-550.0,400.0,load_mix)
+	var mid_weight := smoothstep(4900.0,7600.0,register_rpm) if engine_low_voice.stream else 1.0
 	var loaded_level := -7.0+revs*2.0+level
 	engine_low_voice.volume_db = loaded_level+linear_to_db(maxf(load_mix*(1.0-mid_weight),0.00001))
 	engine_voice.volume_db = loaded_level+linear_to_db(maxf(load_mix*mid_weight,0.00001))
@@ -1205,7 +1209,12 @@ func update_audio(curbed_section := false, dt := 0.016667, nose_view := false) -
 	spool = lerpf(spool,boost_target,1.0-exp(-dt*(5.0 if boost_target>spool else 3.0)))
 	turbo_voice.pitch_scale = 0.63+0.91*spool
 	turbo_voice.volume_db = level-23.0+linear_to_db(maxf(spool,0.00001))
-	var resonance := smoothstep(6800.0,UPSHIFT_RPM,rpm)*load_mix
+	# Follow pedal movement so a gearbox torque cut cannot retrigger the exhaust accent.
+	settled_throttle = lerpf(settled_throttle,gas,1.0-exp(-dt/0.19))
+	var pickup := maxf(0.0,gas-settled_throttle)
+	var middle := smoothstep(3200.0,4200.0,rpm)*(1.0-smoothstep(6100.0,7200.0,rpm))
+	var collector := middle*(0.19*load_mix*load_mix+2.7*pickup)
+	var resonance := (smoothstep(6800.0,UPSHIFT_RPM,rpm)+collector)*load_mix
 	var exhaust_focus := (-4.0 if nose_view else 1.5) if player_audio else 0.0
 	exhaust_voice.volume_db = -13.0+exhaust_focus+level+linear_to_db(maxf(resonance,0.00001))
 	if shifts!=heard_shifts:

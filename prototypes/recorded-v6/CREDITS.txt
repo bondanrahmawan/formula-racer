@@ -1,0 +1,5 @@
+Real recording by rubin16, "2021 Russian Grand Prix - start for warm-up", 26 September 2021.
+https://commons.wikimedia.org/wiki/File:2021_Russian_Grand_Prix_-_start_for_warm-up.webm
+CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/
+
+The low.wav and mid.wav loops and the recorded-exit.wav adaptation are distributed under CC BY-SA 4.0. The trackside recording was excerpted around 10.72 and 14.29 seconds, mixed to mono, filtered, pitch-stabilized, looped and level-adjusted. The exit demonstration combines the adapted loops with game sounds. The author does not endorse this prototype.

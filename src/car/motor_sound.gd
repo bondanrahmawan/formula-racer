@@ -23,35 +23,45 @@ static func engine_sample(on_load: bool, low_register := false) -> AudioStreamWA
 	raw.resize(RATE*2+fade)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 517 if on_load else 733
+	# Relative pressure at successive multiples of the V6 firing frequency.
+	# The V6 pass supplies the main note. The earlier passes inform the
+	# stronger middle frequencies under load, especially between shifts.
+	var harmonics := PackedFloat32Array([0.44,0.19,0.075,0.035,0.02])
+	if on_load:
+		if low_register:
+			harmonics = PackedFloat32Array([0.38,0.27,0.35,0.13,0.08,0.065,0.045,0.04,0.03])
+		else:
+			harmonics = PackedFloat32Array([0.56,0.28,0.21,0.15,0.10,0.085,0.075,0.055,0.045])
+	# One cycle at the reference RPM spans exactly 147 samples. Tabulate the
+	# pressure pulse once so additional harmonics cost nothing during playback.
+	var period := roundi(RATE/ENGINE_NOTE)
+	var pulse := PackedFloat32Array()
+	pulse.resize(period)
+	for i in range(period):
+		var angle := TAU*i/period
+		for h in range(harmonics.size()):
+			pulse[i] += harmonics[h]*sin((h+1)*angle-0.38*h)
 	var burn_strength := 1.0
-	var last_firing := -1
+	var timing := 0.0
 	var turbulence := 0.0
 	for i in range(raw.size()):
-		var turns := float(i)*ENGINE_NOTE/RATE
-		var firing := floori(turns)
-		var phase := turns-firing
-		if firing!=last_firing:
-			burn_strength = CYLINDER_STRENGTH[firing%6]*rng.randf_range(0.94,1.06)
-			last_firing = firing
-		# Unequal collector paths give alternate banks a slightly different arrival time.
-		var bank_phase := turns*0.5
-		var angle := TAU*(turns+0.035*sin(TAU*bank_phase))
-		var bank := 0.16*sin(TAU*bank_phase)+0.045*sin(TAU*turns/6.0)
-		var body := 0.50*sin(angle)+0.23*sin(2.0*angle-0.6)
-		turbulence = lerpf(turbulence,rng.randf_range(-1,1),0.18)
-		if on_load:
-			if low_register:
-				body = 0.20*sin(angle)+0.39*sin(2.0*angle-0.6)
-				body += 0.48*sin(3.0*angle-0.9)+0.24*sin(4.0*angle-1.3)
-			else:
-				body += 0.32*sin(3.0*angle-0.9)+0.26*sin(4.0*angle-1.3)
-			body += 0.09*sin(6.0*angle-1.7)+0.06*sin(7.0*angle-2.2)
-			body += turbulence*0.35*exp(-phase*3.0)
-		else:
-			body = body*0.73+0.09*sin(3.0*angle-1.2)
-			bank *= 1.45
-		raw[i] = bank+burn_strength*body
-	return loop_from(raw,fade,0.63 if on_load else 0.87)
+		var firing := floori(float(i)/period)
+		var phase := float(i%period)/period
+		if i%period==0:
+			burn_strength = CYLINDER_STRENGTH[firing%6]*rng.randf_range(0.90,1.10)
+			timing = rng.randf_range(-0.016,0.016)
+		var turns := firing+phase
+		var bank := sin(PI*turns)
+		# Both offsets vanish or continue smoothly across a firing boundary.
+		var position := fposmod(phase+0.024*bank+timing*sin(PI*phase),1.0)*period
+		var index := floori(position)%period
+		var pressure := lerpf(pulse[index],pulse[(index+1)%period],position-floorf(position))
+		var white := rng.randf_range(-1,1)
+		turbulence = lerpf(turbulence,white,0.26)
+		var breath := (white-turbulence)*0.20+turbulence
+		var texture := breath*(0.16+0.55*exp(-phase*3.2)) if on_load else turbulence*0.07
+		raw[i] = pressure*burn_strength+bank*(0.13 if on_load else 0.24)+texture
+	return loop_from(raw,fade,0.68 if on_load else 0.87)
 
 # Ringing in the exhaust collector follows each pressure pulse at high load.
 static func exhaust_sample() -> AudioStreamWAV:

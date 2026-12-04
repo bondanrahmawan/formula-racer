@@ -110,6 +110,21 @@ func check_driving_audio() -> void:
 	var mid_harmonic := third_harmonic_db(car)
 	check(low_harmonic>mid_harmonic+6.0,"base tone changes through the rev range: third harmonic %.1f dB low, %.1f dB mid relative to firing note" % [low_harmonic,mid_harmonic])
 	check(low_harmonic>part_harmonic+3.0,"opening the throttle strengthens the third harmonic at the same low RPM (partial load %.1f dB)" % part_harmonic)
+	car.rpm = 5200
+	car.gas = 0.0
+	car.delivered_load = 0.0
+	car.update_audio(false,1.0)
+	car.gas = 0.85
+	car.delivered_load = car.gas
+	for tick in range(4): car.update_audio(false,1.0/60.0)
+	var pickup_level := car.exhaust_voice.volume_db
+	car.update_audio(false,1.0)
+	var held_level := car.exhaust_voice.volume_db
+	car.gas = 0.65
+	car.delivered_load = car.gas
+	car.update_audio(false,0.05)
+	check(pickup_level>held_level+6.0 and car.exhaust_voice.volume_db<held_level-3.0,"collector sharpens on pickup, settles at held throttle and softens on a small lift at fixed RPM")
+	car.delivered_load = 1.0
 	car.rpm = 6800
 	car.update_audio()
 	var soft_exhaust := car.exhaust_voice.volume_db
