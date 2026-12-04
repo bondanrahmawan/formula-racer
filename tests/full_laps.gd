@@ -49,6 +49,9 @@ func begin() -> void:
 		circuits = chosen
 	race = preload("res://src/race/race.tscn").instantiate()
 	root.add_child(race)
+	# This suite checks the rivals' own lines, so their deliberate mistakes are off here;
+	# tests/rival_mistakes.gd covers those.
+	race.rival_mistakes = false
 	race.profile.persist = false
 	race.profile.options = Profile.DEFAULTS.duplicate()
 	race.profile.options.rival_skill = skill
@@ -191,6 +194,16 @@ func report(id: String, done: bool) -> void:
 		check(highest-lowest>28,"%s player climbs from Tosa to Piratella and back" % id)
 	if id=="bahrain":
 		check(highest-lowest>15,"%s player climbs from the line to Turn 4 and Turn 13" % id)
+	if id=="spielberg":
+		check(highest-lowest>55,"%s player climbs from the line to Turn 3 and back" % id)
+	if id=="austin":
+		check(highest-lowest>25,"%s player climbs to Turn 1 and drops to Turn 20" % id)
+	if id=="hungaroring":
+		check(highest-lowest>33,"%s player drops into the valley after Turn 3 and climbs back" % id)
+	if id=="barcelona":
+		check(highest-lowest>24,"%s player climbs from Turn 1 to Turn 12" % id)
+	if id=="montreal":
+		check(highest-lowest<1.5,"%s player stays level on the island" % id)
 	if id=="zandvoort":
 		check(highest-lowest>6,"%s player rides the dunes and the banking" % id)
 	if id=="interlagos":

@@ -64,6 +64,8 @@ var bridge_station := 0.0
 func build_layout() -> void:
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 22.0
+	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
+	setup_wing = 9
 	# Ground height near the start line, SRTM through OpenTopoData, for the air density.
 	altitude_m = 30.0
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)

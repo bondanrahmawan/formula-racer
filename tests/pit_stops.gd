@@ -34,6 +34,9 @@ func _initialize() -> void:
 func begin() -> void:
 	race = preload("res://src/race/race.tscn").instantiate()
 	root.add_child(race)
+	# This suite checks that whole races run without recoveries, so the rivals' deliberate
+	# mistakes are off here; tests/rival_mistakes.gd covers those.
+	race.rival_mistakes = false
 	race.profile.persist = false
 	race.profile.options = Profile.DEFAULTS.duplicate()
 	race.profile.keys = Profile.KEYS.duplicate()
@@ -105,9 +108,9 @@ func check_layout(id: String) -> void:
 			var d := track.pit_progress(s)
 			if d<0.0 or d>span: continue
 			var centre := track.road(s)
-			var lane := (world-centre).dot(track.road(s,1)-centre)
+			var lane := (world-centre).dot(track.road(s,1)-centre)*track.pit_side
 			if lane>Track.PIT_WALL+0.4 and lane<Track.PIT_EDGE:
-				blocked.append("%s at %d m, %.1f m right" % [size,roundi(d),lane])
+				blocked.append("%s at %d m, %.1f m out" % [size,roundi(d),lane])
 				break
 	check(blocked.is_empty(),"%s no scenery stands in the pit lane %s" % [id,str(blocked.slice(0,3))])
 
@@ -181,7 +184,7 @@ func step() -> void:
 		return
 	var d := track.pit_approach(player.s)
 	if race.pit_phase[0]==2 and is_nan(box_error): box_error = d-track.pit_box_at(0)
-	if race.pit_phase[0]>0: lane_in_pit = maxf(lane_in_pit,player.lane)
+	if race.pit_phase[0]>0: lane_in_pit = maxf(lane_in_pit,player.lane*track.pit_side)
 	elif d<-1.0 or d>track.pit_length(): lane_outside = maxf(lane_outside,absf(player.lane))
 	if race.pit_phase[0]>0 and d>track.pit_taper+3.0 and d<track.pit_length()-track.pit_taper*0.5: fastest_in_lane = maxf(fastest_in_lane,player.speed)
 	if player.s>Track.LINE+track.pit_to+RUN_OUT:

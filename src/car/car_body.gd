@@ -41,7 +41,7 @@ static func get_mesh(team := 0) -> ArrayMesh:
 	tapered_body(Vector3(0,0.43,1.03),0.50,shape.x,1.48,0.23,body)
 	box_part(Vector3(0.08,0.02,1.35),Vector3(0,0.555,1.05),stripe)
 	for side in [-1.0,1.0]:
-		tapered_body(Vector3(side*0.48,0.46,-0.34),0.17,shape.y,1.55,0.29,body)
+		tapered_body(Vector3(side*0.48,0.46,-0.34),0.17,shape.y,1.55,0.29,body,12)
 		var flash := BoxMesh.new()
 		flash.size = Vector3(shape.y*0.53,0.034,trim.z)
 		stripe.append_from(flash,0,Transform3D(Basis(Vector3.UP,side*0.09),Vector3(side*0.48,0.61,-0.30)))
@@ -65,11 +65,16 @@ static func get_mesh(team := 0) -> ArrayMesh:
 		box_part(Vector3(0.032,0.15,0.52),Vector3(x,0.28,-1.63),carbon)
 
 	var carbon_mat := StandardMaterial3D.new()
-	carbon_mat.albedo_color = Color("#1c2228")
+	carbon_mat.albedo_color = Color("#252a30")
+	carbon_mat.roughness = 0.54
+	carbon_mat.metallic_specular = 0.36
 	carbon.set_material(carbon_mat)
 	nose_carbon.set_material(carbon_mat)
 	var stripe_mat := StandardMaterial3D.new()
 	stripe_mat.albedo_color = Color(Teams.ACCENT[team])
+	stripe_mat.roughness = 0.24
+	stripe_mat.clearcoat_enabled = true
+	stripe_mat.clearcoat = 0.6
 	stripe.set_material(stripe_mat)
 	tail_stripe.set_material(stripe_mat)
 	var shared_mesh := body.commit()
@@ -84,12 +89,13 @@ static func get_mesh(team := 0) -> ArrayMesh:
 	rear_wings[team] = rear
 	return shared_mesh
 
-static func tapered_body(at: Vector3, rear_width: float, front_width: float, length: float, height: float, surface: SurfaceTool) -> void:
+static func tapered_body(at: Vector3, rear_width: float, front_width: float, length: float, height: float, surface: SurfaceTool, radial_segments := 4) -> void:
 	var mesh := CylinderMesh.new()
-	mesh.radial_segments = 4
+	mesh.radial_segments = radial_segments
 	mesh.rings = 0
-	mesh.top_radius = front_width / sqrt(2.0)
-	mesh.bottom_radius = rear_width / sqrt(2.0)
+	var diameter_factor := 1.0/sqrt(2.0) if radial_segments==4 else 0.5
+	mesh.top_radius = front_width*diameter_factor
+	mesh.bottom_radius = rear_width*diameter_factor
 	mesh.height = length
 	var orientation := Basis(Vector3.RIGHT,PI/2)*Basis().scaled(Vector3(1,1,height/maxf(front_width,rear_width)))*Basis(Vector3.UP,PI/4)
 	surface.append_from(mesh,0,Transform3D(orientation,at))

@@ -47,11 +47,28 @@ func check_rain_audio() -> void:
 	var rms := sqrt(mean_square(stream))
 	check(rms>0.04 and max_step/32768.0<2.0*rms,"rain stays audible without sharp sample jumps, including the loop seam")
 
+# Measure the third harmonic relative to the firing note, independent of volume.
+func third_harmonic_db(car: Race.Car) -> float:
+	var streams := [car.engine_low_voice,car.engine_voice,car.engine_off_voice]
+	var real_part := Vector2.ZERO
+	var imag_part := Vector2.ZERO
+	for voice: AudioStreamPlayer3D in streams:
+		var stream := voice.stream as AudioStreamWAV
+		var data := stream.data
+		var gain := db_to_linear(voice.volume_db)/32768.0
+		for frame in range(stream.mix_rate/5):
+			var phase := TAU*frame*car.Sound.ENGINE_NOTE/stream.mix_rate
+			var value := data.decode_s16(frame*2)*gain
+			real_part += Vector2(cos(phase),cos(3.0*phase))*value
+			imag_part += Vector2(sin(phase),sin(3.0*phase))*value
+	return linear_to_db(Vector2(real_part.y,imag_part.y).length()/Vector2(real_part.x,imag_part.x).length())
+
 func check_driving_audio() -> void:
 	var car := race.cars[0]
 	var low_air := mean_square(race.wind_voice.stream)
 	var upper_air := mean_square(race.fast_wind_voice.stream)
 	var powered := car.engine_voice.stream.data as PackedByteArray
+	var low := car.engine_low_voice.stream.data as PackedByteArray
 	var coast := car.engine_off_voice.stream.data as PackedByteArray
 	var exhaust := car.exhaust_voice.stream.data as PackedByteArray
 	var minimum_margin := INF
@@ -70,15 +87,29 @@ func check_driving_audio() -> void:
 				car.delivered_load = load_value
 				car.update_audio(false,1.0,view==1)
 				var on_gain := db_to_linear(car.engine_voice.volume_db)
+				var low_gain := db_to_linear(car.engine_low_voice.volume_db)
 				var off_gain := db_to_linear(car.engine_off_voice.volume_db)
 				var high_gain := db_to_linear(car.exhaust_voice.volume_db)
 				var energy := 0.0
 				for offset in range(0,powered.size(),2):
-					var sample := powered.decode_s16(offset)*on_gain+coast.decode_s16(offset)*off_gain+exhaust.decode_s16(offset)*high_gain
+					var sample := powered.decode_s16(offset)*on_gain+low.decode_s16(offset)*low_gain+coast.decode_s16(offset)*off_gain+exhaust.decode_s16(offset)*high_gain
 					energy += pow(sample/32768.0,2)
 				var motor_power := energy/(powered.size()/2)
 				minimum_margin = minf(minimum_margin,linear_to_db(sqrt(motor_power/wind_power)))
 	check(minimum_margin>=6.0,"engine leads combined wind by at least 6 dB across road speeds, loads and cameras (minimum %.1f dB)" % minimum_margin)
+	car.rpm = 4600
+	car.delivered_load = 1.0
+	car.update_audio(false,1.0)
+	var low_harmonic := third_harmonic_db(car)
+	car.delivered_load = 0.35
+	car.update_audio(false,1.0)
+	var part_harmonic := third_harmonic_db(car)
+	car.rpm = 7400
+	car.delivered_load = 1.0
+	car.update_audio(false,1.0)
+	var mid_harmonic := third_harmonic_db(car)
+	check(low_harmonic>mid_harmonic+6.0,"base tone changes through the rev range: third harmonic %.1f dB low, %.1f dB mid relative to firing note" % [low_harmonic,mid_harmonic])
+	check(low_harmonic>part_harmonic+3.0,"opening the throttle strengthens the third harmonic at the same low RPM (partial load %.1f dB)" % part_harmonic)
 	car.rpm = 6800
 	car.update_audio()
 	var soft_exhaust := car.exhaust_voice.volume_db
@@ -99,6 +130,23 @@ func check_driving_audio() -> void:
 	car.wheel_grounded[0] = false
 	car.update_audio(true)
 	check(not car.curb_voice.playing,"leaving the curb stops the rumble")
+	car.delivered_load = 1
+	car.update_audio(false,1)
+	var full_spool := car.spool
+	car.delivered_load = 0
+	car.update_audio(false,car.SHIFT_TIME)
+	check(full_spool>0.9 and car.spool<full_spool and car.spool>0.5,"turbo winds down across the shift cut")
+	car.wheel_grounded.fill(false)
+	race.update_wind()
+	var airborne := race.road_voice.volume_db
+	car.wheel_grounded.fill(true)
+	car.wheel_surface.fill(car.ROAD)
+	race.update_wind()
+	var paved := race.road_voice.volume_db
+	car.wheel_surface.fill(car.GRAVEL)
+	race.update_wind()
+	check(paved>airborne+30 and race.road_voice.volume_db>paved+5,"rolling sound follows wheel contact and surface")
+	car.wheel_surface.fill(car.ROAD)
 	car.stop_audio()
 	race.profile.options.camera = 0
 
@@ -127,7 +175,7 @@ func begin() -> void:
 	check(race.profile.options.laps==3,"races default to three laps")
 	race.menu_command("change_laps")
 	check(race.profile.options.laps==5,"the lap setting cycles to the next choice")
-	check(race.menu.column.get_children().any(func(item: Node) -> bool: return item is Button and item.text.begins_with("Quick Race   ·   5 laps")),"the home page shows the chosen lap count")
+	check(race.menu.column.get_children().any(func(item: Node) -> bool: return item is Button and item.text.begins_with("Quick Race   Â·   5 laps")),"the home page shows the chosen lap count")
 	while race.profile.options.laps!=1:
 		race.menu_command("change_laps")
 	check(race.profile.options.qualifying==false,"qualifying is off by default")

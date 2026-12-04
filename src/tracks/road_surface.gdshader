@@ -1,7 +1,9 @@
 shader_type spatial;
 render_mode cull_disabled;
 
-uniform bool wet;
+// Water on the road, 0 dry to 1 standing water, away from the rubbered line and on it.
+uniform float wetness = 0.0;
+uniform float line_wetness = 0.0;
 uniform bool kerb;
 
 // Smooth metre-scale variation stays legible at speed without a large road texture.
@@ -33,7 +35,11 @@ void fragment() {
 		float wheel_paths = 1.0 - smoothstep(0.09, 0.55, abs(distance_to_line - 0.78));
 		rubber = UV2.y * (0.27 * band + 0.18 * wheel_paths) * (0.74 + 0.42 * detail);
 	}
-	ALBEDO = paint * (0.96 + 0.08 * variation) * (1.0 - rubber) * (wet ? 0.78 : 1.0);
-	ROUGHNESS = wet ? mix(0.13, 0.33, variation) : 0.88 - rubber * 0.19;
-	SPECULAR = wet ? 0.78 : 0.33;
+	// The line dries first: within about 1.5 m of it the road shows the line's water.
+	float water = mix(line_wetness, wetness, smoothstep(1.5, 4.0, distance_to_line));
+	float sheen = smoothstep(0.05, 0.6, water) * (0.85 + 0.3 * variation);
+	sheen = clamp(sheen, 0.0, 1.0);
+	ALBEDO = paint * (0.96 + 0.08 * variation) * (1.0 - rubber) * mix(1.0, 0.78, sheen);
+	ROUGHNESS = mix(0.88 - rubber * 0.19, mix(0.13, 0.33, variation), sheen);
+	SPECULAR = mix(0.33, 0.78, sheen);
 }

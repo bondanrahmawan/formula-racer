@@ -16,9 +16,8 @@ static func clip_from(data: PackedByteArray, looping: bool) -> AudioStreamWAV:
 	clip.data = data
 	return clip
 
-# A pressure pulse rings through the pipe after each firing. The shorter loaded
-# pulse exposes more upper harmonics, while overrun keeps the lower engine orders.
-static func engine_sample(on_load: bool) -> AudioStreamWAV:
+# Both loaded loops share firing phase, cycle length and combustion variation.
+static func engine_sample(on_load: bool, low_register := false) -> AudioStreamWAV:
 	var fade := RATE/5
 	var raw := PackedFloat32Array()
 	raw.resize(RATE*2+fade)
@@ -34,18 +33,24 @@ static func engine_sample(on_load: bool) -> AudioStreamWAV:
 		if firing!=last_firing:
 			burn_strength = CYLINDER_STRENGTH[firing%6]*rng.randf_range(0.94,1.06)
 			last_firing = firing
-		var envelope := smoothstep(0.0,0.05,phase)*(1.0-smoothstep(0.8,1.0,phase))
-		var body := sin(TAU*phase)*0.33
-		var bank := sin(PI*turns)*0.11+sin(TAU*turns/6.0)*0.045
-		turbulence = lerpf(turbulence,rng.randf_range(-1,1),0.24)
-		var pulse := exp(-phase*3.8)*sin(TAU*phase*2.6)
+		# Unequal collector paths give alternate banks a slightly different arrival time.
+		var bank_phase := turns*0.5
+		var angle := TAU*(turns+0.035*sin(TAU*bank_phase))
+		var bank := 0.16*sin(TAU*bank_phase)+0.045*sin(TAU*turns/6.0)
+		var body := 0.50*sin(angle)+0.23*sin(2.0*angle-0.6)
+		turbulence = lerpf(turbulence,rng.randf_range(-1,1),0.18)
 		if on_load:
-			pulse += 0.47*exp(-phase*5.5)*sin(TAU*phase*5.3)
-			pulse += turbulence*exp(-phase*4.0)*0.32
+			if low_register:
+				body = 0.20*sin(angle)+0.39*sin(2.0*angle-0.6)
+				body += 0.48*sin(3.0*angle-0.9)+0.24*sin(4.0*angle-1.3)
+			else:
+				body += 0.32*sin(3.0*angle-0.9)+0.26*sin(4.0*angle-1.3)
+			body += 0.09*sin(6.0*angle-1.7)+0.06*sin(7.0*angle-2.2)
+			body += turbulence*0.35*exp(-phase*3.0)
 		else:
-			pulse *= 0.42
-			bank *= 1.55
-		raw[i] = bank+burn_strength*(body+envelope*pulse)
+			body = body*0.73+0.09*sin(3.0*angle-1.2)
+			bank *= 1.45
+		raw[i] = bank+burn_strength*body
 	return loop_from(raw,fade,0.63 if on_load else 0.87)
 
 # Ringing in the exhaust collector follows each pressure pulse at high load.
@@ -56,10 +61,40 @@ static func exhaust_sample() -> AudioStreamWAV:
 		var turns := float(i)*ENGINE_NOTE/RATE
 		var phase := fposmod(turns,1.0)
 		var envelope := smoothstep(0.0,0.04,phase)*exp(-phase*3.4)*(1.0-smoothstep(0.8,1.0,phase))
-		var ring := sin(TAU*phase*3.6)+0.52*sin(TAU*phase*5.4)
+		var ring := 0.9*sin(TAU*phase*2.0-0.6)+0.50*sin(TAU*phase*3.6)+0.26*sin(TAU*phase*5.4)
 		var strength: float = CYLINDER_STRENGTH[floori(turns)%6]
 		data.encode_s16(i*2,roundi(ring*envelope*strength*20500))
 	return clip_from(data,true)
+
+# Compressor speed changes independently of the engine firing order.
+static func turbo_sample() -> AudioStreamWAV:
+	var raw := PackedFloat32Array()
+	var fade := RATE/5
+	raw.resize(RATE*2+fade)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 539
+	var air := 0.0
+	for i in range(raw.size()):
+		var t := float(i)/RATE
+		var white := rng.randf_range(-1,1)
+		air = lerpf(air,white,0.45)
+		var whistle := sin(TAU*1880.0*t+0.9*sin(TAU*17.0*t))
+		raw[i] = 0.32*whistle+0.75*(white-air)
+	return loop_from(raw,fade,0.72)
+
+static func road_sample() -> AudioStreamWAV:
+	var raw := PackedFloat32Array()
+	var fade := RATE/4
+	raw.resize(RATE*3+fade)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 971
+	var tread := 0.0
+	var chassis := 0.0
+	for i in range(raw.size()):
+		tread = lerpf(tread,rng.randf_range(-1,1),0.09)
+		chassis = lerpf(chassis,tread,0.025)
+		raw[i] = chassis*2.8+(tread-chassis)*0.8
+	return loop_from(raw,fade,0.9)
 
 # At the reference speed of 40 m/s the wheel crosses twenty curb ridges per second.
 static func curb_sample() -> AudioStreamWAV:

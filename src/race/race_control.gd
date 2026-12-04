@@ -310,11 +310,11 @@ func move_safety_car(dt: float) -> void:
 	sc_s += sc_speed*dt
 	var lane := track.line_at(sc_s)
 	if ending:
-		# It comes in at the pit entry: across to the right, then off the circuit.
+		# It comes in at the pit entry: across to the pit lane's side, then off the circuit.
 		var d := track.pit_approach(sc_s)
 		if d>-100.0 and d<-20.0: sc_entering = true
 		if sc_entering:
-			lane = lerpf(lane,Track.PIT_JOIN,smoothstep(-100.0,-20.0,d))
+			lane = lerpf(lane,Track.PIT_JOIN*track.pit_side,smoothstep(-100.0,-20.0,d))
 			if d>=0.0 and d<track.pit_length():
 				sc_gone = true
 				hide_safety_car()
@@ -390,7 +390,7 @@ func stops_under_flags() -> void:
 		if not car.visible or clock.out_of_race() or race.pit_called[i] or race.pit_phase[i]>0: continue
 		var laps_left: int = race.race_laps-clock.lap+1
 		if laps_left<2 or car.average_wear()<CHEAP_STOP_WEAR: continue
-		race.next_compound[i] = Tyres.SOFT if laps_left-1<=Tyres.estimated_laps(Tyres.SOFT) else Tyres.HARD
+		race.next_compound[i] = race.suited_tyre(Tyres.SOFT if laps_left-1<=Tyres.estimated_laps(Tyres.SOFT) else Tyres.HARD)
 		race.pit_called[i] = true
 
 # Overtaking is not allowed in a yellow zone or under the safety car or VSC: each pass of a

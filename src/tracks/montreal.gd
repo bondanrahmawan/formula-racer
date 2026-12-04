@@ -1,0 +1,347 @@
+extends "res://src/tracks/hill_track.gd"
+
+# Circuit Gilles-Villeneuve, Île Notre-Dame, Montreal: projected longitude/latitude in metres, rotated to put the start/finish straight along -Z.
+# https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/ca-1978.geojson
+# The trace runs clockwise. Its first point is moved onto the timing line, located from Formula 1
+# timing position data; the published race distance is exactly 70 laps, so the race starts there.
+const LAP_METRES := 4361.0
+const POINTS := [
+	Vector2(0,0), Vector2(0,-41.84), Vector2(6.62,-90.67), Vector2(42.89,-218.6),
+	Vector2(42.67,-234.63), Vector2(33.8,-246.11), Vector2(-2.1,-269.54), Vector2(-8.86,-276.5),
+	Vector2(-10.71,-288.41), Vector2(-7.46,-299.59), Vector2(-0.14,-310.12), Vector2(11.76,-317.19),
+	Vector2(25.83,-320.19), Vector2(43.13,-317.37), Vector2(61.53,-310.08), Vector2(104.97,-289.81),
+	Vector2(134.26,-274.33), Vector2(161.18,-253.49), Vector2(186.37,-230.23), Vector2(242.4,-163.74),
+	Vector2(275.18,-121.21), Vector2(280.64,-108.72), Vector2(280.89,-99.1), Vector2(278.91,-89.85),
+	Vector2(268.76,-70.21), Vector2(264.35,-57.75), Vector2(264.04,-47.1), Vector2(267.14,-37.58),
+	Vector2(326.6,65.07), Vector2(337.9,78.52), Vector2(360.1,100.28), Vector2(373.07,115.13),
+	Vector2(385.91,139.53), Vector2(391.27,164.29), Vector2(393.76,189.15), Vector2(392.88,208.6),
+	Vector2(369.38,349.77), Vector2(367.44,361.62), Vector2(370.92,371.77), Vector2(378.89,380.5),
+	Vector2(394.22,386.72), Vector2(416.45,385.05), Vector2(429,385.52), Vector2(443.32,392.14),
+	Vector2(454.75,402.45), Vector2(462.39,412.71), Vector2(468.85,424.92), Vector2(472.23,435.61),
+	Vector2(475.88,456.38), Vector2(477.84,481.59), Vector2(479.7,512.77), Vector2(476.49,538.27),
+	Vector2(467.55,647.79), Vector2(457.08,706.13), Vector2(448.02,752.98), Vector2(435.51,804.01),
+	Vector2(423.39,843.94), Vector2(412.68,875.21), Vector2(349.32,1023.05), Vector2(340.64,1036.06),
+	Vector2(330.57,1040.16), Vector2(320.7,1040.69), Vector2(306.44,1039.49), Vector2(294.93,1041.33),
+	Vector2(283.39,1045.76), Vector2(270.05,1055.86), Vector2(259.17,1068.39), Vector2(248.28,1086.22),
+	Vector2(185.45,1233.7), Vector2(156.86,1314.55), Vector2(142.32,1372.23), Vector2(130.22,1431.88),
+	Vector2(127.48,1451.6), Vector2(126.42,1472.61), Vector2(131.9,1613.77), Vector2(131.48,1622.16),
+	Vector2(129.37,1629.25), Vector2(121.81,1635.45), Vector2(109.16,1635.53), Vector2(101.82,1631.63),
+	Vector2(97.36,1624.59), Vector2(96.44,1619.14), Vector2(98.18,1588.11), Vector2(101.25,1540.72),
+	Vector2(101.93,1524.95), Vector2(98.8,1506.86), Vector2(85.46,1462.78), Vector2(73.61,1423.66),
+	Vector2(21.74,1177.25), Vector2(16.16,1145.58), Vector2(-12.94,487.6), Vector2(-14.1,460.38),
+	Vector2(-11.36,451.81), Vector2(-4.33,445.97), Vector2(6.87,443.63), Vector2(14.75,437.93),
+	Vector2(18.77,430.7), Vector2(19.92,420.75), Vector2(13.74,306.62), Vector2(9.9,213.05),
+	Vector2(4.31,101.16)
+]
+# Entry and exit point indices on the mapped trace, in driving order. The numbering and each
+# corner's apex come from Formula 1 timing data; Turn 12 is the kink on the long back straight.
+const BENDS := [
+	[3,5,"TURN 1"], [6,13,"TURN 2"], [20,23,"TURN 3"], [24,29,"TURN 4"],
+	[30,35,"TURN 5"], [37,40,"TURN 6"], [41,48,"TURN 7"], [58,61,"TURN 8"],
+	[62,67,"TURN 9"], [74,81,"TURN 10"], [83,85,"TURN 11"], [88,89,"TURN 12"],
+	[91,93,"TURN 13"], [94,97,"TURN 14"]
+]
+const BRAKING := [0, 2, 4, 5, 7, 9, 12]
+# The island is level. Canada's national terrain model (CDEM, through the Mapzen terrain tiles)
+# gives 9.9 m for nearly all of the lap; its one 5 m rise, before the hairpin, is not in SRTM or
+# explained by any mapped bridge, so the road is kept flat at 10 m.
+const HEIGHT := 10.0
+# Concrete walls line the circuit this far from the centreline.
+const WALL := 12.0
+# Land around the circuit, as OpenStreetMap outlines it, in the same plan metres as POINTS and clipped to
+# the ground: Île Notre-Dame, Île Sainte-Hélène, the Montreal shore and two islets. Everything else is river.
+const LAND := [
+	[
+		Vector2(693.4,1085.3), Vector2(680.2,1091.1), Vector2(669.4,1110.5), Vector2(676.8,1115.1), Vector2(688.8,1108), Vector2(698.6,1090.4)],
+	[
+		Vector2(737.9,1172.8), Vector2(723.2,1175.8), Vector2(718.5,1183.4), Vector2(763.8,1189.2)],
+	[
+		Vector2(723.1,837.6), Vector2(690.9,842.5), Vector2(652.2,861.6), Vector2(577.5,1008.5), Vector2(550.7,1075.1), Vector2(518,1134.2),
+		Vector2(477.9,1229.2), Vector2(454.4,1272.5), Vector2(396.7,1413.7), Vector2(349.4,1577.4), Vector2(293.8,1675.3), Vector2(289.2,1692.2),
+		Vector2(280.6,1748.5), Vector2(289.5,1874.1), Vector2(287.3,1930), Vector2(770,1930), Vector2(770,853.1), Vector2(752.7,843.9),
+		Vector2(737.1,839.1)],
+	[
+		Vector2(147.5,1930), Vector2(160.8,1736.1), Vector2(184.1,1516.4), Vector2(206.9,1386.2), Vector2(376.6,990.6), Vector2(434.9,861.2),
+		Vector2(463,775.5), Vector2(483.1,682), Vector2(497.4,451.2), Vector2(478,293.5), Vector2(457.5,216), Vector2(410.1,73.8),
+		Vector2(363.8,-17.4), Vector2(295.6,-125.3), Vector2(169.3,-293.7), Vector2(87.8,-351), Vector2(29.5,-400.5), Vector2(-81.7,-474.9),
+		Vector2(-154,-500.4), Vector2(-158.8,-504.4), Vector2(-169.7,-505.4), Vector2(-172.6,-510.4), Vector2(-157.7,-412.3), Vector2(-266.4,-378.6),
+		Vector2(-241.7,-206), Vector2(-210.1,414.4), Vector2(-205.4,419.4), Vector2(-194.7,419.7), Vector2(-151.9,1336), Vector2(-118.5,1930)]
+]
+# Water on the islands: the Olympic Basin, Lac des Régates, the lagoons, Lac des Cygnes and the ponds.
+const LAKES := [
+	[
+		Vector2(-56.8,-2.5), Vector2(-41.2,321.6), Vector2(-42.8,321.7), Vector2(-41.9,336.9), Vector2(-40.2,336.8), Vector2(-36.7,435.5),
+		Vector2(-23.5,690.6), Vector2(-19.9,780.1), Vector2(-21.1,780.2), Vector2(-19.3,791.5), Vector2(-20.7,791.6), Vector2(-17,829.9),
+		Vector2(-18.9,830.1), Vector2(-17.6,860.4), Vector2(-15.6,860.5), Vector2(3.2,1279.6), Vector2(2.2,1279.7), Vector2(3.9,1291.4),
+		Vector2(2.7,1291.4), Vector2(4.9,1320.4), Vector2(3.8,1320.4), Vector2(4.5,1335.8), Vector2(6.3,1335.8), Vector2(10.9,1433.6),
+		Vector2(17.5,1579.4), Vector2(16,1579.4), Vector2(16.1,1581.5), Vector2(17.5,1581.5), Vector2(18.1,1591.1), Vector2(16.4,1591.1),
+		Vector2(16.9,1600.5), Vector2(18.4,1600.2), Vector2(19.9,1620.6), Vector2(18.1,1620.8), Vector2(18.8,1636.3), Vector2(20.7,1636.1),
+		Vector2(25,1709.1), Vector2(21.9,1709.4), Vector2(23,1733.2), Vector2(25.4,1776.1), Vector2(29.6,1775.9), Vector2(30.9,1818.2),
+		Vector2(27.5,1818.4), Vector2(28.3,1836.5), Vector2(30,1836.4), Vector2(30.7,1844.5), Vector2(22.5,1844.6), Vector2(25.9,1926.4),
+		Vector2(29.6,1926.4), Vector2(29.8,1930), Vector2(-76.7,1930), Vector2(-177.3,-236.9), Vector2(-175.1,-241.3), Vector2(-71.9,-245.6),
+		Vector2(-68.4,-242.8), Vector2(-66.9,-198.2), Vector2(-65.8,-198.3), Vector2(-64.3,-178.4), Vector2(-66,-178.2), Vector2(-65.3,-162.7),
+		Vector2(-63.5,-162.8)],
+	[
+		Vector2(436.9,1654.2), Vector2(450.3,1600.2), Vector2(475.2,1606.2), Vector2(448.2,1656.9)],
+	[
+		Vector2(104.1,671.6), Vector2(18.9,650.8), Vector2(17.8,622), Vector2(32.9,608.9), Vector2(43.8,603.3), Vector2(62.9,598.5),
+		Vector2(73.7,598.6), Vector2(79.6,600.3), Vector2(78.9,603.6), Vector2(62.2,598.7), Vector2(94.8,646.6), Vector2(99.4,631.9),
+		Vector2(104.7,632.8), Vector2(98.6,655.5)],
+	[
+		Vector2(108.8,608.1), Vector2(106.5,617), Vector2(105.4,616.7), Vector2(106.8,611.9), Vector2(81,604.2), Vector2(81.8,601)],
+	[
+		Vector2(16.7,575.3), Vector2(22.9,573.3), Vector2(111.9,596.7), Vector2(110.2,603.3), Vector2(74.3,593), Vector2(60.2,593.1),
+		Vector2(47.5,596.2), Vector2(44.1,592.5), Vector2(17.5,613.9)],
+	[
+		Vector2(252.7,712.4), Vector2(252.1,706), Vector2(256,700), Vector2(258.1,701.6), Vector2(259.2,708), Vector2(255.6,712.7)],
+	[
+		Vector2(238.9,959.8), Vector2(236.2,959.9), Vector2(235.1,957.1), Vector2(234,947.3), Vector2(234.8,940.4), Vector2(238.4,937.4),
+		Vector2(240.7,937.8), Vector2(243.4,943.9), Vector2(242,956.3)],
+	[
+		Vector2(135.4,595.8), Vector2(116.4,591.9), Vector2(115.3,595.4), Vector2(112.4,594.8), Vector2(111.9,596.7), Vector2(22.9,573.3),
+		Vector2(21.4,555.3), Vector2(23.6,524.8), Vector2(39.7,430), Vector2(50.3,343.2), Vector2(47.8,322.3), Vector2(42,213.3),
+		Vector2(46.6,189.3), Vector2(51.7,174.8), Vector2(48.3,169.7), Vector2(49,168.6), Vector2(56.7,172.6), Vector2(69.6,148.2),
+		Vector2(60.6,143.4), Vector2(68.2,139.3), Vector2(80,125.1), Vector2(77.3,117.7), Vector2(70.6,110.9), Vector2(68.9,90.9),
+		Vector2(73.4,73.1), Vector2(90.4,39.4), Vector2(96,19.7), Vector2(96.1,0.7), Vector2(85.2,-34.4), Vector2(85.1,-55.3),
+		Vector2(95.6,-86.6), Vector2(99.3,-109.9), Vector2(107.5,-128.2), Vector2(111.5,-132.3), Vector2(126.6,-140.1), Vector2(134.5,-142.6),
+		Vector2(148,-143.8), Vector2(161.6,-141.4), Vector2(176.8,-130.4), Vector2(180.8,-124.8), Vector2(189,-77.6), Vector2(192.3,-66.6),
+		Vector2(214.8,-30.2), Vector2(216.8,-21.4), Vector2(217.9,-2.4), Vector2(216.7,7.2), Vector2(208.8,27.9), Vector2(206.8,39.6),
+		Vector2(213.3,53.8), Vector2(221.9,66.1), Vector2(229.7,63.9), Vector2(232.9,64.8), Vector2(235.6,70.4), Vector2(240.5,75.4),
+		Vector2(245.3,76.1), Vector2(247.5,79.6), Vector2(237.9,122.5), Vector2(236,212.4), Vector2(237.8,231.9), Vector2(252.2,278.2),
+		Vector2(256.5,284.3), Vector2(288.2,315.4), Vector2(292.9,323.4), Vector2(292.6,331.6), Vector2(280,362.4), Vector2(278.1,363),
+		Vector2(269.1,359), Vector2(264.5,362.2), Vector2(253.6,362.2), Vector2(233.7,355.1), Vector2(230.3,359.8), Vector2(223.9,360.6),
+		Vector2(220.7,364), Vector2(216.6,362.4), Vector2(211.3,363.8), Vector2(203.7,383), Vector2(200.3,399.5), Vector2(174,485.2),
+		Vector2(150,518.3)],
+	[
+		Vector2(150,518.3), Vector2(209.1,530.3), Vector2(207,540.7), Vector2(213.9,542.3), Vector2(206.7,576.6), Vector2(199.6,575.8),
+		Vector2(198.8,579.4), Vector2(146.6,569.6), Vector2(145.9,574.7), Vector2(139.8,573.6), Vector2(135.3,596.7), Vector2(140.9,598),
+		Vector2(144.1,595.8), Vector2(175.6,602.1), Vector2(175.7,604.4), Vector2(244.9,620), Vector2(222.9,725.2), Vector2(213.5,759.3),
+		Vector2(165.8,895.7), Vector2(145.9,911.5), Vector2(145.7,914), Vector2(149,912), Vector2(155.2,915.7), Vector2(148.4,920.7),
+		Vector2(146.5,920.3), Vector2(147.3,927.2), Vector2(134.9,936.6), Vector2(137.7,959.1), Vector2(119,1000.1), Vector2(75,1087.8),
+		Vector2(47,1154.4), Vector2(40.3,1181.3), Vector2(39.8,1198.5), Vector2(55.2,1267.6), Vector2(61.5,1286.9), Vector2(113.2,1307.9),
+		Vector2(133.4,1305.6), Vector2(138.5,1307.2), Vector2(140.9,1303.1), Vector2(152.5,1265.6), Vector2(179.4,1193.2), Vector2(198.9,1150.2),
+		Vector2(257.4,1031.4), Vector2(291,951.5), Vector2(344.7,802.9), Vector2(363.3,737.1), Vector2(385.2,634.1), Vector2(307.1,619.3),
+		Vector2(219.5,599.3), Vector2(238.4,499), Vector2(224.3,493.5), Vector2(174,485.2)],
+	[
+		Vector2(758.4,1200), Vector2(770,1198.1), Vector2(770,1024.2), Vector2(693.1,1049.5), Vector2(679.9,1073.9), Vector2(672.3,1081),
+		Vector2(663,1095.4), Vector2(654.4,1120), Vector2(645.5,1131.9), Vector2(646.1,1139.5), Vector2(649.5,1146.1), Vector2(649.7,1153),
+		Vector2(657.7,1158.2), Vector2(663.3,1157.2), Vector2(665.2,1153.5), Vector2(671.7,1149.5), Vector2(680.4,1148.5), Vector2(683.8,1151.3),
+		Vector2(689.8,1161), Vector2(689.2,1165.1), Vector2(682.3,1169.9), Vector2(684.4,1176), Vector2(687.1,1178.3), Vector2(702,1186.1),
+		Vector2(719.6,1191.9)]
+]
+# The Casino de Montréal, in the former French and Quebec pavilions of Expo 67.
+const CASINO := [
+	[
+		Vector2(104.7,632.8), Vector2(103.3,636.3), Vector2(100.6,644.9), Vector2(99.4,650.6), Vector2(98.6,655.5), Vector2(99.8,660.9),
+		Vector2(101.4,666.7), Vector2(104.1,671.6), Vector2(104.9,673.1), Vector2(109.3,671.6), Vector2(112,675.6), Vector2(114,673.9),
+		Vector2(118.7,678.4), Vector2(124.9,681.9), Vector2(132.1,684.5), Vector2(142.1,685.7), Vector2(149.7,682.8), Vector2(159.6,679.1),
+		Vector2(165.4,673.1), Vector2(168.9,668.9), Vector2(171.4,659.6), Vector2(171.2,652.4), Vector2(170,645), Vector2(167.5,639),
+		Vector2(163.8,635.1), Vector2(164.1,632), Vector2(185.1,636.1), Vector2(186.5,629.6), Vector2(188.1,622.3), Vector2(181.3,621.4),
+		Vector2(184.4,609.7), Vector2(196.7,611.3), Vector2(197.1,606.2), Vector2(174.6,602.3), Vector2(168.4,600.9), Vector2(173.2,574.9),
+		Vector2(193.7,578.8), Vector2(198.4,556.7), Vector2(202.9,532.4), Vector2(155.3,523.3), Vector2(146.6,569.6), Vector2(163.9,573.1),
+		Vector2(158.9,599), Vector2(150.6,597.3), Vector2(149.4,602.3), Vector2(134.8,599.9), Vector2(135.3,596.7), Vector2(135.4,595.8),
+		Vector2(120.2,592.7), Vector2(116.4,591.9), Vector2(115.3,595.4), Vector2(108.7,617.7), Vector2(106.5,617), Vector2(105.4,616.7),
+		Vector2(106.8,611.9), Vector2(81,604.2), Vector2(78.9,603.6), Vector2(62.2,598.7), Vector2(62,598.6), Vector2(94.8,646.6),
+		Vector2(99.4,631.9)],
+	[
+		Vector2(104.6,714.6), Vector2(107.9,703.3), Vector2(108.7,700.7), Vector2(113.4,682.1), Vector2(114,673.9), Vector2(118.7,678.4),
+		Vector2(124.9,681.9), Vector2(132.1,684.5), Vector2(142.1,685.7), Vector2(149.7,682.8), Vector2(159.6,679.1), Vector2(165.4,673.1),
+		Vector2(168.9,668.9), Vector2(171.4,659.6), Vector2(171.2,652.4), Vector2(170,645), Vector2(167.5,639), Vector2(194.7,646),
+		Vector2(190.9,660), Vector2(190.8,665), Vector2(191.6,669.8), Vector2(194.7,674.2), Vector2(197.1,677.6), Vector2(183.2,680),
+		Vector2(176,684.3), Vector2(175.2,689.8), Vector2(167.6,694.8), Vector2(157.9,693), Vector2(153.6,704.8), Vector2(149.7,704.7),
+		Vector2(146.9,701.6), Vector2(144.6,699.3), Vector2(140.8,697.9), Vector2(136.3,699.9)]
+]
+# The Biosphère, the Expo 67 geodesic dome: centre and radius in plan metres; OpenStreetMap gives it 62 m high.
+const BIOSPHERE := Vector3(422.2,1664.5,37.6)
+
+var land_outlines: Array[PackedVector2Array] = []
+var lake_outlines: Array[PackedVector2Array] = []
+var casino_outlines: Array[PackedVector2Array] = []
+
+func build_layout() -> void:
+	# Typical air temperature on race day, in °C.
+	usual_temp_c = 22.0
+	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
+	setup_wing = 5
+	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	# The pit lane leaves the road after the last chicane and rejoins before Turn 1, on the left of
+	# the start straight, as OpenStreetMap shows it.
+	pit_from = -400.0
+	pit_to = 190.0
+	pit_box_from = -120.0
+	pit_side = -1.0
+	apply_profile([Vector2(0,HEIGHT),Vector2(LAP_METRES*0.5,HEIGHT),Vector2(LAP_METRES,HEIGHT)],LAP_METRES)
+	# The sprint ends after Turn 7.
+	sprint_finish = bends[6].y+50
+	for outline: Array in LAND: land_outlines.append(world_outline(outline))
+	for outline: Array in LAKES: lake_outlines.append(world_outline(outline))
+	for outline: Array in CASINO: casino_outlines.append(world_outline(outline))
+
+func _init() -> void:
+	# Mown parkland.
+	grass_color = Color("#6f9150")
+	verge_color = Color("#79985a")
+	# Level ground around the circuit, not a hillside.
+	hillside_grade = 0.0
+	# Grass and asphalt escape roads.
+	runoff_paved = true
+
+# Escape roads beyond Turns 1 and 2, Turn 8, the hairpin and the last chicane.
+func has_outside_runoff(s: float) -> bool:
+	for i in [0, 1, 7, 9, 12]:
+		if s>=bends[i].x-12 and s<bends[i].y+10: return true
+	return false
+
+func tree_excluded(s: float,side: float) -> bool:
+	return s<LINE+230 or s>length_m-260 or in_landmark_zone(s,side)
+
+func world_outline(outline: Array) -> PackedVector2Array:
+	var points := PackedVector2Array()
+	for point: Vector2 in outline: points.append(point*plan_scale)
+	return points
+
+func on_land(location: Vector3) -> bool:
+	var at := Vector2(location.x,location.z)
+	if not land_outlines.any(func(outline: PackedVector2Array) -> bool: return Geometry2D.is_point_in_polygon(at,outline)): return false
+	return not lake_outlines.any(func(outline: PackedVector2Array) -> bool: return Geometry2D.is_point_in_polygon(at,outline))
+
+func tree_allowed(location: Vector3) -> bool:
+	if not on_land(location): return false
+	var at := Vector2(location.x,location.z)
+	return not casino_outlines.any(func(outline: PackedVector2Array) -> bool: return Geometry2D.is_point_in_polygon(at,outline))
+
+# Concrete walls stand where the tyre walls would on a permanent circuit.
+func build_barriers() -> void:
+	pass
+
+func build_scenery() -> void:
+	build_start_bridge("M O N T R É A L")
+	build_corner_boards(BENDS,BRAKING)
+	build_concrete_walls(WALL)
+	build_water()
+	# Pit garages on the left of the start straight and the main grandstand on the right.
+	build_pit_garages(Color("#c8322b"))
+	for section in range(6):
+		grandstand(LINE-110+section*29,18,27.5,6,Color("#c8322b"),true)
+	crowd_spots.append(road(LINE-15,26)+Vector3.UP*3.0)
+	# Stands outside the Senna corner, the hairpin and the last chicane, where they stand on land.
+	for bend_index in [1, 9, 12]:
+		var corner: Vector2 = bends[bend_index]
+		var middle := (corner.x+corner.y)*0.5
+		var outside := outside_of(corner)
+		if not on_land(road(middle,outside*40)): continue
+		grandstand(middle,outside*32,30,5,Color("#2f5f9a"))
+		crowd_spots.append(road(middle,outside*36)+Vector3.UP*3.0)
+	build_wall_of_champions()
+	build_casino()
+	build_biosphere()
+	# Maple, ash and willow across the island park.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1978
+	build_forest(rng,700)
+
+# The St. Lawrence around the islands, and the lakes on them, a little above the level ground.
+func build_water() -> void:
+	var level := forest_floor(road(LINE)).y+0.3
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	surface.set_material(material(Color("#3d6f84")))
+	var cell := 40.0
+	var origin := Vector2(ground_centre.x,ground_centre.z)-Vector2(ground_size.x,ground_size.z)*0.5
+	var bounds: Array[Rect2] = []
+	for outline in land_outlines:
+		var box := Rect2(outline[0],Vector2.ZERO)
+		for point in outline: box = box.expand(point)
+		bounds.append(box)
+	for row in range(ceili(ground_size.z/cell)):
+		for column in range(ceili(ground_size.x/cell)):
+			var corner := origin+Vector2(column,row)*cell
+			var square := Rect2(corner,Vector2(cell,cell))
+			var pieces: Array[PackedVector2Array] = [PackedVector2Array([corner,corner+Vector2(cell,0),corner+Vector2(cell,cell),corner+Vector2(0,cell)])]
+			for k in range(land_outlines.size()):
+				if not square.intersects(bounds[k]): continue
+				# An islet wholly inside one square would come back as a hole; it is left as water.
+				if square.encloses(bounds[k]): continue
+				var cut: Array[PackedVector2Array] = []
+				for piece in pieces: cut.append_array(Geometry2D.clip_polygons(piece,land_outlines[k]))
+				pieces = cut
+			for piece in pieces: add_water(surface,piece,level)
+	for outline in lake_outlines: add_water(surface,outline,level)
+	var water := MeshInstance3D.new()
+	water.name = "Water"
+	water.mesh = surface.commit()
+	add_child(water)
+
+func add_water(surface: SurfaceTool, outline: PackedVector2Array, level: float) -> void:
+	var triangles := Geometry2D.triangulate_polygon(outline)
+	for index in triangles:
+		surface.set_normal(Vector3.UP)
+		surface.add_vertex(Vector3(outline[index].x,level,outline[index].y))
+
+# A footprint raised as straight walls under a flat roof.
+func extrude(outline: PackedVector2Array, base: float, height: float, color: Color) -> MeshInstance3D:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	surface.set_material(material(color))
+	for k in range(outline.size()):
+		var a := outline[k]
+		var b := outline[(k+1)%outline.size()]
+		var low_a := Vector3(a.x,base,a.y)
+		var low_b := Vector3(b.x,base,b.y)
+		for v in [low_a,low_b,low_a+Vector3.UP*height,low_b,low_b+Vector3.UP*height,low_a+Vector3.UP*height]:
+			surface.add_vertex(v)
+	for index in Geometry2D.triangulate_polygon(outline):
+		surface.add_vertex(Vector3(outline[index].x,base+height,outline[index].y))
+	surface.generate_normals()
+	var item := MeshInstance3D.new()
+	item.mesh = surface.commit()
+	add_child(item)
+	return item
+
+# The casino's two pavilions, from their mapped footprints. Their heights are estimates: the former
+# French pavilion about 24 m, the Quebec pavilion beside it about 16 m.
+func build_casino() -> void:
+	var base := forest_floor(road(LINE)).y
+	extrude(casino_outlines[0],base,24.0,Color("#d9dcd8")).name = "CasinoFrenchPavilion"
+	extrude(casino_outlines[1],base,16.0,Color("#3f5560")).name = "CasinoQuebecPavilion"
+
+# The Biosphère: a steel-lattice sphere 76 m across and 62 m high on Île Sainte-Hélène, seen
+# across the channel from the hairpin.
+func build_biosphere() -> void:
+	var radius := BIOSPHERE.z*plan_scale
+	var centre := plan_point(Vector2(BIOSPHERE.x,BIOSPHERE.y))
+	centre.y = forest_floor(road(LINE)).y+62.0-radius
+	var sphere := SphereMesh.new()
+	sphere.radius = radius
+	sphere.height = radius*2.0
+	sphere.radial_segments = 32
+	sphere.rings = 16
+	var lattice := StandardMaterial3D.new()
+	lattice.albedo_color = Color(0.82,0.85,0.86,0.55)
+	lattice.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	lattice.metallic = 0.5
+	lattice.roughness = 0.35
+	lattice.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var dome := MeshInstance3D.new()
+	dome.name = "Biosphere"
+	dome.mesh = sphere
+	dome.material_override = lattice
+	dome.position = centre
+	add_child(dome)
+
+# The wall on the outside of the exit of the last chicane, which has caught many champions, with
+# its painted welcome.
+func build_wall_of_champions() -> void:
+	var s := bends[13].y+12.0
+	var outward := across(s)
+	var face := road(s,WALL-0.08)+Vector3.UP*0.6
+	var label := Label3D.new()
+	label.text = "BIENVENUE AU QUÉBEC"
+	label.font_size = 64
+	label.pixel_size = 0.012
+	label.modulate = Color("#1f4e9c")
+	label.outline_size = 0
+	label.double_sided = false
+	var toward_road := -outward
+	label.transform = Transform3D(Basis(Vector3.UP.cross(toward_road),Vector3.UP,toward_road),face)
+	add_child(label)

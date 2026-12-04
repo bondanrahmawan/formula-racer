@@ -3,15 +3,16 @@ extends RefCounted
 const Teams := preload("res://src/data/team_grid.gd")
 const FILE := "user://driver.cfg"
 const Tyres := preload("res://src/car/tyres.gd")
-const DEFAULTS := {"sensitivity":1.0,"dead_zone":0.12,"engine":0.8,"effects":0.8,"detail":1,"fullscreen":false,"steering_aid":true,"traction_aid":true,"abs":true,"stability_aid":true,"rival_skill":1,"laps":3,"start_tyre":Tyres.SOFT,"qualifying":false,"vibration":true,"camera":0,"weather":0,"time_of_day":0,"racing_line":2,"camera_shake":true,"name_tags":true,"music":0.4,"team":0,"grid_size":6,"fps_counter":false,"frame_limit":0}
-const KEYS := {"gas":KEY_W,"brake":KEY_S,"left":KEY_A,"right":KEY_D,"restart":KEY_R,"recover":KEY_F,"camera":KEY_C,"pit":KEY_P}
+const CarSetup := preload("res://src/car/car_setup.gd")
+const DEFAULTS := {"sensitivity":1.0,"dead_zone":0.12,"engine":0.8,"radio_volume":0.8,"effects":0.8,"detail":1,"fullscreen":false,"steering_aid":true,"traction_aid":true,"abs":true,"stability_aid":true,"rival_skill":1,"laps":3,"start_tyre":Tyres.SOFT,"qualifying":false,"vibration":true,"camera":0,"weather":0,"time_of_day":0,"racing_line":2,"camera_shake":true,"name_tags":true,"music":0.4,"team":0,"grid_size":6,"fps_counter":false,"frame_limit":0}
+const KEYS := {"gas":KEY_W,"brake":KEY_S,"left":KEY_A,"right":KEY_D,"restart":KEY_R,"recover":KEY_F,"camera":KEY_C,"pit":KEY_P,"radio":KEY_T}
 # Axes are encoded above the controller button range, with direction in the low binary digit.
-const PADS := {"gas":111,"brake":109,"left":100,"right":101,"restart":JOY_BUTTON_X,"recover":JOY_BUTTON_Y,"camera":JOY_BUTTON_RIGHT_SHOULDER,"pit":JOY_BUTTON_LEFT_SHOULDER}
-const TITLES := {"gas":"Accelerate","brake":"Brake","left":"Steer left","right":"Steer right","restart":"Restart","recover":"Return to track","camera":"Change camera","pit":"Pit stop"}
+const PADS := {"gas":111,"brake":109,"left":100,"right":101,"restart":JOY_BUTTON_X,"recover":JOY_BUTTON_Y,"camera":JOY_BUTTON_RIGHT_SHOULDER,"pit":JOY_BUTTON_LEFT_SHOULDER,"radio":JOY_BUTTON_RIGHT_STICK}
+const TITLES := {"gas":"Accelerate","brake":"Brake","left":"Steer left","right":"Steer right","restart":"Restart","recover":"Return to track","camera":"Change camera","radio":"Team radio","pit":"Pit stop"}
 const ARROWS := {"gas":KEY_UP,"brake":KEY_DOWN,"left":KEY_LEFT,"right":KEY_RIGHT}
 const SKILL_NAMES := ["Easy","Medium","Hard","Expert"]
 const LAP_CHOICES := [1,2,3,5,8]
-const WEATHER_NAMES := ["Dry","Rain","Random"]
+const WEATHER_NAMES := ["Dry","Rain","Random","Changing"]
 # Circuit runs night races at night and the rest by day; Day and Night apply to every circuit.
 const TIME_NAMES := ["Circuit","Day","Night"]
 const LINE_NAMES := ["Off","Braking","Full"]
@@ -19,12 +20,12 @@ const LINE_NAMES := ["Off","Braking","Full"]
 const FRAME_NAMES := ["VSync","30 FPS","60 FPS","Unlimited"]
 const NAME_LENGTH := 12
 # Championship rounds in order, and points by finishing place.
-const SEASON := ["monza","spa","suzuka","imola","interlagos","silverstone","monaco","zandvoort","mexico","bahrain"]
+const SEASON := ["monza","spa","suzuka","imola","interlagos","silverstone","monaco","zandvoort","mexico","bahrain","jeddah","spielberg","austin","hungaroring","barcelona","montreal"]
 const POINTS := [10,7,5,3,2,1]
 var options := DEFAULTS.duplicate()
 var keys := KEYS.duplicate()
 var pads := PADS.duplicate()
-const CIRCUITS := {"monza":"Monza","spa":"Spa-Francorchamps","suzuka":"Suzuka","imola":"Imola","interlagos":"Interlagos","silverstone":"Silverstone","monaco":"Monaco","zandvoort":"Zandvoort","mexico":"Mexico City","bahrain":"Bahrain"}
+const CIRCUITS := {"monza":"Monza","spa":"Spa-Francorchamps","suzuka":"Suzuka","imola":"Imola","interlagos":"Interlagos","silverstone":"Silverstone","monaco":"Monaco","zandvoort":"Zandvoort","mexico":"Mexico City","bahrain":"Bahrain","jeddah":"Jeddah","spielberg":"Red Bull Ring","austin":"Circuit of the Americas","hungaroring":"Hungaroring","barcelona":"Barcelona-Catalunya","montreal":"Montreal"}
 var circuit := "monza"
 var best_laps := {}
 var race_results := {}
@@ -36,6 +37,9 @@ var last_race: String:
 	set(value): race_results[circuit] = value
 var save_error := false
 # The championship in progress: the next round to race (0 means none) and each driver's points.
+# One list of scored rounds per championship, oldest first.
+var championship_history: Array = []
+var running_details := {}
 var season_round := 0
 var season_teams := Teams.entrants(0,6)
 var season_points := [0,0,0,0,0,0]
@@ -61,6 +65,8 @@ var best_traces := {}
 const Telemetry := preload("res://src/race/telemetry.gd")
 var best_telemetry := {}
 var school_best := {}
+# Per circuit: the driver's car setup (car_setup.gd); a circuit not here uses its usual setup.
+var setups := {}
 # Where the profile is kept; tests that check saving point it at a file of their own.
 var file := FILE
 # Tests turn this off so they never overwrite the player's saved settings and records.
@@ -79,10 +85,10 @@ func load_driver() -> void:
 		match key:
 			"sensitivity": options[key] = clampf(value,0.5,1.5)
 			"dead_zone": options[key] = clampf(value,0.05,0.30)
-			"engine","effects": options[key] = clampf(value,0,1)
+			"engine","effects","radio_volume": options[key] = clampf(value,0,1)
 			"detail": options[key] = clampi(value,0,1)
 			"rival_skill": options[key] = clampi(value,0,SKILL_NAMES.size()-1)
-			"start_tyre": options[key] = clampi(value,Tyres.SOFT,Tyres.HARD)
+			"start_tyre": options[key] = clampi(value,Tyres.SOFT,Tyres.WET)
 			"laps": if LAP_CHOICES.has(value): options[key] = value
 			"camera": options[key] = clampi(value,0,1)
 			"weather": options[key] = clampi(value,0,WEATHER_NAMES.size()-1)
@@ -98,6 +104,13 @@ func load_driver() -> void:
 		var loaded := {}
 		for action in defaults:
 			var value: Variant = cfg.get_value(group,action,defaults[action])
+			# An older profile may already use the radio default for driving.
+			if action=="radio" and not cfg.has_section_key(group,action) and loaded.values().has(value):
+				var candidates := range(KEY_A,KEY_Z+1) if group=="keys" else range(JOY_BUTTON_MAX)
+				for candidate: int in candidates:
+					if allowed(group,candidate) and not loaded.values().has(candidate):
+						value = candidate
+						break
 			if typeof(value)!=TYPE_INT or not allowed(group,value) or loaded.values().has(value):
 				loaded.clear()
 				break
@@ -108,6 +121,23 @@ func load_driver() -> void:
 	var selected: Variant = cfg.get_value("settings","circuit","monza")
 	if selected is String and CIRCUITS.has(selected):
 		circuit = selected
+	championship_history.clear()
+	var history: Variant = cfg.get_value("championship","history",[])
+	if history is Array:
+		for season: Variant in history:
+			if not season is Array: continue
+			var rows := []
+			for row: Variant in season:
+				if not row is Dictionary or not CIRCUITS.has(row.get("circuit")): continue
+				if not row.get("round") is int or row.round<1 or row.round>SEASON.size(): continue
+				if not rows.is_empty() and row.round<=rows[-1].round: continue
+				if not row.get("team") in range(Teams.NAMES.size()) or not row.get("leader") in range(Teams.NAMES.size()): continue
+				if not ["start","finish","stops","points","total","previous"].all(func(k): return row.get(k) is int): continue
+				if not (row.get("penalty") is float or row.get("penalty") is int): continue
+				if row.previous < -1 or row.previous>=Teams.NAMES.size(): continue
+				rows.append(row)
+			championship_history.append(rows)
+	running_details.clear()
 	var round: Variant = cfg.get_value("championship","round",0)
 	var points: Variant = cfg.get_value("championship","points",[])
 	if round is int and round>=1 and round<=SEASON.size() and points is Array and points.size()>=2 and points.size()<=Teams.NAMES.size() and points.all(func(value: Variant) -> bool: return value is int and value>=0):
@@ -131,6 +161,9 @@ func load_driver() -> void:
 			running_round = running
 			running_order = running_at.duplicate()
 			running_finished = running_done
+			var snapshot: Variant = cfg.get_value("championship","running_details",{})
+			if snapshot is Dictionary and snapshot.get("start") is int and snapshot.get("stops") is int and (snapshot.get("penalty") is float or snapshot.get("penalty") is int):
+				running_details = snapshot.duplicate()
 			var out_cars: Variant = cfg.get_value("championship","running_out",[])
 			if out_cars is Array and out_cars.all(func(i: Variant) -> bool: return i is int and i>=0 and i<count):
 				running_out = out_cars.duplicate()
@@ -152,6 +185,8 @@ func load_driver() -> void:
 		var school: Variant = cfg.get_value(course,"school",[])
 		if school is Array and school.size()==3 and school.all(func(value: Variant) -> bool: return (value is float or value is int) and is_finite(float(value)) and float(value)>=0):
 			school_best[course] = [float(school[0]),float(school[1]),float(school[2])]
+		var setup := CarSetup.checked(cfg.get_value(course,"setup",{}),{})
+		if not setup.is_empty(): setups[course] = setup
 	load_telemetry()
 
 func telemetry_file() -> String:
@@ -189,6 +224,8 @@ func save_driver() -> void:
 		for key in values:
 			cfg.set_value(group,key,values[key])
 	cfg.set_value("settings","circuit",circuit)
+	cfg.set_value("championship","history",championship_history)
+	cfg.set_value("championship","running_details",running_details)
 	cfg.set_value("championship","round",season_round)
 	cfg.set_value("championship","teams",season_teams)
 	cfg.set_value("championship","points",season_points)
@@ -206,6 +243,7 @@ func save_driver() -> void:
 		cfg.set_value(course,"last_race",race_results.get(course,""))
 		if best_traces.has(course): cfg.set_value(course,"trace",best_traces[course])
 		if school_best.has(course): cfg.set_value(course,"school",school_best[course])
+		if setups.has(course): cfg.set_value(course,"setup",setups[course])
 	save_error = true
 	if cfg.save(file+".new")!=OK:
 		return
@@ -260,7 +298,7 @@ func binding_name(group: String, action: String) -> String:
 		if DisplayServer.get_name()=="headless": return OS.get_keycode_string(keys[action])
 		return OS.get_keycode_string(DisplayServer.keyboard_get_keycode_from_physical(keys[action]))
 	var code := int(pads[action])
-	var names := {JOY_BUTTON_A:"A",JOY_BUTTON_B:"B",JOY_BUTTON_X:"X",JOY_BUTTON_Y:"Y",JOY_BUTTON_LEFT_SHOULDER:"Left bumper",JOY_BUTTON_RIGHT_SHOULDER:"Right bumper",100:"Left stick ←",101:"Left stick →",109:"Left trigger",111:"Right trigger"}
+	var names := {JOY_BUTTON_RIGHT_STICK:"Right stick click",JOY_BUTTON_A:"A",JOY_BUTTON_B:"B",JOY_BUTTON_X:"X",JOY_BUTTON_Y:"Y",JOY_BUTTON_LEFT_SHOULDER:"Left bumper",JOY_BUTTON_RIGHT_SHOULDER:"Right bumper",100:"Left stick ←",101:"Left stick →",109:"Left trigger",111:"Right trigger"}
 	if names.has(code):
 		return names[code]
 	if code>=100:
@@ -304,6 +342,8 @@ static func new_places(count := 6) -> Array:
 
 # Starts a new championship: no points and no finishes.
 func reset_season() -> void:
+	if championship_history.is_empty() or not championship_history[-1].is_empty(): championship_history.append([])
+	running_details.clear()
 	season_round = 1
 	season_teams = Teams.entrants(options.team,options.grid_size)
 	season_points = range(season_teams.size())

@@ -64,6 +64,8 @@ func altitude() -> void:
 			"interlagos": check(density>0.86 and density<0.91,"interlagos air is 9 to 14% thinner")
 			"spa": check(density>0.92 and density<0.96,"spa air is 4 to 8% thinner")
 			"mexico": check(density>0.72 and density<0.77,"mexico city air is about 25% thinner")
+			"spielberg": check(density>0.87 and density<0.91,"red bull ring air is 9 to 13% thinner")
+			"hungaroring": check(density>0.92 and density<0.95,"hungaroring air is 5 to 8% thinner")
 			_: check(density>0.93,"%s air is within 7%% of sea level" % id)
 
 func night() -> void:
@@ -116,6 +118,14 @@ func night() -> void:
 	race.menu_command("change_time")
 	race.select_circuit("monza",false)
 	check(race.profile.options.time_of_day==0 and not race.night,"Circuit returns to day at Monza")
+	race.select_circuit("jeddah",false)
+	check(race.track.night_race and race.night and race.track.floodlights!=null and race.track.floodlights.visible,"Jeddah is a night race under floodlights")
+	# Turn 13 is a long left-hander, so its outside, the high side, is on the right: a positive slope.
+	var turn_13: Vector2 = race.track.bends[12]
+	var slope: float = race.track.bank_at((turn_13.x+turn_13.y)*0.5)
+	print("jeddah turn 13: bank ",snappedf(rad_to_deg(slope),0.1)," deg")
+	check(absf(rad_to_deg(slope)-12.0)<0.5,"jeddah turn 13 is banked at 12 degrees, rising toward the outside")
+	race.select_circuit("monza",false)
 
 func row(prefix: String) -> bool:
 	return race.menu.column.get_children().any(func(item: Node) -> bool: return item is Button and item.text.begins_with(prefix))
@@ -226,7 +236,7 @@ func zandvoort_banks() -> void:
 		check(signf(slope)==outside,"zandvoort %s rises toward the outside" % spec[2])
 		for station in range(int(bend.x)-80,int(bend.y)+80,8):
 			for lane in [-12.5,-9.55,-6.0,-2.0,0.0,2.0,6.0,9.55,12.5]:
-				if track.paved_right(station)>0.0 and lane>8.0: continue
+				if track.paved_pit_side(station)>0.0 and lane*track.pit_side>8.0: continue
 				var surface := track.road(station,lane)
 				var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(surface+Vector3.UP*4,surface-Vector3.UP*4))
 				if hit.is_empty():

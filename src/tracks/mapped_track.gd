@@ -22,6 +22,8 @@ SOFTWARE."""
 
 var bends: Array[Vector2] = []
 var bend_names := PackedStringArray()
+# Game metres per metre of the mapped plan: the lap is scaled to its published length.
+var plan_scale := 1.0
 # Road half width plus curb plus 1.5 metres, in metres.
 const MIN_RADIUS := HALF_WIDTH+1.05+1.5
 const SMOOTHING_PASSES := 9
@@ -39,6 +41,7 @@ func build_mapped_layout(points: Array, corner_ranges: Array, lap_metres: float)
 		var handle := minf(12.0,minf(incoming.length(),outgoing.length())/3.0)
 		path.add_point(Vector3(point.x,0,point.y),-axis*handle,axis*handle)
 	var raw_length := path.get_baked_length()
+	plan_scale = lap_metres/raw_length
 	var count := roundi(lap_metres/STEP)
 	length_m = count*STEP
 	# Each game station advances STEP metres. Keep the physical lap at published scale.
@@ -86,6 +89,10 @@ func relax_tight_bends(count: int) -> void:
 				centres[i] = b.lerp((a+c)*0.5,0.5)
 				moved = true
 		if not moved: return
+
+# A point given in the same plan metres as the circuit's POINTS, on the game's level plane.
+func plan_point(point: Vector2) -> Vector3:
+	return Vector3(point.x,0,point.y)*plan_scale
 
 func point_station(path: Curve3D,index: int,raw_length: float) -> float:
 	return LINE+path.get_closest_offset(path.get_point_position(index))*length_m/raw_length
@@ -136,9 +143,9 @@ func build_corner_boards(corner_ranges: Array, braking_corners: Array) -> void:
 var reflector_material := StandardMaterial3D.new()
 
 func cue_lane(s: float,side: float) -> float:
-	var first := -1.0 if paved_right(s)>0.0 else side
+	var first := -pit_side if paved_pit_side(s)>0.0 else side
 	for preferred: float in [first,-first]:
 		var lane := preferred*12.0
-		if lane>0 and paved_right(s)>0: continue
+		if lane*pit_side>0 and paved_pit_side(s)>0: continue
 		if clear_of_road(road(s,lane),HALF_WIDTH+2.0): return lane
 	return 0.0

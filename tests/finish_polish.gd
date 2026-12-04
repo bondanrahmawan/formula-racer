@@ -365,7 +365,8 @@ func step() -> void:
 				phase = "classify"
 				ticks = 0
 		"classify":
-			if ticks==60*5:
+			# The start takes up to 5.85 s: the grid shot and a countdown of random length.
+			if ticks==60*6:
 				race.hud.using_pad = false
 				key(KEY_W)
 				check(not race.hud.using_pad,"a key press switches the hints to the keyboard")
@@ -382,12 +383,12 @@ func step() -> void:
 				check(not race.hud.side_left.visible and not race.hud.side_right.visible,"the markers clear when no car is alongside")
 				# The player crosses the line: the results wait for the rivals.
 				race.clocks[0].finished_at = race.elapsed
-			if ticks==60*5+30:
+			if ticks==60*6+30:
 				check(race.finished and race.menu.page=="results","the player's finish opens the results")
 				check(race.menu.awaiting.begins_with("Waiting for 5 cars") and not buttons().has("Main menu") and not buttons().any(func(text: String) -> bool: return text.begins_with("Next round")),"the results offer no exit until every car is classified")
 				race.menu.back()
 				check(race.menu.page=="results" and race.session_active and not race.awarded,"going back does not leave unscored results")
-			if ticks>60*5+30 and race.awarded:
+			if ticks>60*6+30 and race.awarded:
 				check(buttons().any(func(text: String) -> bool: return text.begins_with("Next round")) and buttons().has("Main menu"),"once every car is classified the round is scored and the exits return")
 				check(race.profile.season_places[0][0]==1,"the finishing places are counted for the tie-break")
 				race.menu_command("home")

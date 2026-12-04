@@ -4,9 +4,11 @@ signal requested(action: String)
 signal team_previewed(team: int)
 signal team_selected
 signal settings_changed
+signal setup_changed
 
 const Profile := preload("res://src/data/driver_profile.gd")
 const Sound := preload("res://src/car/motor_sound.gd")
+const CarSetup := preload("res://src/car/car_setup.gd")
 const CREAM := Color("#fff2d2")
 const GOLD := Color("#ffcb64")
 var profile: Profile
@@ -33,6 +35,8 @@ var focus_after := ""
 # Set by the race: a championship round is in progress, and the circuit of the next round.
 var championship := false
 var season_next := ""
+var history_return := "home"
+var history_index := 0
 # Whether the selected circuit is a night race, for the Time of day row.
 var night_circuit := false
 # Set by the race while a championship round waits for cars still racing: the results then
@@ -61,7 +65,11 @@ class Logo extends Control:
 			var x := 2.0+k*9.0
 			draw_colored_polygon(PackedVector2Array([Vector2(x+12,y),Vector2(x+74,y),Vector2(x+68,y+10),Vector2(x+6,y+10)]),colours[k])
 		draw_string(font,Vector2(102,40),"FORMULA RACER",HORIZONTAL_ALIGNMENT_LEFT,-1,36,Color("#fff2d2"))
-		draw_string(font,Vector2(104,60),"TEN CIRCUITS  ·  ONE SEASON",HORIZONTAL_ALIGNMENT_LEFT,-1,13,Color("#ffcb64"))
+		draw_string(font,Vector2(104,60),"SIXTEEN CIRCUITS  ·  ONE SEASON",HORIZONTAL_ALIGNMENT_LEFT,-1,13,Color("#ffcb64"))
+
+# Set by the race: the selected circuit's usual setup, and what the driver's setup gives.
+var usual_setup := func() -> Dictionary: return CarSetup.base()
+var setup_report := func() -> String: return ""
 
 # Set by the race: each circuit's outline as map points, for the circuit picker.
 var outlines := {}
@@ -232,7 +240,7 @@ func show_page(which: String) -> void:
 	capture = ""
 	visible = true
 	# Results tables need more room than the menu column.
-	pane.offset_right = 760 if which=="results" else 554
+	pane.offset_right = 900 if which=="history" else (760 if which=="results" else 554)
 	first_button = null
 	building = true
 	for child in column.get_children():
@@ -245,7 +253,7 @@ func show_page(which: String) -> void:
 		column.add_child(logo)
 	else:
 		text_row("FORMULA RACER",16,GOLD)
-	var titles := {"home":"Race weekend","pause":"Paused","settings":"Settings","controls":"Controls","results":"Results","credits":"Credits","school":"Driving school","driver":"Driver","circuits":"Circuit","teams":"Team car","pit_tyres":"Choose pit tyres"}
+	var titles := {"home":"Race weekend","history":"Championship history","pause":"Paused","settings":"Settings","controls":"Controls","results":"Results","credits":"Credits","school":"Driving school","driver":"Driver","circuits":"Circuit","teams":"Team car","pit_tyres":"Choose pit tyres","setup":"Car setup"}
 	heading = text_row(titles.get(page,"Formula Racer"),39,CREAM)
 	heading.add_theme_font_override("font",heavy)
 	match page:
@@ -263,7 +271,7 @@ func show_page(which: String) -> void:
 			if profile.season_round==0:
 				command("Championship   ·   %d rounds" % Profile.SEASON.size(),"championship")
 			option("grid_size","Cars including you",range(2,Profile.Teams.NAMES.size()+1))
-			option("start_tyre","Starting tyres",[Profile.Tyres.SOFT,Profile.Tyres.HARD])
+			option("start_tyre","Starting tyres",[Profile.Tyres.SOFT,Profile.Tyres.HARD,Profile.Tyres.INTER,Profile.Tyres.WET])
 			command("Race laps    %d   ›" % laps,"change_laps")
 			command("Qualifying    %s   ›" % ("On" if profile.options.qualifying else "Off"),"toggle_qualifying")
 			command("Weather    %s   ›" % Profile.WEATHER_NAMES[int(profile.options.weather)],"change_weather")
@@ -274,6 +282,7 @@ func show_page(which: String) -> void:
 			command("Time Trial   ·   Solo laps","trial")
 			command("Opening-sector sprint","sprint")
 			command("Driving school   ·   3 challenges","school_menu")
+			button("Car setup    %s   ›" % CarSetup.describe(own_setup()),show_page.bind("setup"))
 			button("Team car    "+Profile.Teams.NAMES[profile.options.team]+"   ›",show_page.bind("teams"))
 			button("Driver    "+profile.shown_name()+"   ›",show_page.bind("driver"))
 			button("Settings",show_page.bind("settings"))
@@ -282,6 +291,7 @@ func show_page(which: String) -> void:
 			text_row("Time Trial best    "+Profile.clock_time(profile.best),17,GOLD)
 			if profile.last_race!="":
 				text_row(profile.last_race,16,CREAM)
+			if not profile.championship_history.is_empty(): button("Championship history",open_history)
 			if profile.season_round>0:
 				text_row("Championship points    %d after round %d" % [profile.season_points[0],profile.season_round-1],16,CREAM)
 			if profile.last_season!="":
@@ -299,6 +309,7 @@ func show_page(which: String) -> void:
 			option("sensitivity","Steering response",[0.5,0.75,1.0,1.25,1.5])
 			option("dead_zone","Stick dead zone",[0.05,0.12,0.20,0.30])
 			option("engine","Engine volume",[0.0,0.2,0.4,0.6,0.8,1.0])
+			option("radio_volume","Engineer voice",[0.0,0.2,0.4,0.6,0.8,1.0])
 			option("effects","Effects volume",[0.0,0.2,0.4,0.6,0.8,1.0])
 			option("detail","Graphics",[0,1])
 			option("fullscreen","Fullscreen",[false,true])
@@ -355,9 +366,24 @@ func show_page(which: String) -> void:
 				command("%d   %s   ·   target %s%s" % [k+1,item.title,Profile.clock_time(target),mark],"school_%d" % k)
 				text_row(str(item.brief),15,CREAM)
 			button("Back",back)
+		"setup":
+			var own := own_setup()
+			text_row(str(Profile.CIRCUITS[profile.circuit]),20,GOLD)
+			setup_option("Wing level","wing",range(1,CarSetup.WINGS+1),own)
+			setup_option("Gearing","gearing",[CarSetup.STANDARD,CarSetup.LONG],own)
+			setup_option("Brake balance","brake",CarSetup.BALANCES,own)
+			button("Use the circuit's usual setup",func():
+				profile.setups.erase(profile.circuit)
+				setup_saved("Use the circuit's usual setup")
+			)
+			text_row(setup_report.call(),16,CREAM)
+			text_row("Wing: less is faster on the straights, more grips harder in the bends. Long gears run on to a higher speed in a slipstream or thin air but pull a little less out of corners. Brakes stop soonest at 52 to 56% front; further back the rears lock first, which can spin the car without ABS.",14,CREAM)
+			text_row("Rivals run the usual setup here: "+CarSetup.describe(usual_setup.call()),14,GOLD)
 		"pit_tyres":
 			command(Profile.Tyres.description(Profile.Tyres.SOFT),"box_soft")
 			command(Profile.Tyres.description(Profile.Tyres.HARD),"box_hard")
+			command(Profile.Tyres.description(Profile.Tyres.INTER),"box_inter")
+			command(Profile.Tyres.description(Profile.Tyres.WET),"box_wet")
 			command("Stay out","resume")
 		"teams":
 			text_row("Hover or move through the teams to preview. Select a team to drive its car.",16,CREAM)
@@ -408,11 +434,13 @@ func show_page(which: String) -> void:
 				awaiting_row = text_row(awaiting,17,GOLD)
 			elif championship:
 				if season_next!="": command("Next round   ·   "+season_next,"championship")
+				if not profile.championship_history.is_empty(): button("Championship history",open_history)
 			else:
 				command("Race again" if mode!="trial" else "Drive again","restart")
 			if not (championship and mode=="race" and awaiting!=""): command("Main menu","home")
+		"history": draw_history()
 		"credits":
-			text_row("Car models, scenery and audio created for Formula Racer. Monza, Spa, Suzuka, Imola, Interlagos, Silverstone, Monaco, Zandvoort, Mexico City and Bahrain layouts adapted from Tomislav Bacinger’s f1-circuits maps. Spa elevations follow the circuit operator’s published altitude markers. Imola elevations and the altitudes of Monza and Silverstone come from EU-DEM, produced using Copernicus data and information funded by the European Union. Zandvoort elevations come from AHN, the Dutch national height model (Rijkswaterstaat and the water boards, CC0), read through PDOK. Interlagos, Mexico City and Bahrain elevations and Suzuka's altitude come from NASA SRTM data. EU-DEM and SRTM were sampled through OpenTopoData.",18,CREAM)
+			text_row("Car models, scenery and audio created for Formula Racer. Monza, Spa, Suzuka, Imola, Interlagos, Silverstone, Monaco, Zandvoort, Mexico City, Bahrain, Jeddah, Red Bull Ring, Circuit of the Americas, Hungaroring, Barcelona-Catalunya and Montreal layouts adapted from Tomislav Bacinger’s f1-circuits maps. Spa elevations follow the circuit operator’s published altitude markers. Imola elevations and the altitudes of Monza and Silverstone come from EU-DEM, produced using Copernicus data and information funded by the European Union. Zandvoort elevations come from AHN, the Dutch national height model (Rijkswaterstaat and the water boards, CC0), read through PDOK. Interlagos, Mexico City and Bahrain elevations and Suzuka's altitude come from NASA SRTM data. Red Bull Ring elevations come from the Austrian digital terrain model, © offene Daten Österreichs – Digitales Geländemodell (DGM) Österreich, CC BY 4.0, read through the Mapzen terrain tiles. Circuit of the Americas elevations come from USGS 3DEP. Hungaroring elevations come from EU-DEM. Barcelona-Catalunya elevations come from the Spanish national terrain model MDT05, © Instituto Geográfico Nacional, CC BY 4.0. Montreal's height comes from the Canadian Digital Elevation Model (Natural Resources Canada, Open Government Licence – Canada), and its shoreline, lakes and buildings from OpenStreetMap, © OpenStreetMap contributors, ODbL. EU-DEM, SRTM and 3DEP were sampled through OpenTopoData.",18,CREAM)
 			button("Back",back)
 			var licenses := TextEdit.new()
 			licenses.custom_minimum_size.y = 355
@@ -443,14 +471,50 @@ func play_ui(kind: String) -> void:
 	ui_voice.volume_db = linear_to_db(maxf(float(profile.options.effects)*0.6,0.00001))
 	ui_voice.play()
 
+func open_history() -> void:
+	history_return = page
+	history_index = profile.championship_history.size()-1
+	show_page("history")
+
+func browse_history(index: int) -> void:
+	history_index = index
+	show_page("history")
+
+func draw_history() -> void:
+	var rounds: Array = profile.championship_history[history_index]
+	if rounds.is_empty():
+		text_row("Season %d   ·   No rounds recorded yet" % (history_index+1),20,CREAM)
+	else:
+		var last: Dictionary = rounds[-1]
+		text_row("Season %d   ·   %s   ·   %d points" % [history_index+1,Profile.Teams.NAMES[last.team],last.total],22,GOLD)
+		if rounds[0].round>1: text_row("Results recorded from round %d." % rounds[0].round,16,CREAM)
+		details = VBoxContainer.new()
+		column.add_child(details)
+		var lines := PackedStringArray(["Round\tCircuit\tGrid\tFinish\tStops\tPenalty\tPoints\tTotal\tLeader"])
+		for row: Dictionary in rounds:
+			lines.append("%d\t%s\t%s\t%s\t%s\t%s\t+%d\t%d\t%s" % [
+				row.round,Profile.CIRCUITS[row.circuit],"P%d"%row.start if row.start>0 else "—",
+				"P%d"%row.finish if row.finish>0 else "DNF",str(row.stops) if row.stops>=0 else "—",
+				"%.0f s"%row.penalty if row.penalty>=0 else "—",row.points,row.total,Profile.Teams.NAMES[row.leader]])
+		draw_report("\n".join(lines))
+		for row: Dictionary in rounds:
+			if row.previous>=0 and row.previous!=row.leader:
+				text_row("Round %d   ·   %s took the lead from %s." % [row.round,Profile.Teams.NAMES[row.leader],Profile.Teams.NAMES[row.previous]],16,CREAM)
+	if history_index>0: button("Previous season",browse_history.bind(history_index-1))
+	if history_index+1<profile.championship_history.size(): button("Next season",browse_history.bind(history_index+1))
+	button("Back",back)
+
+func refresh_report() -> void:
+	draw_report(report)
+
 # Draws the report: runs of lines with tabs become a table whose number columns are aligned
 # right, and other lines are plain text.
-func refresh_report() -> void:
+func draw_report(content: String) -> void:
 	if not is_instance_valid(details): return
 	for child in details.get_children():
 		details.remove_child(child)
 		child.queue_free()
-	var lines := report.split("\n")
+	var lines := content.split("\n")
 	var k := 0
 	while k<lines.size():
 		if not lines[k].contains("	"):
@@ -468,7 +532,7 @@ func refresh_report() -> void:
 			rows.append(lines[k].split("	"))
 			columns = maxi(columns,rows[rows.size()-1].size())
 			k += 1
-		var header := rows[0][0]=="Pos" or rows[0][0]=="Sector"
+		var header := rows[0][0]=="Pos" or rows[0][0]=="Sector" or rows[0][0]=="Round"
 		var numeric: Array[bool] = []
 		for c in range(columns):
 			var all_numbers := c>0
@@ -500,7 +564,7 @@ func option(key: String, title: String, values: Array) -> void:
 		"rival_skill": shown = str(Profile.SKILL_NAMES[int(val)])
 		"fullscreen","steering_aid","traction_aid","abs","stability_aid","vibration","camera_shake","name_tags","fps_counter": shown = "On" if val else "Off"
 		"frame_limit": shown = str(Profile.FRAME_NAMES[int(val)])
-		"effects","engine","dead_zone","music": shown = "%d%%" % roundi(float(val)*100)
+		"radio_volume","effects","engine","dead_zone","music": shown = "%d%%" % roundi(float(val)*100)
 		"racing_line": shown = str(Profile.LINE_NAMES[int(val)])
 		"sensitivity": shown = "%.2f×" % val
 	button(title+"    "+shown,func():
@@ -510,6 +574,31 @@ func option(key: String, title: String, values: Array) -> void:
 		focus_after = title
 		show_page(page)
 	)
+
+# The driver's setup for the selected circuit.
+func own_setup() -> Dictionary:
+	return CarSetup.checked(profile.setups.get(profile.circuit),usual_setup.call())
+
+func setup_option(title: String, key: String, values: Array, own: Dictionary) -> void:
+	var val: Variant = own[key]
+	var shown := str(val)
+	match key:
+		"wing": shown = "%d of %d" % [int(val),CarSetup.WINGS]
+		"gearing": shown = str(CarSetup.GEARING_NAMES[int(val)])
+		"brake": shown = "%d%% front" % roundi(float(val)*100.0)
+	button(title+"    "+shown,func():
+		var changed := own.duplicate()
+		changed[key] = values[(values.find(val)+1)%values.size()]
+		if changed==usual_setup.call(): profile.setups.erase(profile.circuit)
+		else: profile.setups[profile.circuit] = changed
+		setup_saved(title)
+	)
+
+func setup_saved(title: String) -> void:
+	setup_changed.emit()
+	profile.save_driver()
+	focus_after = title
+	show_page(page)
 
 func select_team(team: int) -> void:
 	if profile.options.team!=team:
@@ -524,6 +613,9 @@ func back() -> void:
 	notice = ""
 	match page:
 		"settings": show_page(return_page)
+		"history":
+			focus_after = "Championship history"
+			show_page(history_return)
 		"controls": show_page("settings")
 		"teams":
 			focus_after = "Team car"
@@ -533,6 +625,9 @@ func back() -> void:
 			show_page("home")
 		"circuits":
 			focus_after = "Circuit"
+			show_page("home")
+		"setup":
+			focus_after = "Car setup"
 			show_page("home")
 		"pause","pit_tyres": requested.emit("resume")
 		"results":

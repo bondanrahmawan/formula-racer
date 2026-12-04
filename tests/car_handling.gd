@@ -4,6 +4,7 @@ extends SceneTree
 # Inputs follow the keyboard path: steering builds toward full lock at 3.7 per second.
 const Car := preload("res://src/car/car.gd")
 const Track := preload("res://src/tracks/track.gd")
+const CarSetup := preload("res://src/car/car_setup.gd")
 const Sound := preload("res://src/car/motor_sound.gd")
 const DT := 1.0/60
 var car: Car
@@ -59,6 +60,8 @@ func build_curb() -> void:
 
 func reset(start_speed: float, heading := Vector3.FORWARD, at := Vector3.ZERO) -> void:
 	car.place(at,heading,0,0)
+	# Every run starts on tyres in the middle of their temperature window, so runs compare.
+	car.set_tyre_temperature(Car.Tyres.window_centre(car.compound))
 	await physics_frame
 	await physics_frame
 	car.linear_velocity = car.global_transform.basis.z*start_speed
@@ -283,7 +286,58 @@ func run() -> void:
 	car.road_right = Vector3.ZERO
 	print("car across the road, centre 8.0 m right: wheel surfaces ",sideways_surfaces)
 	check(sideways_surfaces[0]==1 and sideways_surfaces[1]==1 and sideways_surfaces[2]==0 and sideways_surfaces[3]==0,"a sideways car's front wheels reach the curb and its rear wheels stay on the road")
+	await setups()
 	quit(1 if failures else 0)
+
+# The plan's braking time in seconds from a speed to 1 m/s, for a setup.
+func planned_stop(from: float, setup: Dictionary) -> float:
+	var seconds := 0.0
+	var v := from
+	while v>1.0:
+		v -= (CarSetup.brake_keep(setup)*(Track.CAR_BRAKING+Track.CAR_BRAKING_AERO*v*v)+v*(Car.DRAG_LINEAR+Car.DRAG_SQUARE*CarSetup.drag(setup)*v)/Car.MASS_KG)*0.001
+		seconds += 0.001
+	return seconds
+
+func stop_from(from: float) -> float:
+	await reset(from)
+	var t := 0.0
+	while (t==0.0 or car.speed>1.0) and t<10.0:
+		await tick(0,0,1)
+		t += DT
+	return t
+
+# Setups (car_setup.gd) against the plan's scaled limits: the least and most wing, the brake
+# balance furthest forward, and long gears in a slipstream.
+func setups() -> void:
+	car.aids = aids_on.duplicate()
+	for wing in [1,CarSetup.WINGS]:
+		var setup := CarSetup.make(wing)
+		car.set_setup(setup)
+		var top := await top_speed_from(55.0)
+		var turn: Vector3 = await step_steer(60.0)
+		var planned_top := minf(Track.CAR_TOP_SPEED*pow(CarSetup.drag(setup),-1.0/3.0),Track.GEARED_TOP_SPEED)
+		var planned_turn := Track.CAR_LATERAL+Track.CAR_LATERAL_AERO*CarSetup.downforce(setup)*3600.0
+		print("wing %d: top speed %.1f m/s (plan %.1f), full lock at 60 m/s %.1f m/s2 (plan %.1f)" % [wing,top,planned_top,turn.x,planned_turn])
+		check(absf(top-planned_top)<planned_top*0.03,"wing %d: the plan's top speed is within 3%% of the car's" % wing)
+		check(absf(turn.x-planned_turn)<planned_turn*0.10,"wing %d: the plan's cornering at 60 m/s is within 10%% of the car's" % wing)
+	var forward := CarSetup.make(CarSetup.BASE_WING,CarSetup.STANDARD,CarSetup.BALANCES[-1])
+	car.set_setup(forward)
+	var forward_stop := await stop_from(68.0)
+	var usual := CarSetup.make(CarSetup.BASE_WING,CarSetup.STANDARD,CarSetup.USUAL_BALANCE)
+	car.set_setup(usual)
+	var usual_stop := await stop_from(68.0)
+	print("braking 68 m/s to 1: %d%% front %.2f s (plan %.2f), %d%% front %.2f s (plan %.2f)" % [roundi(CarSetup.BALANCES[-1]*100),forward_stop,planned_stop(68.0,forward),roundi(CarSetup.USUAL_BALANCE*100),usual_stop,planned_stop(68.0,usual)])
+	check(forward_stop>usual_stop+0.1,"brakes far forward stop the car later")
+	check(absf(forward_stop-planned_stop(68.0,forward))<planned_stop(68.0,forward)*0.12 and absf(usual_stop-planned_stop(68.0,usual))<planned_stop(68.0,usual)*0.12,"the plan's braking for a brake balance is within 12% of the car's")
+	air_tow = Car.TOW_DRAG
+	car.set_setup(CarSetup.base())
+	var standard_tow := await top_speed_from(60.0)
+	car.set_setup(CarSetup.make(CarSetup.BASE_WING,CarSetup.LONG))
+	var long_tow := await top_speed_from(60.0)
+	air_tow = 0.0
+	print("in a full slipstream: standard gears %.1f m/s, long gears %.1f m/s (limit %.1f)" % [standard_tow,long_tow,Track.GEARED_TOP_SPEED/CarSetup.GEARING_SCALE[CarSetup.LONG]])
+	check(long_tow>standard_tow+2.0,"long gears run on to a higher speed in a slipstream")
+	car.set_setup(CarSetup.base())
 
 func top_speed_from(start_speed: float) -> float:
 	await reset(start_speed)

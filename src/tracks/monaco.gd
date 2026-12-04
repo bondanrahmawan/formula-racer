@@ -66,6 +66,8 @@ const BENDS := [
 func build_layout() -> void:
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 22.0
+	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
+	setup_wing = 9
 	# Broaden the hotel hairpin and its neighbouring streets together. Moving only
 	# one leg would put the return road or its embankment across the tunnel approach.
 	var layout := POINTS.duplicate()
@@ -188,7 +190,7 @@ func build_rails() -> void:
 	for side in [-1,1]:
 		for i in range(0,centres.size()-1,2):
 			var s := i*STEP
-			if side==1 and pit_approach(s)>=-8 and pit_approach(s)<pit_length()+8: continue
+			if side*pit_side>0 and pit_approach(s)>=-8 and pit_approach(s)<pit_length()+8: continue
 			var end := mini(i+2,centres.size()-1)*STEP
 			var a := road(s,side*11.4)
 			var b := road(end,side*11.4)

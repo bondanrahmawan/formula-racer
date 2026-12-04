@@ -68,7 +68,7 @@ func open_ground() -> void:
 	car.setup(Color.RED,{"engine":Sound.engine_sample(true),"engine_off":Sound.engine_sample(false),"exhaust":Sound.exhaust_sample(),"curb":Sound.curb_sample(),"shift":Sound.shift_sample(),"pop":Sound.pop_sample(),"tires":Sound.tire_sample(),"impact":Sound.impact_sample()})
 	root.add_child(car)
 	made.append(car)
-	car.paved_right = 0.0
+	car.paved_pit_side = 0.0
 	var on_grass := await coast(car,-1.0,false)
 	var grass_surface := car.wheel_surface.duplicate()
 	var on_gravel := await coast(car,1.0,false)

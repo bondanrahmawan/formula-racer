@@ -9,6 +9,7 @@ const STEP := 2.0
 # Car limits measured with every aid on; tests/car_handling.gd checks them against the car.
 # Cornering m/s² = CAR_LATERAL + CAR_LATERAL_AERO × speed²; braking likewise.
 const CarModel := preload("res://src/car/car.gd")
+const CarSetup := preload("res://src/car/car_setup.gd")
 const CAR_LATERAL := 14.3
 const CAR_LATERAL_AERO := 0.0028
 const CAR_BRAKING := 16.0
@@ -44,6 +45,17 @@ var usual_temp_c := NAN
 var air_temp_c := NAN
 var air_density := 1.0
 var top_speed := CAR_TOP_SPEED
+# The setup the plans are made for (car_setup.gd): the limits above are the base setup's, and
+# a setup scales the downforce, the air drag, the top speed the gearing allows and the braking.
+# setup_wing and setup_gearing are the circuit's usual setup, which the rivals run.
+var setup_wing := CarSetup.BASE_WING
+var setup_gearing := CarSetup.STANDARD
+var car_setup := CarSetup.base()
+var downforce_scale := 1.0
+var drag_scale := 1.0
+var geared_top := GEARED_TOP_SPEED
+var brake_keep := 1.0
+var drive_pull := 1.0
 # Wind in m/s, level, pointing the way the air moves. tailwinds holds its share along the
 # direction of travel at each centreline station (positive pushes the car along, negative is a
 # headwind), and top_speeds the top speed there. Both are empty in still air.
@@ -65,10 +77,10 @@ var floodlights: Node3D
 var floodlight_count := 0
 # The racing line keeps the car centre this far from the centreline, in metres.
 const LINE_LIMIT := 7.2
-# The pit lane runs to the right of the start straight, behind a wall, from pit_from metres
-# before the line to pit_to metres after it. Lateral positions are metres right of the
-# centreline: the fast lane, the box lane in front of the garages, the paved edge and the wall.
-# Each end tapers to or from PIT_JOIN on the road over pit_taper metres.
+# The pit lane runs beside the start straight on the pit_side side, behind a wall, from pit_from
+# metres before the line to pit_to metres after it. Lateral positions are metres out from the
+# centreline toward the pit lane: the fast lane, the box lane in front of the garages, the paved
+# edge and the wall. Each end tapers to or from PIT_JOIN on the road over pit_taper metres.
 const PIT_FAST := 12.0
 const PIT_BOX := 15.0
 const PIT_EDGE := 16.6
@@ -92,6 +104,8 @@ var pit_to := 95.0
 var pit_taper := 80.0
 # Where the first pit box is, in metres from the line.
 var pit_box_from := -42.0
+# The pit lane's side of the start straight: 1 on the right, -1 on the left.
+var pit_side := 1.0
 var ground_size := Vector3(1050,1,1050)
 var ground_centre := Vector3(0,0,-100)
 var speed_limits := PackedFloat32Array()
@@ -265,7 +279,7 @@ static func density_at(metres: float, celsius := NAN) -> float:
 func set_air(celsius: float, wind_velocity: Vector3) -> void:
 	air_temp_c = celsius
 	air_density = density_at(altitude_m,celsius)
-	top_speed = minf(CAR_TOP_SPEED*pow(air_density,-1.0/3.0),GEARED_TOP_SPEED)
+	top_speed = minf(CAR_TOP_SPEED*pow(air_density*drag_scale,-1.0/3.0),geared_top)
 	wind = Vector3(wind_velocity.x,0,wind_velocity.z)
 	tailwinds.clear()
 	top_speeds.clear()
@@ -279,7 +293,22 @@ func set_air(celsius: float, wind_velocity: Vector3) -> void:
 		var along := centres[i+1]-centres[i]
 		along.y = 0.0
 		tailwinds[i] = wind.dot(along.normalized())
-		top_speeds[i] = minf(top_speed*model_top_speed(tailwinds[i])/still,GEARED_TOP_SPEED)
+		top_speeds[i] = minf(top_speed*model_top_speed(tailwinds[i])/still,geared_top)
+
+# The circuit's usual setup: the one the rivals run.
+func default_setup() -> Dictionary:
+	return CarSetup.make(setup_wing,setup_gearing,CarSetup.USUAL_BALANCE)
+
+# Plans from now on are for this setup. The caller plans the speeds again afterwards.
+func set_setup(setup: Dictionary) -> void:
+	if setup==car_setup: return
+	car_setup = setup.duplicate()
+	downforce_scale = CarSetup.downforce(setup)
+	drag_scale = CarSetup.drag(setup)
+	geared_top = GEARED_TOP_SPEED/CarSetup.gear_scale(setup)
+	brake_keep = CarSetup.brake_keep(setup)
+	drive_pull = CarSetup.pull(setup)
+	set_air(air_temp_c,wind)
 
 # The speed in m/s where the drag model's power-limited drive runs out, with this tailwind.
 func model_top_speed(tail_wind: float) -> float:
@@ -308,11 +337,11 @@ func top_speed_at(s: float) -> float:
 # A crosswind adds under 1% to that speed at racing speeds and is left out.
 func air_drag(speed: float, tail_wind := 0.0) -> float:
 	var air := speed-tail_wind
-	return (speed*CarModel.DRAG_LINEAR+CarModel.DRAG_SQUARE*air_density*air*absf(air))/CAR_MASS
+	return (speed*CarModel.DRAG_LINEAR+CarModel.DRAG_SQUARE*drag_scale*air_density*air*absf(air))/CAR_MASS
 
 # The car's net acceleration on the throttle at a speed, in m/s², on level road.
 func drive_accel(speed: float, tail_wind := 0.0) -> float:
-	return minf(CAR_DRIVE_ACCEL,CAR_DRIVE_POWER/(CAR_MASS*maxf(speed,1.0)))-air_drag(speed,tail_wind)
+	return minf(CAR_DRIVE_ACCEL,CAR_DRIVE_POWER*drive_pull/(CAR_MASS*maxf(speed,1.0)))-air_drag(speed,tail_wind)
 
 # Deceleration in m/s² that the slope at station index i adds; negative downhill.
 func climb(i: int) -> float:
@@ -352,7 +381,7 @@ static func dip_load(speed: float, curvature: float) -> float:
 # direction of travel: the downforce follows the car's speed through the air.
 func lateral_limit(speed: float, grip: float, bank := 0.0, curvature := 0.0, tail_wind := 0.0) -> float:
 	var air := maxf(speed-tail_wind,0.0)
-	var aero := grip*CAR_LATERAL_AERO*air_density*air*air
+	var aero := grip*CAR_LATERAL_AERO*downforce_scale*air_density*air*air
 	var load := dip_load(speed,curvature)
 	if bank==0.0: return grip*CAR_LATERAL*load+aero
 	var friction := grip*CAR_LATERAL/GRAVITY
@@ -365,8 +394,8 @@ func corner_limit(bend: float, grip: float, bank := 0.0, curvature := 0.0, tail_
 	var friction := grip*CAR_LATERAL/GRAVITY
 	var need := bend*maxf(cos(bank)-friction*sin(bank),0.3)-curvature*(friction*cos(bank)+sin(bank))
 	var limit := top if top>0.0 else top_speed
-	limit = minf(limit,balance_speed(need,grip*CAR_LATERAL*cos(bank)+GRAVITY*sin(bank),grip*CAR_LATERAL_AERO*air_density,tail_wind))
-	limit = minf(limit,balance_speed(-curvature,(1.0-CREST_LOAD)*GRAVITY,CAR_AERO_LOAD*air_density,tail_wind))
+	limit = minf(limit,balance_speed(need,grip*CAR_LATERAL*cos(bank)+GRAVITY*sin(bank),grip*CAR_LATERAL_AERO*downforce_scale*air_density,tail_wind))
+	limit = minf(limit,balance_speed(-curvature,(1.0-CREST_LOAD)*GRAVITY,CAR_AERO_LOAD*downforce_scale*air_density,tail_wind))
 	return limit
 
 # The speed v in m/s at which need·v² equals grip+aero·(v-tail_wind)²: where a demand that
@@ -398,7 +427,7 @@ func plan_for(curvature: PackedFloat32Array, lengths: PackedFloat32Array, grip: 
 		var next := plan[(j+1)%n]
 		var cornering := clampf(next*next*curvature[j]/lateral_limit(next,grip,bank_into[j] if banked else 0.0,dip(j),tail_at(j)),0.0,1.0)
 		var air := maxf(next-tail_at(j),0.0)
-		var decel := braking*(CAR_BRAKING*dip_load(next,dip(j))+CAR_BRAKING_AERO*air_density*air*air)*sqrt(1.0-cornering*cornering)
+		var decel := braking*brake_keep*(CAR_BRAKING*dip_load(next,dip(j))+CAR_BRAKING_AERO*air_density*air*air)*sqrt(1.0-cornering*cornering)
 		# Air drag and an uphill slope help the brakes; a downhill slope works against them.
 		decel = maxf(decel+air_drag(next,tail_at(j))+climb(j),1.0)
 		plan[j] = minf(plan[j],sqrt(next*next+2.0*decel*lengths[j]))
@@ -548,6 +577,10 @@ func progress(position_3d: Vector3, previous: float) -> float:
 	return result
 
 var wet := false
+# Water on the road, 0 dry to 1 standing water, away from the rubbered line and on it; the
+# road shader blends between them across the line.
+var wetness := 0.0
+var line_wetness := 0.0
 
 func material(color: Color) -> StandardMaterial3D:
 	if not materials.has(color):
@@ -580,9 +613,18 @@ func set_wet(value: bool) -> void:
 		paint(materials[color],color)
 	for ground: ShaderMaterial in ground_materials.values():
 		ground.set_shader_parameter("wet",wet)
-	for m: ShaderMaterial in pavement_materials.values():
-		m.set_shader_parameter("wet",wet)
 	if not wet: hide_wet_lights()
+
+# Water on the road: the road and curbs show it, and the rest of the scenery looks wet while
+# there is a good share of it.
+func set_wetness(off_line: float, on_line: float) -> void:
+	if absf(off_line-wetness)<0.005 and absf(on_line-line_wetness)<0.005 and (off_line>0.3)==wet: return
+	wetness = off_line
+	line_wetness = on_line
+	for m: ShaderMaterial in pavement_materials.values():
+		m.set_shader_parameter("wetness",wetness)
+		m.set_shader_parameter("line_wetness",line_wetness)
+	if (wetness>0.3)!=wet: set_wet(wetness>0.3)
 
 func ribbon(s: float, end: float, left: float, right: float, height: float, color: Color, pavement := Pavement.NONE) -> void:
 	# On a banked road, wide strips are drawn in pieces that match the collision strips.
@@ -600,7 +642,8 @@ func ribbon(s: float, end: float, left: float, right: float, height: float, colo
 		else:
 			var m := ShaderMaterial.new()
 			m.shader = ROAD_SHADER
-			m.set_shader_parameter("wet",wet)
+			m.set_shader_parameter("wetness",wetness)
+			m.set_shader_parameter("line_wetness",line_wetness)
 			m.set_shader_parameter("kerb",pavement==Pavement.KERB)
 			pavement_materials[pavement] = m
 			surface.set_material(m)
@@ -780,7 +823,7 @@ func in_pits(location: Vector3, margin := 0.0) -> bool:
 		var along := direction(s)
 		along.y = 0.0
 		if absf(offset.dot(along.normalized()))>STEP*0.5+margin: continue
-		var lane := offset.dot(across(s))
+		var lane := offset.dot(across(s))*pit_side
 		if lane>PIT_WALL-margin and lane<PIT_EDGE+PIT_GARAGE_DEPTH+margin: return true
 	return false
 
@@ -793,18 +836,25 @@ func pit_approach(s: float) -> float:
 	var d := pit_progress(s)
 	return d-length_m if d>length_m*0.75 else d
 
-# Lateral position of the lane a pitting car follows, d metres into the pit lane.
+# Lateral position (metres right of the centreline, negative on the left) of the lane a pitting
+# car follows, d metres into the pit lane.
 func pit_lane_at(d: float) -> float:
 	var span := pit_length()
-	if d<pit_taper: return lerpf(PIT_JOIN,PIT_FAST,smoothstep(0.0,pit_taper,d))
-	if d>span-pit_taper: return lerpf(PIT_FAST,PIT_JOIN,smoothstep(span-pit_taper,span,d))
-	return PIT_FAST
+	var lane := PIT_FAST
+	if d<pit_taper: lane = lerpf(PIT_JOIN,PIT_FAST,smoothstep(0.0,pit_taper,d))
+	elif d>span-pit_taper: lane = lerpf(PIT_FAST,PIT_JOIN,smoothstep(span-pit_taper,span,d))
+	return lane*pit_side
 
-# Paved width right of the centreline at station s, in metres; 0 away from the pit lane.
-func paved_right(s: float) -> float:
+# Paved width from the centreline out on the pit lane's side at station s, in metres; 0 away
+# from the pit lane.
+func paved_pit_side(s: float) -> float:
 	var d := pit_progress(s)
 	if d>pit_length(): return 0.0
-	return minf(PIT_EDGE,pit_lane_at(d)+3.6)
+	return minf(PIT_EDGE,absf(pit_lane_at(d))+3.6)
+
+# A strip on the pit lane's side between lanes a and b, measured out from the centreline.
+func pit_ribbon(s: float, end: float, a: float, b: float, height: float, color: Color) -> void:
+	ribbon(s,end,minf(a*pit_side,b*pit_side),maxf(a*pit_side,b*pit_side),height,color)
 
 # Metres into the pit lane of car i's box.
 static func grid_station(slot: int) -> float:
@@ -820,12 +870,12 @@ func build_pit_surface(chalk: Color) -> void:
 	for k in range(ceili(span/STEP)):
 		var d := k*STEP
 		var s := LINE+pit_from+d
-		var edge := paved_right(s)
-		var next_edge := paved_right(s+STEP) if d+STEP<=span else edge
-		var a := road(s,HALF_WIDTH)
-		var b := road(s,edge)
-		var c := road(s+STEP,HALF_WIDTH)
-		var e := road(s+STEP,next_edge)
+		var edge := paved_pit_side(s)
+		var next_edge := paved_pit_side(s+STEP) if d+STEP<=span else edge
+		var a := road(s,HALF_WIDTH*pit_side)
+		var b := road(s,edge*pit_side)
+		var c := road(s+STEP,HALF_WIDTH*pit_side)
+		var e := road(s+STEP,next_edge*pit_side)
 		if not batches.has(tarmac):
 			var surface := SurfaceTool.new()
 			surface.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -836,13 +886,15 @@ func build_pit_surface(chalk: Color) -> void:
 			st.set_normal(Vector3.UP)
 			st.add_vertex(v+Vector3.UP*0.011)
 		if d>=pit_taper and d<span-pit_taper:
-			ribbon(s,s+STEP,edge,PIT_EDGE+0.65,0.012,tarmac)
-			ribbon(s,s+STEP,PIT_WALL+0.45,PIT_WALL+0.6,0.02,chalk)
-			ribbon(s,s+STEP,PIT_EDGE-0.15,PIT_EDGE,0.02,chalk)
-			if k%4==0: ribbon(s,s+STEP,PIT_BOX-1.65,PIT_BOX-1.48,0.026,chalk)
+			pit_ribbon(s,s+STEP,edge,PIT_EDGE+0.65,0.012,tarmac)
+			pit_ribbon(s,s+STEP,PIT_WALL+0.45,PIT_WALL+0.6,0.02,chalk)
+			pit_ribbon(s,s+STEP,PIT_EDGE-0.15,PIT_EDGE,0.02,chalk)
+			if k%4==0: pit_ribbon(s,s+STEP,PIT_BOX-1.65,PIT_BOX-1.48,0.026,chalk)
 		elif edge>HALF_WIDTH+0.45 and next_edge>HALF_WIDTH+0.45:
 			var border: SurfaceTool = batches[chalk]
-			for v: Vector3 in [b,b-across(s)*0.18,e,e,b-across(s)*0.18,e-across(s+STEP)*0.18]:
+			var inward := -across(s)*0.18*pit_side
+			var end_inward := -across(s+STEP)*0.18*pit_side
+			for v: Vector3 in [b,b+inward,e,e,b+inward,e+end_inward]:
 				border.set_normal(Vector3.UP)
 				border.add_vertex(v+Vector3.UP*0.027)
 	# The player uses the gold box.
@@ -851,12 +903,12 @@ func build_pit_surface(chalk: Color) -> void:
 		var near := PIT_BOX-1.4
 		var far := PIT_EDGE-0.15
 		var box_color := Color("#c99a45") if i==0 else Color("#666b6f")
-		ribbon(s-3.0,s+3.0,near,far,0.018,box_color)
-		ribbon(s+1.5,s+1.75,near+0.25,near+1.1,0.027,chalk)
-		ribbon(s+1.5,s+1.75,far-1.1,far-0.25,0.027,chalk)
-		ribbon(s-3.0,s-2.85,near,far,0.024,chalk)
-		ribbon(s+2.85,s+3.0,near,far,0.024,chalk)
-		ribbon(s-3.0,s+3.0,near,near+0.15,0.024,chalk)
+		pit_ribbon(s-3.0,s+3.0,near,far,0.018,box_color)
+		pit_ribbon(s+1.5,s+1.75,near+0.25,near+1.1,0.027,chalk)
+		pit_ribbon(s+1.5,s+1.75,far-1.1,far-0.25,0.027,chalk)
+		pit_ribbon(s-3.0,s-2.85,near,far,0.024,chalk)
+		pit_ribbon(s+2.85,s+3.0,near,far,0.024,chalk)
+		pit_ribbon(s-3.0,s+3.0,near,near+0.15,0.024,chalk)
 
 func build_pit_garages(accent: Color) -> void:
 	var garages := preload("res://src/tracks/pit_garages.gd").new()
@@ -865,8 +917,8 @@ func build_pit_garages(accent: Color) -> void:
 	var width := pit_box_at(1)-pit_box_at(0)-0.35
 	for i in range(11):
 		var s := LINE+pit_from+pit_box_at(i)
-		var side := across(s)
-		var frame := Transform3D(Basis(side,Vector3.UP,side.cross(Vector3.UP)),road(s,PIT_EDGE+0.65))
+		var side := across(s)*pit_side
+		var frame := Transform3D(Basis(side,Vector3.UP,side.cross(Vector3.UP)),road(s,(PIT_EDGE+0.65)*pit_side))
 		garages.bay(frame,width,i,accent)
 	garages.finish()
 
@@ -876,13 +928,13 @@ func build_pit_wall() -> void:
 	while d<span-pit_taper-0.5:
 		var piece := minf(8.0,span-pit_taper-d)
 		var s := LINE+pit_from+d+piece*0.5
-		var wall := block(Vector3(0.5,0.9,piece),road(s,PIT_WALL)+Vector3.UP*0.45,Color("#d9d6c8"))
+		var wall := block(Vector3(0.5,0.9,piece),road(s,PIT_WALL*pit_side)+Vector3.UP*0.45,Color("#d9d6c8"))
 		wall.rotation.y = atan2(-direction(s).x,-direction(s).z)
 		make_barrier(wall)
 		d += piece
-	sign_at(LINE+pit_from-12.0,18.5,"PIT IN",4.5,1.3)
-	sign_at(LINE+pit_from+pit_taper,18.5,"%d" % roundi(PIT_SPEED*3.6),2.0,1.2)
-	sign_at(LINE+pit_to-pit_taper*0.4,18.5,"PIT EXIT",4.8,1.25)
+	sign_at(LINE+pit_from-12.0,18.5*pit_side,"PIT IN",4.5,1.3)
+	sign_at(LINE+pit_from+pit_taper,18.5*pit_side,"%d" % roundi(PIT_SPEED*3.6),2.0,1.2)
+	sign_at(LINE+pit_to-pit_taper*0.4,18.5*pit_side,"PIT EXIT",4.8,1.25)
 
 # Gives a scenery piece a collision body that damages the cars that hit it.
 func make_barrier(item: MeshInstance3D, trimesh := false) -> void:
@@ -897,7 +949,7 @@ func verge_floor(s: float, lane: float) -> Vector3:
 
 # Whether a tyre wall may stand at station s on a side (-1 left, 1 right).
 func barrier_allowed(s: float, side: float) -> bool:
-	return not (side>0 and pit_approach(s)>=-8.0 and pit_approach(s)<pit_length()+8.0)
+	return not (side*pit_side>0 and pit_approach(s)>=-8.0 and pit_approach(s)<pit_length()+8.0)
 
 # Tyre walls along both sides of the lap, BARRIER metres out: a striped belt on the face toward
 # the road and dark tyres on top. A wall is left out beside the pit lane, and wherever it would
@@ -1037,7 +1089,7 @@ func build_forest(rng: RandomNumberGenerator, count: int) -> void:
 			if Vector2(centres[j].x-location.x,centres[j].z-location.z).length_squared()<24.0*24.0:
 				too_close = true
 				break
-		if too_close:
+		if too_close or not tree_allowed(location):
 			continue
 		var tree_scale := Vector3(height*0.42,height,height*0.42)
 		trees.append(Transform3D(Basis(Vector3.UP,rng.randf_range(0,TAU)).scaled(tree_scale),forest_floor(location)+Vector3.UP*(height*0.48)))
@@ -1085,6 +1137,10 @@ func tree_mesh(conifer: bool) -> ArrayMesh:
 	surface.set_material(tree_material)
 	surface.index()
 	return surface.commit()
+
+# Whether a tree may stand at this ground point; a circuit leaves out water and buildings.
+func tree_allowed(_location: Vector3) -> bool:
+	return true
 
 func tree_excluded(s: float,side: float) -> bool:
 	return in_landmark_zone(s,side)

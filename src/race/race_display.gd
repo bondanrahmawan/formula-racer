@@ -4,6 +4,8 @@ const CREAM := Color("#fff2d2")
 const INK := Color("#132c30ed")
 const GOLD := Color("#ffcb64")
 var speed_label := Label.new()
+var gear_label := Label.new()
+var message_panel: ColorRect
 var race_label := Label.new()
 var circuit_label := Label.new()
 var signal_label := Label.new()
@@ -117,11 +119,11 @@ func _ready() -> void:
 	map.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(map)
 	panel(Vector2(24,22),Vector2(331,76),INK)
-	place_label(circuit_label,Vector2(40,31),15,GOLD)
+	place_label(circuit_label,Vector2(40,31),15,CREAM)
 	place_label(race_label,Vector2(40,53),23,CREAM)
 	panel(Vector2(988,22),Vector2(268,76),INK)
 	place_label(clock_label,Vector2(1004,29),25,CREAM)
-	place_label(record_label,Vector2(1004,64),15,GOLD)
+	place_label(record_label,Vector2(1004,64),15,CREAM)
 	panel(Vector2(24,586),Vector2(203,28),INK)
 	for k in range(LIGHT_COLORS.size()):
 		var lamp := ColorRect.new()
@@ -132,11 +134,16 @@ func _ready() -> void:
 		add_child(lamp)
 		lights.append(lamp)
 	panel(Vector2(24,620),Vector2(203,76),INK)
-	label("SPEED  /  KM/H",Vector2(40,627),14,GOLD)
-	place_label(speed_label,Vector2(40,647),29,CREAM)
-	panel(Vector2(240,650),Vector2(614,46),INK)
+	label("KM/H",Vector2(40,625),14,CREAM)
+	label("GEAR",Vector2(161,625),14,CREAM)
+	place_label(speed_label,Vector2(38,638),42,CREAM)
+	place_label(gear_label,Vector2(168,638),42,GOLD)
+	panel(Vector2(240,625),Vector2(600,71),INK)
 	condition_panel = get_child(get_child_count()-1)
-	place_label(condition_label,Vector2(256,661),16,CREAM)
+	place_label(condition_label,Vector2(254,628),16,CREAM)
+	condition_label.size = Vector2(574,65)
+	condition_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	condition_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	panel(Vector2(988,104),Vector2(268,58),INK)
 	gap_panel = get_child(get_child_count()-1)
 	place_label(gap_label,Vector2(1004,110),16,CREAM)
@@ -169,9 +176,13 @@ func _ready() -> void:
 	inputs_panel = get_child(get_child_count()-1)
 	place_label(inputs_label,Vector2(891,661),16,CREAM)
 	signal_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	place_label(signal_label,Vector2(140,143),40,CREAM)
-	signal_label.size.x = 1000
-	signal_label.add_theme_constant_override("outline_size",7)
+	panel(Vector2(366,22),Vector2(610,46),INK)
+	message_panel = get_child(get_child_count()-1)
+	place_label(signal_label,Vector2(373,24),20,CREAM)
+	signal_label.size = Vector2(596,42)
+	signal_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	signal_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	signal_label.add_theme_constant_override("outline_size",1)
 	signal_label.add_theme_color_override("font_outline_color",INK)
 	Input.joy_connection_changed.connect(_on_controller_change)
 	_on_controller_change(0,false)
@@ -213,10 +224,15 @@ func _input(event: InputEvent) -> void:
 func show_hints(text: String) -> void:
 	if inputs_label.text==text: return
 	inputs_label.text = text
-	var width := inputs_label.get_combined_minimum_size().x+32.0
-	inputs_panel.size.x = maxf(width,200.0)
+	var font := inputs_label.get_theme_font("font")
+	var width := font.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,inputs_label.get_theme_font_size("font_size")).x+32.0
+	inputs_panel.size.x = clampf(width,200.0,400.0)
 	inputs_panel.position.x = 1256.0-inputs_panel.size.x
 	inputs_label.position.x = inputs_panel.position.x+16.0
+	inputs_label.size = Vector2(inputs_panel.size.x-32.0,46)
+	inputs_label.position.y = inputs_panel.position.y
+	inputs_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	inputs_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 func panel(pos: Vector2, dimensions: Vector2, color: Color) -> void:
 	var rect := ColorRect.new()
@@ -268,5 +284,9 @@ func show_race(position_text: String,lap: String,time: String,record: String,ban
 	race_label.text = position_text+"     "+lap
 	clock_label.text = time
 	record_label.text = record
-	speed_label.text = "%03d    G%d" % [roundi(speed*3.6),gear]
+	speed_label.text = str(roundi(speed*3.6))
+	gear_label.text = str(gear)
+	message_panel.visible = not banner.is_empty()
+	message_panel.position.y = 92 if start_panel.visible else 22
+	signal_label.position.y = message_panel.position.y+2
 	signal_label.text = banner

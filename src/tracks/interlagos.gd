@@ -72,10 +72,14 @@ const BENDS := [
 func build_layout() -> void:
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 24.0
+	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
+	setup_wing = 9
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	pit_from = -220.0
 	pit_to = 150.0
 	pit_box_from = -100.0
+	# The pit lane runs on the left of the start straight, inside the lap.
+	pit_side = -1.0
 	apply_profile(PROFILE,LAP_METRES)
 	# The sprint ends after the Senna S and Curva do Sol.
 	sprint_finish = bends[1].y+50
@@ -114,11 +118,11 @@ func build_landmarks() -> void:
 func build_scenery() -> void:
 	build_start_bridge("I N T E R L A G O S")
 	build_corner_boards(BENDS,[0, 2, 3, 5, 6, 8])
-	# Pit garages on one side of the start straight and a grandstand on the other.
+	# Pit garages on the left of the start straight and a grandstand on the right.
 	build_pit_garages(Color("#2f7a5a"))
 	for section in range(4):
-		grandstand(LINE-60+section*29,-18,27.5,5,Color("#488369"),true)
-	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
+		grandstand(LINE-60+section*29,18,27.5,5,Color("#488369"),true)
+	crowd_spots.append(road(LINE-15,26)+Vector3.UP*3.0)
 	# A second stand on the outside of the Senna S.
 	var corner := bends[0]
 	var middle := (corner.x+corner.y)*0.5

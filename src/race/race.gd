@@ -1,7 +1,7 @@
 extends Node3D
 
 const Track := preload("res://src/tracks/track.gd")
-const COURSE_SCRIPTS := {"monza":preload("res://src/tracks/monza.gd"), "spa":preload("res://src/tracks/spa.gd"), "suzuka":preload("res://src/tracks/suzuka.gd"), "imola":preload("res://src/tracks/imola.gd"), "interlagos":preload("res://src/tracks/interlagos.gd"), "silverstone":preload("res://src/tracks/silverstone.gd"), "monaco":preload("res://src/tracks/monaco.gd"), "zandvoort":preload("res://src/tracks/zandvoort.gd"), "mexico":preload("res://src/tracks/mexico.gd"), "bahrain":preload("res://src/tracks/bahrain.gd")}
+const COURSE_SCRIPTS := {"monza":preload("res://src/tracks/monza.gd"), "spa":preload("res://src/tracks/spa.gd"), "suzuka":preload("res://src/tracks/suzuka.gd"), "imola":preload("res://src/tracks/imola.gd"), "interlagos":preload("res://src/tracks/interlagos.gd"), "silverstone":preload("res://src/tracks/silverstone.gd"), "monaco":preload("res://src/tracks/monaco.gd"), "zandvoort":preload("res://src/tracks/zandvoort.gd"), "mexico":preload("res://src/tracks/mexico.gd"), "bahrain":preload("res://src/tracks/bahrain.gd"), "jeddah":preload("res://src/tracks/jeddah.gd"), "spielberg":preload("res://src/tracks/spielberg.gd"), "austin":preload("res://src/tracks/austin.gd"), "hungaroring":preload("res://src/tracks/hungaroring.gd"), "barcelona":preload("res://src/tracks/barcelona.gd"), "montreal":preload("res://src/tracks/montreal.gd")}
 const Car := preload("res://src/car/car.gd")
 const Sound := preload("res://src/car/motor_sound.gd")
 const Display := preload("res://src/race/race_display.gd")
@@ -19,6 +19,7 @@ var control := RaceControl.new()
 var finish_reveal := -1.0
 var finish_crowd: AudioStreamPlayer3D
 var hud := Display.new()
+var radio := preload("res://src/race/race_engineer.gd").new()
 var countdown := 3.0
 var elapsed := 0.0
 var finished := false
@@ -34,7 +35,10 @@ var rumble := Vector2.ZERO
 var rumble_sent := Vector2.ZERO
 var rumble_age := 0
 # The nose camera sits above the front of the cockpit and looks along the car.
-const NOSE_EYE := Vector3(0,0.98,0.45)
+const NOSE_EYE := Vector3(0,1.03,0.22)
+const GRID_SHOT := 1.65
+var grid_intro := 0.0
+var bay := preload("res://src/race/showroom_bay.gd").new()
 
 const Profile := preload("res://src/data/driver_profile.gd")
 const Menu := preload("res://src/race/race_menu.gd")
@@ -51,6 +55,7 @@ const RIVAL_LAP_FACTOR := 1.03
 # length, so that longer races end on heavier-worn tyres and start heavier.
 const FUEL_PER_LAP_KG := 6.0
 const Tyres := preload("res://src/car/tyres.gd")
+const CarSetup := preload("res://src/car/car_setup.gd")
 const WEAR_PER_LAP := 0.30
 # Seconds stationary in the box while four new tyres go on.
 const PIT_SERVICE := 2.6
@@ -82,8 +87,31 @@ var championship := false
 var current_round := 0
 var awarded := false
 var judged := {}
-# Weather for the current session; "Random" rain comes up this often.
+# Weather for the current session; "Random" rain comes up this often. wet is whether rain is
+# falling now; session_wet whether it fell at the start, which the speed plans are made for.
 var wet := false
+var session_wet := false
+# Water on the road, 0 dry to 1 standing water: away from the rubbered line and on it. Rain
+# soaks the road in RAIN_SOAK seconds; once it stops the line dries in DRY_LINE seconds and the
+# rest of the road in DRY_OFF_LINE. With Weather on "Changing", a race may see the rain start
+# or stop once, CHANGE_CHANCE of the time, between these shares of its expected length.
+var wetness := 0.0
+var line_wetness := 0.0
+var rain_change_at := -1.0
+const RAIN_SOAK := 60.0
+const DRY_LINE := 120.0
+const DRY_OFF_LINE := 300.0
+const CHANGE_CHANCE := 0.6
+const CHANGE_FROM := 0.15
+const CHANGE_TO := 0.6
+# In sunshine a dry road is this much warmer than the air, in °C.
+const ROAD_SUN := 8.0
+# Race starts follow a formation lap: tyres are this far below the middle of their window.
+const FORMATION_BELOW := 15.0
+# A rival changes to the tyre that suits the road once the water is past the switch point by
+# this margin, plus its own share of TYRE_CALL_SPREAD.
+const TYRE_CALL_MARGIN := 0.05
+const TYRE_CALL_SPREAD := 0.08
 # Night for the current circuit, from Time of day: Circuit runs real night races at night.
 var night := false
 const RAIN_CHANCE := 0.35
@@ -140,6 +168,47 @@ const Guide := preload("res://src/race/racing_guide.gd")
 var guide := Guide.new()
 var guide_key := ""
 # The player's own speed plan, for the racing-line guide and the driving-school targets.
+# Rival mistakes. At each braking zone a rival may make one: MISTAKE_CHANCE for its skill
+# level, Easy to Expert, raised by water on the racing line, by tyres worn past 40%, by damage
+# and by tyres outside their temperature window. A late brake carries a share more speed into
+# the corner, a lock-up stamps on the brake without ABS, and an exit slide opens the throttle fully
+# with the traction and stability aids off. No mistakes under the safety car or VSC.
+enum { LATE_BRAKE, LOCK_UP, EXIT_SLIDE }
+const MISTAKE_CHANCE := [0.025,0.012,0.007,0.004]
+const MISTAKE_WET := 3.0
+const MISTAKE_WORN := 2.0
+const MISTAKE_DAMAGE := 3.0
+const MISTAKE_TYRE_HEAT := 4.0
+const MISTAKE_KINDS := [0.5,0.25,0.25]
+const LATE_BRAKE_EXTRA := Vector2(0.23,0.28)
+const LOCK_UP_TIME := 0.6
+# A lock-up stamps on the brake: pedal pressure as a multiple of normal full braking.
+const LOCK_UP_PEDAL := 2.2
+const EXIT_SLIDE_TIME := 1.2
+# Metres after one roll before the next braking zone can roll again.
+const MISTAKE_SPACING := 250.0
+var mistake_kind := PackedInt32Array()
+var mistake_apex := PackedFloat32Array()
+var mistake_extra := PackedFloat32Array()
+var mistake_timer := PackedFloat32Array()
+var next_roll := PackedFloat32Array()
+var mistakes := PackedInt32Array()
+var mistake_rng := RandomNumberGenerator.new()
+# Tests can switch mistakes off, or force one kind at a rival's next braking zone.
+var rival_mistakes := true
+var forced_mistake := -1
+# Qualifying: the rivals leave the qualifying start one after another, QUALIFYING_GAP seconds
+# apart in a random order behind the driver, and each has QUALIFYING_ATTEMPTS flying laps to
+# set a clean time. After the driver's lap the provisional grid shows; the session ends when
+# every rival is done, or QUALIFYING_WAIT seconds later, when the rest are estimated.
+const QUALIFYING_GAP := 8.0
+const QUALIFYING_ATTEMPTS := 2
+const QUALIFYING_WAIT := 150.0
+var qualifying_queue: Array[int] = []
+var qualifying_done: Array[bool] = []
+var qualifying_final := false
+var qualifying_done_at := -1.0
+var qualifying_clock := 0.0
 const PLAYER_GRIP := 0.90
 const PLAYER_BRAKING := 0.84
 var player_plan := PackedFloat32Array()
@@ -185,12 +254,15 @@ var orbit := 0.6
 var showroom_clock := 0.0
 var music_voice := AudioStreamPlayer.new()
 var wind_voice := AudioStreamPlayer.new()
+var road_voice := AudioStreamPlayer.new()
 var fast_wind_voice := AudioStreamPlayer.new()
 var crowd_voices: Array[AudioStreamPlayer3D] = []
 var crowd_stream: AudioStreamWAV
 
 func _ready() -> void:
 	add_child(events)
+	bay.position = Vector3(0,2000,0)
+	add_child(bay)
 	control.race = self
 	add_child(control)
 	profile.load_driver()
@@ -218,7 +290,7 @@ func _ready() -> void:
 	add_child(sun)
 	add_child(effects)
 	add_child(guide)
-	sounds = {"engine":Sound.engine_sample(true),"engine_off":Sound.engine_sample(false),"exhaust":Sound.exhaust_sample(),"curb":Sound.curb_sample(),"shift":Sound.shift_sample(),"pop":Sound.pop_sample(),"tires":Sound.tire_sample(),"impact":Sound.impact_sample()}
+	sounds = {"engine":Sound.engine_sample(true),"engine_low":Sound.engine_sample(true,true),"engine_off":Sound.engine_sample(false),"exhaust":Sound.exhaust_sample(),"turbo":Sound.turbo_sample(),"curb":Sound.curb_sample(),"shift":Sound.shift_sample(),"pop":Sound.pop_sample(),"tires":Sound.tire_sample(),"impact":Sound.impact_sample()}
 	configure_grid()
 	add_child(camera)
 	camera.fov = 65
@@ -226,7 +298,11 @@ func _ready() -> void:
 	camera.current = true
 	camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(hud)
+	radio.race = self
+	hud.add_child(radio)
 	hud.set_course(track.centres,Profile.CIRCUITS[profile.circuit])
+	road_voice.stream = Sound.road_sample()
+	add_child(road_voice)
 	wind_voice.stream = Sound.wind_sample()
 	add_child(wind_voice)
 	fast_wind_voice.stream = Sound.fast_wind_sample()
@@ -242,6 +318,9 @@ func _ready() -> void:
 	menu.team_previewed.connect(cars[0].set_team)
 	menu.team_selected.connect(configure_grid)
 	menu.settings_changed.connect(apply_options)
+	menu.setup_changed.connect(refresh_guide)
+	menu.usual_setup = func() -> Dictionary: return track.default_setup()
+	menu.setup_report = setup_report
 	Input.joy_connection_changed.connect(controller_changed)
 	apply_options()
 	set_weather(false)
@@ -317,6 +396,8 @@ func configure_grid() -> void:
 	rival_bias.resize(cars.size())
 	lap_pace.resize(cars.size())
 	defended.resize(cars.size())
+	for list in [mistake_kind,mistake_apex,mistake_extra,mistake_timer,next_roll,mistakes]: list.resize(cars.size())
+	qualifying_done.resize(cars.size())
 	if is_instance_valid(track): plan_rivals()
 
 func load_circuit() -> void:
@@ -329,8 +410,11 @@ func load_course(script: GDScript) -> void:
 		remove_child(track)
 		track.free()
 	track = script.new()
-	track.wet = wet
+	track.wet = wetness>0.3
+	track.wetness = wetness
+	track.line_wetness = line_wetness
 	add_child(track)
+	track.set_setup(track.default_setup())
 	apply_air()
 	if env!=null: refresh_night()
 	planned_key = ""
@@ -342,14 +426,42 @@ func load_course(script: GDScript) -> void:
 
 # The guide and the school targets use the player's plan for the current weather.
 func refresh_guide() -> void:
-	var compound := cars[0].compound if mode=="race" and session_active and not cars.is_empty() else Tyres.SOFT
-	var key := "%d %d %d %d %s" % [track.get_instance_id(),int(wet),int(profile.options.racing_line),compound,air_key()]
+	var compound := cars[0].compound if mode=="race" and session_active and not cars.is_empty() else Tyres.suited(1.0 if session_wet else 0.0)
+	var own := player_setup()
+	var key := "%d %d %d %d %s %s" % [track.get_instance_id(),int(session_wet),int(profile.options.racing_line),compound,air_key(),str(own)]
 	if key==guide_key: return
 	guide_key = key
-	var grip := Car.WET_GRIP if wet else 1.0
-	grip *= Tyres.GRIP[compound]
+	var grip := Tyres.road_grip(compound,1.0 if session_wet else 0.0)
+	track.set_setup(own)
 	player_plan = track.speed_plan(PLAYER_GRIP*grip,PLAYER_BRAKING*grip)
+	track.set_setup(track.default_setup())
 	guide.build(track,player_plan,int(profile.options.racing_line))
+
+# The driver's setup for the selected circuit: the one saved in the profile, or the circuit's
+# usual setup.
+func player_setup() -> Dictionary:
+	return CarSetup.checked(profile.setups.get(profile.circuit),track.default_setup())
+
+# For the setup page: what the driver's setup gives against the circuit's usual one, from the
+# speed plan in the dry at the circuit's usual air: top speed, cornering grip at 200 km/h and
+# the guide's lap.
+func setup_report() -> String:
+	var own := player_setup()
+	var usual := track.default_setup()
+	var figures := []
+	for setup in [own,usual]:
+		track.set_setup(setup)
+		var plan := track.speed_plan(PLAYER_GRIP,PLAYER_BRAKING)
+		var corner := track.lateral_limit(200.0/3.6,1.0)
+		figures.append([track.top_speed,corner,track.estimate_plan(plan,track.line_length)])
+	track.set_setup(usual)
+	var lines := PackedStringArray()
+	lines.append("Top speed %d km/h    ·    cornering at 200 km/h %.1f g" % [roundi(figures[0][0]*3.6),figures[0][1]/Car.GRAVITY])
+	var gap: float = figures[0][2]-figures[1][2]
+	if own==usual: lines.append("Guide lap %s    ·    the circuit's usual setup" % Profile.clock_time(figures[0][2]))
+	else: lines.append("Guide lap %s    ·    %s%.2f s against the usual setup (%s)" % [Profile.clock_time(figures[0][2]),"+" if gap>=0.0 else "−",absf(gap),CarSetup.describe(usual)])
+	return "
+".join(lines)
 
 func build_crowd() -> void:
 	finish_crowd = null
@@ -369,10 +481,10 @@ func build_crowd() -> void:
 
 func plan_rivals() -> void:
 	var skill := int(profile.options.rival_skill)
-	var key := "%d %d %s %s" % [skill,int(wet),str(team_ids),air_key()]
+	var key := "%d %d %s %s" % [skill,int(session_wet),str(team_ids),air_key()]
 	if key==planned_key: return
 	planned_key = key
-	var grip := Car.WET_GRIP if wet else 1.0
+	var grip := Car.WET_GRIP if session_wet else 1.0
 	track.plan_speeds(SKILL_GRIP[skill]*grip,SKILL_BRAKING[skill]*grip)
 	var lap := track.estimate_lap()
 	driver_lines.resize(team_ids.size())
@@ -385,7 +497,7 @@ func plan_rivals() -> void:
 			driver_pedal[i] = 0.40
 			continue
 		var style: Vector4 = Teams.STYLE[team_ids[i]]
-		var cache_key := "%d %d %d %s" % [skill,int(wet),team_ids[i],air_key()]
+		var cache_key := "%d %d %d %s" % [skill,int(session_wet),team_ids[i],air_key()]
 		if not style_cache.has(cache_key):
 			var braking := minf(SKILL_BRAKING[skill]*style.z,0.95)*grip
 			style_cache[cache_key] = track.styled_driver(style.x,style.y,SKILL_GRIP[skill]*grip,braking,lap)
@@ -461,6 +573,7 @@ func apply_options() -> void:
 		cars[0].aids = {"steering":profile.options.steering_aid,"traction":profile.options.traction_aid,"abs":profile.options.abs,"stability":profile.options.stability_aid}
 
 func open_home() -> void:
+	radio.dismiss()
 	reset_trackside()
 	var retired := score_left_round()
 	session_active = false
@@ -480,6 +593,10 @@ func open_home() -> void:
 
 # The menu shows the player's car alone before the start gantry, with the camera circling it.
 func show_showroom() -> void:
+	bay.hide()
+	sun.show()
+	camera.environment = null
+	shadow_pads[0].visible = profile.options.detail!=1
 	for i in range(1,cars.size()): cars[i].visible = false
 	for tag in name_tags: tag.visible = false
 	var car := cars[0]
@@ -494,6 +611,17 @@ func show_showroom() -> void:
 
 func showroom_frame() -> void:
 	if session_active or not menu.visible or cars.is_empty() or not is_instance_valid(track): return
+	var in_bay := menu.page=="teams"
+	if in_bay!=bay.visible:
+		bay.visible = in_bay
+		sun.visible = not in_bay
+		camera.environment = bay.lighting if in_bay else null
+		shadow_pads[0].visible = not in_bay and profile.options.detail!=1
+		if in_bay:
+			cars[0].place(bay.position,Vector3.BACK,0,0)
+		else:
+			var station := Track.LINE-16.0
+			cars[0].place(track.road(station),track.direction(station),station,0,track.surface_up(station))
 	var now := Time.get_ticks_msec()/1000.0
 	orbit = fmod(orbit+clampf(now-showroom_clock,0.0,0.1)*0.22,TAU)
 	showroom_clock = now
@@ -503,7 +631,7 @@ func showroom_frame() -> void:
 	camera.look_at(centre)
 	# Shift the view so the car sits right of the menu panel.
 	camera.global_position -= camera.global_transform.basis.x*2.3
-	if wet: rain.global_position = centre+Vector3.UP*16.0
+	if wet and not in_bay: rain.global_position = centre+Vector3.UP*16.0
 
 # Headless runs (the tests) only record that music is wanted: a stream still playing at exit
 # there leaves its playback object behind.
@@ -525,7 +653,7 @@ func start_ambience() -> void:
 	ambience_on = true
 	if DisplayServer.get_name()=="headless": return
 	for voice in crowd_voices: voice.play()
-	for voice in [wind_voice,fast_wind_voice]:
+	for voice in [wind_voice,fast_wind_voice,road_voice]:
 		voice.volume_db = -80
 		voice.play()
 
@@ -534,13 +662,23 @@ func stop_ambience() -> void:
 	for voice in crowd_voices: voice.stop()
 	wind_voice.stop()
 	fast_wind_voice.stop()
+	road_voice.stop()
 
 func update_wind() -> void:
-	var speed := cars[0].speed
+	var car := cars[0]
+	var speed := maxf(0.0,car.speed-car.wind.dot(car.global_transform.basis.z))
 	var rush := smoothstep(10.0,78.0,speed)
 	var upper := smoothstep(46.0,82.0,speed)
 	var gain := float(profile.options.effects)*(1.0 if int(profile.options.camera)==1 else 0.72)
-	wind_voice.volume_db = linear_to_db(maxf(0.00001,0.16*rush*gain))
+	var contact := 0.0
+	for wheel in range(4):
+		if car.wheel_grounded[wheel]:
+			var rough := car.wheel_surface[wheel]>=Car.GRASS
+			contact += (0.52 if rough else 0.25)+0.10*car.wheel_water[wheel]
+	var rolling := smoothstep(1.0,52.0,car.speed)
+	road_voice.pitch_scale = 0.58+0.8*rolling
+	road_voice.volume_db = linear_to_db(maxf(0.00001,0.12*contact*rolling*gain))
+	wind_voice.volume_db = linear_to_db(maxf(0.00001,0.14*rush*gain))
 	wind_voice.pitch_scale = 0.74+0.36*rush
 	fast_wind_voice.volume_db = linear_to_db(maxf(0.00001,0.105*upper*gain))
 	fast_wind_voice.pitch_scale = 0.85+0.30*upper
@@ -553,6 +691,10 @@ func reset_trackside() -> void:
 	finish_crowd = null
 
 func start_session(kind: String) -> void:
+	bay.hide()
+	sun.show()
+	camera.environment = null
+	shadow_pads[0].visible = profile.options.detail!=1
 	reset_trackside()
 	configure_grid()
 	mode = kind
@@ -571,8 +713,11 @@ func start_session(kind: String) -> void:
 	mark_running_round()
 
 func reset_grid() -> void:
+	radio.reset()
 	countdown_total = 3.0+(start_rng.randf_range(0.2,1.2) if mode=="race" or mode=="sprint" else 0.0)
 	countdown = countdown_total
+	grid_intro = GRID_SHOT if session_active and mode in ["race","sprint"] else 0.0
+	reset_weather()
 	reaction = -1.0
 	throttle_at_out = false
 	start_reported = mode!="race"
@@ -607,6 +752,16 @@ func reset_grid() -> void:
 	rival_bias.fill(0.0)
 	lap_pace.fill(1.0)
 	defended.fill(-1)
+	mistake_kind.fill(-1)
+	mistake_timer.fill(-1.0)
+	next_roll.fill(-INF)
+	mistakes.fill(0)
+	mistake_rng.seed = 404
+	qualifying_done.fill(false)
+	qualifying_final = false
+	qualifying_done_at = -1.0
+	qualifying_clock = 0.0
+	qualifying_times.clear()
 	pit_phase.fill(0)
 	pit_called.fill(false)
 	pit_timer.fill(0.0)
@@ -650,17 +805,35 @@ func reset_grid() -> void:
 		passes.append(times)
 		# Races start with fuel for the distance and new tyres; other sessions carry a
 		# light, fixed load and do not wear tyres, so their lap times compare.
+		# On a wet road every car starts on the rain tyre that suits it, the player too when a
+		# slick was chosen. A race starts after a formation lap, a little below the tyres'
+		# window; other sessions start on warm tyres.
+		car.wetness = wetness
+		car.line_wetness = line_wetness
+		# The driver runs their own setup for this circuit; the rivals run the circuit's usual one.
+		car.set_setup(player_setup() if i==0 else track.default_setup())
 		if mode=="race":
 			var compound := int(profile.options.start_tyre) if i==0 else Tyres.SOFT
 			if i>0 and i%3==0 and race_laps>Tyres.estimated_laps(Tyres.SOFT): compound = Tyres.HARD
+			if Tyres.is_slick(compound): compound = suited_tyre(compound)
 			car.prepare(FUEL_PER_LAP_KG*(race_laps*1.02+0.1),FUEL_PER_LAP_KG/track.length_m,WEAR_PER_LAP/track.length_m,compound)
+			car.set_tyre_temperature(Tyres.window_centre(compound)-FORMATION_BELOW)
 		else:
-			car.prepare(FUEL_PER_LAP_KG,0.0,0.0)
+			car.prepare(FUEL_PER_LAP_KG,0.0,0.0,suited_tyre(Tyres.SOFT))
+			car.set_tyre_temperature(Tyres.window_centre(car.compound))
 		next_compound[i] = car.compound
 		var clock := Timing.new()
 		clock.sector_splits = track.sector_splits
 		clock.last_legal = station
 		clocks.append(clock)
+	if mode=="qualify":
+		qualifying_queue.clear()
+		for i in range(1,cars.size()): qualifying_queue.append(i)
+		for k in range(qualifying_queue.size()-1,0,-1):
+			var j := qualifying_rng.randi_range(0,k)
+			var swap := qualifying_queue[k]
+			qualifying_queue[k] = qualifying_queue[j]
+			qualifying_queue[j] = swap
 	refresh_guide()
 	camera_direction = track.direction(cars[0].s)
 	update_camera(1.0,true)
@@ -847,35 +1020,105 @@ func qualifying_start() -> float:
 			slowest = station
 	return slowest
 
+# Ends qualifying now. A rival that has not finished keeps its best clean lap so far, or is
+# given an estimate from the planned lap and its pace.
 func finish_qualifying() -> void:
 	finished = true
+	qualifying_final = true
 	stop_rumble()
-	qualifying_times.clear()
-	qualifying_times[0] = clocks[0].session_best
+	if not qualifying_done[0]: qualifying_times[0] = clocks[0].session_best
 	var wobble: float = SKILL_WOBBLE[int(profile.options.rival_skill)]
 	for i in range(1,cars.size()):
-		qualifying_times[i] = track.estimate_lap()*RIVAL_LAP_FACTOR/cars[i].pace*(1.0+qualifying_rng.randf_range(-wobble,wobble))
+		if qualifying_done[i]: continue
+		var best := clocks[i].session_best
+		qualifying_times[i] = best if best>0 else track.estimate_lap()*RIVAL_LAP_FACTOR/cars[i].pace*(1.0+qualifying_rng.randf_range(-wobble,wobble))
+	show_qualifying(true)
+	hud.visible = false
+	get_tree().paused = true
+	menu.show_page("results")
+
+# The grid from the laps set so far: timed cars by lap time, then the rest.
+func show_qualifying(final: bool) -> void:
 	grid_order.clear()
 	for i in range(cars.size()): grid_order.append(i)
 	grid_order.sort_custom(func(a: int,b: int) -> bool:
-		var ta: float = qualifying_times[a]
-		var tb: float = qualifying_times[b]
+		var ta: float = qualifying_times.get(a,0.0)
+		var tb: float = qualifying_times.get(b,0.0)
 		if ta>0 and tb>0: return ta<tb
 		if ta>0 or tb>0: return ta>0
 		return a<b
 	)
 	var place := grid_order.find(0)+1
-	var own: float = qualifying_times[0]
-	menu.summary = "Grid position P%d    ·    %s" % [place,Profile.clock_time(own) if own>0 else "No valid lap"]
+	var own: float = qualifying_times.get(0,0.0)
+	menu.summary = "Grid position P%d%s    ·    %s" % [place,"" if final else " provisional",Profile.clock_time(own) if own>0 else "No valid lap"]
 	var rows := PackedStringArray(["Pos\tDriver\tLap"])
 	for position in range(grid_order.size()):
 		var i := grid_order[position]
-		var t: float = qualifying_times[i]
-		rows.append("%d\t%s\t%s" % [position+1,driver_name(i),Profile.clock_time(t) if t>0 else "No time"])
+		var t: float = qualifying_times.get(i,0.0)
+		var shown := Profile.clock_time(t) if t>0 else "No time"
+		if t<=0 and not final and not qualifying_done[i]: shown = "On track" if cars[i].visible else "In the pits"
+		rows.append("%d\t%s\t%s" % [position+1,driver_name(i),shown])
 	menu.report = "\n".join(rows)
+
+# The driver's qualifying is over: a clean lap, or a retirement. The car leaves the track and
+# the provisional grid shows while the rivals finish their laps.
+func player_qualified() -> void:
+	qualifying_times[0] = clocks[0].session_best
+	qualifying_done[0] = true
+	qualifying_done_at = elapsed
+	stop_rumble()
+	park(0)
+	if not qualifying_done.has(false):
+		finish_qualifying()
+		return
+	show_qualifying(false)
 	hud.visible = false
-	get_tree().paused = true
 	menu.show_page("results")
+
+# A rival has set a clean lap, or used its attempts: it leaves the track.
+func rival_qualified(i: int) -> void:
+	qualifying_times[i] = clocks[i].session_best
+	qualifying_done[i] = true
+	park(i)
+
+func park(i: int) -> void:
+	var car := cars[i]
+	car.visible = false
+	car.freeze = true
+	car.collision_layer = 0
+	car.collision_mask = 0
+	car.stop_audio()
+
+# Sends each rival out in turn once the start is clear, refreshes the provisional grid, and
+# ends qualifying when everyone is done or the wait runs out.
+func run_qualifying(dt: float) -> void:
+	var station := qualifying_start()
+	var lane := track.line_at(station)
+	var spot := track.road(station,lane)
+	for k in range(qualifying_queue.size()):
+		var i := qualifying_queue[k]
+		var car := cars[i]
+		if car.visible or qualifying_done[i] or elapsed<(k+1)*QUALIFYING_GAP: continue
+		var clear := true
+		for other in cars:
+			if other.visible and other.global_position.distance_to(spot)<25.0: clear = false
+		if not clear: break
+		car.place(spot,track.direction(station),station,lane,track.surface_up(station))
+		car.visible = true
+		car.freeze = false
+		car.collision_layer = 2
+		car.collision_mask = 3
+		car.set_tyre_temperature(Tyres.window_centre(car.compound))
+		clocks[i].last_legal = station
+		break
+	if not qualifying_done[0]: return
+	if not qualifying_done.has(false) or elapsed-qualifying_done_at>QUALIFYING_WAIT:
+		finish_qualifying()
+		return
+	qualifying_clock += dt
+	if qualifying_clock>=0.5:
+		qualifying_clock = 0.0
+		show_qualifying(false)
 
 func stop_rumble() -> void:
 	rumble = Vector2.ZERO
@@ -909,6 +1152,7 @@ func update_rumble() -> void:
 			Input.start_joy_vibration(device,rumble.x,rumble.y,0.15)
 
 func toggle_camera() -> void:
+	grid_intro = 0.0
 	profile.options.camera = 1-int(profile.options.camera)
 	profile.save_driver()
 	update_camera(1.0,true)
@@ -917,7 +1161,7 @@ func toggle_camera() -> void:
 # and from qualifying into the race.
 func roll_weather() -> void:
 	var choice := int(profile.options.weather)
-	var rain_falls := choice==1 or (choice==2 and qualifying_rng.randf()<RAIN_CHANCE)
+	var rain_falls := choice==1 or (choice==2 and qualifying_rng.randf()<RAIN_CHANCE) or (choice==3 and qualifying_rng.randf()<0.5)
 	session_air_offset = qualifying_rng.randf_range(-AIR_SPREAD_C,AIR_SPREAD_C)
 	session_wind = Vector3.FORWARD.rotated(Vector3.UP,qualifying_rng.randf_range(0.0,TAU))*qualifying_rng.randf_range(0.0,MOST_WIND)
 	set_weather(rain_falls)
@@ -952,18 +1196,65 @@ func air_key() -> String:
 	return "%.4f %.2f %.2f" % [track.air_density,track.wind.x,track.wind.z]
 
 func set_weather(value: bool) -> void:
+	session_wet = value
+	set_raining(value)
+	wetness = 1.0 if wet else 0.0
+	line_wetness = wetness
+	for car in car_pool:
+		car.plan_grip = Car.WET_GRIP if wet else 1.0
+		car.wetness = wetness
+		car.line_wetness = line_wetness
+	if is_instance_valid(track):
+		track.set_wetness(wetness,line_wetness)
+		apply_air()
+		plan_rivals()
+
+# Rain starts or stops: the sky, the falling rain and its sound. The water on the road follows
+# over time.
+func set_raining(value: bool) -> void:
 	wet = value
 	apply_sky()
 	rain.emitting = wet
 	rain.visible = wet
 	if wet and session_active and not rain_voice.playing and DisplayServer.get_name()!="headless": rain_voice.play()
 	elif not wet: rain_voice.stop()
-	effects.wet = wet
-	for car in cars: car.weather_grip = Car.WET_GRIP if wet else 1.0
-	if is_instance_valid(track):
-		track.set_wet(wet)
-		apply_air()
-		plan_rivals()
+
+# Rain soaks the road; without it the rubbered line dries first, then the rest. The road looks
+# wet, and the cars throw spray and leave no rubber, while it holds water.
+func update_weather(dt: float) -> void:
+	if rain_change_at>=0.0 and elapsed>=rain_change_at:
+		rain_change_at = -1.0
+		set_raining(not wet)
+		notify_driver("Rain starting" if wet else "Rain stopping · the line will dry first")
+	if wet:
+		wetness = minf(1.0,wetness+dt/RAIN_SOAK)
+		line_wetness = minf(1.0,line_wetness+dt/RAIN_SOAK)
+	else:
+		wetness = maxf(0.0,wetness-dt/DRY_OFF_LINE)
+		line_wetness = minf(wetness,maxf(0.0,line_wetness-dt/DRY_LINE))
+	track.set_wetness(wetness,line_wetness)
+	effects.wet = wetness>0.3
+
+# Whether this compound suits the road's water now: any slick on a dry line.
+func tyre_suits(compound: int) -> bool:
+	var best := suited_tyre(Tyres.SOFT)
+	return best==compound or (Tyres.is_slick(best) and Tyres.is_slick(compound))
+
+# The rain tyre or slick that suits the road's racing line now, with a slick of the given kind.
+func suited_tyre(slick: int) -> int:
+	return Tyres.suited(line_wetness,slick)
+
+# Each session starts in the weather rolled for it; with Weather on "Changing", a race may get
+# one change of rain.
+func reset_weather() -> void:
+	if wet!=session_wet: set_raining(session_wet)
+	wetness = 1.0 if wet else 0.0
+	line_wetness = wetness
+	if is_instance_valid(track): track.set_wetness(wetness,line_wetness)
+	effects.wet = wetness>0.3
+	rain_change_at = -1.0
+	if mode=="race" and int(profile.options.weather)==3 and start_rng.randf()<CHANGE_CHANCE:
+		rain_change_at = race_laps*track.estimate_lap()*start_rng.randf_range(CHANGE_FROM,CHANGE_TO)
 
 # Time of day: Circuit (night only where the real race runs at night), Day or Night.
 func refresh_night() -> void:
@@ -1049,6 +1340,7 @@ func build_rain() -> void:
 func open_pause() -> void:
 	if finish_reveal>=0: return
 	if session_active and not menu.visible:
+		radio.dismiss()
 		stop_rumble()
 		get_tree().paused = true
 		menu.show_page("pause")
@@ -1059,6 +1351,7 @@ func controller_changed(_device: int,connected: bool) -> void:
 
 # Streams still playing at exit keep their playback objects alive, so stop every sound first.
 func _exit_tree() -> void:
+	radio.dismiss()
 	music_voice.stop()
 	rain_voice.stop()
 	stop_ambience()
@@ -1100,10 +1393,9 @@ func menu_command(action: String) -> void:
 		menu.show_page("home")
 		return
 	match action:
-		"box_soft","box_hard":
+		"box_soft","box_hard","box_inter","box_wet":
 			if menu.page=="pit_tyres":
-				next_compound[0] = Tyres.SOFT if action=="box_soft" else Tyres.HARD
-				pit_called[0] = true
+				book_pit(["box_soft","box_hard","box_inter","box_wet"].find(action))
 				menu_command("resume")
 				notify_driver("Box this lap · "+Tyres.NAMES[next_compound[0]])
 		"change_circuit":
@@ -1113,7 +1405,9 @@ func menu_command(action: String) -> void:
 		"race":
 			if grid_order.is_empty(): roll_weather()
 			start_session("qualify" if profile.options.qualifying and grid_order.is_empty() else "race")
-		"start_race": start_session("race")
+		"start_race":
+			if mode=="qualify" and not qualifying_final: finish_qualifying()
+			start_session("race")
 		"trial","sprint":
 			roll_weather()
 			start_session(action)
@@ -1157,7 +1451,16 @@ func menu_command(action: String) -> void:
 		"quit": get_tree().quit()
 
 func _input(event: InputEvent) -> void:
+	if session_active and not menu.visible and grid_intro>0 and (event.is_action_pressed("ui_accept") or event.is_action_pressed("key_gas") or event.is_action_pressed("pad_gas")):
+		grid_intro = 0
+		update_camera(0,true)
+		refresh_hud()
+		get_viewport().set_input_as_handled()
+		return
 	if not session_active or menu.visible or finish_reveal>=0 or (event is InputEventKey and event.echo):
+		return
+	if mode=="race" and countdown<=0 and not finished and not clocks[0].out_of_race() and radio.handle(event):
+		get_viewport().set_input_as_handled()
 		return
 	if event.is_action_pressed("key_restart") or event.is_action_pressed("pad_restart"):
 		if not (championship and mode=="race"): start_session(mode)
@@ -1197,10 +1500,13 @@ func control_hints() -> String:
 	var group := "pads" if pad else "keys"
 	var pause := "Start" if pad else "Esc"
 	var recover := profile.binding_name(group,"recover")
+	if grid_intro>0:
+		return "%s  Throttle / skip grid view     %s  Pause" % [profile.binding_name(group,"gas"),pause]
 	if countdown>0 or elapsed<2.0:
 		var steer := "Left stick" if pad else profile.binding_name(group,"left")+" / "+profile.binding_name(group,"right")
 		return "%s  Throttle     %s  Brake     %s  Steer     %s  Pause" % [profile.binding_name(group,"gas"),profile.binding_name(group,"brake"),steer,pause]
 	var hints := "%s  Pause" % pause
+	if mode=="race": hints += "     %s  Hold for radio" % profile.binding_name(group,"radio")
 	if mode!="school": hints += "     %s  Return to track" % recover
 	if mode=="race" or mode=="sprint" or mode=="trial" or mode=="qualify":
 		hints += "     %s  Restart" % profile.binding_name(group,"restart") if not (championship and mode=="race") else ""
@@ -1224,6 +1530,8 @@ func rival_input(car: Car, dt := 1.0/60.0) -> Vector3:
 	var line_here := line_for(index,car.s)
 	var planned := speed_for(index,car.s+car.speed*0.12)
 	var target_speed := planned*car.pace*lap_pace[index]*car.condition_pace()
+	roll_mistake(index)
+	if mistake_kind[index]==LATE_BRAKE and car.s<mistake_apex[index]: target_speed *= 1.0+mistake_extra[index]
 	# No passing in a yellow zone or under the safety car or VSC, except a slow car.
 	var held_back := control.no_passing(car.s)
 	# In another car's slipstream where the plan is flat out, use the extra speed the tow gives.
@@ -1231,10 +1539,10 @@ func rival_input(car: Car, dt := 1.0/60.0) -> Vector3:
 	# of the car's grip this skill level plans to use.
 	var top := track.top_speed_at(car.s)
 	if planned>=top-0.5:
-		if car.tow>0.02: target_speed = maxf(target_speed,minf(top*(1.0+car.tow*0.4),Track.GEARED_TOP_SPEED))
+		if car.tow>0.02: target_speed = maxf(target_speed,minf(top*(1.0+car.tow*0.4),Track.GEARED_TOP_SPEED/car.gear_scale))
 	elif car.wake>0.0:
 		var airspeed := maxf((car.linear_velocity-car.wind).dot(car.global_transform.basis.z),0.0)
-		var aero := Track.CAR_LATERAL_AERO*track.air_density*airspeed*airspeed
+		var aero := Track.CAR_LATERAL_AERO*car.downforce_scale*track.air_density*airspeed*airspeed
 		var grip_left := 1.0-Track.CAR_WAKE_LOSS*car.wake*aero/(Track.CAR_LATERAL+aero)
 		target_speed *= minf(1.0,sqrt(grip_left/float(SKILL_GRIP[int(profile.options.rival_skill)])))
 	var bend := track.turn_ahead(car.s,150.0)
@@ -1329,7 +1637,78 @@ func rival_input(car: Car, dt := 1.0/60.0) -> Vector3:
 	var local := car.to_local(aim)
 	var error := atan2(-local.x,local.z)
 	var pedal := driver_pedal[index] if index<driver_pedal.size() else 0.40
-	return Vector3(clampf(error/0.38,-1,1),clampf((target_speed-car.speed)*0.42,0,1),clampf((car.speed-target_speed)*pedal,0,1))
+	return apply_mistake(index,Vector3(clampf(error/0.38,-1,1),clampf((target_speed-car.speed)*0.42,0,1),clampf((car.speed-target_speed)*pedal,0,1)),dt)
+
+# The chance a rival makes a mistake at the next braking zone.
+func mistake_chance(i: int) -> float:
+	if i<=0 or i>=cars.size(): return 0.0
+	var car := cars[i]
+	var chance: float = MISTAKE_CHANCE[int(profile.options.rival_skill)]
+	return chance*(1.0+MISTAKE_WET*line_wetness+MISTAKE_WORN*maxf(0.0,car.average_wear()-0.4)+MISTAKE_DAMAGE*(1.0-car.damage_pace())+MISTAKE_TYRE_HEAT*(1.0-car.temperature_keep()))
+
+# Where a rival starts braking for a corner, it may roll for a mistake there.
+func roll_mistake(i: int) -> void:
+	var car := cars[i]
+	if i==0 or not rival_mistakes or countdown>0 or mistake_kind[i]>=0 or car.s<next_roll[i] or control.state!=RaceControl.GREEN: return
+	if speed_for(i,car.s+car.speed*0.6+20.0)>=car.speed*0.85: return
+	next_roll[i] = car.s+MISTAKE_SPACING
+	var kind := forced_mistake
+	if kind<0:
+		if mistake_rng.randf()>=mistake_chance(i): return
+		var pick := mistake_rng.randf()
+		kind = LATE_BRAKE if pick<MISTAKE_KINDS[0] else (LOCK_UP if pick<MISTAKE_KINDS[0]+MISTAKE_KINDS[1] else EXIT_SLIDE)
+	forced_mistake = -1
+	mistakes[i] += 1
+	mistake_kind[i] = kind
+	mistake_timer[i] = -1.0
+	mistake_extra[i] = mistake_rng.randf_range(LATE_BRAKE_EXTRA.x,LATE_BRAKE_EXTRA.y)
+	# The corner's slowest point in the next 250 m.
+	var apex := car.s
+	var slowest := INF
+	for ahead in range(0,250,5):
+		var limit := speed_for(i,car.s+ahead)
+		if limit<slowest:
+			slowest = limit
+			apex = car.s+ahead
+	mistake_apex[i] = apex
+
+# A lock-up brakes hard without ABS for LOCK_UP_TIME once the rival starts braking; an exit
+# slide opens the throttle fully without traction or stability aids for EXIT_SLIDE_TIME past
+# the corner's slowest point. A late brake ends 25 m past that point.
+func apply_mistake(i: int, command: Vector3, dt: float) -> Vector3:
+	var kind := mistake_kind[i]
+	if kind<0: return command
+	var car := cars[i]
+	match kind:
+		LATE_BRAKE:
+			if car.s>mistake_apex[i]+25.0: end_mistake(i)
+		LOCK_UP:
+			if mistake_timer[i]<0.0 and command.z>0.2: mistake_timer[i] = 0.0
+			if mistake_timer[i]>=0.0:
+				mistake_timer[i] += dt
+				car.aids.abs = false
+				command = Vector3(command.x,0.0,LOCK_UP_PEDAL)
+				if mistake_timer[i]>LOCK_UP_TIME: end_mistake(i)
+			elif car.s>mistake_apex[i]+25.0: end_mistake(i)
+		EXIT_SLIDE:
+			if mistake_timer[i]<0.0 and car.s>mistake_apex[i]: mistake_timer[i] = 0.0
+			if mistake_timer[i]>=0.0:
+				mistake_timer[i] += dt
+				car.aids.traction = false
+				car.aids.stability = false
+				command = Vector3(command.x,1.0,0.0)
+				if mistake_timer[i]>EXIT_SLIDE_TIME: end_mistake(i)
+	return command
+
+func end_mistake(i: int) -> void:
+	if i<=0 or i>=mistake_kind.size(): return
+	mistake_kind[i] = -1
+	mistake_timer[i] = -1.0
+	cars[i].aids = {"steering":true,"traction":true,"abs":true,"stability":true}
+
+func book_pit(compound: int) -> void:
+	next_compound[0] = compound
+	pit_called[0] = true
 
 # The player asks for a stop at the next pit entry, or cancels one not yet started.
 func call_pit() -> void:
@@ -1338,6 +1717,7 @@ func call_pit() -> void:
 		pit_called[0] = false
 		notify_driver("Pit stop cancelled")
 		return
+	radio.dismiss()
 	stop_rumble()
 	get_tree().paused = true
 	menu.show_page("pit_tyres")
@@ -1352,6 +1732,7 @@ func update_pit(i: int, dt: float) -> void:
 			if pit_called[i] and d>-160.0 and d<10.0:
 				pit_called[i] = false
 				pit_phase[i] = 1
+				end_mistake(i)
 				if i==0: notify_driver("Pit entry")
 		1:
 			if (box-d<1.5 and car.speed<1.5) or box-d<-2.0:
@@ -1370,6 +1751,7 @@ func update_pit(i: int, dt: float) -> void:
 				clocks[i].stops += 1
 				pit_phase[i] = 3
 				if i==0:
+					mark_running_round()
 					refresh_guide()
 					notify_driver("New %s tyres%s · %.1f s stop" % [Tyres.NAMES[car.compound].to_lower()," and front wing" if wing else "",pit_total[i]])
 		3:
@@ -1389,16 +1771,17 @@ func pit_input(i: int) -> Vector3:
 	var lookahead := clampf(4.0+car.speed*0.35,5.0,16.0)
 	var ahead := d+lookahead
 	var lane := track.pit_lane_at(ahead)
+	var box_lane := Track.PIT_BOX*track.pit_side
 	if ahead<0.0:
-		# On the approach, follow the racing line, then move across to the right of the road.
-		lane = lerpf(line_for(i,car.s+lookahead),Track.PIT_JOIN,smoothstep(-100.0,-20.0,ahead))
+		# On the approach, follow the racing line, then move across to the pit lane's side of the road.
+		lane = lerpf(line_for(i,car.s+lookahead),Track.PIT_JOIN*track.pit_side,smoothstep(-100.0,-20.0,ahead))
 	# Brake on the approach so the car is at the limit where the taper ends.
 	var limit := sqrt(Track.PIT_SPEED*Track.PIT_SPEED+2.0*11.0*maxf(0.0,track.pit_taper-d))
 	if pit_phase[i]==1:
-		lane = lerpf(lane,Track.PIT_BOX,1.0-smoothstep(4.0,26.0,box-ahead)) if box-ahead>0.0 else Track.PIT_BOX
+		lane = lerpf(lane,box_lane,1.0-smoothstep(4.0,26.0,box-ahead)) if box-ahead>0.0 else box_lane
 		limit = minf(limit,sqrt(maxf(0.0,2.0*4.5*(box-d-0.6))))
 	elif pit_phase[i]==3:
-		lane = lerpf(Track.PIT_BOX,lane,smoothstep(0.0,22.0,ahead-box))
+		lane = lerpf(box_lane,lane,smoothstep(0.0,22.0,ahead-box))
 		if d>span-track.pit_taper*0.4: limit = 90.0
 	if d>=track.pit_taper and d<=span-track.pit_taper*0.4: limit = minf(limit,Track.PIT_SPEED)
 	# Where the lane joins the road, also keep to a speed the bend allows on this line.
@@ -1429,7 +1812,29 @@ func plan_stop(i: int) -> void:
 	var soft_projection: float = per_lap/Tyres.WEAR[car.compound]*(laps_left-1)
 	var replacement := Tyres.SOFT if soft_projection<=limit+0.05 else Tyres.HARD
 	if worn+per_lap*2.0>limit or soft_projection<=limit+0.05:
-		next_compound[i] = replacement
+		next_compound[i] = suited_tyre(replacement)
+		pit_called[i] = true
+
+# A rival changes tyres when the road's water no longer suits them: slicks to intermediates
+# as the rain soaks the line, intermediates to wets in standing water, and back as the line
+# dries. Each car calls it a little earlier or later than the others. Not on the last lap.
+func weather_call(i: int) -> void:
+	if pit_called[i] or pit_phase[i]>0 or race_laps-clocks[i].lap<1: return
+	var car := cars[i]
+	var margin := TYRE_CALL_MARGIN+TYRE_CALL_SPREAD*float(i%4)/3.0
+	var laps_left := race_laps-clocks[i].lap+1
+	var slick := Tyres.SOFT if laps_left-1<=Tyres.estimated_laps(Tyres.SOFT) else Tyres.HARD
+	var want := car.compound
+	match car.compound:
+		Tyres.INTER:
+			if line_wetness>Tyres.WET_FROM+margin: want = Tyres.WET
+			elif line_wetness<Tyres.INTER_FROM-margin: want = slick
+		Tyres.WET:
+			if line_wetness<Tyres.WET_FROM-margin: want = Tyres.suited(line_wetness,slick)
+		_:
+			if line_wetness>Tyres.INTER_FROM+margin: want = Tyres.suited(line_wetness)
+	if want!=car.compound:
+		next_compound[i] = want
 		pit_called[i] = true
 
 func lane_available(car: Car, obstacle: Car, lane: float) -> bool:
@@ -1465,6 +1870,7 @@ func recover(i: int) -> void:
 			car.place(spot,track.direction(station),station,side,track.surface_up(station))
 			car.home_lane = original_lane
 			rival_bias[i] = 0.0
+			end_mistake(i)
 			timing.last_legal = station
 			timing.recoveries += 1
 			timing.valid = false
@@ -1503,7 +1909,7 @@ func retire_car(i: int) -> void:
 		"school": end_school(false,"Retired    ·    "+reason)
 		"qualify":
 			notify_driver("Retired · "+reason)
-			finish_qualifying()
+			player_qualified()
 		"trial":
 			notify_driver("Retired · "+reason)
 			finish_session()
@@ -1521,6 +1927,7 @@ func retired_input(i: int) -> Vector3:
 
 func add_penalty(i: int, reason: String) -> void:
 	clocks[i].penalty += PENALTY_SECONDS
+	if i==0: mark_running_round()
 	if i==0: notify_driver("+%d s penalty · %s" % [roundi(PENALTY_SECONDS),reason])
 
 # Decides who caused a touch between two racing cars: the car behind when it runs into the
@@ -1565,13 +1972,16 @@ func next_round() -> void:
 func award_points(retired := false) -> void:
 	awarded = true
 	menu.awaiting = ""
-	score_round(current_round,ordered_grid(),retired,retired_cars())
+	score_round(current_round,ordered_grid(),retired,retired_cars(),round_details())
 	update_results()
 	if menu.visible and menu.page=="results": menu.show_page("results")
 
 # Adds one round's points by a finishing order, moves the championship on and saves it.
 # Cars in out retired from the round and score nothing.
-func score_round(round: int, finish_order: Array, retired: bool, out := []) -> void:
+func score_round(round: int, finish_order: Array, retired: bool, out := [], details := {}) -> void:
+	if round!=profile.season_round or round<1: return
+	var previous_leader: int = profile.season_teams[standings()[0]] if round>1 else -1
+	var previous_points: int = profile.season_points[0]
 	var order := finish_order.duplicate()
 	if retired:
 		order.erase(0)
@@ -1582,6 +1992,15 @@ func score_round(round: int, finish_order: Array, retired: bool, out := []) -> v
 		profile.season_points[i] += Profile.POINTS[place] if place<Profile.POINTS.size() else 0
 		profile.season_places[i][place] += 1
 	profile.season_last_order = order.duplicate()
+	if profile.championship_history.is_empty(): profile.championship_history.append([])
+	profile.championship_history[-1].append({
+		"round":round, "circuit":Profile.SEASON[round-1], "team":profile.season_teams[0],
+		"start":details.get("start",-1), "finish":0 if retired or out.has(0) else order.find(0)+1,
+		"stops":details.get("stops",-1), "penalty":details.get("penalty",-1.0),
+		"points":profile.season_points[0]-previous_points, "total":profile.season_points[0],
+		"previous":previous_leader, "leader":profile.season_teams[standings()[0]]
+	})
+	profile.running_details.clear()
 	if round>=Profile.SEASON.size():
 		var table := standings()
 		profile.last_season = "Last championship    P%d · %d points" % [table.find(0)+1,profile.season_points[0]]
@@ -1591,6 +2010,10 @@ func score_round(round: int, finish_order: Array, retired: bool, out := []) -> v
 	profile.running_round = 0
 	profile.save_driver()
 
+func round_details() -> Dictionary:
+	var start := grid_order.find(0)+1 if grid_order.size()==cars.size() else cars.size()
+	return {"start":start,"stops":clocks[0].stops,"penalty":clocks[0].penalty}
+
 # Saves the running championship race with its order: at the start, on each of the player's
 # laps and at the player's finish. A game killed or crashed during the round is then scored
 # from that order on the next launch, so the round cannot be retried.
@@ -1598,6 +2021,7 @@ func mark_running_round() -> void:
 	if not (championship and mode=="race" and session_active and not awarded and clocks.size()==cars.size()): return
 	profile.running_round = current_round
 	profile.running_order = ordered_grid()
+	profile.running_details = round_details()
 	profile.running_finished = finished and clocks[0].retired.is_empty()
 	profile.running_out = retired_cars()
 	profile.save_driver()
@@ -1608,7 +2032,7 @@ func score_interrupted_round() -> String:
 	var round := profile.running_round
 	if round<=0 or round!=profile.season_round: return ""
 	var retired := not profile.running_finished
-	score_round(round,profile.running_order,retired,profile.running_out)
+	score_round(round,profile.running_order,retired,profile.running_out,profile.running_details)
 	if retired: return "Retired from round %d · the game closed during the race" % round
 	return "Round %d scored · the game closed before the results" % round
 
@@ -1616,6 +2040,9 @@ func standings() -> Array[int]:
 	return profile.standings()
 
 func notify_driver(value: String) -> void:
+	if session_active and mode=="race" and (value=="Pit entry" or value.to_upper().begins_with("SAFETY CAR") or value.to_upper().begins_with("VSC") or value.begins_with("VIRTUAL SAFETY CAR")):
+		radio.offer_orders = false
+		radio.say(value)
 	message = value
 	message_until = elapsed+2.5
 
@@ -1627,11 +2054,16 @@ func update_progress(i: int,dt: float) -> void:
 	var centre := track.road(car.s)
 	var right := track.across(car.s)
 	car.lane = (car.position-centre).dot(right)
-	car.paved_right = track.paved_right(car.s)
+	car.paved_pit_side = track.paved_pit_side(car.s)
+	car.pit_side = track.pit_side
 	car.road_right = right
 	car.curb_beside = track.has_curb(car.s)
 	car.runoff_side = track.runoff_at(car.s)
 	car.runoff_paved = track.runoff_paved
+	car.wetness = wetness
+	car.line_wetness = line_wetness
+	car.line_lane = track.line_at(car.s)
+	car.road_c = track.air_temp_c+ROAD_SUN*(1.0-wetness)*(0.0 if night else 1.0)
 	var planar := Vector2(car.position.x-centre.x,car.position.z-centre.z)
 	var outside := planar.length_squared()>9.56*9.56
 	if not car.retired.is_empty() and clock.retired.is_empty() and clock.finished_at<0 and countdown<=0:
@@ -1639,11 +2071,13 @@ func update_progress(i: int,dt: float) -> void:
 	if clock.out_of_race() or countdown>0:
 		return
 	if mode=="race":
+		if i==0: radio.observe(outside)
 		tyre_metres[i] += car.speed*dt
 		# A rival with a broken front wing or a flat tyre stops at the end of the lap, unless
 		# it is the last lap.
 		if i>0 and car.needs_repair() and not pit_called[i] and pit_phase[i]==0 and race_laps-clocks[i].lap>=1:
 			pit_called[i] = true
+		if i>0: weather_call(i)
 		update_pit(i,dt)
 		# A car making its stop is in the pit lane, not off the track.
 		if pit_phase[i]>0: outside = false
@@ -1699,7 +2133,12 @@ func update_progress(i: int,dt: float) -> void:
 		if previous<track.sprint_finish and car.s>=track.sprint_finish:
 			clock.finished_at = elapsed-dt+dt*(track.sprint_finish-previous)/(car.s-previous)
 		return
-	if clock.advance(previous,car.s,Track.LINE,track.length_m,elapsed,dt):
+	var gate_before := clock.next_gate
+	var new_lap := clock.advance(previous,car.s,Track.LINE,track.length_m,elapsed,dt)
+	if i==0 and mode=="race" and not new_lap and gate_before!=clock.next_gate and clock.sector_done>=0:
+		radio.sector_crossed(clock.sector_done)
+	if new_lap:
+		if mode=="race" and i==0: radio.lap_crossed()
 		if i>0:
 			var wobble: float = SKILL_WOBBLE[int(profile.options.rival_skill)]
 			lap_pace[i] = 1.0+pace_rng.randf_range(-wobble,wobble)
@@ -1710,9 +2149,12 @@ func update_progress(i: int,dt: float) -> void:
 			plan_stop(i)
 		if mode=="qualify" and i==0 and clock.lap>1:
 			if clock.last_was_valid:
-				finish_qualifying()
+				player_qualified()
 				return
 			notify_driver("Lap invalid · keep going for another flying lap")
+		if mode=="qualify" and i>0 and clock.lap>1 and (clock.last_was_valid or clock.lap>QUALIFYING_ATTEMPTS+1):
+			rival_qualified(i)
+			return
 		if mode=="trial" and clock.lap>1:
 			if clock.last_was_valid and wet:
 				notify_driver("Wet lap   %s · personal bests are set in the dry" % Profile.clock_time(clock.last_lap))
@@ -1768,12 +2210,19 @@ func ordered_grid() -> Array[int]:
 func _physics_process(dt: float) -> void:
 	if not session_active: return
 	var counting := countdown>0
-	countdown = maxf(0,countdown-dt)
+	if grid_intro>0 and countdown==countdown_total:
+		grid_intro = maxf(grid_intro-dt,0.0)
+	else:
+		grid_intro = 0.0
+		countdown = maxf(0,countdown-dt)
 	if counting and countdown<=0: lights_out()
 	if countdown<=0: elapsed += dt
 	for i in range(cars.size()):
 		if cars[i].visible: update_progress(i,dt)
-	if countdown<=0: control.update(dt)
+	if countdown<=0:
+		control.update(dt)
+		update_weather(dt)
+		if mode=="qualify" and not qualifying_final: run_qualifying(dt)
 	update_air()
 	var arrivals := false
 	for i in range(cars.size()):
@@ -1896,6 +2345,7 @@ func update_air() -> void:
 			car.wake = maxf(car.wake,shares.y)
 
 func finish_session() -> void:
+	radio.dismiss()
 	finished = true
 	stop_rumble()
 	mark_running_round()
@@ -2062,6 +2512,7 @@ func update_results() -> void:
 
 func _process(dt: float) -> void:
 	if session_active:
+		if finished and radio.visible: radio.dismiss()
 		update_camera(dt,false)
 		update_tags()
 	if wet and night and is_instance_valid(track): track.update_wet_lights(camera.position)
@@ -2069,7 +2520,7 @@ func _process(dt: float) -> void:
 
 # Rival names float over the cars near the player in a race.
 func update_tags() -> void:
-	var shown := bool(profile.options.name_tags) and (mode=="race" or mode=="sprint") and clocks.size()==cars.size()
+	var shown := grid_intro<=0 and bool(profile.options.name_tags) and (mode=="race" or mode=="sprint") and clocks.size()==cars.size()
 	for k in range(cars.size()-1):
 		var car := cars[k+1]
 		var tag := name_tags[k]
@@ -2096,6 +2547,15 @@ func camera_shake(dt: float) -> Vector3:
 func update_camera(dt: float, snap: bool) -> void:
 	var car := cars[0]
 	var pose := car.global_transform if snap else car.get_global_transform_interpolated()
+	if grid_intro>0:
+		var first := cars[0].s
+		for entrant in cars: first = maxf(first,entrant.s)
+		var t := 1.0-grid_intro/GRID_SHOT
+		camera.near = 0.08
+		camera.fov = 58
+		camera.position = track.road(first+8.0-t*2.0,-5.6)+Vector3.UP*0.85
+		camera.look_at(track.road(first-13.0)+Vector3.UP*0.75)
+		return
 	var nose := int(profile.options.camera)==1
 	# The view widens with speed, which makes speed easier to judge.
 	var rush := clampf((car.speed-18.0)/52.0,0.0,1.0)
@@ -2107,7 +2567,7 @@ func update_camera(dt: float, snap: bool) -> void:
 		var eye := pose*NOSE_EYE
 		camera.near = 0.05
 		camera.global_position = eye
-		camera.look_at(eye+pose.basis.z*10.0,pose.basis.y)
+		camera.look_at(eye+pose.basis.z*10.0-pose.basis.y*0.45,pose.basis.y)
 		camera.global_position += camera.global_transform.basis*shake_offset
 		camera_direction = Vector3(pose.basis.z.x,0,pose.basis.z.z).normalized()
 		return
@@ -2143,7 +2603,7 @@ func refresh_hud() -> void:
 	elif message_until>elapsed: banner = message
 	elif player.speed>2 and player.global_transform.basis.z.dot(track.direction(player.s))< -0.5: banner = "Wrong way"
 	var timing := elapsed-clock.lap_start if mode=="trial" or mode=="qualify" else elapsed
-	hud.show_start_lights(lit_lamps(),countdown>0 or elapsed<1.0)
+	hud.show_start_lights(lit_lamps(),grid_intro<=0 and (countdown>0 or elapsed<1.0))
 	track.set_start_lights(lit_lamps())
 	if mode=="race" and elapsed>4.0 and clock.finished_at<0: hud.show_gaps(live_gaps())
 	elif (mode=="trial" or mode=="qualify") and not is_nan(delta):
@@ -2162,16 +2622,23 @@ func refresh_hud() -> void:
 	elif clock.last_lap>0:
 		record = "LAST LAP  "+Profile.clock_time(clock.last_lap)
 	hud.show_hints(control_hints())
-	var condition := "RAIN" if wet else ""
+	# The weather, then the tyres: front and rear temperatures, marked when outside the window.
+	var condition := "RAIN" if wet else ("DRYING" if wetness>0.05 else "")
+	var heat := player.axle_temperatures()
+	var window: Vector2 = Tyres.WINDOW[player.compound]
+	var temperatures := "%d/%d °C" % [roundi(heat.x),roundi(heat.y)]
+	if minf(heat.x,heat.y)<window.x-3.0: temperatures += " COLD"
+	elif maxf(heat.x,heat.y)>window.y+3.0: temperatures += " HOT"
+	if mode!="race": condition += ("     " if not condition.is_empty() else "")+"TYRES "+temperatures
 	if mode=="race":
 		# Tyre life left, as the average of the four tyres.
 		var tread := 1.0-(player.wear[0]+player.wear[1]+player.wear[2]+player.wear[3])*0.25
-		condition = ("RAIN     " if wet else "")+"%s %d%%     FUEL %.1f KG" % [Tyres.NAMES[player.compound].to_upper(),roundi(tread*100.0),player.fuel]
+		condition += ("     " if not condition.is_empty() else "")+"%s %d%% %s     FUEL %.1f KG" % [Tyres.SHORT_NAMES[player.compound],roundi(tread*100.0),temperatures,player.fuel]
 		if clock.penalty>0: condition += "     PENALTY +%d S" % roundi(clock.penalty)
-		if pit_phase[0]==2: condition += "     FIT %s%s %.1f S" % [Tyres.NAMES[next_compound[0]].to_upper()," + WING" if pit_total[0]>PIT_SERVICE else "",maxf(pit_timer[0],0.0)]
+		if pit_phase[0]==2: condition += "     FIT %s%s %.1f S" % [Tyres.SHORT_NAMES[next_compound[0]]," + WING" if pit_total[0]>PIT_SERVICE else "",maxf(pit_timer[0],0.0)]
 		elif pit_phase[0]>0: condition += "     PIT LANE 80 KM/H" if track.pit_approach(player.s)>=track.pit_taper*0.5 else "     PIT ENTRY"
-		elif pit_called[0]: condition += "     BOX "+Tyres.NAMES[next_compound[0]].to_upper()
-		elif (tread<0.45 or player.needs_repair() or (control.state!=RaceControl.GREEN and tread<0.70)) and clock.lap<race_laps: condition += "     %s  PIT" % profile.binding_name("pads" if hud.using_pad else "keys","pit")
+		elif pit_called[0]: condition += "     BOX "+Tyres.SHORT_NAMES[next_compound[0]]
+		elif (tread<0.45 or player.needs_repair() or (control.state!=RaceControl.GREEN and tread<0.70) or not tyre_suits(player.compound)) and clock.lap<race_laps: condition += "     %s  PIT" % profile.binding_name("pads" if hud.using_pad else "keys","pit")
 	var flag := control.flag_text(player) if mode=="race" or mode=="sprint" else ""
 	if not flag.is_empty() and clock.out_of_race(): flag = ""
 	if not flag.is_empty(): condition = flag+("     " if not condition.is_empty() else "")+condition

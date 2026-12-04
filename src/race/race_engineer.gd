@@ -1,0 +1,361 @@
+extends PanelContainer
+
+const Tyres := preload("res://src/car/tyres.gd")
+const Track := preload("res://src/tracks/track.gd")
+const Flags := preload("res://src/race/race_control.gd")
+const QUESTIONS := ["Gap ahead", "Gap behind", "Tyre condition", "Weather and grip", "Check the car", "Can these tyres finish?", "Where am I losing time?", "Where would I rejoin?", "Should I box?", "Pit orders"]
+const WHEELS := ["Front left", "Front right", "Rear left", "Rear right"]
+const ORDERS := ["Close radio", "Box for soft", "Box for hard", "Box for intermediate", "Box for wet", "Stay out"]
+var race: Node
+var header := Label.new()
+var body := Label.new()
+var selecting := false
+var orders := false
+var offer_orders := false
+var selected := 0
+var expires := 0.0
+var voice := ""
+var speaking := false
+var was_flat := false
+var lap_ok := false
+var lap_conditions := -1
+var references := {}
+var pace_reply := ""
+
+func _ready() -> void:
+	position = Vector2(26,246)
+	custom_minimum_size.x = 380
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#132c30f5")
+	style.border_color = Color("#ffcb64")
+	style.border_width_left = 3
+	style.content_margin_left = 14
+	style.content_margin_right = 14
+	style.content_margin_top = 8
+	style.content_margin_bottom = 10
+	add_theme_stylebox_override("panel",style)
+	var column := VBoxContainer.new()
+	add_child(column)
+	column.add_child(header)
+	column.add_child(body)
+	header.add_theme_color_override("font_color",Color("#ffcb64"))
+	header.add_theme_font_size_override("font_size",15)
+	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.add_theme_font_size_override("font_size",18)
+	if DisplayServer.has_feature(DisplayServer.FEATURE_TEXT_TO_SPEECH):
+		var voices := DisplayServer.tts_get_voices_for_language("en")
+		if not voices.is_empty(): voice = voices[0]
+	hide()
+
+func reset() -> void:
+	dismiss()
+	references.clear()
+	lap_ok = false
+	was_flat = false
+	pace_reply = ""
+	selected = 0
+
+func dismiss() -> void:
+	selecting = false
+	orders = false
+	offer_orders = false
+	if speaking:
+		DisplayServer.tts_stop()
+		speaking = false
+	hide()
+
+func _process(_dt: float) -> void:
+	if visible and not selecting and race.elapsed>=expires:
+		offer_orders = false
+		hide()
+
+func show_choices() -> void:
+	var items := ORDERS if orders else QUESTIONS
+	var lines := PackedStringArray()
+	for k in range(maxi(0,selected-1),mini(items.size(),selected+2)):
+		lines.append(("›  " if k==selected else "    ")+str(items[k]))
+	header.text = "PIT ORDERS" if orders else "TEAM RADIO"
+	body.text = "\n".join(lines)+"\n"+("D-pad ↑ ↓" if race.hud.using_pad else "[  /  ]")+"  ·  Release radio to select"
+	reset_size()
+	show()
+
+func handle(event: InputEvent) -> bool:
+	if event.is_action_pressed("key_radio") or event.is_action_pressed("pad_radio"):
+		selecting = true
+		orders = offer_orders
+		offer_orders = false
+		if orders: selected = 0
+		selected = clampi(selected,0,QUESTIONS.size()-1)
+		show_choices()
+		return true
+	if not selecting: return false
+	if event.is_action_released("key_radio") or event.is_action_released("pad_radio"):
+		selecting = false
+		if orders:
+			var choice := selected
+			selected = 0
+			orders = false
+			if choice==0: dismiss()
+			else: say(order(choice))
+		elif selected==QUESTIONS.size()-1:
+			offer_orders = true
+			say("Hold radio again to choose a pit order.")
+		else:
+			offer_orders = selected in [7,8]
+			say(answer(selected))
+		return true
+	var step := 0
+	if event is InputEventKey and event.pressed:
+		if event.physical_keycode==KEY_BRACKETLEFT: step = -1
+		if event.physical_keycode==KEY_BRACKETRIGHT: step = 1
+	elif event is InputEventJoypadButton and event.pressed:
+		if event.button_index==JOY_BUTTON_DPAD_UP: step = -1
+		if event.button_index==JOY_BUTTON_DPAD_DOWN: step = 1
+	if step==0: return false
+	selected = posmod(selected+step,ORDERS.size() if orders else QUESTIONS.size())
+	show_choices()
+	return true
+
+func say(message: String) -> void:
+	selecting = false
+	header.text = "RACE ENGINEER"
+	body.text = message+("\nHold radio for pit orders" if offer_orders else "")
+	expires = race.elapsed+maxf(5.0,message.length()/12.0)
+	reset_size()
+	show()
+	var volume := roundi(100*float(race.profile.options.radio_volume))
+	if volume>0 and not voice.is_empty():
+		DisplayServer.tts_speak(message,voice,volume,1.0,1.0,0,true)
+		speaking = true
+
+func order(choice: int) -> String:
+	if race.pit_phase[0]>0: return "Already in the pit lane."
+	if choice==5:
+		race.pit_called[0] = false
+		return "Stay out. No stop booked."
+	var compound := choice-1
+	race.book_pit(compound)
+	return "Box for %s." % Tyres.NAMES[compound].to_lower()
+
+func answer(question: int) -> String:
+	var car = race.cars[0]
+	match question:
+		0,1: return gap_report(question==0)
+		2:
+			if car.punctured.has(true): return flat_report()
+			var wheel: int = car.wear.find(Array(car.wear).max())
+			var window: Vector2 = Tyres.WINDOW[car.compound]
+			var hot: int = car.tyre_temp.find(Array(car.tyre_temp).max())
+			var cold: int = car.tyre_temp.find(Array(car.tyre_temp).min())
+			var heat := "Temperatures in range."
+			if car.tyre_temp[hot]>window.y: heat = WHEELS[hot]+" is hot."
+			elif car.tyre_temp[cold]<window.x: heat = WHEELS[cold]+" is cold."
+			return "%s Most worn is %s, %d percent tread remaining." % [heat,WHEELS[wheel].to_lower(),roundi((1.0-car.wear[wheel])*100)]
+		3:
+			var surface := "Rain falling." if race.wet else "No rain."
+			if not race.wet and race.wetness>race.line_wetness+0.05: surface = "Line drying. Wetter off line."
+			var want: int = race.suited_tyre(Tyres.SOFT)
+			return surface+" "+("Slicks suit the line." if Tyres.is_slick(want) else Tyres.NAMES[want]+" tyres suit the line.")
+		4: return damage_report()
+		5:
+			if car.punctured.has(true): return flat_report()
+			if projected_wear()<0: return "Too early on this set to predict tyre life."
+			var wheel: int = car.wear.find(Array(car.wear).max())
+			if projected_wear()>=Tyres.CLIFF: return WHEELS[wheel]+" is likely to lose grip before the flag at this wear rate."
+			return "Wear is on target to finish on this set."
+		6: return pace_reply if pace_reply!="" else "Need a clean flying lap in matching conditions for a pace comparison."
+		7: return rejoin()
+		8: return strategy()
+	return ""
+
+func flat_report() -> String:
+	return WHEELS[race.cars[0].punctured.find(true)]+" puncture. "+("New tyres at this stop." if race.pit_phase[0]>0 else "Box for tyres.")
+
+func damage_report() -> String:
+	var car = race.cars[0]
+	var faults := PackedStringArray()
+	if car.punctured.has(true): faults.append(flat_report())
+	if car.engine_heat>0.75: faults.append("Engine overheating.")
+	if car.front_wing>=race.WING_CHANGE_FROM: faults.append("Front wing damaged. Replacement adds seven seconds.")
+	elif car.front_wing>0: faults.append("Minor front wing damage.")
+	if car.rear_wing>0: faults.append("Rear wing damaged.")
+	if car.floor_damage>0: faults.append("Floor damaged.")
+	if Array(car.suspension).max()>0: faults.append(WHEELS[car.suspension.find(Array(car.suspension).max())]+" suspension damaged.")
+	if car.cooling>0: faults.append("Cooling damaged.")
+	return "No damage detected." if faults.is_empty() else " ".join(faults)
+
+func remaining() -> float:
+	return maxf(0,Track.LINE+race.race_laps*race.track.length_m-race.cars[0].s)
+
+func projected_wear() -> float:
+	var distance: float = race.tyre_metres[0]
+	if distance<race.track.length_m*0.25: return -1
+	var worn: float = Array(race.cars[0].wear).max()
+	return worn*(1.0+remaining()/distance)
+
+func conditions() -> int:
+	return race.cars[0].compound*4+Tyres.suited(race.line_wetness)
+
+func observe(outside: bool) -> void:
+	var flat: bool = race.cars[0].punctured.has(true)
+	if flat and not was_flat:
+		offer_orders = false
+		say(flat_report())
+	was_flat = flat
+	if outside or race.pit_phase[0]>0 or race.control.state!=Flags.GREEN or conditions()!=lap_conditions:
+		lap_ok = false
+		pace_reply = ""
+
+func sector_crossed(sector: int) -> void:
+	if not lap_ok or not references.has(lap_conditions): return
+	var clock = race.clocks[0]
+	if not clock.valid: return
+	var best: PackedFloat32Array = references[lap_conditions]
+	var diff: float = clock.sectors[sector]-best[sector]
+	if absf(diff)<0.05: pace_reply = "Sector %d matches your reference." % [sector+1]
+	else: pace_reply = "Sector %d, %.1f seconds %s than your best comparable lap." % [sector+1,absf(diff),"slower" if diff>0 else "faster"]
+
+func lap_crossed() -> void:
+	var clock = race.clocks[0]
+	if lap_ok and clock.last_was_valid and clock.lap>2:
+		var start: float = Track.LINE+(clock.lap-2)*race.track.length_m
+		var splits: Vector2 = race.track.sector_splits
+		var sectors := PackedFloat32Array()
+		var previous: float = clock.lap_start-clock.last_lap
+		for fraction: float in [splits.x,splits.y]:
+			var crossing: float = race.time_at(race.passes[0],start+fraction*race.track.length_m,race.GAP_BIN)
+			if not is_finite(crossing): break
+			sectors.append(crossing-previous)
+			previous = crossing
+		if sectors.size()==2:
+			sectors.append(clock.lap_start-previous)
+			var speeds := PackedFloat32Array()
+			for end_fraction: float in [splits.x,splits.y,1.0]:
+				var end: float = start+end_fraction*race.track.length_m-10.0
+				var t0: float = race.time_at(race.passes[0],end-80.0,race.GAP_BIN)
+				var t1: float = race.time_at(race.passes[0],end,race.GAP_BIN)
+				speeds.append(288.0/(t1-t0) if t1>t0 else NAN)
+			if references.has(lap_conditions):
+				var best: PackedFloat32Array = references[lap_conditions]
+				var worst := 0
+				for i in range(1,3):
+					if sectors[i]-best[i]>sectors[worst]-best[worst]: worst = i
+				var loss := sectors[worst]-best[worst]
+				pace_reply = "Last lap matched or beat your reference in every sector." if loss<0.05 else "Last lap, sector %d cost you %.1f seconds against your best comparable lap." % [worst+1,loss]
+				if loss>=0.05 and best[4+worst]-speeds[worst]>=3.0:
+					pace_reply += " About %d kilometres per hour slower at the sector end." % roundi(best[4+worst]-speeds[worst])
+			if not references.has(lap_conditions) or clock.last_lap<float(references[lap_conditions][3]):
+				sectors.append(clock.last_lap)
+				sectors.append_array(speeds)
+				references[lap_conditions] = sectors
+	lap_conditions = conditions()
+	lap_ok = race.pit_phase[0]==0 and race.control.state==Flags.GREEN
+
+func signed_gap(i: int) -> float:
+	var player = race.cars[0]
+	var rival = race.cars[i]
+	var ahead: bool = rival.s>=player.s
+	var leader := i if ahead else 0
+	var follower := 0 if ahead else i
+	var station: float = race.cars[follower].s
+	var then: float = race.time_at(race.passes[leader],station,race.GAP_BIN)
+	var seconds: float = race.elapsed-then if is_finite(then) and then>0 else absf(rival.s-player.s)/maxf(8.0,race.cars[follower].speed)
+	return seconds if ahead else -seconds
+
+func gap_report(ahead: bool) -> String:
+	var grid: Array = race.ordered_grid()
+	var index := grid.find(0)+(-1 if ahead else 1)
+	if index<0: return "You are leading."
+	if index>=grid.size(): return "No running car behind."
+	var rival: int = grid[index]
+	if race.clocks[rival].out_of_race(): return "Car ahead has finished." if ahead else "No running car behind."
+	var gap := absf(signed_gap(rival))
+	var report := "%s, %.1f seconds %s." % [race.driver_name(rival),gap,"ahead" if ahead else "behind"]
+	var mark: float = minf(race.cars[0].s,race.cars[rival].s)-race.track.length_m*0.25
+	var t0: float = race.time_at(race.passes[0],mark,race.GAP_BIN)
+	var t1: float = race.time_at(race.passes[rival],mark,race.GAP_BIN)
+	if is_finite(t0) and is_finite(t1) and minf(t0,t1)>0:
+		var change := gap-absf(t1-t0)
+		if absf(change)>0.15 and (t0>t1)==ahead:
+			report += " Gap %s by %.1f." % ["opening" if change>0 else "closing",absf(change)]
+	return report
+
+func pit_loss() -> float:
+	var track = race.track
+	var box: float = track.pit_box_at(0)
+	var span: float = track.pit_length()
+	var loss: float = race.PIT_SERVICE
+	if race.cars[0].front_wing>=race.WING_CHANGE_FROM: loss += race.WING_CHANGE
+	# Compare traversing the same stretch, including braking on approach and acceleration out of the box.
+	var d := -100.0
+	while d<span:
+		var metres := minf(5.0,span-d)
+		var mid := d+metres*0.5
+		var s: float = Track.LINE+track.pit_from+mid
+		var normal := maxf(5.0,race.control.rival_speed(s,track.target_speed(s)))
+		var limit := sqrt(Track.PIT_SPEED**2+22.0*maxf(0.0,track.pit_taper-mid))
+		if mid<box: limit = minf(limit,sqrt(9.0*maxf(0.2,box-mid)))
+		else: limit = minf(limit,sqrt(11.0*maxf(0.2,mid-box)))
+		loss += metres/minf(normal,limit)-metres/normal
+		d += metres
+	return loss
+
+func rejoin() -> String:
+	if race.pit_phase[0]>0: return "Already in the pit lane."
+	var loss := pit_loss()
+	var place := 1
+	var nearest := -1
+	var margin := INF
+	for i in range(1,race.cars.size()):
+		if race.clocks[i].finished_at>=0:
+			place += 1
+			continue
+		if not race.clocks[i].retired.is_empty() or not race.cars[i].visible: continue
+		var after := signed_gap(i)+loss
+		if after>=0: place += 1
+		if absf(after)<absf(margin):
+			margin = after
+			nearest = i
+	var report := "Estimated pit loss %.0f seconds." % loss
+	if nearest<0: return report+" Clear rejoin."
+	if absf(margin)<3.0: return report+" Close at pit exit with "+race.driver_name(nearest)+"."
+	return report+" Likely P%d, %s %s if they stay out." % [place,"behind" if margin>0 else "ahead of",race.driver_name(nearest)]
+
+# Compare the remaining running time on this set with a fresh set using
+# the grip-to-speed relationship from the rival pace model.
+func wear_saving(compound: int) -> float:
+	var car = race.cars[0]
+	var distance: float = race.tyre_metres[0]
+	if distance<race.track.length_m*0.25: return 0
+	var laps := remaining()/float(race.track.length_m)
+	var lap_seconds: float = race.track.estimate_lap()
+	var saving := 0.0
+	for k in range(8):
+		var progress := remaining()*(k+0.5)/8.0
+		var old_grip := 0.0
+		var new_grip := 0.0
+		for wear: float in car.wear:
+			var rate := wear/distance
+			old_grip += 1.0-car.wear_loss(minf(1,wear+rate*progress))
+			new_grip += 1.0-car.wear_loss(minf(1,rate*progress*Tyres.WEAR[compound]/Tyres.WEAR[car.compound]))
+		old_grip *= Tyres.road_grip(car.compound,race.line_wetness)/4.0
+		new_grip *= Tyres.road_grip(compound,race.line_wetness)/4.0
+		saving += (1.0/sqrt(old_grip)-1.0/sqrt(new_grip))*laps*lap_seconds/8.0
+	return saving
+
+func strategy() -> String:
+	if race.pit_phase[0]>0: return "Already committed to this stop."
+	var car = race.cars[0]
+	var slick := Tyres.HARD if remaining()>race.track.length_m*Tyres.estimated_laps(Tyres.SOFT) else Tyres.SOFT
+	var compound: int = race.suited_tyre(slick)
+	if car.punctured.has(true): return flat_report()
+	if remaining()<race.track.length_m and race.clocks[0].lap>=race.race_laps: return "Stay out. This is the final lap."
+	var reason := ""
+	if not race.tyre_suits(car.compound): reason = "Track conditions have changed."
+	elif car.front_wing>=race.WING_CHANGE_FROM: reason = "We can replace the front wing."
+	elif projected_wear()>Tyres.CLIFF:
+		if wear_saving(compound)>pit_loss(): reason = "Fresh tyres should recover the pit time."
+		else: return "Stay out. Wear is costing grip, but a stop is likely to cost more."
+	if reason=="": return "Stay out for now. No stop needed this lap."
+	return "%s Box for %s. %s" % [reason,Tyres.NAMES[compound].to_lower(),rejoin()]
