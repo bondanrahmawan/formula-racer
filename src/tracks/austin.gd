@@ -94,6 +94,10 @@ const BENDS := [
 const BRAKING := [0, 10, 11, 14, 19]
 
 func build_layout() -> void:
+	# True north on the game plane, from fitting the map to its surveyed route.
+	north = Vector2(-0.78,0.626)
+	land_tint = Color("#7d8455")
+	city_tint = Color("#8a8f96")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 28.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
@@ -164,3 +168,8 @@ func build_scenery() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2012
 	build_forest(rng,180)
+
+# Distant scenery in the sky (track.gd backdrop()).
+func backdrop() -> Array:
+	# Austin's skyline far to the north-west, low prairie hills elsewhere.
+	return [[285,325,"city",0.8,0.3],[325,285,"hills",0.4,0.6]]

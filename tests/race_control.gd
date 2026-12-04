@@ -191,14 +191,20 @@ func circuit() -> void:
 	check(race.hud.condition_label.text.contains("SAFETY CAR"),"the dashboard shows the safety car")
 	var rival_penalties := 0.0
 	for i in range(1,race.cars.size()): rival_penalties += race.clocks[i].penalty
-	await wait(20.0)
+	# How long the leader needs depends on where the lap the safety car comes out: from a slow
+	# chicane it starts well behind. Allow up to 35 s, inside the 40 s the crash takes to clear.
+	var waited := 0
+	while waited<35:
+		await wait(1.0)
+		waited += 1
+		if waited>=20 and control.sc_s-race.cars[control.leader()].s<60.0: break
 	var leader := control.leader()
 	var queued := true
 	var after := 0.0
 	for i in range(1,race.cars.size()):
 		after += race.clocks[i].penalty
 		if race.cars[i].visible and not race.clocks[i].out_of_race() and race.pit_phase[i]==0 and race.cars[i].s>=control.sc_s: queued = false
-	print("safety car: leader %d is %.0f m behind it" % [leader,control.sc_s-race.cars[leader].s])
+	print("safety car: leader %d is %.0f m behind it after %d s" % [leader,control.sc_s-race.cars[leader].s,waited])
 	check(queued and after==rival_penalties,"no rival passes the safety car or another car under it")
 	check(control.sc_s-race.cars[leader].s<60.0,"the leader catches the safety car")
 	for hazard in control.hazards: hazard.until = race.elapsed

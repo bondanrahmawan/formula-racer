@@ -1,4 +1,4 @@
-extends "res://src/tracks/mapped_track.gd"
+extends "res://src/tracks/hill_track.gd"
 
 # Projected local metres, oriented along the pit straight.
 # https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/jp-1962.geojson
@@ -54,31 +54,91 @@ const BENDS := [
 	[160,170,"FINAL CURVE"]
 ]
 const LAP_METRES := 5807.0
+# Lap distance and altitude in metres, from the start line: SRTM 30 m elevation sampled every 20 m
+# along the mapped trace through OpenTopoData, smoothed over about 100 m and kept every 40 m. The
+# road falls about 15 m from the line to the first corners, climbs about 40 m from there through
+# the S curves and Dunlop to the hairpin and Spoon, and falls back through 130R to the line.
+# https://www.opentopodata.org/datasets/srtm/
+const PROFILE := [
+	Vector2(0,31.2), Vector2(40,30.2), Vector2(80,28.8), Vector2(120,27.0),
+	Vector2(160,25.2), Vector2(200,23.8), Vector2(240,23.0), Vector2(280,22.2),
+	Vector2(320,20.8), Vector2(360,19.2), Vector2(400,18.2), Vector2(441,18.0),
+	Vector2(481,18.6), Vector2(521,19.4), Vector2(561,20.0), Vector2(601,19.2),
+	Vector2(641,17.6), Vector2(681,16.4), Vector2(721,17.2), Vector2(761,18.2),
+	Vector2(801,19.4), Vector2(841,19.6), Vector2(881,20.0), Vector2(921,22.4),
+	Vector2(961,26.8), Vector2(1001,29.2), Vector2(1041,28.2), Vector2(1081,27.6),
+	Vector2(1121,29.8), Vector2(1161,32.6), Vector2(1201,35.0), Vector2(1241,37.4),
+	Vector2(1282,40.0), Vector2(1322,40.2), Vector2(1362,38.8), Vector2(1402,38.8),
+	Vector2(1442,39.6), Vector2(1482,39.0), Vector2(1522,39.2), Vector2(1562,43.2),
+	Vector2(1602,47.6), Vector2(1642,48.8), Vector2(1682,47.4), Vector2(1722,45.2),
+	Vector2(1762,44.6), Vector2(1802,45.6), Vector2(1842,45.8), Vector2(1882,44.2),
+	Vector2(1922,43.2), Vector2(1962,43.0), Vector2(2002,43.4), Vector2(2042,43.4),
+	Vector2(2083,43.6), Vector2(2123,43.2), Vector2(2163,42.4), Vector2(2203,41.4),
+	Vector2(2243,41.6), Vector2(2283,43.4), Vector2(2323,45.0), Vector2(2363,44.8),
+	Vector2(2403,43.6), Vector2(2443,43.4), Vector2(2483,44.4), Vector2(2523,46.8),
+	Vector2(2563,50.8), Vector2(2603,54.6), Vector2(2643,56.2), Vector2(2683,56.0),
+	Vector2(2723,56.0), Vector2(2763,55.8), Vector2(2803,54.6), Vector2(2843,53.2),
+	Vector2(2883,52.8), Vector2(2924,54.8), Vector2(2964,57.6), Vector2(3004,57.6),
+	Vector2(3044,55.4), Vector2(3084,54.0), Vector2(3124,53.2), Vector2(3164,52.4),
+	Vector2(3204,52.0), Vector2(3244,52.2), Vector2(3284,53.2), Vector2(3324,55.2),
+	Vector2(3364,58.0), Vector2(3404,60.0), Vector2(3444,59.0), Vector2(3484,57.0),
+	Vector2(3524,57.6), Vector2(3564,59.2), Vector2(3604,60.0), Vector2(3644,59.4),
+	Vector2(3684,59.6), Vector2(3724,59.6), Vector2(3765,59.0), Vector2(3805,56.0),
+	Vector2(3845,52.0), Vector2(3885,48.2), Vector2(3925,46.6), Vector2(3965,46.2),
+	Vector2(4005,45.6), Vector2(4045,46.6), Vector2(4085,47.6), Vector2(4125,47.4),
+	Vector2(4165,47.2), Vector2(4205,47.4), Vector2(4245,47.0), Vector2(4285,47.0),
+	Vector2(4325,48.4), Vector2(4365,50.2), Vector2(4405,51.8), Vector2(4445,52.0),
+	Vector2(4485,50.4), Vector2(4525,47.2), Vector2(4566,44.4), Vector2(4606,43.4),
+	Vector2(4646,43.8), Vector2(4686,46.0), Vector2(4726,47.4), Vector2(4766,48.2),
+	Vector2(4806,48.6), Vector2(4846,48.8), Vector2(4886,48.4), Vector2(4926,48.6),
+	Vector2(4966,49.4), Vector2(5006,50.2), Vector2(5046,50.8), Vector2(5086,51.2),
+	Vector2(5126,51.6), Vector2(5166,51.8), Vector2(5206,52.2), Vector2(5246,51.6),
+	Vector2(5286,51.8), Vector2(5326,52.2), Vector2(5366,50.4), Vector2(5407,46.0),
+	Vector2(5447,41.4), Vector2(5487,38.8), Vector2(5527,36.2), Vector2(5567,34.4),
+	Vector2(5607,34.0), Vector2(5647,34.6), Vector2(5687,34.2), Vector2(5727,33.2),
+	Vector2(5767,32.2), Vector2(5807,31.2)
+]
+# The upper road clears the lower one by at least this much at the crossover, in metres.
 const DECK_HEIGHT := 8.0
 const DECK_DEPTH := 0.95
 const DECK_HALF_SPAN := 32.0
 const APPROACH := 168.0
 const DECK_HALF_WIDTH := 10.0
 var bridge_station := 0.0
+# Where the lower road passes under the bridge, in metres along the lap.
+var under_station := 0.0
 
 func build_layout() -> void:
+	# True north on the game plane, from fitting the map to its surveyed route.
+	north = Vector2(-0.641,0.768)
+	land_tint = Color("#4d6247")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 22.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
 	setup_wing = 9
-	# Ground height near the start line, SRTM through OpenTopoData, for the air density.
-	altitude_m = 30.0
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	pit_from = -240.0
 	pit_to = 220.0
 	pit_box_from = -95.0
 	sprint_finish = bends[2].y+25
+	# The profile's mean height, about 44 m, sets the air density.
+	apply_profile(PROFILE,LAP_METRES)
 	bridge_station = find_bridge_station()
+	# SRTM reads the top of the bridge where the roads cross, so the lower road's height there is
+	# the deck's. Lower it under the bridge until the upper road clears it by DECK_HEIGHT.
+	var gap := sample_height(bridge_station)-sample_height(under_station)
+	var dip := maxf(DECK_HEIGHT-gap,0.0)
 	for i in range(centres.size()):
-		var offset := absf(i*STEP-bridge_station)
+		var offset := absf(wrapf(i*STEP-under_station,-length_m/2,length_m/2))
 		var point := centres[i]
-		point.y = DECK_HEIGHT*(1.0-smoothstep(DECK_HALF_SPAN,APPROACH,offset))
+		point.y -= dip*(1.0-smoothstep(DECK_HALF_SPAN,APPROACH,offset))
 		centres[i] = point
+
+# The centreline's height at a station, in metres.
+func sample_height(s: float) -> float:
+	var at := fposmod(s,length_m)/STEP
+	var i := floori(at)
+	return lerpf(centres[i].y,centres[i+1].y,at-i)
 
 func find_bridge_station() -> float:
 	# Resolve the intersection on the smoothed road, choosing the later visit
@@ -95,9 +155,14 @@ func find_bridge_station() -> float:
 			var d := Vector2(centres[j+1].x,centres[j+1].z)
 			var crossing: Variant = Geometry2D.segment_intersects_segment(a,b,c,d)
 			if crossing is Vector2:
+				under_station = (j+c.distance_to(crossing)/c.distance_to(d))*STEP
 				return (i+a.distance_to(crossing)/a.distance_to(b))*STEP
 	push_error("Suzuka mapped crossing is missing")
 	return bends[7].x-25
+
+# The bridge and its ramps build their own surface and sides.
+func shoulder_skipped(s: float) -> bool:
+	return absf(wrapf(s-bridge_station,-length_m/2,length_m/2))<APPROACH
 
 # No tyre walls on the bridge or its ramps, which stand above the ground.
 func barrier_allowed(s: float, side: float) -> bool:
@@ -124,13 +189,14 @@ func build_ground() -> void:
 			solid_quad(faces,a-Vector3.UP*DECK_DEPTH,b-Vector3.UP*DECK_DEPTH,c-Vector3.UP*DECK_DEPTH,d-Vector3.UP*DECK_DEPTH)
 		else:
 			for side in [-1.0,1.0]:
+				# The ramp's side falls from the road edge to the hillside at 1 in 1.4.
 				var top := road(s,side*DECK_HALF_WIDTH)
 				var next_top := road(s+STEP,side*DECK_HALF_WIDTH)
-				var base := road(s,side*(DECK_HALF_WIDTH+top.y*1.4))
-				var next_base := road(s+STEP,side*(DECK_HALF_WIDTH+next_top.y*1.4))
-				base.y = 0
-				next_base.y = 0
-				if top.y+next_top.y<0.001: continue
+				var rise := top.y-forest_floor(top).y
+				var next_rise := next_top.y-forest_floor(next_top).y
+				var base := forest_floor(road(s,side*(DECK_HALF_WIDTH+maxf(rise,0.0)*1.4)))
+				var next_base := forest_floor(road(s+STEP,side*(DECK_HALF_WIDTH+maxf(next_rise,0.0)*1.4)))
+				if rise+next_rise<0.001: continue
 				solid_quad(faces,top,base,next_top,next_base)
 				land_quad(top,base,next_top,next_base,grass)
 	for side in [-1.0,1.0]:
@@ -139,8 +205,8 @@ func build_ground() -> void:
 			var s := i*STEP
 			var left := road(s,side*DECK_HALF_WIDTH)
 			var right := road(s+STEP,side*DECK_HALF_WIDTH)
-			var low := left-Vector3.UP*minf(DECK_DEPTH,left.y)
-			var next_low := right-Vector3.UP*minf(DECK_DEPTH,right.y)
+			var low := left-Vector3.UP*clampf(left.y-forest_floor(left).y,0.0,DECK_DEPTH)
+			var next_low := right-Vector3.UP*clampf(right.y-forest_floor(right).y,0.0,DECK_DEPTH)
 			var high := left+Vector3.UP*0.8
 			var next_high := right+Vector3.UP*0.8
 			land_quad(low,high,next_low,next_high,concrete)
@@ -177,10 +243,6 @@ func has_outside_runoff(s: float) -> bool:
 	for i in [0,4,5,8]:
 		if s>=bends[i].x-12 and s<=bends[i].y+10: return true
 	return false
-
-func forest_floor(location: Vector3) -> Vector3:
-	location.y = 0
-	return location
 
 func tree_excluded(s: float,_side: float) -> bool:
 	return s<LINE+300 or s>length_m-290 or absf(s-bridge_station)<APPROACH
@@ -232,3 +294,8 @@ func wheel_beam(surface: SurfaceTool,box: BoxMesh,a: Vector3,b: Vector3,width: f
 	var rotation := Basis(Quaternion(Vector3.UP,axis.normalized()))
 	var basis := rotation*Basis.from_scale(Vector3(width,axis.length(),width))
 	surface.append_from(box,0,Transform3D(basis,(a+b)/2))
+
+# Distant scenery in the sky (track.gd backdrop()).
+func backdrop() -> Array:
+	# The Suzuka Mountains to the west and north-west, lower hills elsewhere.
+	return [[230,350,"mountains",3.0,0.35],[350,230,"hills",1.2,0.6]]

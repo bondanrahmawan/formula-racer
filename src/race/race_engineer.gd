@@ -76,21 +76,26 @@ func show_choices() -> void:
 	for k in range(maxi(0,selected-1),mini(items.size(),selected+2)):
 		lines.append(("›  " if k==selected else "    ")+str(items[k]))
 	header.text = "PIT ORDERS" if orders else "TEAM RADIO"
-	body.text = "\n".join(lines)+"\n"+("D-pad ↑ ↓" if race.hud.using_pad else "[  /  ]")+"  ·  Release radio to select"
+	body.text = "\n".join(lines)+"\n"+("D-pad ↑ ↓  ·  A to select" if race.hud.using_pad else "[  /  ]  ·  Enter to select")
 	reset_size()
 	show()
 
 func handle(event: InputEvent) -> bool:
 	if event.is_action_pressed("key_radio") or event.is_action_pressed("pad_radio"):
+		if visible:
+			dismiss()
+			return true
 		selecting = true
-		orders = offer_orders
-		offer_orders = false
-		if orders: selected = 0
-		selected = clampi(selected,0,QUESTIONS.size()-1)
+		orders = false
 		show_choices()
 		return true
+	var confirm: bool = event is InputEventKey and event.pressed and event.physical_keycode in [KEY_ENTER,KEY_KP_ENTER]
+	confirm = confirm or (event is InputEventJoypadButton and event.pressed and event.button_index==JOY_BUTTON_A)
+	if visible and offer_orders and confirm:
+		open_orders()
+		return true
 	if not selecting: return false
-	if event.is_action_released("key_radio") or event.is_action_released("pad_radio"):
+	if confirm:
 		selecting = false
 		if orders:
 			var choice := selected
@@ -99,8 +104,7 @@ func handle(event: InputEvent) -> bool:
 			if choice==0: dismiss()
 			else: say(order(choice))
 		elif selected==QUESTIONS.size()-1:
-			offer_orders = true
-			say("Hold radio again to choose a pit order.")
+			open_orders()
 		else:
 			offer_orders = selected in [7,8]
 			say(answer(selected))
@@ -117,10 +121,18 @@ func handle(event: InputEvent) -> bool:
 	show_choices()
 	return true
 
+func open_orders() -> void:
+	selecting = true
+	orders = true
+	offer_orders = false
+	selected = 0
+	show_choices()
+
 func say(message: String) -> void:
 	selecting = false
 	header.text = "RACE ENGINEER"
-	body.text = message+("\nHold radio for pit orders" if offer_orders else "")
+	body.text = message
+	if offer_orders: body.text += "\n"+("A" if race.hud.using_pad else "Enter")+" for pit orders"
 	expires = race.elapsed+maxf(5.0,message.length()/12.0)
 	reset_size()
 	show()

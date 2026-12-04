@@ -79,6 +79,9 @@ const BENDS := [
 const BRAKING := [0, 1, 2, 5, 11, 12]
 
 func build_layout() -> void:
+	# True north on the game plane, from fitting the map to its surveyed route.
+	north = Vector2(0.779,-0.627)
+	land_tint = Color("#5b6b45")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 28.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
@@ -113,6 +116,8 @@ func build_scenery() -> void:
 	build_corner_boards(BENDS,BRAKING)
 	# Pit garages on the right of the start straight and the main grandstand on the left.
 	build_pit_garages(Color("#3c7a4a"))
+	# A large screen beyond the outside of Turn 1 marks the end of the main straight.
+	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
 	for section in range(6):
 		grandstand(LINE-110+section*29,-18,27.5,6,Color("#b8463c"),true)
 	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
@@ -127,3 +132,8 @@ func build_scenery() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1986
 	build_forest(rng,520)
+
+# Distant scenery in the sky (track.gd backdrop()).
+func backdrop() -> Array:
+	# The Gödöllő Hills around the valley, Budapest far to the south-west.
+	return [[0,360,"hills",2.0,0.7],[200,245,"city",0.5,0.35]]

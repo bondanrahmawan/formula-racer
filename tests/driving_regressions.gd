@@ -1,0 +1,175 @@
+extends SceneTree
+
+const Race := preload("res://src/race/race.gd")
+const Car := preload("res://src/car/car.gd")
+const Guide := preload("res://src/race/racing_guide.gd")
+const DT := 1.0/60.0
+var race: Race
+var failures := 0
+
+func _initialize() -> void:
+	run.call_deferred()
+
+func check(ok: bool, label: String) -> void:
+	if ok: print("PASS ",label)
+	else:
+		push_error(label)
+		failures += 1
+
+func run() -> void:
+	race = preload("res://src/race/race.tscn").instantiate()
+	root.add_child(race)
+	race.profile.persist = false
+	race.profile.options = race.profile.DEFAULTS.duplicate()
+	race.profile.pads = race.profile.PADS.duplicate()
+	race.profile.options.grid_size = 2
+	race.apply_options()
+	race.select_circuit("monaco",false)
+	race.set_weather(false)
+	race.start_session("race")
+	race.set_physics_process(false)
+	race.countdown = 0
+	await boundaries()
+	air()
+	controls()
+	aids()
+	guide()
+	print("FAILURES ",failures)
+	quit(1 if failures else 0)
+
+func boundaries() -> void:
+	var track := race.track
+	var car := race.cars[0]
+	for curb in [false,true]:
+		var station := track.LINE+track.pit_to+20.0
+		while station<track.length_m and not (track.has_curb(station-4)==curb and track.has_curb(station)==curb and track.has_curb(station+4)==curb):
+			station += track.STEP
+		check(station<track.length_m,"found Monaco test section")
+		var side := -track.pit_side
+		var edge := track.half_width+(Car.CURB_WIDTH if curb else 0.0)
+		for delta in [-0.15,0.15]:
+			race.countdown = 0
+			var lane: float = side*(edge+delta)
+			car.place(track.road(station,lane),track.direction(station),station,lane,track.surface_up(station))
+			race.clocks[0].last_legal = station
+			race.clocks[0].was_outside = false
+			race.update_progress(0,DT)
+			check(race.clocks[0].was_outside==(delta>0),"Monaco lap limit at %.2f m with curb %s" % [edge,curb])
+		race.countdown = 1.0
+		var lane := side*(track.half_width-0.35)
+		car.place(track.road(station,lane),track.direction(station),station,lane,track.surface_up(station))
+		for tick in range(12):
+			await physics_frame
+			race.update_progress(0,DT)
+			car.drive(0,0,1,DT)
+		check(car.wheel_surface.count(Car.ROAD)==2 and car.wheel_surface.count(Car.CURB if curb else Car.GRASS)==2,"Monaco wheels straddling road edge with curb %s" % curb)
+
+func air() -> void:
+	var follower := race.cars[0]
+	var leader := race.cars[1]
+	var forward := Vector3(0,0.1,1).normalized()
+	follower.place(Vector3.ZERO,forward,100,0)
+	leader.place(forward*40.0,forward,140,0)
+	follower.speed = 30.0
+	leader.linear_velocity = forward*30.0
+	race.update_air()
+	check(follower.tow>0.0,"moving leader gives tow up a 10 percent grade across 4 m of elevation")
+	leader.position = follower.position+forward*10.0
+	leader.s = 110
+	race.update_air()
+	check(follower.wake>0.0,"nearby moving leader gives dirty air")
+	leader.linear_velocity = Vector3.ZERO
+	race.update_air()
+	check(follower.tow==0 and follower.wake==0,"stationary leader gives neither tow nor dirty air")
+	leader.linear_velocity = forward*30.0
+	leader.s += race.track.length_m*0.5
+	race.update_air()
+	check(follower.tow==0 and follower.wake==0,"car on a different section gives no tow")
+
+func axis(which: JoyAxis, value: float) -> void:
+	var event := InputEventJoypadMotion.new()
+	event.axis = which
+	event.axis_value = value
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+func controls() -> void:
+	race.profile.options.dead_zone = 0.30
+	race.profile.bind_controls()
+	for sensitivity in [0.5,1.5]:
+		race.profile.options.sensitivity = sensitivity
+		for direction in [-1.0,1.0]:
+			axis(JOY_AXIS_LEFT_X,direction)
+			check(is_equal_approx(race.driver(DT).x,direction),"stick reaches full lock at response %s in direction %s" % [sensitivity,direction])
+		axis(JOY_AXIS_LEFT_X,0.85)
+		check(race.driver(DT).x>0 and race.driver(DT).x<1,"partial stick retains steering travel")
+	axis(JOY_AXIS_LEFT_X,0.12)
+	axis(JOY_AXIS_TRIGGER_LEFT,0.12)
+	axis(JOY_AXIS_TRIGGER_RIGHT,0.12)
+	var command := race.driver(DT)
+	check(command.x==0 and command.y>0 and command.y<0.3 and command.z>0 and command.z<0.3,"stick dead zone suppresses drift and preserves light throttle and brake")
+	race.profile.pads.left = JOY_BUTTON_A
+	race.profile.pads.right = JOY_BUTTON_B
+	race.profile.bind_controls()
+	race.grid_intro = 0
+	race.hud.using_pad = true
+	check(race.control_hints().contains("A / B  Steer"),"steering hint uses remapped controls")
+
+func aids() -> void:
+	var car := race.cars[0]
+	car.place(Vector3.ZERO,Vector3.FORWARD,0,0)
+	car.speed = 65
+	car.linear_velocity = Vector3.FORWARD*car.speed
+	car.fit_new_tyres(Car.Tyres.SOFT)
+	car.set_tyre_temperature(95)
+	car.wheel_grounded.fill(true)
+	car.wheel_normal.fill(Vector3.UP)
+	car.wheel_surface.fill(Car.ROAD)
+	car.wheel_water.fill(0)
+	var dry := car.cornering_accel()
+	var dry_lock := car.steer_limit()
+	for surface in [Car.GRASS,Car.GRAVEL]:
+		car.wheel_surface.fill(surface)
+		check(car.cornering_accel()<dry*0.65 and car.steer_limit()<dry_lock,"aids account for surface %d" % surface)
+	car.wheel_surface.fill(Car.ROAD)
+	car.wear.fill(1)
+	check(car.cornering_accel()<dry*0.75,"aids account for worn tires")
+	car.wear.fill(0)
+	car.wheel_water.fill(1)
+	check(car.cornering_accel()<dry*0.35,"aids account for standing water and aquaplaning off the dry line")
+
+func guide() -> void:
+	var track := race.track
+	race.profile.setups[race.profile.circuit] = Car.CarSetup.make(1,Car.CarSetup.LONG)
+	race.refresh_guide()
+	var usual := track.default_setup()
+	var wrong := Guide.reached_speeds(track,race.player_plan)
+	track.set_setup(race.player_setup())
+	var expected := Guide.reached_speeds(track,race.player_plan)
+	var kinds := Guide.classify(track,race.player_plan)
+	track.set_setup(usual)
+	check(wrong!=expected and race.guide.reached==expected and race.guide.kinds==kinds,"guide colors and speed trace use the player's gearing and wings")
+	race.telemetry.record(race.cars[0],track.length_m,0.0,track.length_m)
+	race.telemetry.best = race.telemetry.lap
+	var graph := race.telemetry_graph()
+	var trace_ok := true
+	for i in range(graph.planned.size()):
+		var v := track.sample(expected,track.LINE+i*race.Telemetry.BIN)
+		if not is_equal_approx(graph.planned[i],v): trace_ok = false
+	check(trace_ok and graph.planned.size()==race.Telemetry.samples(race.telemetry.best),"time trial graph samples the custom setup speed trace")
+	var dry := race.player_plan.duplicate()
+	race.rain_change_at = -1
+	race.set_raining(true)
+	race.update_weather(Race.RAIN_SOAK)
+	var soaked := race.player_plan.duplicate()
+	var corner := 0
+	for i in range(dry.size()):
+		if dry[i]-soaked[i]>dry[corner]-soaked[corner]: corner = i
+	check(soaked[corner]<dry[corner]-1.0,"rain lowers corner speeds during a dry-start race")
+	race.cars[0].fit_new_tyres(Car.Tyres.WET)
+	race.refresh_guide()
+	check(race.player_plan[corner]>soaked[corner] and race.player_plan[corner]<dry[corner],"pit tire change uses current standing water")
+	race.cars[0].fit_new_tyres(Car.Tyres.SOFT)
+	race.set_raining(false)
+	race.update_weather(Race.DRY_LINE)
+	check(race.player_plan==dry and track.car_setup==usual,"drying restores the dry guide and preserves the rival setup")

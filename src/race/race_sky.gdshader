@@ -5,6 +5,16 @@ uniform vec4 horizon : source_color;
 uniform vec4 cloud_tint : source_color;
 uniform float cover;
 uniform bool daylight;
+// The circuit's distant scenery, one texel per direction around the horizon (u = 0 behind -Z,
+// turning toward +X): r is the silhouette's top as a share of BACKDROP_PEAK radians above the
+// horizon, g its kind (0 hills, 0.4 mountains, 0.6 snow-capped mountains, 1 city), b 1 where the sea
+// lies below the horizon, a its nearness (0 lost in the haze, 1 close).
+uniform sampler2D backdrop : filter_linear, repeat_enable;
+uniform bool has_backdrop = false;
+uniform vec4 land_tint : source_color = vec4(0.36, 0.42, 0.31, 1.0);
+uniform vec4 city_tint : source_color = vec4(0.50, 0.53, 0.58, 1.0);
+uniform vec4 sea_tint : source_color = vec4(0.25, 0.43, 0.52, 1.0);
+const float BACKDROP_PEAK = 0.25;
 
 float hash_cell(vec2 p) {
 	vec3 h = fract(p.xyx * vec3(0.1031, 0.1030, 0.0973));
@@ -30,5 +40,25 @@ void sky() {
 		float facing = max(dot(EYEDIR,LIGHT0_DIRECTION),0.0);
 		light += LIGHT0_COLOR*(0.15*pow(facing,28.0)+smoothstep(0.99990,0.99998,facing))*(1.0-cover);
 	}
-	COLOR = mix(light, cloud_tint.rgb*(0.82+0.24*shape), clouds);
+	vec3 color = mix(light, cloud_tint.rgb*(0.82+0.24*shape), clouds);
+	if (has_backdrop) {
+		vec4 scene = texture(backdrop, vec2(atan(EYEDIR.x, -EYEDIR.z) / 6.2831853 + 0.5, 0.5));
+		float elevation = asin(clamp(EYEDIR.y, -1.0, 1.0));
+		float top = scene.r * BACKDROP_PEAK;
+		float shade = daylight ? 1.0 : 0.08;
+		// Distance fades the scenery toward the horizon's own colour.
+		float haze = mix(0.82, 0.28, scene.a);
+		vec3 tint = scene.g > 0.8 ? city_tint.rgb : land_tint.rgb;
+		if (scene.g > 0.5 && scene.g < 0.8 && elevation > top - 0.011 - 0.04 * top) {
+			tint = vec3(0.90, 0.92, 0.95);
+		}
+		vec3 body = mix(tint * shade * (0.82 + 0.18 * clamp(elevation / max(top, 0.001), 0.0, 1.0)), light, haze);
+		float inside = 1.0 - smoothstep(top - 0.0012, top + 0.0012, elevation);
+		color = mix(color, body, inside * step(0.0005, top));
+		if (elevation < 0.0) {
+			vec3 below = scene.b > 0.5 ? sea_tint.rgb : land_tint.rgb;
+			color = mix(below * shade, horizon.rgb, mix(0.55, 0.30, smoothstep(0.0, 0.05, -elevation)));
+		}
+	}
+	COLOR = color;
 }

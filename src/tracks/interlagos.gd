@@ -70,6 +70,10 @@ const BENDS := [
 ]
 
 func build_layout() -> void:
+	# True north on the game plane, from fitting the map to its surveyed route.
+	north = Vector2(-0.25,0.968)
+	land_tint = Color("#5a6b4c")
+	city_tint = Color("#8b929a")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 24.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
@@ -133,3 +137,8 @@ func build_scenery() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1940
 	build_forest(rng,560)
+
+# Distant scenery in the sky (track.gd backdrop()).
+func backdrop() -> Array:
+	# São Paulo all round, its towers highest toward the city centre to the north.
+	return [[320,70,"city",2.4,0.45],[70,320,"city",1.2,0.5]]

@@ -64,6 +64,9 @@ const BENDS := [
 const BRAKING := [0, 2, 3, 5, 6, 8, 9]
 
 func build_layout() -> void:
+	# True north on the game plane, from fitting the map to its surveyed route.
+	north = Vector2(0.966,0.257)
+	land_tint = Color("#3e5642")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 25.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
@@ -97,6 +100,8 @@ func build_scenery() -> void:
 	build_corner_boards(BENDS,BRAKING)
 	# Pit garages on the right of the start straight and a grandstand on the left.
 	build_pit_garages(Color("#c23a2e"))
+	# A large screen beyond the outside of Turn 1 marks the end of the main straight.
+	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
 	for section in range(5):
 		grandstand(LINE-80+section*29,-18,27.5,6,Color("#b0423a"),true)
 	crowd_spots.append(road(LINE-10,-26)+Vector3.UP*3.0)
@@ -111,3 +116,8 @@ func build_scenery() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1969
 	build_forest(rng,520)
+
+# Distant scenery in the sky (track.gd backdrop()).
+func backdrop() -> Array:
+	# The snow-capped Seckau Alps to the north and lower forested ranges to the south.
+	return [[280,80,"snow",8.0,0.55],[80,280,"mountains",4.0,0.45]]

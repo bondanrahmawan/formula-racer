@@ -91,7 +91,7 @@ func night() -> void:
 				nearest = minf(nearest,Vector2(c.x-vertices[k].x,c.z-vertices[k].z).length())
 	print("monza floodlight masts ",masts,"  nearest part to the centreline ",snappedf(nearest,0.1)," m")
 	check(masts>=80,"monza has floodlights all round the lap")
-	check(nearest>Track.HALF_WIDTH+4.0,"no floodlight part stands over the road or curbs")
+	check(nearest>track.half_width+4.0,"no floodlight part stands over the road or curbs")
 	race.set_weather(true)
 	check(race.night and race.env.fog_density>0.005 and race.rain.emitting,"rain at night thickens the mist")
 	race.set_weather(false)
@@ -144,11 +144,11 @@ func banking() -> void:
 	var banked_apex := (banked.x+banked.y)*0.5
 	var flat_apex := (flat.x+flat.y)*0.5
 	var outside := track.outside_of(banked)
-	var rise := track.road(banked_apex,outside*Track.BANK_REACH).y-track.road(banked_apex,-outside*Track.BANK_REACH).y
-	var expected := 2*Track.BANK_REACH*tan(deg_to_rad(Oval.BANK_DEGREES))
+	var rise := track.road(banked_apex,outside*track.bank_reach).y-track.road(banked_apex,-outside*track.bank_reach).y
+	var expected := 2*track.bank_reach*tan(deg_to_rad(Oval.BANK_DEGREES))
 	print("banked bend: outside edge ",snappedf(rise,0.01)," m above the inside (",snappedf(expected,0.01)," m planned)")
 	check(absf(rise-expected)<0.1,"the banked bend raises its outside edge")
-	var flat_rise := track.road(flat_apex,Track.BANK_REACH).y-track.road(flat_apex,-Track.BANK_REACH).y
+	var flat_rise := track.road(flat_apex,track.bank_reach).y-track.road(flat_apex,-track.bank_reach).y
 	check(absf(flat_rise)<0.01,"the flat bend stays level")
 	check(track.surface_up(banked_apex).dot(Vector3.UP)<cos(deg_to_rad(Oval.BANK_DEGREES-1.0)),"the surface leans in the banked bend")
 	# Wheel rays must land on the visible surface, across the road, curbs and verge.
@@ -205,7 +205,7 @@ func banking() -> void:
 	print("widest lane ",snappedf(widest,0.1)," m  recoveries ",recoveries,"  car-to-car contacts ",contacts,"  seconds ",snappedf(ticks/60.0,0.1))
 	check(ticks<60*LIMIT_SECONDS,"every car completes two laps of the oval")
 	check(recoveries==0,"no car needs a recovery on the oval")
-	check(widest<Track.HALF_WIDTH+1.1,"every car stays on the road or curb through both bends")
+	check(widest<track.half_width+1.1,"every car stays on the road or curb through both bends")
 	check(player_banked>player_flat*1.2,"the banking lets the car corner over 20% faster")
 	check(player_banked>banked_plan*0.92,"the car reaches the planned banked speed")
 
@@ -225,7 +225,7 @@ func zandvoort_banks() -> void:
 		var bend: Vector2 = track.bends[spec[0]]
 		var middle := (bend.x+bend.y)*0.5
 		var slope := track.bank_at(middle)
-		var high := track.road(middle,Track.BANK_REACH*signf(slope)).y-track.road(middle,-Track.BANK_REACH*signf(slope)).y
+		var high := track.road(middle,track.bank_reach*signf(slope)).y-track.road(middle,-track.bank_reach*signf(slope)).y
 		print("zandvoort ",spec[2],": bank ",snappedf(rad_to_deg(absf(slope)),0.1)," deg, outside edge ",snappedf(high,0.01)," m above the inside")
 		check(absf(rad_to_deg(absf(slope))-float(spec[1]))<0.5,"zandvoort %s is banked at %d degrees" % [spec[2],spec[1]])
 		# The outside of the bend is on the side the road turns away from, judged over its first

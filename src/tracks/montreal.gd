@@ -46,6 +46,8 @@ const BRAKING := [0, 2, 4, 5, 7, 9, 12]
 # gives 9.9 m for nearly all of the lap; its one 5 m rise, before the hairpin, is not in SRTM or
 # explained by any mapped bridge, so the road is kept flat at 10 m.
 const HEIGHT := 10.0
+# Catch fences stand this tall on the walls, in metres.
+const FENCE_HEIGHT := 3.5
 # Concrete walls line the circuit this far from the centreline.
 const WALL := 12.0
 # Land around the circuit, as OpenStreetMap outlines it, in the same plan metres as POINTS and clipped to
@@ -159,6 +161,10 @@ var lake_outlines: Array[PackedVector2Array] = []
 var casino_outlines: Array[PackedVector2Array] = []
 
 func build_layout() -> void:
+	# True north on the game plane, from fitting the map to its surveyed route.
+	north = Vector2(-0.159,0.987)
+	land_tint = Color("#55704a")
+	city_tint = Color("#7e8a97")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 22.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
@@ -217,7 +223,7 @@ func build_barriers() -> void:
 func build_scenery() -> void:
 	build_start_bridge("M O N T R É A L")
 	build_corner_boards(BENDS,BRAKING)
-	build_concrete_walls(WALL)
+	build_concrete_walls(WALL,FENCE_HEIGHT)
 	build_water()
 	# Pit garages on the left of the start straight and the main grandstand on the right.
 	build_pit_garages(Color("#c8322b"))
@@ -345,3 +351,9 @@ func build_wall_of_champions() -> void:
 	var toward_road := -outward
 	label.transform = Transform3D(Basis(Vector3.UP.cross(toward_road),Vector3.UP,toward_road),face)
 	add_child(label)
+
+# Distant scenery in the sky (track.gd backdrop()).
+func backdrop() -> Array:
+	# Downtown Montreal across the river to the north-west with Mount Royal behind it, and the low
+	# south shore to the south and east.
+	return [[280,335,"city",4.0,0.75],[285,325,"hills",2.6,0.6],[60,240,"city",0.6,0.5]]

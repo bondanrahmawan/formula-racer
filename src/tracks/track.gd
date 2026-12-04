@@ -1,7 +1,14 @@
 extends Node3D
 
 # Coordinates are measured in metres along the road and to the driver's right.
-const HALF_WIDTH := 8.5
+# Half the road's width, in metres. A circuit may set its own with set_road_width() before it lays
+# out its centreline; the racing line, banking, curbs, pit join and walls follow it.
+const DEFAULT_HALF_WIDTH := CarModel.DEFAULT_HALF_WIDTH
+var half_width := DEFAULT_HALF_WIDTH
+# The racing line keeps the car centre this far from the centreline: 1.3 m inside the road edge.
+var line_limit := DEFAULT_HALF_WIDTH-1.3
+# Banking tilts the road and curbs about their low edge, out to the curb's outer edge.
+var bank_reach := DEFAULT_HALF_WIDTH+CarModel.CURB_WIDTH
 var sector_splits := Vector2(0.35,0.70)
 const START := 34.0
 const LINE := 63.0
@@ -68,15 +75,12 @@ var top_speeds := PackedFloat32Array()
 # verge stays level at the edge height. bank_into is the same slope signed toward the inside
 # of the local bend: positive helps the car round it. Only a circuit whose ground and collision
 # follow road() (hill_track.gd) can be banked.
-const BANK_REACH := 9.55
 var banks := PackedFloat32Array()
 var bank_into := PackedFloat32Array()
 # Real night races run under floodlights; the race decides from this and Time of day.
 var night_race := false
 var floodlights: Node3D
 var floodlight_count := 0
-# The racing line keeps the car centre this far from the centreline, in metres.
-const LINE_LIMIT := 7.2
 # The pit lane runs beside the start straight on the pit_side side, behind a wall, from pit_from
 # metres before the line to pit_to metres after it. Lateral positions are metres out from the
 # centreline toward the pit lane: the fast lane, the box lane in front of the garages, the paved
@@ -88,6 +92,8 @@ const PIT_WALL := 10.2
 # The garages' back wall stands this far beyond PIT_EDGE (pit_garages.gd).
 const PIT_GARAGE_DEPTH := 8.1
 const PIT_JOIN := 6.5
+# On a narrow road the pit lane joins at the racing line's limit instead.
+var pit_join := PIT_JOIN
 # 80 km/h in m/s.
 const PIT_SPEED := 22.2
 # Tyre walls stand this far from the centreline on both sides, beyond the run-off, BARRIER_HEIGHT
@@ -132,6 +138,7 @@ var mast_heads: Array[Vector3] = []
 var wet_lights: Array[OmniLight3D] = []
 var last_light_view := Vector3.INF
 const GROUND_SHADER := preload("res://src/tracks/trackside_ground.gdshader")
+const FENCE_SHADER := preload("res://src/tracks/catch_fence.gdshader")
 var ground_materials := {}
 var tree_material := StandardMaterial3D.new()
 var batches := {}
@@ -152,6 +159,14 @@ func _ready() -> void:
 # Each circuit builds its own centreline, headings and lap length.
 func build_layout() -> void:
 	pass
+
+# Sets the road's half width in metres, and with it the racing line's limit, the banked width and
+# where the pit lane joins. A circuit calls it before laying out its centreline.
+func set_road_width(half: float) -> void:
+	half_width = half
+	line_limit = half-1.3
+	bank_reach = half+CarModel.CURB_WIDTH
+	pit_join = minf(PIT_JOIN,line_limit)
 
 func build_curb_reference() -> void:
 	# Curbs mark bends tighter than this fixed speed rule. It is independent of the
@@ -191,7 +206,7 @@ func build_racing_line() -> void:
 				var mx := (cx[a]+nx[a]*line[a]+cx[b]+nx[b]*line[b])*0.5
 				var mz := (cz[a]+nz[a]*line[a]+cz[b]+nz[b]*line[b])*0.5
 				var target := (mx-cx[i])*nx[i]+(mz-cz[i])*nz[i]
-				line[i] = clampf(line[i]+(target-line[i])*0.7,-LINE_LIMIT,LINE_LIMIT)
+				line[i] = clampf(line[i]+(target-line[i])*0.7,-line_limit,line_limit)
 	var shape := line_shape(line)
 	line_curvature = shape[0]
 	line_length = shape[1]
@@ -217,7 +232,7 @@ func styled_line(width: float, apex_shift: float) -> PackedFloat32Array:
 	var result := PackedFloat32Array()
 	result.resize(line.size())
 	for i in range(line.size()):
-		result[i] = clampf(line_at(i*STEP-apex_shift)*width,-LINE_LIMIT,LINE_LIMIT)
+		result[i] = clampf(line_at(i*STEP-apex_shift)*width,-line_limit,line_limit)
 	return result
 
 # A driver's own line and speed plan, as [offsets, plan]. braking is the share of the car's
@@ -519,6 +534,13 @@ func has_curb(station: float) -> bool:
 	var s := fposmod(station,length_m)
 	return (s>=156 and s<224) or (s>=264 and s<326) or (s>460 and curb_reference[floori(s/STEP)]<20)
 
+func curb_at(station: float) -> bool:
+	var segment := floorf(fposmod(station,length_m)/STEP)*STEP
+	return has_curb(segment)
+
+func curb_at_contact(point: Vector3, station: float) -> bool:
+	return curb_at(progress(point,station))
+
 func target_speed(s: float) -> float:
 	return sample(speed_limits,s)
 
@@ -529,7 +551,7 @@ func road(s: float, lane := 0.0) -> Vector3:
 	var point := centres[i].lerp(centres[i+1], t-i) + Vector3(cos(h), 0, sin(h)) * lane
 	if not banks.is_empty():
 		var slope := tan(lerpf(banks[i%banks.size()],banks[(i+1)%banks.size()],t-i))
-		point.y += slope*clampf(lane,-BANK_REACH,BANK_REACH)+absf(slope)*BANK_REACH
+		point.y += slope*clampf(lane,-bank_reach,bank_reach)+absf(slope)*bank_reach
 	return point
 
 # Level unit direction to the driver's right at a station; lanes are measured along it.
@@ -628,8 +650,8 @@ func set_wetness(off_line: float, on_line: float) -> void:
 
 func ribbon(s: float, end: float, left: float, right: float, height: float, color: Color, pavement := Pavement.NONE) -> void:
 	# On a banked road, wide strips are drawn in pieces that match the collision strips.
-	if not banks.is_empty() and right-left>BANK_REACH*0.5+0.01:
-		var pieces := ceili((right-left)/(BANK_REACH*0.5))
+	if not banks.is_empty() and right-left>bank_reach*0.5+0.01:
+		var pieces := ceili((right-left)/(bank_reach*0.5))
 		for k in range(pieces):
 			ribbon(s,end,lerpf(left,right,float(k)/pieces),lerpf(left,right,float(k+1)/pieces),height,color,pavement)
 		return
@@ -698,6 +720,98 @@ func block(size: Vector3, pos: Vector3, color: Color) -> MeshInstance3D:
 	add_child(item)
 	return item
 
+# Distant scenery, drawn in the sky beyond the far edge of the ground. north is true north on the
+# game plane (x, z), found by fitting the circuit's map to its surveyed route. Each backdrop item is
+# [from bearing, to bearing, kind, peak, nearness]: bearings in degrees clockwise from north, kind
+# one of "hills", "mountains", "snow" (snow-capped mountains), "city" or "sea", peak the highest
+# point in degrees above the horizon, nearness from 0 (lost in the haze) to 1 (close).
+var north := Vector2(0,-1)
+var land_tint := Color("#5d6b4f")
+var city_tint := Color("#808895")
+var sea_tint := Color("#3f6f86")
+var backdrop_map: ImageTexture
+const BACKDROP_SIZE := 4096
+const BACKDROP_PEAK_DEGREES := 14.3239
+
+func backdrop() -> Array:
+	return []
+
+# The backdrop as the sky shader reads it, built once.
+func backdrop_texture() -> ImageTexture:
+	if backdrop_map!=null: return backdrop_map
+	var items := backdrop()
+	var image := Image.create(BACKDROP_SIZE,1,false,Image.FORMAT_RGBA8)
+	var smooth := FastNoiseLite.new()
+	smooth.seed = 7
+	smooth.frequency = 0.035
+	smooth.fractal_octaves = 3
+	var ridges := FastNoiseLite.new()
+	ridges.seed = 11
+	ridges.frequency = 0.05
+	ridges.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	ridges.fractal_octaves = 4
+	var codes := {"hills":0.0,"mountains":0.4,"snow":0.6,"city":1.0}
+	var east := Vector2(-north.y,north.x)
+	for column in range(BACKDROP_SIZE):
+		var angle := (column+0.5)/BACKDROP_SIZE*TAU-PI
+		var toward := Vector2(sin(angle),-cos(angle))
+		var bearing := fposmod(rad_to_deg(atan2(toward.dot(east),toward.dot(north))),360.0)
+		var top := 0.0
+		var kind := 0.0
+		var nearness := 0.0
+		var sea := 0.0
+		for item: Array in items:
+			var span := fposmod(float(item[1])-float(item[0]),360.0)
+			if span==0.0: span = 360.0
+			var into := fposmod(bearing-float(item[0]),360.0)
+			if into>span: continue
+			if item[2]=="sea":
+				sea = 1.0
+				continue
+			var edge := minf(10.0,span*0.3)
+			var taper := 1.0 if span>=360.0 else smoothstep(0.0,edge,into)*smoothstep(0.0,edge,span-into)
+			var peak: float = item[3]
+			var height := 0.0
+			match item[2]:
+				"hills": height = peak*(0.62+0.38*smooth.get_noise_1d(bearing*3.0+float(item[0])))
+				"mountains","snow":
+					# Broad massifs about 20 degrees across, with sharper crests on top of them.
+					var massif := 0.5+0.5*smooth.get_noise_1d(bearing*1.4+float(item[0])*5.0)
+					var crest := 0.5+0.5*ridges.get_noise_1d(bearing*2.0+float(item[0]))
+					height = peak*clampf(0.15+0.6*massif+0.3*crest,0.15,1.0)
+				"city":
+					# Blocks about 0.7 degrees wide, a few of them towers.
+					var block_index := floori(bearing/0.7)
+					var hash_value := fposmod(sin(block_index*12.9898+float(item[0]))*43758.5453,1.0)
+					height = peak*(0.25+0.75*hash_value*hash_value)
+			height *= taper
+			if height>top:
+				top = height
+				kind = codes[item[2]]
+				nearness = item[4]
+		image.set_pixel(column,0,Color(clampf(top/BACKDROP_PEAK_DEGREES,0.0,1.0),kind,sea,nearness))
+	backdrop_map = ImageTexture.create_from_image(image)
+	return backdrop_map
+
+# A large video screen on two legs, facing drivers on the approach to station s, as a braking
+# reference. Nothing is built where it would stand near the road.
+func build_big_screen(s: float, lane: float) -> void:
+	var frame := landmark_block(Vector3(14,8.4,0.8),s,lane,6.0,Color("#2b3036"),30.0)
+	if frame==null: return
+	var screen := block(Vector3(12.6,7.0,0.2),frame.to_global(Vector3(0,0,0.45)),Color("#1d3550"))
+	screen.basis = frame.basis
+	var glow := StandardMaterial3D.new()
+	glow.albedo_color = Color("#2f5d8a")
+	glow.emission_enabled = true
+	glow.emission = Color("#3d79b0")
+	glow.emission_energy_multiplier = 0.6
+	screen.material_override = glow
+	for x: float in [-4.5,4.5]:
+		var leg := block(Vector3(0.6,6.0,0.6),frame.to_global(Vector3(x,-7.2,0)),Color("#4b5259"))
+		leg.basis = frame.basis
+		make_barrier(leg)
+	landmark_zones.append(Vector3(s-40.0,s+40.0,signf(lane)))
+
 # Landmarks: large objects beside a braking approach that a driver can recognise lap after
 # lap. Trees are kept out of each (from station, to station, side) zone around them.
 var landmark_zones: Array[Vector3] = []
@@ -724,7 +838,7 @@ func clear_of_road(location: Vector3, margin: float) -> bool:
 # reach within reach metres of any part of the road.
 func landmark_block(size: Vector3, s: float, lane: float, lift: float, color: Color, reach := 0.0) -> MeshInstance3D:
 	var base := forest_floor(road(s,lane))
-	if not clear_of_road(base,maxf(reach,size.x*0.5+HALF_WIDTH+4.0)): return null
+	if not clear_of_road(base,maxf(reach,size.x*0.5+half_width+4.0)): return null
 	var item := block(size,base+Vector3.UP*(size.y*0.5+lift),color)
 	item.rotation.y = atan2(-direction(s).x,-direction(s).z)
 	landmark_count += 1
@@ -761,18 +875,18 @@ func build_road() -> void:
 	runoff_sides.fill(0.0)
 	for i in range(segments):
 		var s := i * STEP
-		ribbon(s,s+STEP,-HALF_WIDTH,HALF_WIDTH,0.012,asphalt_color(s+STEP*0.5),Pavement.ASPHALT)
+		ribbon(s,s+STEP,-half_width,half_width,0.012,asphalt_color(s+STEP*0.5),Pavement.ASPHALT)
 		for side in [-1.0, 1.0]:
-			ribbon(s,s+STEP,side*(HALF_WIDTH-0.18),side*HALF_WIDTH,0.022,chalk)
+			ribbon(s,s+STEP,side*(half_width-0.18),side*half_width,0.022,chalk)
 			if has_curb(s):
 				var curb := chalk if i % 4 < 2 else Color("#e66c4e")
-				ribbon(s,s+STEP,side*HALF_WIDTH,side*(HALF_WIDTH+1.05),0.024,curb,Pavement.KERB)
+				ribbon(s,s+STEP,side*half_width,side*(half_width+CarModel.CURB_WIDTH),0.024,curb,Pavement.KERB)
 		if has_outside_runoff(s):
 			# Runoff lies outside the local bend: left of a right-hander, right of a left-hander.
 			var turn := angle_difference(headings[posmod(i-4,segments)],headings[(i+4)%segments])
 			if absf(turn)>0.02:
 				runoff_side = -1.0 if turn>0 else 1.0
-			ribbon(s,s+STEP,runoff_side*(BARRIER-0.3),runoff_side*(HALF_WIDTH+1.1),0.006,Color("#5a5d63") if runoff_paved else Color("#c5ac85"))
+			ribbon(s,s+STEP,runoff_side*(BARRIER-0.3),runoff_side*(half_width+1.1),0.006,Color("#5a5d63") if runoff_paved else Color("#c5ac85"))
 			runoff_sides[i] = runoff_side
 	for i in range(-6,6):
 		var s := grid_station(i)
@@ -780,14 +894,14 @@ func build_road() -> void:
 		ribbon(s+1.9,s+2.05,lane-1.2,lane+1.2,0.028,chalk)
 		for side in [-1.0,1.0]:
 			ribbon(s+0.9,s+2.0,lane+side*1.2,lane+side*1.2+0.1,0.028,chalk)
-	ribbon(sprint_finish,sprint_finish+0.35,-HALF_WIDTH,HALF_WIDTH,0.027,Color("#dfac60"))
+	ribbon(sprint_finish,sprint_finish+0.35,-half_width,half_width,0.027,Color("#dfac60"))
 	build_pit_surface(chalk)
 	for k in range(24):
 		for row in range(2):
 			var s := LINE + row*0.7
-			var x := -HALF_WIDTH + k*HALF_WIDTH/12.0
+			var x := -half_width + k*half_width/12.0
 			var color := chalk if (k+row)%2==0 else Color("#20232b")
-			ribbon(s,s+0.7,x,x+HALF_WIDTH/12.0,0.03,color)
+			ribbon(s,s+0.7,x,x+half_width/12.0,0.03,color)
 	for surface: SurfaceTool in batches.values():
 		var strip := MeshInstance3D.new()
 		surface.index()
@@ -841,8 +955,8 @@ func pit_approach(s: float) -> float:
 func pit_lane_at(d: float) -> float:
 	var span := pit_length()
 	var lane := PIT_FAST
-	if d<pit_taper: lane = lerpf(PIT_JOIN,PIT_FAST,smoothstep(0.0,pit_taper,d))
-	elif d>span-pit_taper: lane = lerpf(PIT_FAST,PIT_JOIN,smoothstep(span-pit_taper,span,d))
+	if d<pit_taper: lane = lerpf(pit_join,PIT_FAST,smoothstep(0.0,pit_taper,d))
+	elif d>span-pit_taper: lane = lerpf(PIT_FAST,pit_join,smoothstep(span-pit_taper,span,d))
 	return lane*pit_side
 
 # Paved width from the centreline out on the pit lane's side at station s, in metres; 0 away
@@ -872,9 +986,9 @@ func build_pit_surface(chalk: Color) -> void:
 		var s := LINE+pit_from+d
 		var edge := paved_pit_side(s)
 		var next_edge := paved_pit_side(s+STEP) if d+STEP<=span else edge
-		var a := road(s,HALF_WIDTH*pit_side)
+		var a := road(s,half_width*pit_side)
 		var b := road(s,edge*pit_side)
-		var c := road(s+STEP,HALF_WIDTH*pit_side)
+		var c := road(s+STEP,half_width*pit_side)
 		var e := road(s+STEP,next_edge*pit_side)
 		if not batches.has(tarmac):
 			var surface := SurfaceTool.new()
@@ -890,7 +1004,7 @@ func build_pit_surface(chalk: Color) -> void:
 			pit_ribbon(s,s+STEP,PIT_WALL+0.45,PIT_WALL+0.6,0.02,chalk)
 			pit_ribbon(s,s+STEP,PIT_EDGE-0.15,PIT_EDGE,0.02,chalk)
 			if k%4==0: pit_ribbon(s,s+STEP,PIT_BOX-1.65,PIT_BOX-1.48,0.026,chalk)
-		elif edge>HALF_WIDTH+0.45 and next_edge>HALF_WIDTH+0.45:
+		elif edge>half_width+0.45 and next_edge>half_width+0.45:
 			var border: SurfaceTool = batches[chalk]
 			var inward := -across(s)*0.18*pit_side
 			var end_inward := -across(s+STEP)*0.18*pit_side
@@ -937,6 +1051,51 @@ func build_pit_wall() -> void:
 	sign_at(LINE+pit_to-pit_taper*0.4,18.5*pit_side,"PIT EXIT",4.8,1.25)
 
 # Gives a scenery piece a collision body that damages the cars that hit it.
+# A street circuit's catch fence: chain-link panels height metres tall standing on a wall's top
+# edge and leaning toward the road, on a steel post every second run. Each run is
+# [from, to, inward]: two points on the wall top and the level direction toward the road.
+# The fence is seen, not driven into: the wall below it stops the cars.
+func build_catch_fence(runs: Array, height: float) -> void:
+	if runs.is_empty(): return
+	var panels := SurfaceTool.new()
+	panels.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var posts := SurfaceTool.new()
+	posts.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var box := BoxMesh.new()
+	box.size = Vector3.ONE
+	var along := 0.0
+	for k in range(runs.size()):
+		var a: Vector3 = runs[k][0]
+		var b: Vector3 = runs[k][1]
+		var inward: Vector3 = runs[k][2]
+		var lean := inward*height*0.16
+		var a_top := a+Vector3.UP*height+lean
+		var b_top := b+Vector3.UP*height+lean
+		var length := a.distance_to(b)
+		var normal := (b-a).cross(a_top-a).normalized()
+		for corner: Array in [[a,0.0,0.0],[b,length,0.0],[a_top,0.0,height],[b,length,0.0],[b_top,length,height],[a_top,0.0,height]]:
+			panels.set_normal(normal)
+			panels.set_uv(Vector2(along+float(corner[1]),float(corner[2])))
+			panels.add_vertex(corner[0])
+		along += length
+		if k%2==0:
+			var axis := a_top-a
+			var basis := Basis(Quaternion(Vector3.UP,axis.normalized()))*Basis.from_scale(Vector3(0.11,axis.length(),0.11))
+			posts.append_from(box,0,Transform3D(basis,(a+a_top)*0.5))
+	var fence := ShaderMaterial.new()
+	fence.shader = FENCE_SHADER
+	panels.set_material(fence)
+	var panel_mesh := MeshInstance3D.new()
+	panel_mesh.name = "CatchFence"
+	panel_mesh.mesh = panels.commit()
+	panel_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(panel_mesh)
+	posts.set_material(material(Color("#59626a")))
+	var post_mesh := MeshInstance3D.new()
+	post_mesh.name = "CatchFencePosts"
+	post_mesh.mesh = posts.commit()
+	add_child(post_mesh)
+
 func make_barrier(item: MeshInstance3D, trimesh := false) -> void:
 	if trimesh: item.create_trimesh_collision()
 	else: item.create_convex_collision()
@@ -1008,8 +1167,8 @@ func curb_collision(start: int, end: int, side: float) -> void:
 		var near_h := 0.0 if s==start else 0.04
 		var far_h := 0.0 if s+2==end else 0.04
 		for strip in range(2):
-			var left := side*(HALF_WIDTH+strip*0.52)
-			var right := side*(HALF_WIDTH+(strip+1)*0.52)
+			var left := side*(half_width+strip*0.52)
+			var right := side*(half_width+(strip+1)*0.52)
 			var a := road(s,left)+Vector3.UP*(near_h if strip==1 else 0.001)
 			var b := road(s,right)+Vector3.UP*(near_h if strip==0 else 0.001)
 			var c := road(s+2,left)+Vector3.UP*(far_h if strip==1 else 0.001)
@@ -1061,7 +1220,7 @@ func grandstand(s: float,lane: float,length_m: float,rows: int,accent: Color,cov
 	for x: float in [-1.2,rows*0.72,rows*1.45]:
 		for z in range(ceili(length_m/4.0)+1):
 			var offset := minf(z*4.0,length_m)-length_m*0.5
-			if not clear_of_road(front+outward*x+along*offset,HALF_WIDTH+1.8): return
+			if not clear_of_road(front+outward*x+along*offset,half_width+1.8): return
 	var stand := Grandstand.new()
 	stand.name = "Grandstand"
 	stand.transform = Transform3D(Basis(outward,Vector3.UP,along),front)
@@ -1231,7 +1390,7 @@ func build_floodlights() -> void:
 		var side := -1.0 if k%2==0 else 1.0
 		var base := forest_floor(road(s,side*MAST_LANE))
 		# Where the road doubles back, a mast must not stand on another stretch of it.
-		if not clear_of_road(base,HALF_WIDTH+7.0): continue
+		if not clear_of_road(base,half_width+7.0): continue
 		var ahead := direction(s)
 		var facing := Basis.looking_at(Vector3(ahead.x,0,ahead.z).normalized(),Vector3.UP)
 		var toward_road := facing.x*-side

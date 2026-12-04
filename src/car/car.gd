@@ -85,8 +85,9 @@ const AIR_EDGE := 2.6
 # about 44% and the rear about 12%, and the car understeers.
 const WAKE_BALANCE := 0.4
 # Surfaces by distance from the centreline in metres.
-const CURB_START := 8.5
-const ROAD_EDGE := 9.55
+const DEFAULT_HALF_WIDTH := 8.5
+const CURB_WIDTH := 1.05
+var road_half_width := DEFAULT_HALF_WIDTH
 const CURB_GRIP := 0.95
 const GRASS_GRIP := 0.62
 const GRASS_DRAG := 0.18
@@ -94,6 +95,7 @@ const GRASS_DRAG := 0.18
 # quickly in it and, once nearly stopped, has too little grip to drive out.
 const GRAVEL_GRIP := 0.50
 const GRAVEL_DRAG := 0.60
+const SURFACE_GRIP: Array[float] = [1.0,CURB_GRIP,GRASS_GRIP,GRAVEL_GRIP]
 # Wheel surfaces, as wheel_surface reports them.
 enum { ROAD, CURB, GRASS, GRAVEL }
 # A fully worn tyre has this much less grip than a new one, before the cliff.
@@ -263,6 +265,7 @@ var wind := Vector3.ZERO
 # and the share of drag (tow) and downforce (wake) lost to a car ahead.
 var road_right := Vector3.ZERO
 var curb_beside := true
+var curb_at_contact := Callable()
 # The side (-1 left, 1 right, 0 none) where run-off lies beside the car, and whether that
 # run-off is paved; unpaved run-off is a gravel trap. The race sets them each tick.
 var runoff_side := 0.0
@@ -744,11 +747,19 @@ static func tyre_force(slip_ratio: float, slip_tan: float, peak: float) -> Vecto
 	var total := peak*share
 	return Vector3(total*sx/combined,-total*sy/combined,combined)
 
+func tread_grip(i: int, water: float) -> float:
+	return Tyres.road_grip(compound,water)*Tyres.aquaplane_keep(compound,water,speed)*Tyres.temperature_keep(compound,tyre_temp[i])*(1.0-wear_loss(wear[i]))*wheel_keep(i)
+
 # Horizontal cornering acceleration the tyres allow at the current speed, in m/sÃ‚Â². On a banked
 # road (the wheels' average contact normal leans) the slope carries part of the turn and adds
 # load. The aids use it as a ceiling, so it assumes the bend turns toward the low side.
 func cornering_accel() -> float:
-	var friction := GRIP*weather_grip*temperature_keep()*mechanical_keep()
+	var axle_grip := Vector2.ZERO
+	for i in range(4):
+		var water := wheel_water[i] if wheel_grounded[i] else line_wetness
+		var surface := wheel_surface[i] if wheel_grounded[i] else ROAD
+		axle_grip[i/2] += tread_grip(i,water)*SURFACE_GRIP[surface]*0.5
+	var friction := GRIP*minf(axle_grip.x,axle_grip.y)
 	var airspeed := maxf((linear_velocity-wind).dot(global_transform.basis.z),0.0)
 	var aero := friction*DOWNFORCE*downforce_scale*air_density*(1.0-wake)*aero_keep()*airspeed*airspeed/MASS_KG
 	var normal := Vector3.ZERO
@@ -994,31 +1005,29 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		var across_road := road_right if road_right!=Vector3.ZERO else -left
 		var signed_lane := lane+(contacts[i]-global_position).dot(across_road)
 		var wheel_lane := absf(signed_lane)
-		var surface := 1.0
+		var on_curb := curb_beside
+		if wheel_lane>road_half_width and wheel_lane<=road_half_width+CURB_WIDTH and curb_at_contact.is_valid():
+			on_curb = curb_at_contact.call(contacts[i],s)
 		resist[i] = (ROLLING_RESISTANCE+(PUNCTURE_DRAG if punctured[i] else 0.0))*loads[i]
 		wheel_surface[i] = 0
-		if signed_lane*pit_side>CURB_START and signed_lane*pit_side<paved_pit_side:
+		if signed_lane*pit_side>road_half_width and signed_lane*pit_side<paved_pit_side:
 			pass
-		elif wheel_lane>ROAD_EDGE and runoff_side!=0.0 and signf(signed_lane)==runoff_side:
+		elif wheel_lane>(road_half_width+CURB_WIDTH) and runoff_side!=0.0 and signf(signed_lane)==runoff_side:
 			# Paved run-off drives like road; a gravel trap slows the car hard.
 			if not runoff_paved:
-				surface = GRAVEL_GRIP
 				resist[i] += GRAVEL_DRAG*loads[i]
 				wheel_surface[i] = GRAVEL
-		elif wheel_lane>ROAD_EDGE or (wheel_lane>CURB_START and not curb_beside):
+		elif wheel_lane>(road_half_width+CURB_WIDTH) or (wheel_lane>road_half_width and not on_curb):
 			# Where no curb lines the road, the grass starts at the road's edge.
-			surface = GRASS_GRIP
 			resist[i] += GRASS_DRAG*loads[i]
 			wheel_surface[i] = 2
-		elif wheel_lane>CURB_START:
-			surface = CURB_GRIP
+		elif wheel_lane>road_half_width:
 			wheel_surface[i] = 1
 		var sensitivity := clampf(1.0-LOAD_SENSITIVITY*(loads[i]/NOMINAL_LOAD-1.0),0.6,1.2)
 		# Water: off the rubbered line the road holds more of it while it dries.
 		var water := lerpf(line_wetness,wetness,smoothstep(LINE_DRY_NEAR,LINE_DRY_FAR,absf(signed_lane-line_lane)))
 		wheel_water[i] = water
-		var tread := Tyres.road_grip(compound,water)*Tyres.aquaplane_keep(compound,water,speed)*Tyres.temperature_keep(compound,tyre_temp[i])
-		peak[i] = GRIP*tread*surface*sensitivity*loads[i]*(REAR_GRIP_BIAS if i>=2 else 1.0)*(1.0-wear_loss(wear[i]))*wheel_keep(i)
+		peak[i] = GRIP*tread_grip(i,water)*SURFACE_GRIP[wheel_surface[i]]*sensitivity*loads[i]*(REAR_GRIP_BIAS if i>=2 else 1.0)
 	var ratio := gear_ratio(gear)
 	var sum_long := PackedFloat32Array([0,0,0,0])
 	var sum_side := PackedFloat32Array([0,0,0,0])

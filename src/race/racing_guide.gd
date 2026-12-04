@@ -11,6 +11,7 @@ const CORNER := Color(1.0,0.80,0.24,0.50)
 const ACCELERATE := Color(0.25,0.82,0.42,0.34)
 # Plan kinds per 2 m step: 0 accelerate, 1 corner, 2 brake.
 var kinds := PackedByteArray()
+var reached := PackedFloat32Array()
 
 func _ready() -> void:
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -40,19 +41,22 @@ static func reached_speeds(track: Track, plan: PackedFloat32Array) -> PackedFloa
 	return reached
 
 static func classify(track: Track, plan: PackedFloat32Array) -> PackedByteArray:
-	var reached := reached_speeds(track,plan)
-	var n := reached.size()
+	return classify_speeds(track,reached_speeds(track,plan))
+
+static func classify_speeds(track: Track, speeds: PackedFloat32Array) -> PackedByteArray:
+	var n := speeds.size()
 	var result := PackedByteArray()
 	result.resize(n)
 	for i in range(n):
-		var change := reached[(i+1)%n]-reached[i]
+		var change := speeds[(i+1)%n]-speeds[i]
 		if change < -0.02: result[i] = 2
 		elif absf(track.line_curvature[i])>1.0/220.0 and change<0.25: result[i] = 1
 		else: result[i] = 0
 	return result
 
 func build(track: Track, plan: PackedFloat32Array, style: int) -> void:
-	kinds = classify(track,plan)
+	reached = reached_speeds(track,plan)
+	kinds = classify_speeds(track,reached)
 	mesh = null
 	visible = style>0
 	if style==0: return

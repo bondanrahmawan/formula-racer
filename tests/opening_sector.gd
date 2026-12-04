@@ -59,10 +59,10 @@ func step() -> void:
 	if ticks==150:
 		check(absf(car.s-Track.START)<0.20,"countdown holds grid with throttle pressed")
 		var bend: Vector2 = race.track.bends[0]
-		var curb := race.track.road((bend.x+bend.y)*0.5,Track.HALF_WIDTH+0.52)
+		var curb := race.track.road((bend.x+bend.y)*0.5,race.track.half_width+0.52)
 		var space := race.get_world_3d().direct_space_state
 		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(curb+Vector3.UP,curb+Vector3.DOWN))
-		check(not hit.is_empty() and absf(hit.position.y-0.04)<0.01,"wheel-contact surface includes the raised curb")
+		check(not hit.is_empty() and absf(hit.position.y-curb.y-0.04)<0.01,"wheel-contact surface includes the raised curb")
 		key(KEY_D,true)
 		check(race.driver(0.1).x>0,"keyboard steering responds right")
 		key(KEY_D,false)
@@ -87,7 +87,7 @@ func step() -> void:
 			print("Rival ",i," station=",snappedf(rival.s,0.1)," lateral=",snappedf(rival.lane,0.1))
 			check(race.results.has(i),"rival %d completes the sprint and finishes" % i)
 		print("Maximum rival lateral distance in metres: ",snappedf(largest_rival_offset,0.1))
-		check(largest_rival_offset < Track.HALF_WIDTH+1.1,"rivals stay on the road or curb")
+		check(largest_rival_offset < race.track.half_width+1.1,"rivals stay on the road or curb")
 		key(KEY_R,true)
 		key(KEY_R,false)
 	if ticks==2590:

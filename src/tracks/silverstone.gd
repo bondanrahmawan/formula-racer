@@ -1,4 +1,4 @@
-extends "res://src/tracks/mapped_track.gd"
+extends "res://src/tracks/hill_track.gd"
 
 # Silverstone: projected longitude/latitude in metres, rotated to put the Hamilton Straight between Club and Abbey along -Z.
 # https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/gb-1948.geojson
@@ -40,6 +40,50 @@ const POINTS := [
 	Vector2(60.31,268.55), Vector2(38.85,254.6), Vector2(16.52,237.39), Vector2(9.18,229.15),
 	Vector2(4.11,219.17), Vector2(2.52,207.21), Vector2(0,180)
 ]
+# Lap distance and altitude in metres, from the start line: EU-DEM 25 m elevation sampled every
+# 20 m along the mapped trace through OpenTopoData, smoothed over about 60 m and kept every 40 m.
+# The old airfield is nearly level: the road climbs about 10 m from the line to Village, The Loop
+# and Maggotts and falls back to the line through Stowe, Vale and Club.
+# https://www.opentopodata.org/datasets/eudem/
+const PROFILE := [
+	Vector2(0,147.3), Vector2(40,148.0), Vector2(80,148.9), Vector2(121,150.0),
+	Vector2(161,151.1), Vector2(201,152.0), Vector2(241,152.5), Vector2(281,152.7),
+	Vector2(322,152.6), Vector2(362,152.4), Vector2(402,152.7), Vector2(442,153.2),
+	Vector2(483,154.0), Vector2(523,154.5), Vector2(563,154.6), Vector2(603,154.6),
+	Vector2(643,154.9), Vector2(684,155.3), Vector2(724,155.7), Vector2(764,155.8),
+	Vector2(804,155.8), Vector2(844,156.2), Vector2(885,156.5), Vector2(925,156.7),
+	Vector2(965,157.0), Vector2(1005,157.0), Vector2(1046,156.5), Vector2(1086,156.1),
+	Vector2(1126,156.1), Vector2(1166,156.4), Vector2(1206,156.6), Vector2(1247,156.7),
+	Vector2(1287,156.7), Vector2(1327,156.7), Vector2(1367,157.0), Vector2(1407,157.4),
+	Vector2(1448,157.4), Vector2(1488,157.2), Vector2(1528,156.9), Vector2(1568,156.7),
+	Vector2(1608,156.7), Vector2(1649,156.6), Vector2(1689,156.2), Vector2(1729,155.6),
+	Vector2(1769,154.9), Vector2(1810,154.5), Vector2(1850,154.0), Vector2(1890,153.3),
+	Vector2(1930,153.0), Vector2(1970,152.7), Vector2(2011,152.7), Vector2(2051,152.6),
+	Vector2(2091,152.8), Vector2(2131,153.2), Vector2(2171,153.5), Vector2(2212,153.5),
+	Vector2(2252,153.1), Vector2(2292,152.6), Vector2(2332,152.1), Vector2(2372,151.7),
+	Vector2(2413,151.7), Vector2(2453,152.3), Vector2(2493,153.1), Vector2(2533,153.9),
+	Vector2(2574,154.7), Vector2(2614,155.4), Vector2(2654,155.6), Vector2(2694,155.4),
+	Vector2(2734,155.1), Vector2(2775,154.8), Vector2(2815,154.7), Vector2(2855,154.8),
+	Vector2(2895,155.1), Vector2(2935,155.4), Vector2(2976,155.7), Vector2(3016,156.0),
+	Vector2(3056,156.5), Vector2(3096,157.0), Vector2(3137,157.4), Vector2(3177,157.6),
+	Vector2(3217,157.7), Vector2(3257,157.8), Vector2(3297,157.9), Vector2(3338,157.8),
+	Vector2(3378,157.7), Vector2(3418,157.7), Vector2(3458,157.5), Vector2(3498,157.3),
+	Vector2(3539,157.3), Vector2(3579,157.5), Vector2(3619,157.0), Vector2(3659,156.1),
+	Vector2(3699,155.1), Vector2(3740,154.7), Vector2(3780,155.0), Vector2(3820,155.3),
+	Vector2(3860,155.3), Vector2(3901,155.1), Vector2(3941,154.5), Vector2(3981,153.5),
+	Vector2(4021,152.7), Vector2(4061,152.2), Vector2(4102,151.8), Vector2(4142,151.6),
+	Vector2(4182,152.0), Vector2(4222,152.7), Vector2(4262,153.0), Vector2(4303,152.9),
+	Vector2(4343,152.5), Vector2(4383,152.0), Vector2(4423,151.5), Vector2(4463,151.2),
+	Vector2(4504,151.3), Vector2(4544,151.3), Vector2(4584,150.8), Vector2(4624,149.9),
+	Vector2(4665,148.8), Vector2(4705,148.3), Vector2(4745,148.8), Vector2(4785,149.4),
+	Vector2(4825,149.7), Vector2(4866,150.0), Vector2(4906,150.5), Vector2(4946,151.0),
+	Vector2(4986,151.6), Vector2(5026,152.0), Vector2(5067,151.8), Vector2(5107,151.3),
+	Vector2(5147,150.9), Vector2(5187,150.3), Vector2(5228,149.5), Vector2(5268,148.4),
+	Vector2(5308,147.4), Vector2(5348,146.6), Vector2(5388,146.1), Vector2(5429,145.9),
+	Vector2(5469,146.2), Vector2(5509,146.6), Vector2(5549,146.3), Vector2(5589,145.9),
+	Vector2(5630,145.7), Vector2(5670,145.3), Vector2(5710,145.2), Vector2(5750,145.6),
+	Vector2(5790,146.2), Vector2(5831,146.7), Vector2(5871,147.0), Vector2(5891,147.3)
+]
 # Entry and exit point indices on the mapped trace, in driving order.
 const BENDS := [
 	[3,6,"ABBEY"], [9,13,"FARM"], [14,20,"VILLAGE"],
@@ -50,18 +94,27 @@ const BENDS := [
 ]
 
 func build_layout() -> void:
+	# True north on the game plane, from fitting the map to its surveyed route.
+	north = Vector2(-0.61,-0.792)
+	land_tint = Color("#5a6b48")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 20.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
 	setup_wing = 9
-	# Ground height near the start line, EU-DEM through OpenTopoData, for the air density.
-	altitude_m = 156.0
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	pit_from = -190.0
 	pit_to = 230.0
 	pit_box_from = -90.0
+	# The profile's mean height, about 153 m, sets the air density.
+	apply_profile(PROFILE,LAP_METRES)
 	# The sprint ends after Aintree.
 	sprint_finish = bends[4].y+50
+
+func _init() -> void:
+	# Grass on the level ground of the old airfield.
+	grass_color = Color("#939b66")
+	verge_color = Color("#8f9862")
+	level_ground = true
 
 func has_outside_runoff(s: float) -> bool:
 	# Runoff on the outside of the heavy braking zones.
@@ -124,3 +177,8 @@ func build_scenery() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1948
 	build_forest(rng,700)
+
+# Distant scenery in the sky (track.gd backdrop()).
+func backdrop() -> Array:
+	# Level farmland and hedgerows all round.
+	return [[0,360,"hills",0.5,0.5]]

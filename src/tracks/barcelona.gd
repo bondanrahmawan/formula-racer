@@ -83,6 +83,9 @@ const BENDS := [
 const BRAKING := [0, 3, 4, 6, 9, 11]
 
 func build_layout() -> void:
+	# True north on the game plane, from fitting the map to its surveyed route.
+	north = Vector2(0.533,0.846)
+	land_tint = Color("#6a7050")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 25.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
@@ -119,6 +122,8 @@ func build_scenery() -> void:
 	build_corner_boards(BENDS,BRAKING)
 	# Pit garages on the right of the start straight and the main grandstand on the left.
 	build_pit_garages(Color("#b3302c"))
+	# A large screen beyond the outside of Turn 1 marks the end of the main straight.
+	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
 	for section in range(7):
 		grandstand(LINE-130+section*29,-18,27.5,7,Color("#c9a13a"),true)
 	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
@@ -133,3 +138,9 @@ func build_scenery() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1991
 	build_forest(rng,380)
+
+# Distant scenery in the sky (track.gd backdrop()).
+func backdrop() -> Array:
+	# The jagged massif of Montserrat to the west, the Montseny range to the north and north-east,
+	# the Collserola hills toward Barcelona to the south-west, and low hills elsewhere.
+	return [[262,282,"mountains",2.4,0.25],[10,55,"mountains",3.2,0.3],[200,250,"hills",1.4,0.4],[0,360,"hills",0.9,0.6]]

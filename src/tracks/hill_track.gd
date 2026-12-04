@@ -7,6 +7,12 @@ const VERGE := 13.0
 var embankment_width := 26.0
 # How steeply the ground rises away from the road beyond 78 m, in metres per metre.
 var hillside_grade := 0.22
+# The most the hillside climbs above the road, in metres. Beyond it the ground levels out, so
+# distant mountains and towns in the sky backdrop show over it.
+var hillside_rise := 6.0
+# On level country the ground eases between the road's own heights instead of rising into hills
+# away from the road; it still stays below every part of the road.
+var level_ground := false
 var grass_color := Color("#839057")
 var verge_color := Color("#84935c")
 var hill_origin := Vector2.ZERO
@@ -68,10 +74,16 @@ func build_ground() -> void:
 		for x in range(hill_columns):
 			var at := hill_origin+Vector2(x,z)*GRID
 			var height := INF
+			var weighted := 0.0
+			var weights := 0.0
 			for i in range(0,centres.size()-1,16):
 				var p := centres[i]
 				var distance := at.distance_to(Vector2(p.x,p.z))
-				height = minf(height,p.y+maxf(0,distance-78)*hillside_grade)
+				height = minf(height,p.y+minf(maxf(0,distance-78)*hillside_grade,hillside_rise))
+				var weight := 1.0/maxf(distance*distance,400.0)
+				weighted += p.y*weight
+				weights += weight
+			if level_ground: height = minf(height,weighted/weights)
 			hill_heights[z*hill_columns+x] = height-1.5
 	var terrain := SurfaceTool.new()
 	terrain.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -87,6 +99,7 @@ func build_ground() -> void:
 	var faces := PackedVector3Array()
 	for i in range(centres.size()-1):
 		var s := i*STEP
+		if shoulder_skipped(s+STEP*0.5): continue
 		# Beside the pit lane the level ground reaches past the paved edge.
 		var pit_verge := VERGE if paved_pit_side(s)==0.0 and paved_pit_side(s+STEP)==0.0 else PIT_EDGE+2.0
 		var left_verge := pit_verge if pit_side<0 else VERGE
@@ -96,7 +109,7 @@ func build_ground() -> void:
 		# narrow strips across the road: where the bank eases in, each step's surface twists.
 		var lanes := [-left_verge,right_verge]
 		if not banks.is_empty():
-			lanes = [-left_verge,-BANK_REACH,-BANK_REACH*0.5,0.0,BANK_REACH*0.5,BANK_REACH,right_verge]
+			lanes = [-left_verge,-bank_reach,-bank_reach*0.5,0.0,bank_reach*0.5,bank_reach,right_verge]
 		for k in range(lanes.size()-1):
 			var left := road(s,lanes[k])
 			var right := road(s,lanes[k+1])
@@ -104,14 +117,14 @@ func build_ground() -> void:
 			var next_right := road(s+STEP,lanes[k+1])
 			faces.append_array(PackedVector3Array([left,next_left,right,right,next_left,next_right]))
 		for side in [-1,1]:
-			var inner := road(s,side*HALF_WIDTH)+Vector3.DOWN*0.015
-			var end_inner := road(s+STEP,side*HALF_WIDTH)+Vector3.DOWN*0.015
+			var inner := road(s,side*half_width)+Vector3.DOWN*0.015
+			var end_inner := road(s+STEP,side*half_width)+Vector3.DOWN*0.015
 			var reach: float = left_verge if side<0 else right_verge
 			var verge := road(s,side*reach)
 			var end_verge := road(s+STEP,side*reach)
 			if not banks.is_empty():
-				var kink := road(s,side*BANK_REACH)+Vector3.DOWN*0.015
-				var end_kink := road(s+STEP,side*BANK_REACH)+Vector3.DOWN*0.015
+				var kink := road(s,side*bank_reach)+Vector3.DOWN*0.015
+				var end_kink := road(s+STEP,side*bank_reach)+Vector3.DOWN*0.015
 				add_quad(shoulder,inner,kink,end_inner,end_kink)
 				inner = kink
 				end_inner = end_kink
@@ -130,10 +143,15 @@ func build_ground() -> void:
 	ground.add_child(collision)
 	add_child(ground)
 
+# True where a circuit builds the road's surface and sides itself, such as on a bridge.
+func shoulder_skipped(_s: float) -> bool:
+	return false
+
 # Concrete walls 1.1 m high along both sides of a street circuit, wall_lane metres from the
-# centreline, or at BARRIER behind run-off. They are left out beside the pit lane, and where two
+# centreline, with a catch fence fence_height metres tall on top where it is given, or at BARRIER behind run-off. They are left out beside the pit lane, and where two
 # parts of the lap run side by side one wall serves both.
-func build_concrete_walls(wall_lane: float) -> void:
+func build_concrete_walls(wall_lane: float, fence_height := 0.0) -> void:
+	var fence_runs := []
 	var concrete := SurfaceTool.new()
 	concrete.begin(Mesh.PRIMITIVE_TRIANGLES)
 	concrete.set_material(material(Color("#d9d6cf")))
@@ -152,12 +170,14 @@ func build_concrete_walls(wall_lane: float) -> void:
 				add_quad(concrete,b,a,b+Vector3.UP*1.1,a+Vector3.UP*1.1)
 			else:
 				add_quad(concrete,a,b,a+Vector3.UP*1.1,b+Vector3.UP*1.1)
+			fence_runs.append([a+Vector3.UP*1.1,b+Vector3.UP*1.1,-across(s)*side])
 	var walls := MeshInstance3D.new()
 	walls.name = "ConcreteWalls"
 	concrete.generate_normals()
 	walls.mesh = concrete.commit()
 	add_child(walls)
 	make_barrier(walls,true)
+	if fence_height>0.0: build_catch_fence(fence_runs,fence_height)
 
 # Level verge out to VERGE metres, then the embankment down to the hillside.
 func verge_floor(s: float, lane: float) -> Vector3:

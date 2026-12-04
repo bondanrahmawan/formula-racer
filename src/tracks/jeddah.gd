@@ -63,12 +63,18 @@ const TURN_13_BANK := 12.0
 # The circuit stands on reclaimed shore that postdates the elevation surveys, which still show
 # sea there. It is level, so the road is kept flat at about 5 m above the sea.
 const HEIGHT := 5.0
+# Catch fences stand this tall on the walls, in metres.
+const FENCE_HEIGHT := 3.5
 # Concrete walls line the street circuit this far from the centreline.
 const WALL := 11.4
 # The sea begins this far to the right of the return leg's centreline.
 const SHORE := 70.0
 
 func build_layout() -> void:
+	# True north on the game plane, from fitting the map to its surveyed route.
+	north = Vector2(0.324,-0.946)
+	land_tint = Color("#b8a27c")
+	city_tint = Color("#8d8f94")
 	# Typical air temperature at the evening race, in °C.
 	usual_temp_c = 27.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
@@ -112,7 +118,7 @@ func build_barriers() -> void:
 func build_scenery() -> void:
 	build_start_bridge("J E D D A H")
 	build_corner_boards(BENDS,BRAKING)
-	build_concrete_walls(WALL)
+	build_concrete_walls(WALL,FENCE_HEIGHT)
 	# Pit garages on the left of the start straight and a grandstand on the right.
 	build_pit_garages(Color("#1f7a52"))
 	for section in range(5):
@@ -126,6 +132,7 @@ func build_scenery() -> void:
 	crowd_spots.append(road(middle,outside*34)+Vector3.UP*3.0)
 	build_sea()
 	build_towers()
+	build_hospitality()
 
 # The Red Sea lies west of the return leg along the corniche, on the driver's right there.
 func build_sea() -> void:
@@ -163,3 +170,28 @@ func build_towers() -> void:
 		for level in range(1,int(height/6)):
 			var band := block(Vector3(24.4,0.8,24.4),tower.position+Vector3.UP*(level*6.0-height*0.5),Color("#3c4c56"))
 			band.rotation.y = tower.rotation.y
+
+# Low hospitality and team buildings stand just behind the walls on the inland side of the outward
+# leg, so the street circuit is lined with buildings rather than open sand.
+func build_hospitality() -> void:
+	var colors := [Color("#ece7dc"),Color("#d9cfbd"),Color("#c9c3b6")]
+	var k := 0
+	var s := bends[3].y+60.0
+	while s<bends[12].x-60.0:
+		var height := 8.0+float(k%3)*3.5
+		var lane := WALL+16.0+float(k%2)*6.0
+		var building := landmark_block(Vector3(16,height,36),s,lane,0.0,colors[k%3])
+		if building!=null:
+			# A dark band of glazing along each floor and a roof slab that overhangs it.
+			for floor_index in range(int(height/3.5)):
+				var glazing := block(Vector3(16.3,1.5,34),building.position+Vector3.UP*(floor_index*3.5+2.0-height*0.5),Color("#33424b"))
+				glazing.rotation.y = building.rotation.y
+			var roof := block(Vector3(17.6,0.5,37.6),building.position+Vector3.UP*(height*0.5+0.25),Color("#f3efe6"))
+			roof.rotation.y = building.rotation.y
+		s += 170.0
+		k += 1
+
+# Distant scenery in the sky (track.gd backdrop()).
+func backdrop() -> Array:
+	# The Red Sea to the west; the city inland, its towers highest to the east.
+	return [[200,340,"sea",0,0],[20,170,"city",2.0,0.45],[340,20,"city",1.0,0.5],[170,200,"city",1.0,0.5]]

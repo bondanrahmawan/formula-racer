@@ -61,6 +61,9 @@ const PROFILE := [
 ]
 
 func build_layout() -> void:
+	# True north on the game plane, from fitting the map to its surveyed route.
+	north = Vector2(0.498,-0.867)
+	land_tint = Color("#3e5a3c")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 18.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
@@ -96,3 +99,8 @@ func build_scenery() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1925
 	build_forest(rng,1150)
+
+# Distant scenery in the sky (track.gd backdrop()).
+func backdrop() -> Array:
+	# The wooded hills of the Ardennes on every side.
+	return [[0,360,"hills",3.2,0.7]]

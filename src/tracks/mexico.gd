@@ -55,6 +55,10 @@ const BENDS := [
 ]
 
 func build_layout() -> void:
+	# True north on the game plane, from fitting the map to its surveyed route.
+	north = Vector2(-0.991,0.135)
+	land_tint = Color("#6d6a55")
+	city_tint = Color("#8e8d86")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 21.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
@@ -128,3 +132,9 @@ func build_scenery() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1962
 	build_forest(rng,420)
+
+# Distant scenery in the sky (track.gd backdrop()).
+func backdrop() -> Array:
+	# Mexico City all round; the snow-capped volcanoes Popocatépetl and Iztaccíhuatl far to the
+	# south-east, the Ajusco range to the south-west and the Sierra de Guadalupe to the north.
+	return [[0,360,"city",1.0,0.45],[100,140,"snow",2.8,0.12],[195,245,"mountains",3.5,0.3],[325,35,"mountains",2.2,0.35]]

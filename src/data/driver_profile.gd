@@ -270,7 +270,9 @@ func bind_controls() -> void:
 			if not InputMap.has_action(name_key):
 				InputMap.add_action(name_key)
 			InputMap.action_erase_events(name_key)
-			InputMap.action_set_deadzone(name_key,float(options.dead_zone))
+			var dead_zone := 0.0 if action in ["gas","brake"] else 0.12
+			if action in ["left","right"]: dead_zone = float(options.dead_zone)
+			InputMap.action_set_deadzone(name_key,dead_zone)
 		add_key(key_name,keys[action])
 		if ARROWS.has(action):
 			add_key(key_name,ARROWS[action])

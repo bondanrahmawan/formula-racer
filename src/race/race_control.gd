@@ -251,7 +251,7 @@ func place_flag(hazard: Dictionary) -> void:
 	var at: float = float(hazard.s)-YELLOW_BEFORE
 	var track: Track = race.track
 	var flag: Node3D = hazard.flag
-	flag.position = track.road(at,-Track.HALF_WIDTH-2.6)
+	flag.position = track.road(at,-track.half_width-2.6)
 	var ahead := track.direction(at)
 	flag.rotation.y = atan2(-ahead.x,-ahead.z)+0.5*sin(race.elapsed*7.0)
 
@@ -314,7 +314,7 @@ func move_safety_car(dt: float) -> void:
 		var d := track.pit_approach(sc_s)
 		if d>-100.0 and d<-20.0: sc_entering = true
 		if sc_entering:
-			lane = lerpf(lane,Track.PIT_JOIN*track.pit_side,smoothstep(-100.0,-20.0,d))
+			lane = lerpf(lane,track.pit_join*track.pit_side,smoothstep(-100.0,-20.0,d))
 			if d>=0.0 and d<track.pit_length():
 				sc_gone = true
 				hide_safety_car()
@@ -440,7 +440,7 @@ func add_debris(at: Vector3, car: Car) -> void:
 		var along := rng.randf_range(0.5,6.0)
 		var spot_s := s+along
 		var spot_lane := lane+rng.randf_range(-1.2,1.2)+heading.dot(track.across(s))*along*0.3
-		var ground := track.road(spot_s,spot_lane) if absf(spot_lane)<Track.HALF_WIDTH+1.1 else track.verge_floor(spot_s,spot_lane)
+		var ground := track.road(spot_s,spot_lane) if absf(spot_lane)<track.half_width+1.1 else track.verge_floor(spot_s,spot_lane)
 		var piece := MeshInstance3D.new()
 		var mesh := BoxMesh.new()
 		mesh.size = Vector3(rng.randf_range(0.25,0.6),0.03,rng.randf_range(0.15,0.35))
@@ -451,7 +451,7 @@ func add_debris(at: Vector3, car: Car) -> void:
 		add_child(piece)
 		pieces.append(piece)
 	debris.append({"pieces":pieces,"until":race.elapsed+DEBRIS_CLEAR,"struck":{}})
-	if racing_session() and absf(lane)<Track.HALF_WIDTH+1.1:
+	if racing_session() and absf(lane)<track.half_width+1.1:
 		add_hazard(s,lane,DEBRIS_CLEAR,"debris")
 
 func update_debris(elapsed: float) -> void:

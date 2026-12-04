@@ -54,6 +54,9 @@ const BENDS := [
 ]
 
 func build_layout() -> void:
+	# True north on the game plane, from fitting the map to its surveyed route.
+	north = Vector2(-0.028,-1.0)
+	land_tint = Color("#b59a72")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 25.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
@@ -118,3 +121,8 @@ func build_scenery() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2004
 	build_forest(rng,90)
+
+# Distant scenery in the sky (track.gd backdrop()).
+func backdrop() -> Array:
+	# Low desert ridges all round.
+	return [[0,360,"hills",0.45,0.6]]

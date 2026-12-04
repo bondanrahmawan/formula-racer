@@ -97,7 +97,7 @@ func next_circuit() -> void:
 			narrowest = radius
 			where = i*Track.STEP
 	print("Tightest centreline radius ",snappedf(narrowest,0.1)," m at station ",where)
-	check(narrowest>=Track.HALF_WIDTH+1.05,"%s inside road and curb edges do not fold" % id)
+	check(narrowest>=race.track.half_width+1.05,"%s inside road and curb edges do not fold" % id)
 	race.start_session("race")
 	for car in race.cars:
 		car.car_contacts = 0
@@ -164,9 +164,9 @@ func step() -> void:
 		var crossing: Vector3 = course.road(course.bridge_station)
 		for car in race.cars:
 			# Racing lines and side-by-side cars can pass up to the road edge from the crossing point.
-			if Vector2(car.position.x-crossing.x,car.position.z-crossing.z).length()<Track.HALF_WIDTH+2.5:
-				if car.position.y>Suzuka.DECK_HEIGHT-0.6: crossed_over = true
-				elif car.position.y<1.5: crossed_under = true
+			if Vector2(car.position.x-crossing.x,car.position.z-crossing.z).length()<race.track.half_width+2.5:
+				if car.position.y>course.road(course.bridge_station).y-0.6: crossed_over = true
+				elif car.position.y<course.road(course.under_station).y+1.5: crossed_under = true
 	if done or ticks>60*LIMIT_SECONDS:
 		report(id,done)
 		next_circuit()
@@ -186,7 +186,7 @@ func report(id: String, done: bool) -> void:
 	var recoveries := 0
 	for clock in race.clocks: recoveries += clock.recoveries
 	check(recoveries==0,"%s no car needs a recovery" % id)
-	check(widest_lane<Track.HALF_WIDTH+1.1,"%s every car stays on the road or curb" % id)
+	check(widest_lane<race.track.half_width+1.1,"%s every car stays on the road or curb" % id)
 	check(top_gear>=5,"%s cars reach fifth gear or higher" % id)
 	if id=="spa":
 		check(highest-lowest>70,"%s player climbs the mapped height range" % id)

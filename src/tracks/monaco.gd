@@ -63,25 +63,35 @@ const BENDS := [
 	[146,153,"ANTHONY NOGHES"]
 ]
 
+# Half the road's width: Monaco's streets are narrower than a permanent circuit.
+const HALF := 6.5
+# The two legs of the hotel hairpin run side by side about 14 m apart on the map. Each is eased
+# outward until their roads and curbs clear each other by this much, with one rail between them.
+const HAIRPIN_CLEARANCE := 0.4
+# Steel rails stand this far beyond the road edge, with a catch fence this tall on top, in metres.
+const RAIL_OFFSET := 2.9
+const FENCE_HEIGHT := 3.2
+
 func build_layout() -> void:
+	# True north on the game plane, from fitting the map to its surveyed route.
+	north = Vector2(0.139,-0.99)
+	land_tint = Color("#7a7a68")
+	city_tint = Color("#d2c3ad")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 22.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
 	setup_wing = 9
-	# Broaden the hotel hairpin and its neighbouring streets together. Moving only
-	# one leg would put the return road or its embankment across the tunnel approach.
-	var layout := POINTS.duplicate()
-	var pivot := (POINTS[60]+POINTS[68])*0.5
-	for i in range(layout.size()):
-		var offset: Vector2 = POINTS[i]-pivot
-		var radius := offset.length()
-		var extra := 75.0*tanh(radius/40.0)*exp(-radius/360.0)
-		layout[i] = POINTS[i]+offset.normalized()*extra
-	build_mapped_layout(layout,BENDS,LAP_METRES)
-	# Approximate the climb to Casino Square and descent through the hotel hairpin.
-	apply_profile([Vector2(0,3),Vector2(260,4),Vector2(610,28),Vector2(830,43),
-		Vector2(940,42),Vector2(1180,28),Vector2(1320,17),Vector2(1510,6),
-		Vector2(1850,6),Vector2(2100,2),Vector2(2900,2),Vector2(LAP_METRES,3)],LAP_METRES)
+	set_road_width(HALF)
+	# The town climbs the steep hillside behind the harbour, so the ground keeps rising.
+	hillside_rise = 200.0
+	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	# Approximate heights, in metres above the sea, at lap distances anchored to the corners: the
+	# climb from Sainte Devote to Casino Square, the descent through Mirabeau to a level terrace
+	# around the hotel hairpin, so its two side-by-side legs stand at one height, then the steep
+	# drop past Mirabeau Bas and Portier to the harbour front.
+	apply_profile([Vector2(0,3),Vector2(295,4),Vector2(703,28),Vector2(944,43),
+		Vector2(1047,42),Vector2(1210,28),Vector2(1420,28),Vector2(1540,17),
+		Vector2(1663,6),Vector2(1931,2),Vector2(2843,2),Vector2(LAP_METRES,3)],LAP_METRES)
 	embankment_width = 14.0
 	pit_from = -155
 	pit_to = 175
@@ -92,6 +102,50 @@ func build_layout() -> void:
 	verge_color = Color("#777571")
 	tunnel_start = floorf(bends[7].y+16)
 	tunnel_end = tunnel_start+10.0*ceilf((floorf(bends[8].y)-tunnel_start)/10.0)
+
+# Stations, as [index, nearest index], where another part of the lap more than 120 m away along
+# it runs closer than reach metres. A coarse pass finds the places; a fine one the nearest points.
+func side_by_side(count: int, reach: float) -> Array[Vector2i]:
+	var near := {}
+	for i in range(0,count,4):
+		for j in range(0,count,4):
+			var gap := absi(i-j)
+			if mini(gap,count-gap)<64: continue
+			if Vector2(centres[i].x-centres[j].x,centres[i].z-centres[j].z).length()<reach+10.0:
+				for k in range(i-4,i+5): near[posmod(k,count)] = j
+	var pairs: Array[Vector2i] = []
+	for i: int in near:
+		var best := reach
+		var at := -1
+		for k in range(near[i]-24,near[i]+25):
+			var j := posmod(k,count)
+			var gap := absi(i-j)
+			if mini(gap,count-gap)<60: continue
+			var d := Vector2(centres[i].x-centres[j].x,centres[i].z-centres[j].z).length()
+			if d<best:
+				best = d
+				at = j
+		if at>=0: pairs.append(Vector2i(i,at))
+	return pairs
+
+func adjust_centreline(count: int) -> void:
+	var gap := 2.0*(half_width+1.05)+HAIRPIN_CLEARANCE
+	var push := PackedVector3Array()
+	push.resize(count)
+	push.fill(Vector3.ZERO)
+	var original := centres.duplicate()
+	for attempt in range(4):
+		for pair in side_by_side(count,gap+0.3):
+			var away := centres[pair.x]-centres[pair.y]
+			away.y = 0
+			var need := gap+0.3-away.length()
+			if need>0: push[pair.x] += away.normalized()*need*0.5
+		# Spread each push along the road so the leg bends out gradually.
+		for k in range(12):
+			var source := push.duplicate()
+			for i in range(count):
+				push[i] = (source[posmod(i-1,count)]+source[i]*2+source[(i+1)%count])/4.0
+		for i in range(count): centres[i] = original[i]+push[i]
 
 # The escape road on the outside of Sainte Devote.
 func has_outside_runoff(s: float) -> bool:
@@ -120,9 +174,9 @@ func build_scenery() -> void:
 	lamp.emission_energy_multiplier = 2.0
 	for s in range(int(tunnel_start),int(tunnel_end),10):
 		var middle := road(s+5)
-		var roof := block(Vector3(23,1.2,11),middle+Vector3.UP*7.2,Color("#625e58"))
+		var roof := block(Vector3(2*half_width+6,1.2,11),middle+Vector3.UP*7.2,Color("#625e58"))
 		roof.look_at(road(s+15)+Vector3.UP*7.2)
-		var pillar := block(Vector3(0.9,7,1.4),road(s+5,10.7)+Vector3.UP*3.4,Color("#d7c8b4"))
+		var pillar := block(Vector3(0.9,7,1.4),road(s+5,half_width+2.2)+Vector3.UP*3.4,Color("#d7c8b4"))
 		pillar.rotation.y = roof.rotation.y
 		var strip := block(Vector3(0.45,0.12,6.4),road(s+5,-3.6)+Vector3.UP*6.52,Color("#ffe3af"))
 		strip.basis = roof.basis
@@ -143,7 +197,11 @@ func build_scenery() -> void:
 	for s in range(0,int(length_m),31):
 		var height := 12.0+float(s%19)
 		var side := -1.0 if s<int(bends[7].y) or s>int(bends[13].x) else 1.0
-		var building := landmark_block(Vector3(14,height,20),s,side*(31+s%9),0,facades[s%3],24)
+		var lane := side*(half_width+15.0+s%6)
+		# The harbour road passes the pit straight, so no building stands where it would reach
+		# into the pit lane or its garages (a building is 20 m long).
+		if in_pits(road(s,lane),10.0): continue
+		var building := landmark_block(Vector3(14,height,20),s,lane,0,facades[s%3],half_width+15.0)
 		if building!=null:
 			for floor_index in range(1,int(height/4)):
 				var balcony := block(Vector3(14.8,0.35,20.6),building.position+Vector3.UP*(floor_index*4-height/2),Color("#eae2d6"))
@@ -187,21 +245,42 @@ func build_rails() -> void:
 	var steel := SurfaceTool.new()
 	steel.begin(Mesh.PRIMITIVE_TRIANGLES)
 	steel.set_material(material(Color("#abb1b1")))
+	var lane := half_width+RAIL_OFFSET
+	var segments := centres.size()-1
+	var fence_runs := []
 	for side in [-1,1]:
-		for i in range(0,centres.size()-1,2):
+		for i in range(0,segments,2):
 			var s := i*STEP
 			if side*pit_side>0 and pit_approach(s)>=-8 and pit_approach(s)<pit_length()+8: continue
-			var end := mini(i+2,centres.size()-1)*STEP
-			var a := road(s,side*11.4)
-			var b := road(end,side*11.4)
+			var end := mini(i+2,segments)*STEP
+			var a := road(s,side*lane)
+			var b := road(end,side*lane)
 			# The hairpin and harbour switchbacks bring separate streets close together.
-			if not clear_of_road((a+b)*0.5,10.2): continue
+			if not clear_of_road((a+b)*0.5,lane-1.2): continue
 			if side<0:
 				add_quad(steel,b,a,b+Vector3.UP*0.95,a+Vector3.UP*0.95)
 			else:
 				add_quad(steel,a,b,a+Vector3.UP*0.95,b+Vector3.UP*0.95)
+			fence_runs.append([a+Vector3.UP*0.95,b+Vector3.UP*0.95,-across(s)*side])
+	# Where two legs run side by side, one rail midway between them serves both.
+	var middle := {}
+	for pair in side_by_side(segments,2.0*lane):
+		if pair.x<pair.y: middle[pair.x] = (centres[pair.x]+centres[pair.y])*0.5
+	for i: int in middle:
+		if not middle.has(i+1): continue
+		var a: Vector3 = middle[i]
+		var b: Vector3 = middle[i+1]
+		add_quad(steel,a,b,a+Vector3.UP*0.95,b+Vector3.UP*0.95)
+		add_quad(steel,b,a,b+Vector3.UP*0.95,a+Vector3.UP*0.95)
 	var rails := MeshInstance3D.new()
 	steel.generate_normals()
 	rails.mesh = steel.commit()
 	add_child(rails)
 	make_barrier(rails,true)
+	build_catch_fence(fence_runs,FENCE_HEIGHT)
+
+# Distant scenery in the sky (track.gd backdrop()).
+func backdrop() -> Array:
+	# The Mediterranean to the south and east; to the north and west the town climbs the steep
+	# hillside to the mountains behind it.
+	return [[95,255,"sea",0,0],[250,100,"mountains",11.0,0.85],[255,95,"city",4.0,0.9]]

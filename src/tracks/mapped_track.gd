@@ -24,8 +24,9 @@ var bends: Array[Vector2] = []
 var bend_names := PackedStringArray()
 # Game metres per metre of the mapped plan: the lap is scaled to its published length.
 var plan_scale := 1.0
-# Road half width plus curb plus 1.5 metres, in metres.
-const MIN_RADIUS := HALF_WIDTH+1.05+1.5
+# The tightest centreline radius, in metres: road half width plus curb plus 1.5 metres.
+func min_radius() -> float:
+	return half_width+1.05+1.5
 const SMOOTHING_PASSES := 9
 
 func build_mapped_layout(points: Array, corner_ranges: Array, lap_metres: float) -> void:
@@ -53,6 +54,7 @@ func build_mapped_layout(points: Array, corner_ranges: Array, lap_metres: float)
 		bounds = bounds.expand(point)
 	smooth_centreline(count)
 	relax_tight_bends(count)
+	adjust_centreline(count)
 	centres.append(centres[0])
 	for i in range(count):
 		var heading := centres[(i+1)%count]-centres[posmod(i-1,count)]
@@ -79,16 +81,22 @@ func smooth_centreline(count: int) -> void:
 func relax_tight_bends(count: int) -> void:
 	# A centreline radius below the road and curb half width folds the inside edge
 	# over itself. Ease those points toward their neighbours until every bend clears it.
+	var limit := min_radius()
 	for attempt in range(600):
 		var moved := false
 		for i in range(count):
 			var a := centres[posmod(i-1,count)]
 			var b := centres[i]
 			var c := centres[(i+1)%count]
-			if bend_radius(a,b,c)<MIN_RADIUS:
+			if bend_radius(a,b,c)<limit:
 				centres[i] = b.lerp((a+c)*0.5,0.5)
 				moved = true
 		if not moved: return
+
+# A circuit's last change to its open centreline (count stations, not yet closed), before the
+# headings are taken from it.
+func adjust_centreline(_count: int) -> void:
+	pass
 
 # A point given in the same plan metres as the circuit's POINTS, on the game's level plane.
 func plan_point(point: Vector2) -> Vector3:
@@ -147,5 +155,5 @@ func cue_lane(s: float,side: float) -> float:
 	for preferred: float in [first,-first]:
 		var lane := preferred*12.0
 		if lane*pit_side>0 and paved_pit_side(s)>0: continue
-		if clear_of_road(road(s,lane),HALF_WIDTH+2.0): return lane
+		if clear_of_road(road(s,lane),half_width+2.0): return lane
 	return 0.0

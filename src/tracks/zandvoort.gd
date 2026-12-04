@@ -62,6 +62,9 @@ const HUGENHOLTZ_BANK := 19.0
 const LUYENDYK_BANK := 18.0
 
 func build_layout() -> void:
+	# True north on the game plane, from fitting the map to its surveyed route.
+	north = Vector2(-0.382,-0.924)
+	land_tint = Color("#a7a477")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 19.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
@@ -117,3 +120,8 @@ func build_scenery() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1948
 	build_forest(rng,300)
+
+# Distant scenery in the sky (track.gd backdrop()).
+func backdrop() -> Array:
+	# The North Sea beyond the dunes to the west, the town to the south, dunes elsewhere.
+	return [[200,340,"sea",0,0],[340,200,"hills",0.8,0.8],[150,205,"city",1.2,0.7]]

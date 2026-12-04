@@ -44,7 +44,26 @@ func begin() -> void:
 	check(radio.selecting and not paused,"radio opens during driving")
 	key.pressed = false
 	race._input(key)
-	check(not radio.selecting and radio.visible,"release answers with subtitles")
+	check(radio.selecting,"releasing the radio key leaves the menu open")
+	var navigate := InputEventKey.new()
+	navigate.pressed = true
+	navigate.physical_keycode = KEY_BRACKETRIGHT
+	race._input(navigate)
+	check(radio.selected==1,"right bracket advances")
+	navigate.physical_keycode = KEY_BRACKETLEFT
+	race._input(navigate)
+	check(radio.selected==0,"left bracket goes back")
+	key.pressed = true
+	race._input(key)
+	check(not radio.visible,"second tap closes without choosing")
+	race._input(key)
+	var enter := InputEventKey.new()
+	enter.physical_keycode = KEY_ENTER
+	enter.pressed = true
+	race._input(enter)
+	check(not radio.selecting and radio.visible,"Enter answers with subtitles")
+	race._input(key)
+	check(not radio.visible,"radio toggle hides a reply")
 	var pad := InputEventJoypadButton.new()
 	pad.button_index = race.profile.pads.radio
 	pad.pressed = true
@@ -53,15 +72,23 @@ func begin() -> void:
 	down.button_index = JOY_BUTTON_DPAD_DOWN
 	down.pressed = true
 	for k in range(8): race._input(down)
-	pad.pressed = false
-	race._input(pad)
+	var accept := InputEventJoypadButton.new()
+	accept.button_index = JOY_BUTTON_A
+	accept.pressed = true
+	race._input(accept)
 	check(radio.offer_orders and not race.pit_called[0],"controller strategy question offers orders")
-	pad.pressed = true
-	race._input(pad)
+	race._input(accept)
 	race._input(down)
-	pad.pressed = false
-	race._input(pad)
+	race._input(accept)
 	check(race.pit_called[0] and race.next_compound[0]==Race.Tyres.SOFT,"controller confirms chosen pit order")
+	race.update_cursor(Race.CURSOR_IDLE_SECONDS)
+	check(race.cursor_hidden,"idle cursor hides during a race")
+	race._input(InputEventMouseMotion.new())
+	check(not race.cursor_hidden,"mouse motion restores the cursor")
+	race.update_cursor(Race.CURSOR_IDLE_SECONDS)
+	race.open_pause()
+	check(paused and not race.cursor_hidden,"pause menu restores cursor immediately")
+	race.menu_command("resume")
 	radio.order(5)
 	for q in range(9): check(not radio.answer(q).is_empty(),"missing answer %d" % q)
 	check(not race.pit_called[0],"questions did not order a stop")
