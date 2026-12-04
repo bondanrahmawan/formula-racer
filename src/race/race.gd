@@ -1659,7 +1659,7 @@ func rival_input(car: Car, dt := 1.0/60.0) -> Vector3:
 	var local := car.to_local(aim)
 	var error := atan2(-local.x,local.z)
 	var pedal := driver_pedal[index] if index<driver_pedal.size() else 0.40
-	return apply_mistake(index,Vector3(clampf(error/0.38,-1,1),clampf((target_speed-car.speed)*0.42,0,1),clampf((car.speed-target_speed)*pedal,0,1)),dt)
+	return apply_mistake(index,Vector3(car.aim_turn(error),clampf((target_speed-car.speed)*0.42,0,1),clampf((car.speed-target_speed)*pedal,0,1)),dt)
 
 # The chance a rival makes a mistake at the next braking zone.
 func mistake_chance(i: int) -> float:
@@ -1817,7 +1817,7 @@ func pit_input(i: int) -> Vector3:
 	var aim := track.road(car.s+lookahead,lane)
 	var local := car.to_local(aim)
 	var error := atan2(-local.x,local.z)
-	return Vector3(clampf(error/0.38,-1,1),clampf((limit-car.speed)*0.42,0,1),clampf((car.speed-limit)*0.40,0,1))
+	return Vector3(car.aim_turn(error),clampf((limit-car.speed)*0.42,0,1),clampf((car.speed-limit)*0.40,0,1))
 
 # At the start of each lap a rival decides whether to stop at the end of it: when its tyres
 # would run well past its wear limit before the flag, and new ones would then last, or these
@@ -1945,7 +1945,7 @@ func retired_input(i: int) -> Vector3:
 	var lookahead := clampf(5+car.speed*0.37,6,30)
 	var aim := track.road(car.s+lookahead,signf(car.lane if absf(car.lane)>0.5 else 1.0)*(track.half_width+4.0))
 	var local := car.to_local(aim)
-	return Vector3(clampf(atan2(-local.x,local.z)/0.38,-1,1),0.0,clampf(car.speed*0.05,0.25,0.7))
+	return Vector3(car.aim_turn(atan2(-local.x,local.z)),0.0,clampf(car.speed*0.05,0.25,0.7))
 
 func add_penalty(i: int, reason: String) -> void:
 	clocks[i].penalty += PENALTY_SECONDS

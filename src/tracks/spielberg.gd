@@ -70,7 +70,7 @@ func build_layout() -> void:
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 25.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
-	setup_wing = 6
+	setup_wing = 2
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	pit_from = -260.0
 	pit_to = 180.0

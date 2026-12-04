@@ -168,7 +168,7 @@ func build_layout() -> void:
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 22.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
-	setup_wing = 5
+	setup_wing = 1
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	# The pit lane leaves the road after the last chicane and rejoins before Turn 1, on the left of
 	# the start straight, as OpenStreetMap shows it.

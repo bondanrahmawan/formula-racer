@@ -51,6 +51,11 @@ const SHIFT_TIME := 0.06
 # Stability aid: brake torque in newton-metres per rad/s of excess yaw rate, and its cap.
 const STABILITY_GAIN := 2500.0
 const STABILITY_BRAKE := 1600.0
+# Steering aid: full lock asks the front tyres for this share of their peak slip angle.
+const STEER_PEAK := 1.0
+# Computer drivers turn the wheels by the aim point's bearing over this many radians, as a
+# share of their aim lock (aim_turn).
+const AIM_BEARING := 0.38
 # Brakes: total torque in newton-metres at full pedal.
 const BRAKE_TORQUE := 5200.0
 const BRAKE_FRONT_SHARE := 0.60
@@ -69,6 +74,13 @@ const PITCH_SHIFT := 2.0
 const PITCH_LIMIT := 0.06
 # Share of the car's weight on the front axle, from the centre of mass between the axles.
 const FRONT_WEIGHT := 1.18/2.58
+# Height of the centre of mass above the road in metres: the car's origin sits about at road
+# level at rest. Distance between the left and right tyre contacts in metres.
+const COM_HEIGHT := 0.20
+const TRACK_WIDTH := 1.74
+# Share of the sideways load transfer each axle carries (front, rear): its springs' and anti-roll
+# bar's resistance to a left-right travel difference, over both axles'.
+const ROLL_SHARE := [(FRONT_SPRING*0.5+FRONT_ANTI_ROLL)/(FRONT_SPRING*0.5+FRONT_ANTI_ROLL+REAR_SPRING*0.5+REAR_ANTI_ROLL),(REAR_SPRING*0.5+REAR_ANTI_ROLL)/(FRONT_SPRING*0.5+FRONT_ANTI_ROLL+REAR_SPRING*0.5+REAR_ANTI_ROLL)]
 # Slipstream and dirty air behind another car: up to TOW_DRAG less air drag, fading to none
 # TOW_RANGE metres behind, and up to WAKE_DOWNFORCE less downforce, fading by WAKE_RANGE.
 # Both are full up to AIR_NEAR metres behind and within AIR_WIDTH metres to the side, and
@@ -324,7 +336,7 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 	mass = MASS_KG
 	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
 	# 45% of the weight on the front axle.
-	center_of_mass = Vector3(0,0.20,-0.12)
+	center_of_mass = Vector3(0,COM_HEIGHT,-0.12)
 	continuous_cd = true
 	can_sleep = false
 	# Tyres and air provide all resistance; Godot's default damping would add hidden drag.
@@ -750,18 +762,29 @@ static func tyre_force(slip_ratio: float, slip_tan: float, peak: float) -> Vecto
 func tread_grip(i: int, water: float) -> float:
 	return Tyres.road_grip(compound,water)*Tyres.aquaplane_keep(compound,water,speed)*Tyres.temperature_keep(compound,tyre_temp[i])*(1.0-wear_loss(wear[i]))*wheel_keep(i)
 
-# Horizontal cornering acceleration the tyres allow at the current speed, in m/sÃ‚Â². On a banked
+# Horizontal cornering acceleration the tyres allow at the current speed, in m/s². On a banked
 # road (the wheels' average contact normal leans) the slope carries part of the turn and adds
 # load. The aids use it as a ceiling, so it assumes the bend turns toward the low side.
 func cornering_accel() -> float:
+	var limits := axle_cornering()
+	return minf(limits.x,limits.y)
+
+# Horizontal cornering acceleration each axle's tyres allow at the current speed, in m/s²: front
+# (x) and rear (y). In a steady bend each axle carries the share of the sideways force that its
+# share of the weight sets, so each axle's limit is its grip over its share of the car's mass.
+# Each axle's grip counts its own share of the downforce and the tyres' load sensitivity at its
+# average wheel load.
+func axle_cornering() -> Vector2:
 	var axle_grip := Vector2.ZERO
 	for i in range(4):
 		var water := wheel_water[i] if wheel_grounded[i] else line_wetness
 		var surface := wheel_surface[i] if wheel_grounded[i] else ROAD
 		axle_grip[i/2] += tread_grip(i,water)*SURFACE_GRIP[surface]*0.5
-	var friction := GRIP*minf(axle_grip.x,axle_grip.y)
 	var airspeed := maxf((linear_velocity-wind).dot(global_transform.basis.z),0.0)
-	var aero := friction*DOWNFORCE*downforce_scale*air_density*(1.0-wake)*aero_keep()*airspeed*airspeed/MASS_KG
+	var downforce := DOWNFORCE*downforce_scale*air_density*(1.0-wake)*(1.0-FLOOR_DOWNFORCE*floor_damage)*airspeed*airspeed
+	var front_share := DOWNFORCE_FRONT_SHARE-WAKE_BALANCE*wake
+	var weight := Vector2(FRONT_WEIGHT,1.0-FRONT_WEIGHT)
+	var axle_down := Vector2(downforce*front_share*front_downforce_keep(),downforce*(1.0-front_share)*rear_downforce_keep())
 	var normal := Vector3.ZERO
 	for i in range(4):
 		if wheel_grounded[i]: normal += wheel_normal[i]
@@ -771,16 +794,66 @@ func cornering_accel() -> float:
 	if normal.length_squared()>0.01 and across.length_squared()>0.01:
 		normal = normal.normalized()
 		lean = atan2(absf(normal.dot(across.normalized())),normal.y)
-	# A curb's bevel leans the wheels about 4 degrees; anything under about 6 counts as flat.
-	if lean<0.1: return friction*GRAVITY+aero
-	return (friction*GRAVITY*cos(lean)+GRAVITY*sin(lean)+aero)/maxf(cos(lean)-friction*sin(lean),0.5)
+	# Air drag acts at the centre of mass and the driven rear tyres hold it at the road, so it
+	# moves load from the front axle to the rear.
+	var drag := DRAG_LINEAR*speed+DRAG_SQUARE*drag_scale*air_density*(1.0-tow)*airspeed*airspeed
+	var drag_shift := drag*COM_HEIGHT/WHEELBASE
+	var limits := Vector2.ZERO
+	for axle in [0,1]:
+		var axle_mass: float = mass*weight[axle]
+		var axle_load: float = axle_mass*GRAVITY+axle_down[axle]+(-drag_shift if axle==0 else drag_shift)
+		var bias: float = GRIP*axle_grip[axle]*(REAR_GRIP_BIAS if axle==1 else 1.0)
+		# Cornering moves load to the outside wheel, ROLL_SHARE of it through this axle's springs
+		# and anti-roll bar, and a more heavily loaded tyre grips less per newton of load.
+		var accel: float = bias*axle_load/axle_mass
+		var force := 0.0
+		for pass_index in range(3):
+			var shift: float = mass*accel*COM_HEIGHT/TRACK_WIDTH*ROLL_SHARE[axle]
+			force = 0.0
+			for side in [-1.0,1.0]:
+				var wheel_load := maxf(0.0,axle_load*0.5+side*shift)
+				force += bias*clampf(1.0-LOAD_SENSITIVITY*(wheel_load/NOMINAL_LOAD-1.0),0.6,1.2)*wheel_load
+			accel = force/axle_mass
+		var friction: float = force/maxf(axle_load,1.0)
+		var aero: float = friction*(axle_load-axle_mass*GRAVITY)/axle_mass
+		# A curb's bevel leans the wheels about 4 degrees; anything under about 6 counts as flat.
+		if lean<0.1: limits[axle] = friction*GRAVITY+aero
+		else: limits[axle] = (friction*GRAVITY*cos(lean)+GRAVITY*sin(lean)+aero)/maxf(cos(lean)-friction*sin(lean),0.5)
+	# The steered front tyres push across their own heading, so only the cosine of the lock
+	# turns the car; in a tight, slow bend that lock is large.
+	limits.x *= cos(limit_lock(limits))
+	return limits
 
+# The rear tyres' slip angle in radians while the car corners at the axle limits' lower value:
+# the combined slip c where the tyre curve's force share c(2 - c) equals the rear's share used.
+static func rear_slip_angle(limits: Vector2) -> float:
+	var rear_use := clampf(minf(limits.x,limits.y)/maxf(limits.y,0.1),0.0,1.0)
+	return (1.0-sqrt(1.0-rear_use))*PEAK_SLIP_ANGLE
+
+# Steering angle in radians that holds the car at the axle limits' lower value at the current
+# speed: the turn's own angle (wheelbase over radius) plus the front tyres' slip angle at
+# STEER_PEAK of their peak, less the rear tyres' slip angle, which already points the car into
+# the bend.
+func limit_lock(limits: Vector2) -> float:
+	var turn_angle := WHEELBASE*minf(limits.x,limits.y)/maxf(speed*speed,1.0)
+	return clampf(STEER_PEAK*PEAK_SLIP_ANGLE+turn_angle-rear_slip_angle(limits),0.0,0.45)
+
+# Steering angle of full lock in radians. With the steering aid, full lock holds the car at its
+# cornering limit at this speed, so the front tyres work at their peak grip.
 func steer_limit() -> float:
-	if aids.steering:
-		# Full lock asks the front tyres for just over their peak grip at this speed.
-		var grip_accel := cornering_accel()*0.92
-		return minf(0.45,PEAK_SLIP_ANGLE+WHEELBASE*grip_accel/maxf(speed*speed,1.0))
+	if aids.steering: return maxf(limit_lock(axle_cornering()),0.05)
 	return lerpf(0.45,0.10,clampf(speed/70.0,0,1))
+
+# Steering command, as a share of full lock, for a computer driver aiming at a point bearing
+# radians to the right of the car's heading. The wheels turn by the bearing over AIM_BEARING
+# times the aim lock: the front tyres' peak slip angle plus the turn's own angle at the
+# cornering limit, the reference the rivals' steering is tuned to. The command stops at full
+# lock.
+func aim_turn(bearing: float) -> float:
+	if not aids.steering: return clampf(bearing/AIM_BEARING,-1.0,1.0)
+	var limits := axle_cornering()
+	var aim_lock := minf(0.45,PEAK_SLIP_ANGLE+WHEELBASE*minf(limits.x,limits.y)/maxf(speed*speed,1.0))
+	return clampf(bearing/AIM_BEARING*aim_lock/maxf(limit_lock(limits),0.05),-1.0,1.0)
 
 # Velocity change summed over the last HIT_TICKS ticks of a contact turns into damage as the
 # sum grows; a sum that stops growing fades so a second hit soon after counts again.

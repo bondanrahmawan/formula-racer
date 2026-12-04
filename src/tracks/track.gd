@@ -17,8 +17,8 @@ const STEP := 2.0
 # Cornering m/s² = CAR_LATERAL + CAR_LATERAL_AERO × speed²; braking likewise.
 const CarModel := preload("res://src/car/car.gd")
 const CarSetup := preload("res://src/car/car_setup.gd")
-const CAR_LATERAL := 14.3
-const CAR_LATERAL_AERO := 0.0028
+const CAR_LATERAL := 17.2
+const CAR_LATERAL_AERO := 0.0027
 const CAR_BRAKING := 16.0
 const CAR_BRAKING_AERO := 0.0045
 const CAR_TOP_SPEED := 69.0
@@ -26,12 +26,14 @@ const CAR_DRIVE_ACCEL := 10.5
 const CAR_DRIVE_POWER := 315000.0
 # In another car's wake the cornering grip from downforce falls by CAR_WAKE_LOSS times the wake
 # share: more than the wake share itself, because the front loses most and limits the car.
-const CAR_WAKE_LOSS := 1.3
+const CAR_WAKE_LOSS := 1.7
 const CAR_MASS := CarModel.MASS_KG
 const GRAVITY := CarModel.GRAVITY
 # Downforce as a share of the car's weight per (m/s)², in the same measured units as
-# CAR_LATERAL_AERO: the grip it adds divided by the grip per unit of weight.
-const CAR_AERO_LOAD := CAR_LATERAL_AERO*GRAVITY/CAR_LATERAL
+# CAR_LATERAL_AERO: the grip it adds divided by the grip per unit of weight. Measured with the
+# earlier steering aid, as 0.0028 × GRAVITY / 14.3; the steering aid does not change the
+# downforce, so the value stays.
+const CAR_AERO_LOAD := 0.0028*GRAVITY/14.3
 # Over a crest the plan keeps at least this share of the car's weight on the tyres.
 const CREST_LOAD := 0.5
 # Elevation along the lap, per centreline station: grades are the rise per metre along the

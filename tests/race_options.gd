@@ -190,7 +190,7 @@ func begin() -> void:
 	check(race.profile.options.laps==3,"races default to three laps")
 	race.menu_command("change_laps")
 	check(race.profile.options.laps==5,"the lap setting cycles to the next choice")
-	check(race.menu.column.get_children().any(func(item: Node) -> bool: return item is Button and item.text.begins_with("Quick Race   Â·   5 laps")),"the home page shows the chosen lap count")
+	check(race.menu.column.get_children().any(func(item: Node) -> bool: return item is Button and item.text.begins_with("Quick Race   ·   5 laps")),"the home page shows the chosen lap count")
 	while race.profile.options.laps!=1:
 		race.menu_command("change_laps")
 	check(race.profile.options.qualifying==false,"qualifying is off by default")

@@ -286,6 +286,7 @@ func run() -> void:
 	car.road_right = Vector3.ZERO
 	print("car across the road, centre 8.0 m right: wheel surfaces ",sideways_surfaces)
 	check(sideways_surfaces[0]==1 and sideways_surfaces[1]==1 and sideways_surfaces[2]==0 and sideways_surfaces[3]==0,"a sideways car's front wheels reach the curb and its rear wheels stay on the road")
+	await steering_aid_lock()
 	await setups()
 	quit(1 if failures else 0)
 
@@ -338,6 +339,35 @@ func setups() -> void:
 	print("in a full slipstream: standard gears %.1f m/s, long gears %.1f m/s (limit %.1f)" % [standard_tow,long_tow,Track.GEARED_TOP_SPEED/CarSetup.GEARING_SCALE[CarSetup.LONG]])
 	check(long_tow>standard_tow+2.0,"long gears run on to a higher speed in a slipstream")
 	car.set_setup(CarSetup.base())
+
+# With the steering aid, holding full lock in a steady bend must corner at least 95% as hard as
+# the best partial lock, and the aids' cornering estimate must stay within 10% of that best.
+func steering_aid_lock() -> void:
+	car.aids = aids_on.duplicate()
+	for v in [15.0,30.0,50.0,65.0]:
+		var best := 0.0
+		var full := Vector2.ZERO
+		for turn in [0.5,0.6,0.7,0.8,0.9,1.0]:
+			var steady := await steady_corner(v,turn)
+			best = maxf(best,steady.x)
+			if turn==1.0: full = steady
+		print("steering aid at %d m/s: full lock %.1f m/s2, best partial lock %.1f m/s2, aids' estimate %.1f m/s2" % [v,full.x,best,full.y])
+		check(full.x>=best*0.95,"steering aid full lock at %d m/s corners within 5%% of the best lock" % v)
+		check(absf(full.y-best)<=best*0.10,"aids' cornering estimate at %d m/s is within 10%% of the car's" % v)
+	car.aids = aids_on.duplicate()
+
+# Sideways acceleration in m/s2 (x) and the aids' cornering estimate (y), averaged over the last
+# second of four seconds at a steady steering input, holding the speed.
+func steady_corner(target: float, turn: float) -> Vector2:
+	await reset(target)
+	var result := Vector2.ZERO
+	for i in range(240):
+		var pedals := hold(target)
+		car.lane = 0.0
+		car.drive(turn,pedals.x,pedals.y,DT)
+		await physics_frame
+		if i>=180: result += Vector2(absf(car.lateral_accel),car.cornering_accel())/60.0
+	return result
 
 func top_speed_from(start_speed: float) -> float:
 	await reset(start_speed)

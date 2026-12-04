@@ -249,10 +249,11 @@ func lights_step() -> void:
 		check(race.hud.gap_panel.visible and (gaps_seen.contains("AHEAD") or gaps_seen.contains("LEADING")) and (gaps_seen.contains("BEHIND") or last),"the HUD shows the gaps ahead and behind")
 		var seconds := gaps_seen.split("\n")[0].split("    ")
 		if gaps_seen.contains("AHEAD"): check(float(seconds[2].trim_suffix(" S"))>=0 and float(seconds[2].trim_suffix(" S"))<10,"the gap ahead is a plausible number of seconds")
-		# For one reading, count the car ahead as 15 m behind the player: the gap behind is
-		# then the time the player took over those 15 m.
+		# For one reading, count the nearest car behind (or, with none behind, the car ahead) as
+		# 15 m behind the player: the gap behind is then the time the player took over those 15 m.
 		var order := race.ordered_grid()
-		var other := race.cars[order[maxi(order.find(0)-1,0)]] if order.find(0)>0 else race.cars[order[1]]
+		var place := order.find(0)
+		var other := race.cars[order[place+1]] if place+1<order.size() else race.cars[order[place-1]]
 		var kept := other.s
 		other.s = race.cars[0].s-15.0
 		var reading := race.live_gaps()
