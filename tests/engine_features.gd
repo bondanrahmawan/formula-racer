@@ -70,13 +70,13 @@ func altitude() -> void:
 
 func night() -> void:
 	race.select_circuit("monza",false)
-	race.menu.show_page("home")
+	race.menu.show_page("race_options")
 	check(race.profile.options.time_of_day==0 and not race.night,"Time of day starts on Circuit, which is day at Monza")
 	check(race.sun.shadow_enabled,"the day sun casts shadows on Standard graphics")
 	check(row("Time of day    Circuit (day)"),"the menu says Circuit means day here")
-	race.menu_command("change_time")
+	race.menu.step_option("time_of_day")
 	check(race.profile.options.time_of_day==1 and not race.night,"Time of day switches to Day")
-	race.menu_command("change_time")
+	race.menu.step_option("time_of_day")
 	var track := race.track
 	check(race.profile.options.time_of_day==2 and race.night,"Time of day switches to Night")
 	check(track.floodlights!=null and track.floodlights.visible,"floodlight masts stand at night")
@@ -97,25 +97,25 @@ func night() -> void:
 	race.set_weather(false)
 	race.select_circuit("spa",false)
 	check(race.night and race.track.floodlights!=null and race.track.floodlights.visible,"night carries over to the next circuit")
-	race.menu_command("change_time")
+	race.menu.step_option("time_of_day")
 	check(race.profile.options.time_of_day==0 and not race.night,"Circuit means day at Spa")
 	check(race.track.floodlights.visible==false,"floodlights hide by day")
 	race.track.night_race = true
 	race.refresh_night()
-	race.menu.show_page("home")
+	race.menu.show_page("race_options")
 	check(race.night and row("Time of day    Circuit (night)"),"Circuit runs a night race at night")
 	race.track.night_race = false
 	race.refresh_night()
 	check(not race.night and race.sun.shadow_enabled,"day returns with sun shadows")
 	check(Profile.DEFAULTS.time_of_day==0 and Profile.TIME_NAMES.size()==3,"Time of day is a saved setting")
 	race.select_circuit("bahrain",false)
-	race.menu.show_page("home")
+	race.menu.show_page("race_options")
 	check(race.track.night_race and race.night and race.track.floodlights!=null and race.track.floodlights.visible,"Bahrain is a night race under floodlights")
 	check(row("Time of day    Circuit (night)"),"the menu says Circuit means night at Bahrain")
-	race.menu_command("change_time")
+	race.menu.step_option("time_of_day")
 	check(race.profile.options.time_of_day==1 and not race.night,"Day overrides the night race")
-	race.menu_command("change_time")
-	race.menu_command("change_time")
+	race.menu.step_option("time_of_day")
+	race.menu.step_option("time_of_day")
 	race.select_circuit("monza",false)
 	check(race.profile.options.time_of_day==0 and not race.night,"Circuit returns to day at Monza")
 	race.select_circuit("jeddah",false)
@@ -128,7 +128,7 @@ func night() -> void:
 	race.select_circuit("monza",false)
 
 func row(prefix: String) -> bool:
-	return race.menu.column.get_children().any(func(item: Node) -> bool: return item is Button and item.text.begins_with(prefix))
+	return Array(race.menu.captions()).any(func(text: String) -> bool: return text.begins_with(prefix))
 
 func banking() -> void:
 	await zandvoort_banks()

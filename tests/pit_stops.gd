@@ -48,7 +48,7 @@ func begin() -> void:
 	race.set_weather(false)
 	race.start_rng.seed = 1
 	for car in race.cars: car.struck.connect(func(other: Node, _closing: float) -> void: if other is StaticBody3D or other is Race.Car: contacts += 1)
-	race.menu.show_page("home")
+	race.menu.show_page("race_options")
 	press_menu("Starting tyres")
 	race.start_session("race")
 	check(race.cars[0].compound==Tyres.HARD and race.cars[0].tyre_grip()<1.0,"the chosen hard set changes starting grip")

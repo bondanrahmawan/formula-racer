@@ -55,6 +55,9 @@ var running_order := [0,1,2,3,4,5]
 var running_finished := false
 # Cars that had retired from that race; they score nothing.
 var running_out := []
+# The weather rolled for a championship round ({round, choice, wet, air, wind_x, wind_z}), so
+# leaving its qualifying and coming back does not roll it again. Empty when none.
+var round_weather := {}
 var last_season := ""
 # The player's name in results; empty shows "You".
 var driver_name := ""
@@ -167,6 +170,10 @@ func load_driver() -> void:
 			var out_cars: Variant = cfg.get_value("championship","running_out",[])
 			if out_cars is Array and out_cars.all(func(i: Variant) -> bool: return i is int and i>=0 and i<count):
 				running_out = out_cars.duplicate()
+	round_weather = {}
+	var kept: Variant = cfg.get_value("championship","round_weather",{})
+	if kept is Dictionary and kept.get("round") is int and kept.round==season_round and season_round>0 and kept.get("choice") is int and kept.get("wet") is bool and ["air","wind_x","wind_z"].all(func(k): return kept.get(k) is float and is_finite(kept[k])):
+		round_weather = kept.duplicate()
 	var saved_name: Variant = cfg.get_value("driver","name","")
 	if saved_name is String: driver_name = clean_name(saved_name)
 	var season_text: Variant = cfg.get_value("championship","last_season","")
@@ -235,6 +242,7 @@ func save_driver() -> void:
 	cfg.set_value("championship","running_order",running_order)
 	cfg.set_value("championship","running_finished",running_finished)
 	cfg.set_value("championship","running_out",running_out)
+	cfg.set_value("championship","round_weather",round_weather)
 	cfg.set_value("championship","last_season",last_season)
 	cfg.set_value("driver","name",driver_name)
 	for course: String in CIRCUITS:
@@ -353,6 +361,12 @@ func reset_season() -> void:
 	season_places = new_places(season_teams.size())
 	season_last_order = range(season_teams.size())
 	running_round = 0
+	round_weather = {}
+
+# The championship in progress was started with another field size or team than the options
+# now hold; it keeps its own, so continuing it offers a new one with the options instead.
+func season_differs() -> bool:
+	return season_round>0 and (season_teams.size()!=int(options.grid_size) or int(season_teams[0])!=int(options.team))
 
 # Drivers by championship position: points, then most wins, most second places and so on,
 # then the order they finished the latest round.

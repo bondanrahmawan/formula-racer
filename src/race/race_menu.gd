@@ -3,7 +3,7 @@ extends CanvasLayer
 signal requested(action: String)
 signal team_previewed(team: int)
 signal team_selected
-signal settings_changed
+signal option_changed(key: String)
 signal setup_changed
 
 const Profile := preload("res://src/data/driver_profile.gd")
@@ -11,9 +11,43 @@ const Sound := preload("res://src/car/motor_sound.gd")
 const CarSetup := preload("res://src/car/car_setup.gd")
 const CREAM := Color("#fff2d2")
 const GOLD := Color("#ffcb64")
+const WIDTH := 600
+const TITLES := {"home":"Race weekend","history":"Championship history","pause":"Paused","settings":"Settings","controls":"Controls","results":"Results","credits":"Credits","school":"Driving school","driver":"Driver","circuits":"Circuit","teams":"Team car","pit_tyres":"Choose pit tyres","setup":"Car setup","race_options":"Race options","new_season":"Championship"}
+# Each saved option's row title and the help shown while it has focus.
+const OPTIONS := {
+	"grid_size":["Cars including you","Cars in a Quick Race, sprint or new championship, yours included. Each team enters once. A championship in progress keeps the field and team it started with; continuing it after a change offers a new one."],
+	"start_tyre":["Starting tyres","The tyres for the start of a race or championship round. Hards start with 4% less grip and wear at half the soft rate."],
+	"laps":["Race laps","Laps in a Quick Race and in each championship round."],
+	"qualifying":["Qualifying","Qualify first to set the grid for a Quick Race or championship round."],
+	"weather":["Weather","Random brings rain to about one session in three. Changing can start or stop the rain during a race. The driving school is always dry."],
+	"time_of_day":["Time of day","Circuit runs Bahrain and Jeddah at night and the rest by day. Day and Night apply to every circuit. Night changes no grip."],
+	"rival_skill":["Rival skill","How fast the rivals plan their laps. Rivals always drive with every aid."],
+	"steering_aid":["Steering aid","Limits steering to what the front tyres can grip at the current speed."],
+	"traction_aid":["Traction control","Trims power when the rear wheels spin."],
+	"abs":["Anti-lock brakes","Stops the wheels from locking under braking."],
+	"stability_aid":["Stability aid","Counter-steers and brakes one front wheel when the car starts to spin."],
+	"racing_line":["Racing line","Full shows the whole line, Braking only its red and yellow parts."],
+	"sensitivity":["Steering response","How strongly the car answers your steering."],
+	"dead_zone":["Stick dead zone","How far the stick moves before the car starts to steer."],
+	"vibration":["Controller vibration","Slides, curbs and grass shake the controller."],
+	"engine":["Engine volume","The sound of your engine and the rivals'."],
+	"radio_volume":["Engineer voice","Your race engineer on the radio."],
+	"effects":["Effects volume","Tyres, impacts, rain, the crowd and menu sounds."],
+	"music":["Menu music","The music on the menus."],
+	"detail":["Graphics","Standard casts real shadows. Low turns them off and lowers the 3D resolution, keeping the dashboard sharp."],
+	"fullscreen":["Fullscreen","Fill the screen, or play in a window."],
+	"frame_limit":["Frame limit","VSync waits for the display. 30 and 60 FPS cap the frame rate; Unlimited does not."],
+	"fps_counter":["Frame counter","Frames per second, with the average and slowest frame time over the last two seconds."],
+	"camera_shake":["Camera shake","Curbs, grass and impacts shake the camera."],
+	"name_tags":["Rival name tags","Rival names float over the cars near you in a race."],
+}
+# The row on the parent page that a page is reached from, for Back when no page opened it.
+const PARENT_ROW := {"settings":"settings","controls":"remap","circuits":"circuit","teams":"team","setup":"setup","driver":"driver","race_options":"race_options","credits":"credits","school":"school","history":"history","new_season":"championship"}
+const CREDITS := "Car models, scenery and audio created for Formula Racer. Monza, Spa, Suzuka, Imola, Interlagos, Silverstone, Monaco, Zandvoort, Mexico City, Bahrain, Jeddah, Red Bull Ring, Circuit of the Americas, Hungaroring, Barcelona-Catalunya and Montreal layouts adapted from Tomislav Bacinger’s f1-circuits maps. Spa elevations follow the circuit operator’s published altitude markers. Imola elevations and the altitudes of Monza and Silverstone come from EU-DEM, produced using Copernicus data and information funded by the European Union. Zandvoort elevations come from AHN, the Dutch national height model (Rijkswaterstaat and the water boards, CC0), read through PDOK. Interlagos, Mexico City and Bahrain elevations and Suzuka's altitude come from NASA SRTM data. Red Bull Ring elevations come from the Austrian digital terrain model, © offene Daten Österreichs – Digitales Geländemodell (DGM) Österreich, CC BY 4.0, read through the Mapzen terrain tiles. Circuit of the Americas elevations come from USGS 3DEP. Hungaroring elevations come from EU-DEM. Barcelona-Catalunya elevations come from the Spanish national terrain model MDT05, © Instituto Geográfico Nacional, CC BY 4.0. Montreal's height comes from the Canadian Digital Elevation Model (Natural Resources Canada, Open Government Licence – Canada), and its shoreline, lakes and buildings from OpenStreetMap, © OpenStreetMap contributors, ODbL. EU-DEM, SRTM and 3DEP were sampled through OpenTopoData."
 var profile: Profile
 var backdrop := ColorRect.new()
 var column := VBoxContainer.new()
+var scroll := ScrollContainer.new()
 var page := ""
 var return_page := "home"
 var mode := ""
@@ -31,7 +65,14 @@ var summary := ""
 var report := ""
 # Telemetry for the results page (race.gd telemetry_graph()); empty draws no graph.
 var graph := {}
-var focus_after := ""
+# Back: the pages opened on the way here, each with the row that opened it and its scroll.
+var trail: Array[Dictionary] = []
+# The row to focus when the page is next built, and the row a page focuses first.
+var focus_key := ""
+var default_focus := ""
+# While set, new rows go side by side into this line.
+var strip: HBoxContainer
+var help := Label.new()
 # Set by the race: a championship round is in progress, and the circuit of the next round.
 var championship := false
 var season_next := ""
@@ -51,6 +92,7 @@ var school_next := false
 var ui_voice := AudioStreamPlayer.new()
 var ui_sounds := {}
 var building := false
+var builds := 0
 # Headings and the logo use the interface font made heavier.
 var heavy := FontVariation.new()
 
@@ -180,41 +222,70 @@ func _ready() -> void:
 	backdrop.color = Color("#10282e80")
 	backdrop.add_child(pane)
 	pane.anchor_bottom = 1
-	pane.offset_right = 554
+	pane.offset_right = WIDTH
 	var skin := StyleBoxFlat.new()
 	skin.bg_color = Color("#142e32f5")
 	skin.content_margin_left = 44
 	skin.content_margin_right = 40
-	skin.content_margin_top = 35
-	skin.content_margin_bottom = 30
+	skin.content_margin_top = 28
+	skin.content_margin_bottom = 24
 	pane.add_theme_stylebox_override("panel",skin)
-	var scroll := ScrollContainer.new()
+	var frame := VBoxContainer.new()
+	frame.add_theme_constant_override("separation",10)
+	pane.add_child(frame)
 	scroll.follow_focus = true
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	pane.add_child(scroll)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	frame.add_child(scroll)
 	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	column.add_theme_constant_override("separation",9)
+	column.add_theme_constant_override("separation",6)
 	scroll.add_child(column)
+	# The help line under the list explains the row that has focus.
+	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	help.custom_minimum_size.y = 40
+	help.add_theme_font_size_override("font_size",15)
+	help.add_theme_color_override("font_color",Color(CREAM,0.8))
+	frame.add_child(help)
+	get_viewport().gui_focus_changed.connect(show_help)
 
-func text_row(value: String, size: int, color: Color) -> Label:
+# Text that may change while the page is open: a Callable is read again by refresh().
+func read(value: Variant) -> String:
+	return str(value.call()) if value is Callable else str(value)
+
+func text_row(value: Variant, size: int, color: Color) -> Label:
 	var item := Label.new()
-	item.text = value
+	item.text = read(value)
+	if value is Callable: item.set_meta("caption",value)
 	item.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	item.add_theme_font_size_override("font_size",size)
 	item.add_theme_color_override("font_color",color)
 	column.add_child(item)
 	return item
 
-func button(caption: String, callback: Callable) -> Button:
+# A small gold title over a group of rows.
+func section(title: String) -> void:
+	var item := text_row(title,14,GOLD)
+	item.add_theme_font_override("font",heavy)
+	item.custom_minimum_size.y = 20
+	item.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+
+# A row the player can press. key names the row for focus and Back; hint (text or a Callable)
+# fills the help line while the row has focus.
+func button(caption: Variant, callback: Callable, key := "", hint: Variant = "") -> Button:
 	var item := Button.new()
-	item.text = caption
+	item.text = read(caption)
+	item.set_meta("caption",caption)
+	item.set_meta("key",key)
+	item.set_meta("hint",hint)
 	item.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	item.custom_minimum_size.y = 42
+	item.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	item.custom_minimum_size.y = 38
 	item.add_theme_font_size_override("font_size",19)
 	for state in ["normal","hover","pressed","focus"]:
 		var style := StyleBoxFlat.new()
 		style.bg_color = Color("#285055") if state=="normal" else Color("#396467")
 		style.content_margin_left = 15
+		style.content_margin_right = 15
 		if state=="focus":
 			style.draw_center = false
 			style.set_border_width_all(2)
@@ -223,29 +294,146 @@ func button(caption: String, callback: Callable) -> Button:
 	item.focus_entered.connect(play_ui.bind("move"))
 	item.pressed.connect(play_ui.bind("confirm"))
 	item.pressed.connect(callback)
-	column.add_child(item)
+	(strip if is_instance_valid(strip) else column).add_child(item)
+	if is_instance_valid(strip): item.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if not is_instance_valid(first_button):
 		first_button = item
-	if not focus_after.is_empty() and caption.begins_with(focus_after):
+	if key!="" and key==focus_key:
 		item.grab_focus()
 	return item
 
-func command(caption: String, action: String) -> void:
-	button(caption,func(): requested.emit(action))
+func command(caption: Variant, action: String, key := "", hint: Variant = "") -> Button:
+	return button(caption,func(): requested.emit(action),key if key!="" else action,hint)
 
+# A row that opens another page; Back returns to this row.
+func link(caption: Variant, which: String, key: String, hint: Variant = "") -> Button:
+	return button(caption,open.bind(which),key,hint)
+
+# A row holding a choice: its title on the left and ‹ value › on the right. Enter, a click or
+# Right steps to the next choice; Left, a right-click or a click on ‹ steps back.
+func choice(title: String, value: Callable, step: Callable, key: String, hint: Variant = "") -> Button:
+	var item := button(title,step.bind(1),key,hint)
+	item.set_meta("value",value)
+	item.set_meta("step",step)
+	var side := Label.new()
+	side.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	side.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	side.offset_right = -14
+	side.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	side.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	side.add_theme_font_size_override("font_size",18)
+	side.add_theme_color_override("font_color",GOLD)
+	item.add_child(side)
+	item.set_meta("side",side)
+	item.gui_input.connect(choice_click.bind(item))
+	show_value(item)
+	return item
+
+func show_value(item: Button) -> void:
+	(item.get_meta("side") as Label).text = "‹   %s   ›" % read(item.get_meta("value"))
+
+func choice_click(event: InputEvent, item: Button) -> void:
+	if not (event is InputEventMouseButton and event.pressed): return
+	var side: Label = item.get_meta("side")
+	var width := side.get_theme_font("font").get_string_size(side.text,HORIZONTAL_ALIGNMENT_LEFT,-1,side.get_theme_font_size("font_size")).x
+	# Where ‹ sits: the start of the right-aligned value.
+	var arrow := side.position.x+side.size.x-width
+	if event.button_index==MOUSE_BUTTON_RIGHT or (event.button_index==MOUSE_BUTTON_LEFT and absf(event.position.x-arrow-6.0)<18.0):
+		item.grab_focus()
+		step_row(item,-1)
+		item.accept_event()
+
+func step_row(item: Button, direction: int) -> void:
+	play_ui("confirm")
+	item.get_meta("step").call(direction)
+
+# The page's rows, those side by side included.
+func rows() -> Array[Button]:
+	var found: Array[Button] = []
+	for child in column.get_children():
+		if child is Button: found.append(child)
+		elif child is HBoxContainer:
+			for inner in child.get_children(): if inner is Button: found.append(inner)
+	return found
+
+# What a row shows, its value included: "Frame limit    60 FPS".
+func row_text(item: Button) -> String:
+	return item.text+("    "+read(item.get_meta("value")) if item.has_meta("value") else "")
+
+func captions() -> PackedStringArray:
+	return PackedStringArray(rows().map(row_text))
+
+func find_row(key: String) -> Button:
+	for item in rows():
+		if item.get_meta("key","")==key: return item
+	return null
+
+# Rewrites the open page's changing text in place, so a change keeps focus and scroll.
+func refresh() -> void:
+	for item in column.get_children():
+		if item is Label and item.has_meta("caption"): item.text = read(item.get_meta("caption"))
+	for item in rows():
+		if item.get_meta("caption") is Callable: item.text = read(item.get_meta("caption"))
+		if item.has_meta("value"): show_value(item)
+	show_help(column.get_viewport().gui_get_focus_owner())
+
+func show_help(focused: Control) -> void:
+	if focused==null or not column.is_ancestor_of(focused): return
+	help.text = read(focused.get_meta("hint","")) if focused is Button else ""
+	help.visible = help.text!=""
+
+# Opens a page from this one; Back returns to the row it was opened from.
+func open(which: String) -> void:
+	var focused := column.get_viewport().gui_get_focus_owner()
+	trail.append({"page":page,"key":focused.get_meta("key","") if focused!=null and column.is_ancestor_of(focused) else "","scroll":scroll.scroll_vertical})
+	build(which)
+
+# Shows a page of its own (the race opens home, pause, results and the like): Back then
+# leads to the page's usual parent. Showing the open page again redraws it in place.
 func show_page(which: String) -> void:
+	if which!=page or not visible: trail.clear()
+	build(which)
+
+# Back to the page this one was opened from, on the row that opened it.
+func close_page() -> void:
+	if trail.is_empty():
+		focus_key = PARENT_ROW.get(page,"")
+		build(parent_page())
+		return
+	var last: Dictionary = trail.pop_back()
+	focus_key = last.key
+	build(last.page,last.scroll)
+
+func parent_page() -> String:
+	match page:
+		"controls": return "settings"
+		"settings": return return_page
+		"history": return history_return
+	return "home"
+
+func build(which: String, restore_scroll := -1) -> void:
 	if page=="teams" and which!=page:
 		team_previewed.emit(profile.options.team)
+	var new_page := which!=page or not visible
+	# Focus moves while building do not scroll the list; settle_scroll() places it after.
+	scroll.follow_focus = false
+	if new_page: scroll.scroll_vertical = 0
 	page = which
 	capture = ""
 	visible = true
 	# Results tables need more room than the menu column.
-	pane.offset_right = 900 if which=="history" else (760 if which=="results" else 554)
+	pane.offset_right = 900 if which=="history" else (760 if which=="results" else WIDTH)
+	if not new_page:
+		var focused := column.get_viewport().gui_get_focus_owner()
+		if focus_key=="" and focused!=null and column.is_ancestor_of(focused): focus_key = focused.get_meta("key","")
 	first_button = null
+	default_focus = ""
+	strip = null
 	building = true
 	for child in column.get_children():
 		column.remove_child(child)
 		child.queue_free()
+	heading = null
 	if page=="home":
 		var logo := Logo.new()
 		logo.font = heavy
@@ -253,49 +441,15 @@ func show_page(which: String) -> void:
 		column.add_child(logo)
 	else:
 		text_row("FORMULA RACER",16,GOLD)
-	var titles := {"home":"Race weekend","history":"Championship history","pause":"Paused","settings":"Settings","controls":"Controls","results":"Results","credits":"Credits","school":"Driving school","driver":"Driver","circuits":"Circuit","teams":"Team car","pit_tyres":"Choose pit tyres","setup":"Car setup"}
-	heading = text_row(titles.get(page,"Formula Racer"),39,CREAM)
-	heading.add_theme_font_override("font",heavy)
+		heading = text_row(TITLES.get(page,"Formula Racer"),39,CREAM)
+		heading.add_theme_font_override("font",heavy)
+	if notice!="":
+		text_row(notice,16,GOLD)
+	if profile.save_error:
+		text_row("Local save failed. Check available disk space and folder permissions.",16,GOLD)
 	match page:
-		"home":
-			return_page = "home"
-			# The first button starts driving: the championship in progress, or a Quick Race.
-			var laps := int(profile.options.laps)
-			if profile.season_round>0:
-				command("Championship   ·   Round %d of %d   ·   %s" % [profile.season_round,Profile.SEASON.size(),Profile.CIRCUITS[Profile.SEASON[profile.season_round-1]]],"championship")
-			command("Quick Race   ·   %d %s%s" % [laps,"lap" if laps==1 else "laps","   ·   qualifying first" if profile.options.qualifying else ""],"race")
-			button("Circuit    "+str(Profile.CIRCUITS[profile.circuit])+"   ›",func():
-				focus_after = str(Profile.CIRCUITS[profile.circuit])
-				show_page("circuits")
-			)
-			if profile.season_round==0:
-				command("Championship   ·   %d rounds" % Profile.SEASON.size(),"championship")
-			option("grid_size","Cars including you",range(2,Profile.Teams.NAMES.size()+1))
-			option("start_tyre","Starting tyres",[Profile.Tyres.SOFT,Profile.Tyres.HARD,Profile.Tyres.INTER,Profile.Tyres.WET])
-			command("Race laps    %d   ›" % laps,"change_laps")
-			command("Qualifying    %s   ›" % ("On" if profile.options.qualifying else "Off"),"toggle_qualifying")
-			command("Weather    %s   ›" % Profile.WEATHER_NAMES[int(profile.options.weather)],"change_weather")
-			var time := int(profile.options.time_of_day)
-			var shown_time: String = Profile.TIME_NAMES[time]
-			if time==0: shown_time += " (night)" if night_circuit else " (day)"
-			command("Time of day    %s   ›" % shown_time,"change_time")
-			command("Time Trial   ·   Solo laps","trial")
-			command("Opening-sector sprint","sprint")
-			command("Driving school   ·   3 challenges","school_menu")
-			button("Car setup    %s   ›" % CarSetup.describe(own_setup()),show_page.bind("setup"))
-			button("Team car    "+Profile.Teams.NAMES[profile.options.team]+"   ›",show_page.bind("teams"))
-			button("Driver    "+profile.shown_name()+"   ›",show_page.bind("driver"))
-			button("Settings",show_page.bind("settings"))
-			button("Credits",show_page.bind("credits"))
-			command("Quit","quit")
-			text_row("Time Trial best    "+Profile.clock_time(profile.best),17,GOLD)
-			if profile.last_race!="":
-				text_row(profile.last_race,16,CREAM)
-			if not profile.championship_history.is_empty(): button("Championship history",open_history)
-			if profile.season_round>0:
-				text_row("Championship points    %d after round %d" % [profile.season_points[0],profile.season_round-1],16,CREAM)
-			if profile.last_season!="":
-				text_row(profile.last_season,16,CREAM)
+		"home": build_home()
+		"race_options": build_race_options()
 		"pause":
 			return_page = "pause"
 			command("Resume","resume")
@@ -303,46 +457,22 @@ func show_page(which: String) -> void:
 			if not (championship and mode=="race"): command("Restart session","restart")
 			if mode=="trial": command("Finish Time Trial","end_trial")
 			if mode=="qualify": command("Finish qualifying","end_qualifying")
-			button("Settings",show_page.bind("settings"))
+			link("Settings   ›","settings","settings")
 			command("Retire   ·   no points this round" if championship and mode=="race" else "Main menu","home")
-		"settings":
-			option("sensitivity","Steering response",[0.5,0.75,1.0,1.25,1.5])
-			option("dead_zone","Stick dead zone",[0.05,0.12,0.20,0.30])
-			option("engine","Engine volume",[0.0,0.2,0.4,0.6,0.8,1.0])
-			option("radio_volume","Engineer voice",[0.0,0.2,0.4,0.6,0.8,1.0])
-			option("effects","Effects volume",[0.0,0.2,0.4,0.6,0.8,1.0])
-			option("detail","Graphics",[0,1])
-			option("fullscreen","Fullscreen",[false,true])
-			option("frame_limit","Frame limit",[0,1,2,3])
-			option("fps_counter","Frame counter",[false,true])
-			option("rival_skill","Rival skill",[0,1,2,3])
-			option("steering_aid","Steering aid",[true,false])
-			option("traction_aid","Traction control",[true,false])
-			option("abs","Anti-lock brakes",[true,false])
-			option("stability_aid","Stability aid",[true,false])
-			option("vibration","Controller vibration",[true,false])
-			option("racing_line","Racing line",[0,1,2])
-			option("camera_shake","Camera shake",[true,false])
-			option("name_tags","Rival name tags",[true,false])
-			option("music","Menu music",[0.0,0.2,0.4,0.6,0.8,1.0])
-			button("Remap driving controls",show_page.bind("controls"))
-			button("Back",back)
+		"settings": build_settings()
 		"controls":
-			var device_name := "Keyboard" if device_group=="keys" else "Controller"
-			button("Device    "+device_name,swap_device)
+			button(func(): return "Device    "+("Keyboard" if device_group=="keys" else "Controller"),swap_device,"device","Switch between the keyboard and controller bindings.")
 			for action: String in Profile.TITLES:
-				button(Profile.TITLES[action]+"    "+profile.binding_name(device_group,action),arm.bind(action))
-			button("Restore defaults",restore_controls)
-			button("Back",back)
+				button(Profile.TITLES[action]+"    "+profile.binding_name(device_group,action),arm.bind(action),action,"Press, then press the new key or button.")
+			button("Restore defaults",restore_controls,"restore")
+			button("Back",back,"back")
 			text_row("Arrow keys also drive. Escape or controller Start opens pause during a circuit session.",15,CREAM)
 		"circuits":
 			text_row("Quick Race, Time Trial, the sprint and the driving school use this circuit.",16,CREAM)
+			default_focus = "circuit_"+profile.circuit
 			for id: String in Profile.CIRCUITS:
 				var best: float = profile.best_laps.get(id,0.0)
-				var item := button("%s\n%s" % [Profile.CIRCUITS[id],"Best lap    "+Profile.clock_time(best) if best>0 else "No lap set"],func():
-					focus_after = "Circuit"
-					requested.emit("circuit_"+id)
-				)
+				var item := button("%s\n%s" % [Profile.CIRCUITS[id],"Best lap    "+Profile.clock_time(best) if best>0 else "No lap set"],func(): requested.emit("circuit_"+id),"circuit_"+id)
 				item.custom_minimum_size.y = 66
 				var shape := CourseOutline.new()
 				shape.points = outlines.get(id,PackedVector2Array())
@@ -354,7 +484,7 @@ func show_page(which: String) -> void:
 				shape.offset_top = 5
 				shape.offset_bottom = -5
 				item.add_child(shape)
-			button("Back",back)
+			button("Back",back,"back")
 		"school":
 			text_row("Short challenges on "+str(Profile.CIRCUITS[profile.circuit])+". Beat the target time without leaving the track. Driven in the dry.",16,CREAM)
 			for k in range(school_list.size()):
@@ -363,22 +493,10 @@ func show_page(which: String) -> void:
 				var target: float = item.target
 				var mark := ""
 				if best>0: mark = "   ·   Passed" if best<=target else "   ·   Best "+Profile.clock_time(best)
-				command("%d   %s   ·   target %s%s" % [k+1,item.title,Profile.clock_time(target),mark],"school_%d" % k)
-				text_row(str(item.brief),15,CREAM)
-			button("Back",back)
-		"setup":
-			var own := own_setup()
-			text_row(str(Profile.CIRCUITS[profile.circuit]),20,GOLD)
-			setup_option("Wing level","wing",range(1,CarSetup.WINGS+1),own)
-			setup_option("Gearing","gearing",[CarSetup.STANDARD,CarSetup.LONG],own)
-			setup_option("Brake balance","brake",CarSetup.BALANCES,own)
-			button("Use the circuit's usual setup",func():
-				profile.setups.erase(profile.circuit)
-				setup_saved("Use the circuit's usual setup")
-			)
-			text_row(setup_report.call(),16,CREAM)
-			text_row("Wing: less is faster on the straights, more grips harder in the bends. Long gears run on to a higher speed in a slipstream or thin air but pull a little less out of corners. Brakes stop soonest at 52 to 56% front; further back the rears lock first, which can spin the car without ABS.",14,CREAM)
-			text_row("Rivals run the usual setup here: "+CarSetup.describe(usual_setup.call()),14,GOLD)
+				command("%d   %s   ·   target %s%s" % [k+1,item.title,Profile.clock_time(target),mark],"school_%d" % k,"",str(item.brief))
+			button("Back",back,"back")
+		"setup": build_setup()
+		"new_season": build_new_season()
 		"pit_tyres":
 			command(Profile.Tyres.description(Profile.Tyres.SOFT),"box_soft")
 			command(Profile.Tyres.description(Profile.Tyres.HARD),"box_hard")
@@ -387,12 +505,12 @@ func show_page(which: String) -> void:
 			command("Stay out","resume")
 		"teams":
 			text_row("Hover or move through the teams to preview. Select a team to drive its car.",16,CREAM)
+			default_focus = "team_%d" % profile.options.team
 			for team in range(Profile.Teams.NAMES.size()):
-				var item := button(Profile.Teams.NAMES[team],select_team.bind(team))
+				var item := button(Profile.Teams.NAMES[team],select_team.bind(team),"team_%d" % team)
 				item.focus_entered.connect(team_previewed.emit.bind(team))
 				item.mouse_entered.connect(item.grab_focus)
-				if team==profile.options.team: item.grab_focus()
-			button("Back",back)
+			button("Back",back,"back")
 		"driver":
 			text_row("Name in results and standings",16,GOLD)
 			var entry := LineEdit.new()
@@ -407,41 +525,12 @@ func show_page(which: String) -> void:
 			)
 			entry.text_submitted.connect(func(_value: String) -> void: profile.save_driver())
 			column.add_child(entry)
-			button("Back",back)
-		"results":
-			summary_row = text_row(summary,22,GOLD)
-			details = VBoxContainer.new()
-			details.add_theme_constant_override("separation",4)
-			column.add_child(details)
-			refresh_report()
-			if not graph.is_empty():
-				var key := "Speed along your best lap:  gold this session  ·  blue personal best" if not (graph.reference as Dictionary).is_empty() else "Speed along your best lap:  gold this session"
-				var gaps: PackedFloat32Array = graph.get("delta",PackedFloat32Array())
-				var middle := "  Then seconds behind the personal best (up) or ahead of it (down)." if gaps.size()>=2 else ""
-				text_row(key+"  ·  faint the planned speed."+middle+"  Below: throttle green, brake red.",15,CREAM)
-				var drawing := TelemetryGraph.new()
-				drawing.data = graph
-				drawing.custom_minimum_size = Vector2(0,310 if gaps.size()>=2 else 250)
-				column.add_child(drawing)
-			if mode=="school":
-				command("Try again","restart")
-				if school_next: command("Next challenge","school_next")
-				command("Driving school","school_menu")
-			elif mode=="qualify":
-				command("Start race","start_race")
-				command("Qualify again","restart")
-			elif championship and mode=="race" and awaiting!="":
-				awaiting_row = text_row(awaiting,17,GOLD)
-			elif championship:
-				if season_next!="": command("Next round   ·   "+season_next,"championship")
-				if not profile.championship_history.is_empty(): button("Championship history",open_history)
-			else:
-				command("Race again" if mode!="trial" else "Drive again","restart")
-			if not (championship and mode=="race" and awaiting!=""): command("Main menu","home")
+			button("Back",back,"back")
+		"results": build_results()
 		"history": draw_history()
 		"credits":
-			text_row("Car models, scenery and audio created for Formula Racer. Monza, Spa, Suzuka, Imola, Interlagos, Silverstone, Monaco, Zandvoort, Mexico City, Bahrain, Jeddah, Red Bull Ring, Circuit of the Americas, Hungaroring, Barcelona-Catalunya and Montreal layouts adapted from Tomislav Bacinger’s f1-circuits maps. Spa elevations follow the circuit operator’s published altitude markers. Imola elevations and the altitudes of Monza and Silverstone come from EU-DEM, produced using Copernicus data and information funded by the European Union. Zandvoort elevations come from AHN, the Dutch national height model (Rijkswaterstaat and the water boards, CC0), read through PDOK. Interlagos, Mexico City and Bahrain elevations and Suzuka's altitude come from NASA SRTM data. Red Bull Ring elevations come from the Austrian digital terrain model, © offene Daten Österreichs – Digitales Geländemodell (DGM) Österreich, CC BY 4.0, read through the Mapzen terrain tiles. Circuit of the Americas elevations come from USGS 3DEP. Hungaroring elevations come from EU-DEM. Barcelona-Catalunya elevations come from the Spanish national terrain model MDT05, © Instituto Geográfico Nacional, CC BY 4.0. Montreal's height comes from the Canadian Digital Elevation Model (Natural Resources Canada, Open Government Licence – Canada), and its shoreline, lakes and buildings from OpenStreetMap, © OpenStreetMap contributors, ODbL. EU-DEM, SRTM and 3DEP were sampled through OpenTopoData.",18,CREAM)
-			button("Back",back)
+			text_row(CREDITS,18,CREAM)
+			button("Back",back,"back")
 			var licenses := TextEdit.new()
 			licenses.custom_minimum_size.y = 355
 			licenses.editable = false
@@ -456,14 +545,162 @@ func show_page(which: String) -> void:
 				notices.append(license_name+"\n"+str(license_texts[license_name]))
 			licenses.text = "\n\n".join(notices)
 			column.add_child(licenses)
-	if notice!="":
-		text_row(notice,16,GOLD)
-	if profile.save_error:
-		text_row("Local save failed. Check available disk space and folder permissions.",16,GOLD)
-	if column.get_viewport().gui_get_focus_owner()==null and is_instance_valid(first_button):
-		first_button.grab_focus()
-	focus_after = ""
+	strip = null
+	# Focus: the row asked for, else the page's own choice, else its first row.
+	var focused := column.get_viewport().gui_get_focus_owner()
+	if focused==null or not column.is_ancestor_of(focused):
+		var target := find_row(default_focus) if default_focus!="" else null
+		if target==null: target = first_button
+		if is_instance_valid(target): target.grab_focus()
+	focus_key = ""
 	building = false
+	help.text = ""
+	help.visible = false
+	show_help(column.get_viewport().gui_get_focus_owner())
+	builds += 1
+	settle_scroll(builds,new_page,restore_scroll)
+
+# Once the rebuilt page is laid out (wrapped text takes a frame), focus follows the list again:
+# a page returned to by Back is put back where it was, and a newly opened page scrolls to its
+# focused row if that is below the fold.
+func settle_scroll(build_number: int, new_page: bool, restore_scroll: int) -> void:
+	await get_tree().process_frame
+	if build_number!=builds: return
+	if restore_scroll>=0: scroll.scroll_vertical = restore_scroll
+	scroll.follow_focus = true
+	var focused := column.get_viewport().gui_get_focus_owner()
+	if (new_page or restore_scroll>=0) and focused!=null and column.is_ancestor_of(focused):
+		scroll.ensure_control_visible(focused)
+
+func build_home() -> void:
+	return_page = "home"
+	# The ways to drive keep their places; a championship in progress takes first focus.
+	command(quick_race_caption,"race","race",func(): return profile.last_race if profile.last_race!="" else "Race the selected circuit. Race options set the field, laps, qualifying and weather.")
+	command(championship_caption,"championship","championship",championship_hint)
+	if profile.season_round>0: default_focus = "championship"
+	if not profile.championship_history.is_empty(): button("Championship history   ›",open_history,"history","Every season's rounds, points and leaders.")
+	command(func(): return "Time Trial   ·   best "+Profile.clock_time(profile.best) if profile.best>0 else "Time Trial   ·   Solo laps","trial","trial","Solo laps on the selected circuit against your personal best, with the delta on screen.")
+	command("Opening-sector sprint","sprint","sprint","Race the same grid to the gold stripe after the opening corners.")
+	command("Driving school   ·   3 challenges","school_menu","school","Three short challenges on the selected circuit against a target time, always in the dry.")
+	section("WEEKEND")
+	link(func(): return "Circuit    "+str(Profile.CIRCUITS[profile.circuit])+"   ›","circuits","circuit","Quick Race, Time Trial, the sprint and the driving school use this circuit.")
+	link(race_summary,"race_options","race_options","Field, starting tyres, laps, qualifying, weather, time of day and rival skill.")
+	section("GARAGE")
+	link(setup_caption,"setup","setup",func(): return "Wing, gearing and brake balance for the selected circuit: "+CarSetup.describe(own_setup())+".")
+	link(func(): return "Team car    "+Profile.Teams.NAMES[profile.options.team]+"   ›","teams","team","The team whose car you drive. Each team enters once.")
+	link(func(): return "Driver    "+profile.shown_name()+"   ›","driver","driver","Your name in results and standings.")
+	side_by_side()
+	link("Settings","settings","settings","Driving aids, controls, audio and display.")
+	link("Credits","credits","credits","Map, terrain and engine sources and licences.")
+	command("Quit","quit","quit")
+	strip = null
+
+# Following rows sit side by side in one line until strip is cleared.
+func side_by_side() -> void:
+	strip = HBoxContainer.new()
+	strip.add_theme_constant_override("separation",6)
+	column.add_child(strip)
+
+func quick_race_caption() -> String:
+	var laps := int(profile.options.laps)
+	return "Quick Race   ·   %d %s%s" % [laps,"lap" if laps==1 else "laps","   ·   qualifying first" if profile.options.qualifying else ""]
+
+func championship_caption() -> String:
+	if profile.season_round>0: return "Championship   ·   Round %d of %d   ·   %s" % [profile.season_round,Profile.SEASON.size(),Profile.CIRCUITS[Profile.SEASON[profile.season_round-1]]]
+	return "Championship   ·   %d rounds" % Profile.SEASON.size()
+
+func setup_caption() -> String:
+	var own := own_setup()
+	return "Car setup    Wing %d  ·  %s  ·  %d%% front   ›" % [int(own.wing),CarSetup.GEARING_NAMES[int(own.gearing)],roundi(float(own.brake)*100.0)]
+
+func race_summary() -> String:
+	var parts := PackedStringArray(["%d cars" % int(profile.options.grid_size),"%d %s" % [int(profile.options.laps),"lap" if int(profile.options.laps)==1 else "laps"],Profile.WEATHER_NAMES[int(profile.options.weather)]])
+	if profile.options.qualifying: parts.append("qualifying")
+	return "Race options    "+"  ·  ".join(parts)+"   ›"
+
+func championship_hint() -> String:
+	var lines := PackedStringArray()
+	if profile.season_round>0:
+		lines.append("Championship points    %d after round %d    ·    %s" % [profile.season_points[0],profile.season_round-1,season_field()])
+		if profile.season_differs(): lines.append("Race options or Team car changed since it started: you will be offered a new championship.")
+	else: lines.append("Race all %d circuits in order. The first six places score 10, 7, 5, 3, 2 and 1." % Profile.SEASON.size())
+	if profile.last_season!="": lines.append(profile.last_season)
+	return "\n".join(lines)
+
+# The championship in progress's field: "6 cars · McLaren".
+func season_field() -> String:
+	return "%d cars  ·  %s" % [profile.season_teams.size(),Profile.Teams.NAMES[int(profile.season_teams[0])]]
+
+func options_field() -> String:
+	return "%d cars  ·  %s" % [int(profile.options.grid_size),Profile.Teams.NAMES[int(profile.options.team)]]
+
+# Continuing a championship whose field or team no longer matches the options: keep it as it
+# started, or start a new one with the options.
+func build_new_season() -> void:
+	text_row("This championship runs %s, as it started. Race options and Team car now say %s." % [season_field(),options_field()],17,CREAM)
+	default_focus = "championship_continue"
+	command("Continue round %d   ·   %s" % [profile.season_round,season_field()],"championship_continue","championship_continue","Keep this season's field, team and points.")
+	command("New championship   ·   %s" % options_field(),"championship_new","championship_new","Start again from round 1 with your options. This season's points are dropped; its finished rounds stay in Championship history.")
+	button("Back",back,"back")
+
+func build_race_options() -> void:
+	for key in ["grid_size","start_tyre","laps","qualifying","weather","time_of_day","rival_skill"]: option(key)
+	button("Back",back,"back")
+
+func build_settings() -> void:
+	section("DRIVING AIDS")
+	for key in ["steering_aid","traction_aid","abs","stability_aid","racing_line"]: option(key)
+	section("CONTROLS")
+	for key in ["sensitivity","dead_zone","vibration"]: option(key)
+	link("Remap driving controls   ›","controls","remap","Change the keys and controller buttons for driving.")
+	section("AUDIO")
+	for key in ["engine","radio_volume","effects","music"]: option(key)
+	section("DISPLAY")
+	for key in ["detail","fullscreen","frame_limit","fps_counter","camera_shake","name_tags"]: option(key)
+	button("Back",back,"back")
+
+func build_setup() -> void:
+	text_row(str(Profile.CIRCUITS[profile.circuit]),20,GOLD)
+	setup_option("Wing level","wing",range(1,CarSetup.WINGS+1),"Less wing is faster on the straights; more grips harder in the bends.")
+	setup_option("Gearing","gearing",[CarSetup.STANDARD,CarSetup.LONG],"Long gears run on to a higher speed in a slipstream or thin air but pull a little less out of corners.")
+	setup_option("Brake balance","brake",CarSetup.BALANCES,"Brakes stop soonest at 52 to 56% front; further back the rears lock first, which can spin the car without ABS.")
+	text_row(func(): return setup_report.call(),16,CREAM)
+	button("Use the circuit's usual setup",func():
+		profile.setups.erase(profile.circuit)
+		setup_saved()
+	,"usual",func(): return "Rivals run the usual setup here: "+CarSetup.describe(usual_setup.call()))
+	button("Back",back,"back")
+
+func build_results() -> void:
+	summary_row = text_row(summary,22,GOLD)
+	details = VBoxContainer.new()
+	details.add_theme_constant_override("separation",4)
+	column.add_child(details)
+	refresh_report()
+	if not graph.is_empty():
+		var key := "Speed along your best lap:  gold this session  ·  blue personal best" if not (graph.reference as Dictionary).is_empty() else "Speed along your best lap:  gold this session"
+		var gaps: PackedFloat32Array = graph.get("delta",PackedFloat32Array())
+		var middle := "  Then seconds behind the personal best (up) or ahead of it (down)." if gaps.size()>=2 else ""
+		text_row(key+"  ·  faint the planned speed."+middle+"  Below: throttle green, brake red.",15,CREAM)
+		var drawing := TelemetryGraph.new()
+		drawing.data = graph
+		drawing.custom_minimum_size = Vector2(0,310 if gaps.size()>=2 else 250)
+		column.add_child(drawing)
+	if mode=="school":
+		command("Try again","restart")
+		if school_next: command("Next challenge","school_next")
+		command("Driving school","school_menu")
+	elif mode=="qualify":
+		command("Start race","start_race")
+		command("Qualify again","restart")
+	elif championship and mode=="race" and awaiting!="":
+		awaiting_row = text_row(awaiting,17,GOLD)
+	elif championship:
+		if season_next!="": command("Next round   ·   "+season_next,"championship")
+		if not profile.championship_history.is_empty(): button("Championship history",open_history,"history")
+	else:
+		command("Race again" if mode!="trial" else "Drive again","restart")
+	if not (championship and mode=="race" and awaiting!=""): command("Main menu","home")
 
 func play_ui(kind: String) -> void:
 	if building or not visible or DisplayServer.get_name()=="headless": return
@@ -474,7 +711,7 @@ func play_ui(kind: String) -> void:
 func open_history() -> void:
 	history_return = page
 	history_index = profile.championship_history.size()-1
-	show_page("history")
+	open("history")
 
 func browse_history(index: int) -> void:
 	history_index = index
@@ -555,83 +792,108 @@ func draw_report(content: String) -> void:
 				grid.add_child(cell)
 		details.add_child(grid)
 
-func option(key: String, title: String, values: Array) -> void:
-	var val: Variant = profile.options[key]
-	var shown := str(val)
+# A saved option as a choice row, named and explained by OPTIONS.
+func option(key: String) -> Button:
+	var entry: Array = OPTIONS[key]
+	return choice(entry[0],func(): return shown_value(key),func(direction: int) -> void: step_option(key,direction),key,entry[1])
+
+func option_values(key: String) -> Array:
 	match key:
-		"start_tyre": shown = Profile.Tyres.description(int(val))
-		"detail": shown = "Standard" if val else "Low"
-		"rival_skill": shown = str(Profile.SKILL_NAMES[int(val)])
-		"fullscreen","steering_aid","traction_aid","abs","stability_aid","vibration","camera_shake","name_tags","fps_counter": shown = "On" if val else "Off"
-		"frame_limit": shown = str(Profile.FRAME_NAMES[int(val)])
-		"radio_volume","effects","engine","dead_zone","music": shown = "%d%%" % roundi(float(val)*100)
-		"racing_line": shown = str(Profile.LINE_NAMES[int(val)])
-		"sensitivity": shown = "%.2f×" % val
-	button(title+"    "+shown,func():
-		profile.options[key] = values[(values.find(val)+1)%values.size()]
-		settings_changed.emit()
-		profile.save_driver()
-		focus_after = title
-		show_page(page)
-	)
+		"grid_size": return range(2,Profile.Teams.NAMES.size()+1)
+		"start_tyre": return [Profile.Tyres.SOFT,Profile.Tyres.HARD,Profile.Tyres.INTER,Profile.Tyres.WET]
+		"laps": return Profile.LAP_CHOICES
+		"weather": return range(Profile.WEATHER_NAMES.size())
+		"time_of_day": return range(Profile.TIME_NAMES.size())
+		"rival_skill": return range(Profile.SKILL_NAMES.size())
+		"racing_line": return range(Profile.LINE_NAMES.size())
+		"frame_limit": return range(Profile.FRAME_NAMES.size())
+		"detail": return [0,1]
+		"sensitivity": return [0.5,0.75,1.0,1.25,1.5]
+		"dead_zone": return [0.05,0.12,0.20,0.30]
+		"engine","radio_volume","effects","music": return [0.0,0.2,0.4,0.6,0.8,1.0]
+		"steering_aid","traction_aid","abs","stability_aid","vibration","camera_shake","name_tags","qualifying": return [true,false]
+		"fullscreen","fps_counter": return [false,true]
+	return []
+
+func shown_value(key: String) -> String:
+	var val: Variant = profile.options[key]
+	match key:
+		"start_tyre": return Profile.Tyres.description(int(val))
+		"detail": return "Standard" if val else "Low"
+		"rival_skill": return str(Profile.SKILL_NAMES[int(val)])
+		"fullscreen","steering_aid","traction_aid","abs","stability_aid","vibration","camera_shake","name_tags","fps_counter","qualifying": return "On" if val else "Off"
+		"frame_limit": return str(Profile.FRAME_NAMES[int(val)])
+		"radio_volume","effects","engine","dead_zone","music": return "%d%%" % roundi(float(val)*100)
+		"racing_line": return str(Profile.LINE_NAMES[int(val)])
+		"sensitivity": return "%.2f×" % val
+		"weather": return str(Profile.WEATHER_NAMES[int(val)])
+		"time_of_day":
+			var shown: String = Profile.TIME_NAMES[int(val)]
+			if int(val)==0: shown += " (night)" if night_circuit else " (day)"
+			return shown
+	return str(val)
+
+# Steps a saved option to its next (or previous) choice, saves it and lets the race apply it.
+func step_option(key: String, direction := 1) -> void:
+	profile.options[key] = stepped(option_values(key),profile.options[key],direction)
+	profile.save_driver()
+	option_changed.emit(key)
+	if visible: refresh()
+
+# The choice after (or before) current, wrapping round. A saved value that is not one of the
+# choices (the profile only clamps numbers to their range) steps to the nearest choice that way.
+static func stepped(values: Array, current: Variant, direction: int) -> Variant:
+	var at := values.find(current)
+	if at>=0: return values[posmod(at+direction,values.size())]
+	if (current is float or current is int) and (values[0] is float or values[0] is int):
+		var order := range(values.size()) if direction>0 else range(values.size()-1,-1,-1)
+		for k: int in order:
+			if (values[k]>current) if direction>0 else (values[k]<current): return values[k]
+	return values[0] if direction>0 else values[-1]
 
 # The driver's setup for the selected circuit.
 func own_setup() -> Dictionary:
 	return CarSetup.checked(profile.setups.get(profile.circuit),usual_setup.call())
 
-func setup_option(title: String, key: String, values: Array, own: Dictionary) -> void:
-	var val: Variant = own[key]
-	var shown := str(val)
-	match key:
-		"wing": shown = "%d of %d" % [int(val),CarSetup.WINGS]
-		"gearing": shown = str(CarSetup.GEARING_NAMES[int(val)])
-		"brake": shown = "%d%% front" % roundi(float(val)*100.0)
-	button(title+"    "+shown,func():
-		var changed := own.duplicate()
-		changed[key] = values[(values.find(val)+1)%values.size()]
+func setup_option(title: String, key: String, values: Array, hint: String) -> void:
+	choice(title,func():
+		var val: Variant = own_setup()[key]
+		match key:
+			"wing": return "%d of %d" % [int(val),CarSetup.WINGS]
+			"gearing": return str(CarSetup.GEARING_NAMES[int(val)])
+			"brake": return "%d%% front" % roundi(float(val)*100.0)
+		return str(val)
+	,func(direction: int) -> void:
+		var changed := own_setup().duplicate()
+		changed[key] = stepped(values,changed[key],direction)
 		if changed==usual_setup.call(): profile.setups.erase(profile.circuit)
 		else: profile.setups[profile.circuit] = changed
-		setup_saved(title)
-	)
+		setup_saved()
+	,key,hint)
 
-func setup_saved(title: String) -> void:
+func setup_saved() -> void:
 	setup_changed.emit()
 	profile.save_driver()
-	focus_after = title
-	show_page(page)
+	refresh()
 
 func select_team(team: int) -> void:
 	if profile.options.team!=team:
 		profile.options.team = team
 		team_selected.emit()
 		profile.save_driver()
-	focus_after = "Team car"
-	show_page("home")
+	close_page()
 
 func back() -> void:
 	play_ui("back")
 	notice = ""
 	match page:
-		"settings": show_page(return_page)
-		"history":
-			focus_after = "Championship history"
-			show_page(history_return)
-		"controls": show_page("settings")
-		"teams":
-			focus_after = "Team car"
-			show_page("home")
-		"credits","school","driver":
-			if page=="driver": profile.save_driver()
-			show_page("home")
-		"circuits":
-			focus_after = "Circuit"
-			show_page("home")
-		"setup":
-			focus_after = "Car setup"
-			show_page("home")
+		"home": pass
 		"pause","pit_tyres": requested.emit("resume")
 		"results":
 			if not (championship and mode=="race" and awaiting!=""): requested.emit("home")
+		_:
+			if page=="driver": profile.save_driver()
+			close_page()
 
 func swap_device() -> void:
 	device_group = "pads" if device_group=="keys" else "keys"
@@ -651,10 +913,16 @@ func arm(action: String) -> void:
 	var instruction := "Press a key" if device_group=="keys" else "Press a button or move a stick or trigger"
 	text_row(instruction+" · Escape or controller Start cancels.",17,GOLD)
 
+# The choice row with focus, which Left and Right step.
+func focused_choice() -> Button:
+	var focused := column.get_viewport().gui_get_focus_owner()
+	if focused is Button and focused.has_meta("step") and column.is_ancestor_of(focused): return focused
+	return null
+
 func _input(event: InputEvent) -> void:
 	if not visible:
 		return
-	if event is InputEventKey and event.echo:
+	if event is InputEventKey and event.echo and capture!="":
 		return
 	if capture!="":
 		var code := -1
@@ -680,9 +948,14 @@ func _input(event: InputEvent) -> void:
 				profile.bind_controls()
 				profile.save_driver()
 				notice = ""
-			focus_after = Profile.TITLES[capture]
+			focus_key = capture
 			show_page("controls")
 		get_viewport().set_input_as_handled()
+	elif (event.is_action_pressed("ui_left",true) or event.is_action_pressed("ui_right",true)) and focused_choice()!=null:
+		step_row(focused_choice(),-1 if event.is_action_pressed("ui_left",true) else 1)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventKey and event.echo:
+		return
 	elif page=="results" and (event.is_action_pressed("key_restart") or event.is_action_pressed("pad_restart")):
 		requested.emit("restart")
 		get_viewport().set_input_as_handled()

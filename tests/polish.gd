@@ -51,7 +51,7 @@ func drive_player() -> void:
 	axes(command.x,command.y,command.z)
 
 func buttons() -> Array:
-	return race.menu.column.get_children().filter(func(item: Node) -> bool: return item is Button).map(func(item: Button) -> String: return item.text)
+	return Array(race.menu.captions())
 
 func begin() -> void:
 	race = preload("res://src/race/race.tscn").instantiate()
@@ -184,11 +184,40 @@ func check_menu_pages() -> void:
 	check(buttons().has("McLaren") and buttons().has("Cadillac"),"the team picker offers the team cars")
 	race.menu.show_page("home")
 	check(buttons().any(func(text: String) -> bool: return text.begins_with("Driving school")),"the main menu offers the driving school")
+	check_menu_structure()
 	race.profile.options.team = 2
 	race.apply_options()
 	check(race.cars[0].paint_material.albedo_color==Color(Profile.Teams.BASE[2]),"the selected team supplies the player's car")
 	check(race.team_ids.count(2)==1,"rivals represent other teams")
 	race.profile.driver_name = "Ana"
+
+# The menu's layout: the ways to drive first, then the weekend, the garage and the app; choice
+# rows step both ways in place; Back returns to the row a page was opened from.
+func check_menu_structure() -> void:
+	var menu := race.menu
+	var keys := menu.rows().map(func(item: Button) -> String: return item.get_meta("key")).filter(func(key: String) -> bool: return key!="history")
+	check(keys==["race","championship","trial","sprint","school","circuit","race_options","setup","team","driver","settings","credits","quit"],"the main menu groups modes, the weekend, the garage and the app")
+	menu.find_row("race_options").grab_focus()
+	menu.find_row("race_options").pressed.emit()
+	check(menu.page=="race_options","Race options opens its own page")
+	var laps: int = race.profile.options.laps
+	var row: Button = menu.find_row("laps")
+	row.grab_focus()
+	menu.step_row(row,1)
+	check(race.profile.options.laps==Profile.LAP_CHOICES[(Profile.LAP_CHOICES.find(laps)+1)%Profile.LAP_CHOICES.size()] and menu.find_row("laps")==row and row.has_focus(),"a choice steps forward in place, keeping focus")
+	menu.step_row(row,-1)
+	check(race.profile.options.laps==laps and menu.row_text(row)=="Race laps    %d" % laps,"a choice steps back")
+	check(menu.help.text.contains("championship round"),"the help line explains the focused choice")
+	check(is_equal_approx(menu.stepped([0.05,0.12,0.20,0.30],0.15,1),0.20) and is_equal_approx(menu.stepped([0.05,0.12,0.20,0.30],0.15,-1),0.12) and is_equal_approx(menu.stepped([0.05,0.12,0.20,0.30],0.35,1),0.05),"a saved value between the choices steps to the nearest one that way")
+	menu.back()
+	check(menu.page=="home" and menu.row_text(root.gui_get_focus_owner()).begins_with("Race options"),"Back returns to the row that opened the page")
+	menu.show_page("settings")
+	var sections := menu.column.get_children().filter(func(item: Node) -> bool: return item is Label).map(func(item: Label) -> String: return item.text)
+	check(["DRIVING AIDS","CONTROLS","AUDIO","DISPLAY"].all(func(title: String) -> bool: return sections.has(title)),"Settings is grouped into sections")
+	check(menu.find_row("rival_skill")==null,"rival skill sits with the race options, not in Settings")
+	menu.show_page("setup")
+	check(menu.find_row("back")!=null,"the Car setup page has a Back row")
+	menu.show_page("home")
 
 func step() -> void:
 	ticks += 1

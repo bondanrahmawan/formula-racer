@@ -322,7 +322,7 @@ func _ready() -> void:
 	menu.requested.connect(menu_command)
 	menu.team_previewed.connect(cars[0].set_team)
 	menu.team_selected.connect(configure_grid)
-	menu.settings_changed.connect(apply_options)
+	menu.option_changed.connect(option_changed)
 	menu.setup_changed.connect(refresh_guide)
 	menu.usual_setup = func() -> Dictionary: return track.default_setup()
 	menu.setup_report = setup_report
@@ -588,6 +588,8 @@ func open_home() -> void:
 	championship = false
 	configure_grid()
 	menu.championship = false
+	# A round's title ("Round 3 of 16") belongs to the championship; other modes show the circuit.
+	hud.set_course(track.centres,Profile.CIRCUITS[profile.circuit])
 	stop_rumble()
 	grid_order.clear()
 	get_tree().paused = true
@@ -1398,6 +1400,14 @@ func course_outlines() -> Dictionary:
 		shapes[id] = points
 	return shapes
 
+# A saved option changed in the menu: laps and qualifying take effect at the next start.
+func option_changed(key: String) -> void:
+	match key:
+		"laps","qualifying": pass
+		"weather": roll_weather()
+		"time_of_day": refresh_night()
+		_: apply_options()
+
 func menu_command(action: String) -> void:
 	if action.begins_with("school_") and action.trim_prefix("school_").is_valid_int():
 		start_school(int(action.trim_prefix("school_")))
@@ -1406,7 +1416,7 @@ func menu_command(action: String) -> void:
 	if action.begins_with("circuit_"):
 		var id := action.trim_prefix("circuit_")
 		if Profile.CIRCUITS.has(id) and id!=profile.circuit: select_circuit(id,true)
-		menu.show_page("home")
+		menu.close_page()
 		return
 	match action:
 		"box_soft","box_hard","box_inter","box_wet":
@@ -1414,10 +1424,6 @@ func menu_command(action: String) -> void:
 				book_pit(["box_soft","box_hard","box_inter","box_wet"].find(action))
 				menu_command("resume")
 				notify_driver("Box this lap · "+Tyres.NAMES[next_compound[0]])
-		"change_circuit":
-			var circuits := Profile.CIRCUITS.keys()
-			select_circuit(circuits[(circuits.find(profile.circuit)+1)%circuits.size()],true)
-			menu.show_page("home")
 		"race":
 			if grid_order.is_empty(): roll_weather()
 			start_session("qualify" if profile.options.qualifying and grid_order.is_empty() else "race")
@@ -1427,35 +1433,19 @@ func menu_command(action: String) -> void:
 		"trial","sprint":
 			roll_weather()
 			start_session(action)
-		"change_laps":
-			var choices := Profile.LAP_CHOICES
-			profile.options.laps = choices[(choices.find(int(profile.options.laps))+1)%choices.size()]
-			profile.save_driver()
-			menu.focus_after = "Race laps"
-			menu.show_page("home")
-		"change_weather":
-			profile.options.weather = (int(profile.options.weather)+1)%Profile.WEATHER_NAMES.size()
-			profile.save_driver()
-			roll_weather()
-			menu.focus_after = "Weather"
-			menu.show_page("home")
-		"change_time":
-			profile.options.time_of_day = (int(profile.options.time_of_day)+1)%Profile.TIME_NAMES.size()
-			profile.save_driver()
-			refresh_night()
-			menu.focus_after = "Time of day"
-			menu.show_page("home")
-		"toggle_qualifying":
-			profile.options.qualifying = not profile.options.qualifying
-			profile.save_driver()
-			menu.focus_after = "Qualifying"
-			menu.show_page("home")
 		"end_qualifying":
 			menu.visible = false
 			finish_qualifying()
 		"restart":
 			if not (championship and mode=="race"): start_session(mode)
-		"championship": next_round()
+		"championship":
+			# A season started with another field or team: offer a new one with the options.
+			if not session_active and profile.season_differs(): menu.open("new_season")
+			else: next_round()
+		"championship_continue": next_round()
+		"championship_new":
+			profile.season_round = 0
+			next_round()
 		"school_menu": open_school()
 		"school_next": start_school(school_index+1)
 		"resume","recover":
@@ -1983,11 +1973,23 @@ func next_round() -> void:
 	championship = true
 	configure_grid()
 	current_round = profile.season_round
-	roll_weather()
+	round_weather()
 	select_circuit(Profile.SEASON[current_round-1],true)
 	hud.set_course(track.centres,"%s   ·   Round %d of %d" % [Profile.CIRCUITS[profile.circuit],current_round,Profile.SEASON.size()])
 	menu.championship = true
 	start_session("qualify" if profile.options.qualifying else "race")
+
+# A championship round keeps the weather first rolled for it, so leaving its qualifying and
+# coming back cannot roll the rain again. A changed Weather option rolls anew.
+func round_weather() -> void:
+	var kept := profile.round_weather
+	if kept.get("round",0)==current_round and kept.get("choice",-1)==int(profile.options.weather):
+		session_air_offset = kept.air
+		session_wind = Vector3(kept.wind_x,0.0,kept.wind_z)
+		set_weather(kept.wet)
+		return
+	roll_weather()
+	profile.round_weather = {"round":current_round,"choice":int(profile.options.weather),"wet":session_wet,"air":session_air_offset,"wind_x":session_wind.x,"wind_z":session_wind.z}
 
 # Adds this round's points by finishing order, then moves the championship on. A retired
 # player is placed last and scores nothing.

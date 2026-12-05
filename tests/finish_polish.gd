@@ -4,7 +4,8 @@ extends SceneTree
 # held until every car is classified, controller Start pausing everywhere, control hints that
 # follow the device, the side-by-side markers, the circuit picker and first focus, the results
 # tables and Time Trial debrief, sector timing, frame settings, the export setup, the logo and
-# menu sounds, the landmarks, and a round the game ended during. Only a scratch file is saved.
+# menu sounds, the landmarks, a round the game ended during, and a season whose field or team
+# changed. Only a scratch file is saved.
 const Race := preload("res://src/race/race.gd")
 const Track := preload("res://src/tracks/track.gd")
 const Profile := preload("res://src/data/driver_profile.gd")
@@ -27,7 +28,7 @@ func check(ok: bool, description: String) -> void:
 		failures += 1
 
 func buttons() -> Array:
-	return race.menu.column.get_children().filter(func(item: Node) -> bool: return item is Button).map(func(item: Button) -> String: return item.text)
+	return Array(race.menu.captions())
 
 func press(button: JoyButton) -> void:
 	var event := InputEventJoypadButton.new()
@@ -86,6 +87,7 @@ func begin() -> void:
 	check_settings()
 	check_landmarks()
 	check_interrupted()
+	check_season_change()
 	race.select_circuit("monza",false)
 	race.menu_command("home")
 	race.menu_command("championship")
@@ -132,6 +134,7 @@ func check_team_grid() -> void:
 				item.pressed.emit()
 				break
 		check(race.team_ids[0]==team and race.menu.page=="home","choose "+Teams.NAMES[team]+" from the garage")
+	race.menu.show_page("race_options")
 	for step_index in range(10):
 		for item in race.menu.column.get_children():
 			if item is Button and item.text.begins_with("Cars including you"):
@@ -159,6 +162,8 @@ func check_team_grid() -> void:
 	check(race.cars.size()==2,"a two-car quick race uses its own field")
 	race.menu_command("home")
 	race.menu_command("championship")
+	check(race.menu.page=="new_season" and not race.session_active,"continuing after the field changed asks first")
+	race.menu_command("championship_continue")
 	check(race.cars.size()==11 and race.team_ids[0]==10,"continuing the season restores all teams and the player seat")
 	race.menu_command("home")
 	var saved := race.profile
@@ -204,8 +209,9 @@ func check_menu() -> void:
 	check(race.menu.first_button.text.begins_with("Quick Race"),"Quick Race has first focus on the main menu")
 	check(race.menu.column.get_child(0) is Control and not race.menu.column.get_child(0) is Label,"the main menu shows the logo")
 	race.profile.season_round = 3
+	race.menu.visible = false
 	race.menu.show_page("home")
-	check(race.menu.first_button.text.begins_with("Championship   ·   Round 3"),"a championship in progress has first focus")
+	check(race.menu.row_text(root.gui_get_focus_owner()).begins_with("Championship   ·   Round 3") and race.menu.find_row("championship").get_index()==race.menu.find_row("race").get_index()+1,"a championship in progress has first focus and keeps its place")
 	race.profile.season_round = 0
 	race.menu.show_page("circuits")
 	var shown := buttons()
@@ -332,6 +338,55 @@ func check_interrupted() -> void:
 	profile.season_points = [0,0,0,0,0,0]
 	profile.season_places = Profile.new_places()
 	profile.running_round = 0
+
+# A season keeps the field and team it started with. Continuing it after Race options or Team
+# car changed offers a new championship; leaving a round's qualifying keeps its weather; and
+# after leaving a championship the display no longer names the round.
+func check_season_change() -> void:
+	var profile := race.profile
+	var menu := race.menu
+	var options := profile.options.duplicate()
+	profile.options.grid_size = 6
+	profile.options.qualifying = true
+	profile.options.weather = 2
+	profile.season_round = 0
+	race.menu_command("home")
+	race.menu_command("championship")
+	check(race.mode=="qualify" and race.current_round==1 and race.hud.circuit_label.text.contains("ROUND 1"),"a round's display names the round")
+	var weather := [race.session_wet,race.session_air_offset,race.session_wind]
+	var same := true
+	for attempt in range(5):
+		race.menu_command("home")
+		race.menu_command("championship")
+		same = same and race.current_round==1 and weather==[race.session_wet,race.session_air_offset,race.session_wind]
+	check(same,"leaving a round's qualifying keeps the round and its weather")
+	race.menu_command("home")
+	race.menu_command("trial")
+	check(not race.hud.circuit_label.text.contains("ROUND"),"after the championship the display shows only the circuit")
+	race.menu_command("home")
+	check(not profile.season_differs(),"unchanged options continue the season")
+	profile.options.grid_size = 11
+	check(profile.season_differs() and menu.championship_hint().contains("6 cars"),"a changed field is told on the Championship row")
+	race.menu_command("championship")
+	check(menu.page=="new_season" and not race.session_active and Array(menu.captions()).any(func(text: String) -> bool: return text.begins_with("New championship") and text.contains("11 cars")),"continuing after a field change offers a new championship")
+	menu.back()
+	check(menu.page=="home" and profile.season_round==1 and profile.season_teams.size()==6,"Back from the offer keeps the season")
+	race.menu_command("championship_continue")
+	check(race.session_active and race.current_round==1 and race.cars.size()==6,"Continue keeps the season's field")
+	race.menu_command("home")
+	profile.options.team = (int(profile.season_teams[0])+1)%Profile.Teams.NAMES.size()
+	race.menu_command("championship")
+	check(menu.page=="new_season","a changed team also offers a new championship")
+	race.menu_command("championship_new")
+	check(race.current_round==1 and race.cars.size()==11 and race.team_ids[0]==profile.options.team and profile.season_points.size()==11,"New championship starts with the options' field and team")
+	race.menu_command("home")
+	profile.options = options
+	profile.season_round = 0
+	profile.season_points = [0,0,0,0,0,0]
+	profile.season_places = Profile.new_places()
+	profile.round_weather = {}
+	race.apply_options()
+	race.menu_command("home")
 
 func step() -> void:
 	ticks += 1
