@@ -31,7 +31,13 @@ void fragment() {
 	float footprint = max(fwidth(grain_uv.x), fwidth(grain_uv.y));
 	float grain = (mottling(grain_uv) - 0.5) * (1.0 - smoothstep(0.28, 1.0, footprint));
 	vec3 tint = mix(vec3(0.86, 0.90, 0.85), vec3(1.06, 1.03, 0.98), cover);
-	ALBEDO = ground_color.rgb * tint * (1.0 + grain * 0.23) * (wet ? 0.78 : 1.0);
+	// Ground drawn in several colours at once (the land toward the horizon) carries them as
+	// vertex colours; elsewhere they are white.
+	vec3 paint = COLOR.rgb;
+	if (!OUTPUT_IS_SRGB) {
+		paint = pow(paint, vec3(2.2));
+	}
+	ALBEDO = ground_color.rgb * paint * tint * (1.0 + grain * 0.23) * (wet ? 0.78 : 1.0);
 	ROUGHNESS = wet ? 0.79 : 0.96;
 	SPECULAR = 0.17;
 	if (!FRONT_FACING) {

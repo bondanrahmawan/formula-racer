@@ -298,7 +298,8 @@ func _ready() -> void:
 	configure_grid()
 	add_child(camera)
 	camera.fov = 65
-	camera.far = 1050
+	# The land runs on to the horizon (hill_track.gd build_skirt()), up to 3.2 km beyond the ground.
+	camera.far = 4000
 	camera.current = true
 	camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(hud)
@@ -1279,6 +1280,12 @@ func refresh_night() -> void:
 func sun_shadows() -> bool:
 	return profile.options.detail==1 and not wet and not night
 
+# The dry day's sky colour at the horizon, and the haze's distances in metres: none nearer than
+# HAZE_BEGIN, all of it at HAZE_END.
+const DAY_HORIZON := Color("#f0d6ad")
+const HAZE_BEGIN := 150.0
+const HAZE_END := 3600.0
+
 # Sky, ambient light, mist and the main light for the weather and time of day. At night the
 # main light stands in for the floodlights: high overhead, warm white, with no single shadow,
 # and dark mist hides what lies beyond their reach.
@@ -1290,6 +1297,7 @@ func apply_sky() -> void:
 		env.ambient_light_color = Color("#9aa6c0")
 		env.ambient_light_energy = 0.30 if wet else 0.34
 		env.fog_enabled = true
+		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 		env.fog_light_color = Color("#151a21") if wet else Color("#0a0e15")
 		env.fog_density = 0.0055 if wet else 0.0032
 		env.fog_sky_affect = 0.0
@@ -1299,13 +1307,27 @@ func apply_sky() -> void:
 		sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 	else:
 		air.set_shader_parameter("zenith",Color("#606e83") if wet else Color("#477eaf"))
-		air.set_shader_parameter("horizon",Color("#b6bdc4") if wet else Color("#f0d6ad"))
+		air.set_shader_parameter("horizon",Color("#b6bdc4") if wet else DAY_HORIZON)
 		env.ambient_light_color = Color("#c3cbcf") if wet else Color("#ebeee2")
 		env.ambient_light_energy = 0.62 if wet else 0.75
-		env.fog_enabled = wet
-		env.fog_light_color = Color("#9aa3a5")
-		env.fog_density = 0.0045
-		env.fog_sky_affect = 0.3
+		# Rain brings mist. A dry day has haze that thickens with distance, so the land fades
+		# into the horizon's colour where it meets the distant scenery in the sky.
+		env.fog_enabled = true
+		if wet:
+			env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+			env.fog_light_color = Color("#9aa3a5")
+			env.fog_density = 0.0045
+			env.fog_sky_affect = 0.3
+		else:
+			env.fog_mode = Environment.FOG_MODE_DEPTH
+			# The haze takes on a little of the land's colour, as the hazed hills in the sky do.
+			var land: Color = track.land_tint if is_instance_valid(track) else DAY_HORIZON
+			env.fog_light_color = DAY_HORIZON.lerp(land.darkened(0.18),0.3)
+			env.fog_density = 1.0
+			env.fog_depth_begin = HAZE_BEGIN
+			env.fog_depth_end = HAZE_END
+			env.fog_depth_curve = 0.8
+			env.fog_sky_affect = 0.0
 		sun.rotation_degrees = Vector3(-32,-42,0)
 		sun.light_color = Color("#dbe2ec") if wet else Color("#ffe7c6")
 		sun.light_energy = 0.32 if wet else 1.05

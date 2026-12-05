@@ -157,6 +157,7 @@ func _ready() -> void:
 	build_road()
 	build_barriers()
 	build_scenery()
+	batch_scenery()
 
 # Each circuit builds its own centreline, headings and lap length.
 func build_layout() -> void:
@@ -712,6 +713,42 @@ func wear_at(s: float) -> Vector2:
 	var deceleration := (before*before-after*after)/32.0
 	return Vector2(line_at(s),smoothstep(1.2,8.0,deceleration))
 
+# Static scenery drawn in few draw calls (scenery_batch.gd). Boxes built with block() join it
+# once the circuit is built.
+const SceneryBatch := preload("res://src/tracks/scenery_batch.gd")
+var scenery: SceneryBatch
+
+func batch_scenery() -> void:
+	scenery = SceneryBatch.new()
+	scenery.name = "Scenery"
+	gather_boxes(self)
+	add_child(scenery)
+	scenery.finish()
+
+# Moves every static box under parent into the scenery batch. A box's collision, labels and
+# child pieces stay where they were, on a plain node in its place that also keeps a named box's
+# name. The start lights change colour, so they stay as they are.
+func gather_boxes(parent: Node) -> void:
+	for child in parent.get_children():
+		gather_boxes(child)
+		if not (child is MeshInstance3D and child.mesh is BoxMesh) or start_lamps.has(child): continue
+		var item: MeshInstance3D = child
+		var box: BoxMesh = item.mesh
+		var look: Material = item.material_override
+		if look==null: look = item.get_surface_override_material(0)
+		if look==null: look = box.material
+		if look==null or not item.is_visible_in_tree() or box.size[box.size.max_axis_index()]>200.0: continue
+		scenery.add_box(box.size,global_transform.affine_inverse()*item.global_transform,look,item.cast_shadow)
+		if item.get_child_count()>0 or not str(item.name).begins_with("@"):
+			var stand_in := Node3D.new()
+			stand_in.transform = item.transform
+			var kept_name := item.name
+			item.replace_by(stand_in,true)
+			stand_in.name = kept_name
+		else:
+			parent.remove_child(item)
+		item.free()
+
 func block(size: Vector3, pos: Vector3, color: Color) -> MeshInstance3D:
 	var item := MeshInstance3D.new()
 	var mesh := BoxMesh.new()
@@ -1050,7 +1087,8 @@ func build_pit_wall() -> void:
 		d += piece
 	sign_at(LINE+pit_from-12.0,18.5*pit_side,"PIT IN",4.5,1.3)
 	sign_at(LINE+pit_from+pit_taper,18.5*pit_side,"%d" % roundi(PIT_SPEED*3.6),2.0,1.2)
-	sign_at(LINE+pit_to-pit_taper*0.4,18.5*pit_side,"PIT EXIT",4.8,1.25)
+	# Clear of the pit lane's paved edge: the sign is 4.8 m wide.
+	sign_at(LINE+pit_to-pit_taper*0.4,19.2*pit_side,"PIT EXIT",4.8,1.25)
 
 # Gives a scenery piece a collision body that damages the cars that hit it.
 # A street circuit's catch fence: chain-link panels height metres tall standing on a wall's top

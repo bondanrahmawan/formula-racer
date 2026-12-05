@@ -92,6 +92,7 @@ func build_ground() -> void:
 		for x in range(hill_columns-1):
 			add_quad(terrain,hill_vertex(x,z),hill_vertex(x+1,z),hill_vertex(x,z+1),hill_vertex(x+1,z+1))
 	add_ground_mesh(terrain)
+	build_skirt()
 
 	var shoulder := SurfaceTool.new()
 	shoulder.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -142,6 +143,86 @@ func build_ground() -> void:
 	var ground := StaticBody3D.new()
 	ground.add_child(collision)
 	add_child(ground)
+
+# Beyond the hillside grid the land runs on toward the horizon, so the ground meets the sky's
+# distant scenery instead of ending at an edge: rings of coarse, low hills out from the grid's
+# rim, or the sea in the directions where the backdrop has it. SKIRT_RINGS are the rings'
+# distances out from the rim in metres; the last lies inside the camera's view distance.
+const SKIRT_RINGS := [0.0,70.0,220.0,520.0,1100.0,2000.0,3200.0]
+# The hills rise at most this many metres above the rim, and the sea lies this far below the
+# lowest part of the road.
+const SKIRT_RELIEF := 34.0
+const SEA_BELOW_ROAD := 1.2
+
+func build_skirt() -> void:
+	var rim: Array[Vector2i] = []
+	for x in range(hill_columns): rim.append(Vector2i(x,0))
+	for z in range(1,hill_rows): rim.append(Vector2i(hill_columns-1,z))
+	for x in range(hill_columns-2,-1,-1): rim.append(Vector2i(x,hill_rows-1))
+	for z in range(hill_rows-2,0,-1): rim.append(Vector2i(0,z))
+	var middle := Vector2(ground_centre.x,ground_centre.z)
+	var east := Vector2(-north.y,north.x)
+	var sea_level := INF
+	for point in centres: sea_level = minf(sea_level,point.y-SEA_BELOW_ROAD)
+	var relief := FastNoiseLite.new()
+	relief.seed = 23
+	relief.frequency = 0.0016
+	relief.fractal_octaves = 2
+	var far_land := grass_color.lerp(land_tint,0.7)
+	# Each rim point's ring of points out to the horizon, and their colours.
+	var points: Array[PackedVector3Array] = []
+	var colours: Array[PackedColorArray] = []
+	for cell in rim:
+		var start := hill_vertex(cell.x,cell.y)
+		var out := (Vector2(start.x,start.z)-middle).normalized()
+		var bearing := fposmod(rad_to_deg(atan2(out.dot(east),out.dot(north))),360.0)
+		var sea := sea_share(bearing)
+		# Where the sea lies, the land falls to it over a distance that suits the drop.
+		var fall := maxf(220.0,(start.y-sea_level)*4.0)
+		var ring := PackedVector3Array()
+		var tints := PackedColorArray()
+		for d: float in SKIRT_RINGS:
+			var at := Vector2(start.x,start.z)+out*d
+			var hill := (0.35+0.65*relief.get_noise_2d(at.x,at.y))*minf(d*0.014,SKIRT_RELIEF)
+			var shore := sea*smoothstep(0.0,fall,d)
+			ring.append(Vector3(at.x,lerpf(start.y+hill,sea_level,shore),at.y))
+			var land := grass_color.lerp(far_land,smoothstep(0.0,1500.0,d))
+			tints.append(land.lerp(sea_tint,smoothstep(0.6,0.95,shore)))
+		points.append(ring)
+		colours.append(tints)
+	var skirt := SurfaceTool.new()
+	skirt.begin(Mesh.PRIMITIVE_TRIANGLES)
+	skirt.set_material(ground_material(Color.WHITE))
+	for k in range(rim.size()):
+		var j := (k+1)%rim.size()
+		for r in range(SKIRT_RINGS.size()-1):
+			var corners := [points[k][r],points[j][r],points[k][r+1],points[j][r+1]]
+			var tints := [colours[k][r],colours[j][r],colours[k][r+1],colours[j][r+1]]
+			var normal: Vector3 = (corners[2]-corners[0]).cross(corners[1]-corners[0]).normalized()
+			if normal.y<0: normal = -normal
+			for v: int in [0,1,2,1,3,2]:
+				skirt.set_color(tints[v])
+				skirt.set_normal(normal)
+				skirt.add_vertex(corners[v])
+	skirt.index()
+	var mesh := MeshInstance3D.new()
+	mesh.name = "Horizon"
+	mesh.mesh = skirt.commit()
+	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mesh)
+
+# Share of the sea in the backdrop at a bearing in degrees from north: 1 within a stretch of sea,
+# easing to 0 over 8 degrees at its ends.
+func sea_share(bearing: float) -> float:
+	var share := 0.0
+	for item: Array in backdrop():
+		if item[2]!="sea": continue
+		var span := fposmod(float(item[1])-float(item[0]),360.0)
+		if span==0.0: span = 360.0
+		var into := fposmod(bearing-float(item[0]),360.0)
+		if into>span: continue
+		share = maxf(share,smoothstep(0.0,8.0,into)*smoothstep(0.0,8.0,span-into))
+	return share
 
 # True where a circuit builds the road's surface and sides itself, such as on a bridge.
 func shoulder_skipped(_s: float) -> bool:

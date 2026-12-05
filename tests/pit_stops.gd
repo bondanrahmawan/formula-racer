@@ -97,13 +97,18 @@ func check_layout(id: String) -> void:
 	check(track.pit_box_at(0)>=track.pit_taper+20.0 and track.pit_box_at(10)<=span-track.pit_taper,"%s every box is on the level part of the lane" % id)
 	var blocked := []
 	var line_point := track.road(Track.LINE)
+	# Boxes left as nodes and those drawn in the scenery batch, each as a unit cube's pose.
+	var poses: Array[Transform3D] = []
 	for child in track.get_children():
-		if not (child is MeshInstance3D and child.mesh is BoxMesh): continue
-		var size: Vector3 = child.mesh.size
-		if size.x>200 or child.global_position.distance_to(line_point)>span+150: continue
+		if child is MeshInstance3D and child.mesh is BoxMesh:
+			poses.append(child.global_transform*Transform3D(Basis.from_scale(child.mesh.size),Vector3.ZERO))
+	for pose in track.scenery.box_poses: poses.append(track.global_transform*pose)
+	for pose in poses:
+		var size: Vector3 = pose.basis.get_scale()
+		if size.x>200 or pose.origin.distance_to(line_point)>span+150: continue
 		if is_equal_approx(size.x,0.5) and is_equal_approx(size.y,0.9): continue
 		for corner in [Vector3(-1,-1,-1),Vector3(1,-1,-1),Vector3(-1,-1,1),Vector3(1,-1,1),Vector3(0,-1,0)]:
-			var world: Vector3 = child.global_transform*(size*0.5*corner)
+			var world: Vector3 = pose*(0.5*corner)
 			var s := nearest_station(world)
 			var d := track.pit_progress(s)
 			if d<0.0 or d>span: continue
