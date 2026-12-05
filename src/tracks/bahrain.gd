@@ -120,6 +120,7 @@ func build_scenery() -> void:
 	# Low desert scrub, sparse and well back from the road.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2004
+	tree_mix = {"palm":1.0}
 	build_forest(rng,90)
 
 # Distant scenery in the sky (track.gd backdrop()).

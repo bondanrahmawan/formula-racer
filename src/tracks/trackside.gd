@@ -1,0 +1,338 @@
+extends RefCounted
+
+# Trackside furniture and spectators along a circuit, placed by its bends: marshal posts and
+# advertising boards behind the tyre walls, catch fences at the fast corners, TV camera towers,
+# spectator banks with flags and tents at the braking corners, a car park, the paddock behind the
+# garages and a footbridge or two over the road. Everything joins the scenery batch, and nothing
+# is placed where it would stand on another part of the road, in the pits or on other scenery.
+
+const CROWD_SHADER := preload("res://src/tracks/crowd.gdshader")
+# Marshal posts stand about this many metres apart along the lap.
+const MARSHAL_SPACING := 260.0
+# A corner whose planned speed is above this, in m/s, has a catch fence on its outside.
+const FAST_CORNER := 40.0
+# A corner the cars brake for by more than this, in m/s, has spectators.
+const BRAKING_DROP := 14.0
+const SHIRTS := [Color("#e7ded1"),Color("#474f60"),Color("#b94038"),Color("#447c9c"),Color("#d9a74f"),Color("#3f7d52"),Color("#e07b39"),Color("#f2efe6")]
+# Plain board colours, each with the colour of its stripe.
+const BOARDS := [[Color("#1d4e89"),Color("#f4f1e8")],[Color("#c8102e"),Color("#f7f2e4")],[Color("#f2c230"),Color("#1f2226")],
+	[Color("#2e7d32"),Color("#f4f1e8")],[Color("#5b2a86"),Color("#f2c230")],[Color("#ff7a00"),Color("#1f2226")],[Color("#1f2226"),Color("#e9e4d6")]]
+const CAR_COLOURS := [Color("#e9e6df"),Color("#2b2f36"),Color("#9aa3aa"),Color("#8f2d2a"),Color("#2f4f7a"),Color("#d8d2c2"),Color("#4c5b4a"),Color("#c9a640")]
+
+var track
+var rng := RandomNumberGenerator.new()
+var paint: StandardMaterial3D
+var people: ShaderMaterial
+var flags: ShaderMaterial
+var person: ArrayMesh
+var taken: Array[Rect2] = []
+
+func _init(owner) -> void:
+	track = owner
+	rng.seed = int(track.length_m*10.0)
+	paint = track.material(Color.WHITE)
+	people = ShaderMaterial.new()
+	people.shader = CROWD_SHADER
+	flags = ShaderMaterial.new()
+	flags.shader = CROWD_SHADER
+	flags.set_shader_parameter("flag",true)
+	person = person_mesh(1.05)
+
+# A standing or seated spectator in one mesh: the body, white so its instance colour dresses
+# it, and the head, marked in UV for the crowd shader to give it a skin tone.
+static func person_mesh(body: float) -> ArrayMesh:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var box := BoxMesh.new()
+	var parts := [[Vector3(0.42,body,0.28),Vector3(0,body*0.5,0),0.0],[Vector3(0.22,0.24,0.22),Vector3(0,body+0.14,0),1.0]]
+	for part: Array in parts:
+		var arrays := box.get_mesh_arrays()
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		for index in indices:
+			surface.set_uv(Vector2(0,part[2]))
+			surface.set_normal(normals[index])
+			surface.add_vertex(vertices[index]*part[0]+part[1])
+	return surface.commit()
+
+func build() -> void:
+	mark_taken()
+	if track.bends.is_empty(): return
+	build_marshal_posts()
+	for i in range(track.bends.size()):
+		var bend: Vector2 = track.bends[i]
+		var outside: float = track.outside_of(bend)
+		build_boards(bend,outside,i)
+		if track.target_speed(bend.x)>FAST_CORNER: build_fence(bend,outside)
+		if i%2==0: build_camera_tower(bend,outside)
+		if track.target_speed(bend.x-150.0)-track.target_speed(bend.x+10.0)>BRAKING_DROP:
+			if not build_spectators(bend,outside): build_spectators(bend,-outside)
+	track.build_catch_fence(fence_runs,3.4)
+	build_paddock()
+	build_car_park()
+	build_footbridges()
+
+# Footprints of the scenery already built, so nothing new stands on it.
+func mark_taken() -> void:
+	var into: Transform3D = track.global_transform.affine_inverse()
+	for pose: Transform3D in track.scenery.box_poses:
+		take(pose*AABB(Vector3(-0.5,-0.5,-0.5),Vector3.ONE))
+	for node in track.find_children("*","VisualInstance3D",true,false):
+		if node==track.scenery or track.scenery.is_ancestor_of(node): continue
+		var item: VisualInstance3D = node
+		take(into*item.global_transform*item.get_aabb())
+
+func take(box: AABB) -> void:
+	if box.size.x>120.0 or box.size.z>120.0 or box.size.y<0.3: return
+	taken.append(Rect2(box.position.x,box.position.z,box.size.x,box.size.z))
+
+func room_for(centre: Vector3, half: Vector2, frame: Basis) -> bool:
+	var reach := absf(frame.x.x)*half.x+absf(frame.z.x)*half.y
+	var depth := absf(frame.x.z)*half.x+absf(frame.z.z)*half.y
+	var area := Rect2(centre.x-reach,centre.z-depth,reach*2.0,depth*2.0)
+	for rect in taken:
+		if rect.intersects(area): return false
+	return true
+
+# Ground level lane metres beside station s, past the embankment as well.
+func ground(s: float, lane: float) -> Vector3:
+	if absf(lane)<=track.embankment_width: return track.verge_floor(s,lane)
+	return track.forest_floor(track.road(s,lane))
+
+# A frame at the ground lane metres beside station s: +X away from the road, +Y up, +Z along it.
+func frame(s: float, lane: float) -> Transform3D:
+	var outward: Vector3 = track.across(s)*signf(lane)
+	return Transform3D(Basis(outward,Vector3.UP,outward.cross(Vector3.UP)),ground(s,lane))
+
+# Whether a piece of half size half (across, along) may stand at this frame: behind a tyre wall,
+# clear of other parts of the road and the pits, and on free ground.
+func allowed(s: float, lane: float, place: Transform3D, half: Vector2) -> bool:
+	var side := signf(lane)
+	if not track.barrier_allowed(s,side) or track.in_landmark_zone(s,side): return false
+	if track.tunnel_cover(s)>0.0: return false
+	if not track.clear_of_road(place.origin,absf(lane)-1.5): return false
+	if track.in_pits(place.origin,8.0): return false
+	return room_for(place.origin,half,place.basis)
+
+func claim(place: Transform3D, half: Vector2) -> void:
+	var reach := absf(place.basis.x.x)*half.x+absf(place.basis.z.x)*half.y
+	var depth := absf(place.basis.x.z)*half.x+absf(place.basis.z.z)*half.y
+	taken.append(Rect2(place.origin.x-reach,place.origin.z-depth,reach*2.0,depth*2.0))
+
+func put(place: Transform3D, at: Vector3, size: Vector3, tint: Color, grounded := false, extra := false) -> void:
+	track.scenery.add_box(size,place*Transform3D(Basis.IDENTITY,at),paint,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,grounded,tint,extra)
+
+func build_marshal_posts() -> void:
+	var count := floori(track.length_m/MARSHAL_SPACING)
+	for k in range(count):
+		var s: float = track.LINE+120.0+k*MARSHAL_SPACING
+		for side: float in [1.0 if k%2==0 else -1.0,-1.0 if k%2==0 else 1.0]:
+			var lane: float = side*(track.BARRIER+3.4)
+			var place := frame(s,lane)
+			if not allowed(s,lane,place,Vector2(1.6,1.8)): continue
+			claim(place,Vector2(1.6,1.8))
+			put(place,Vector3(1.1,1.15,0),Vector3(2.2,2.3,2.6),Color("#e8e4d8"),true)
+			put(place,Vector3(1.1,2.42,0),Vector3(2.8,0.25,3.2),Color("#d9662b"))
+			put(place,Vector3(-0.02,1.6,0),Vector3(0.08,0.7,2.0),Color("#2f3d45"))
+			put(place,Vector3(-0.35,1.8,1.45),Vector3(0.08,3.6,0.08),Color("#8a9194"),true)
+			track.scenery.add_box(Vector3(0.9,0.6,0.03),place*Transform3D(Basis.IDENTITY,Vector3(0.12,3.25,1.45)),flags,
+				GeometryInstance3D.SHADOW_CASTING_SETTING_ON,false,Color("#f2c230"))
+			break
+
+# A run of boards behind the tyre wall on the outside of a bend, from the braking zone to the exit.
+func build_boards(bend: Vector2, outside: float, index: int) -> void:
+	var scheme: Array = BOARDS[(index*3+int(bend.x))%BOARDS.size()]
+	var s := bend.x-140.0
+	while s<bend.y+30.0:
+		var lane: float = outside*(track.BARRIER+1.5)
+		var place := frame(s,lane)
+		if allowed(s,lane,place,Vector2(0.4,4.4)):
+			claim(place,Vector2(0.4,4.4))
+			put(place,Vector3(0,0.95,0),Vector3(0.16,1.1,8.6),scheme[0],true)
+			put(place,Vector3(-0.05,1.05,0),Vector3(0.08,0.24,6.2),scheme[1])
+		s += 9.0
+
+# A catch fence behind the tyre wall on the outside of a fast bend; every bend's runs are built
+# as one fence at the end.
+var fence_runs := []
+func build_fence(bend: Vector2, outside: float) -> void:
+	var runs := fence_runs
+	var s := bend.x-40.0
+	while s<bend.y+40.0:
+		var lane: float = outside*(track.BARRIER+0.9)
+		var a: Vector3 = track.verge_floor(s,lane)
+		var b: Vector3 = track.verge_floor(s+4.0,lane)
+		if track.barrier_allowed(s,outside) and track.barrier_allowed(s+4.0,outside) and track.clear_of_road((a+b)*0.5,absf(lane)-1.2) and not track.in_pits(a,4.0):
+			runs.append([a,b,-track.across(s)*outside])
+		s += 4.0
+
+# A scaffold tower for a TV camera on the outside of a bend.
+func build_camera_tower(bend: Vector2, outside: float) -> void:
+	var s := (bend.x+bend.y)*0.5
+	var lane: float = outside*(track.BARRIER+8.0)
+	var place := frame(s,lane)
+	if not allowed(s,lane,place,Vector2(1.4,1.4)): return
+	claim(place,Vector2(1.4,1.4))
+	var steel := Color("#7d868b")
+	for x: float in [-0.9,0.9]:
+		for z: float in [-0.9,0.9]:
+			put(place,Vector3(x,3.5,z),Vector3(0.14,7.0,0.14),steel,true)
+	for y: float in [2.4,4.8]:
+		put(place,Vector3(0,y,-0.9),Vector3(1.9,0.1,0.1),steel)
+		put(place,Vector3(0,y,0.9),Vector3(1.9,0.1,0.1),steel)
+	put(place,Vector3(0,7.1,0),Vector3(2.4,0.2,2.4),Color("#59626a"))
+	put(place,Vector3(-0.5,7.55,0),Vector3(0.55,0.45,0.95),Color("#22272b"))
+	track.scenery.add(person,place*Transform3D(Basis.from_scale(Vector3.ONE*0.95),Vector3(0.35,7.2,0)),people,
+		GeometryInstance3D.SHADOW_CASTING_SETTING_ON,Color("#d9662b"))
+	put(place,Vector3(0,9.6,0),Vector3(2.4,0.12,2.4),Color("#e8e4d8"))
+	put(place,Vector3(0.9,8.4,0.9),Vector3(0.08,2.4,0.08),steel)
+
+# Spectators on the ground behind the tyre wall at a braking corner, with flags on poles and a
+# tent or two behind them. Returns whether there was room on this side.
+func build_spectators(bend: Vector2, side: float) -> bool:
+	var from := bend.x-70.0
+	var to := bend.x+30.0
+	var near: float = track.BARRIER+5.0
+	var far: float = track.BARRIER+20.0
+	for s: float in [from,(from+to)*0.5,to]:
+		for lane: float in [near,far]:
+			var place := frame(s,side*lane)
+			if not allowed(s,side*lane,place,Vector2(2,2)): return false
+	var shirts := SHIRTS.duplicate()
+	var s := from
+	while s<to:
+		var lane := near
+		while lane<far-4.0:
+			if rng.randf()<0.55:
+				var spot := frame(s+rng.randf_range(-0.3,0.3),side*(lane+rng.randf_range(-0.3,0.3)))
+				var look := Basis(Vector3.UP,PI*0.5+rng.randf_range(-0.4,0.4))
+				var height := rng.randf_range(0.9,1.08)
+				track.scenery.add(person,Transform3D(spot.basis*look.scaled(Vector3(1,height,1)),spot.origin),people,
+					GeometryInstance3D.SHADOW_CASTING_SETTING_ON,shirts[rng.randi_range(0,shirts.size()-1)],0.0,-1.0,true)
+			lane += 1.5
+		s += 0.95
+	# Flags on poles among the crowd.
+	for k in range(5):
+		var at := frame(rng.randf_range(from,to),side*rng.randf_range(near+1.0,far-6.0))
+		put(at,Vector3(0,1.9,0),Vector3(0.06,3.8,0.06),Color("#8a9194"),true,true)
+		track.scenery.add_box(Vector3(1.3,0.85,0.03),at*Transform3D(Basis.IDENTITY,Vector3(0.68,3.3,0)),flags,
+			GeometryInstance3D.SHADOW_CASTING_SETTING_ON,false,SHIRTS[rng.randi_range(2,SHIRTS.size()-1)],true)
+	var tent_s := (from+to)*0.5
+	for k in range(2):
+		var lane := side*(far+4.0)
+		var place := frame(tent_s-14.0+k*22.0,lane)
+		if not allowed(tent_s-14.0+k*22.0,lane,place,Vector2(3.4,4.0)): continue
+		claim(place,Vector2(3.4,4.0))
+		build_tent(place,[Color("#f4f1e8"),Color("#c8423a"),Color("#2f5f8a")][k%3])
+	var zone := frame((from+to)*0.5,side*(near+far)*0.5)
+	claim(zone,Vector2((far-near)*0.5,(to-from)*0.5))
+	track.landmark_zones.append(Vector3(from,to,side))
+	return true
+
+# A pitched-roof tent, its canvas lit from inside at night.
+func build_tent(place: Transform3D, stripe: Color) -> void:
+	put(place,Vector3(0,1.25,0),Vector3(5.6,2.5,7.0),Color("#efece3"),true,true)
+	put(place,Vector3(-2.82,1.9,0),Vector3(0.05,0.5,7.0),stripe,false,true)
+	for x: float in [-1.0,1.0]:
+		var slope := Basis(Vector3.BACK,-x*0.42)
+		track.scenery.add_box(Vector3(3.2,0.12,7.4),place*Transform3D(slope,Vector3(x*1.42,3.08,0)),track.night_material(Color("#f6f3ea"),Color("#ffd9a0")),
+			GeometryInstance3D.SHADOW_CASTING_SETTING_ON,false,Color.WHITE,true)
+
+# Team trucks and motorhomes in rows behind the garages.
+func build_paddock() -> void:
+	var back: float = track.pit_side*(track.PIT_EDGE+track.PIT_GARAGE_DEPTH)
+	var start: float = track.LINE+track.pit_box_from
+	var colours := SHIRTS.duplicate()
+	for k in range(12):
+		var s := start+k*15.0
+		if track.pit_progress(s)>track.pit_length(): break
+		for row in range(2):
+			var lane: float = back+track.pit_side*(12.0+row*15.0)
+			var place := frame(s,lane)
+			if not track.clear_of_road(place.origin,absf(lane)-2.0) or not room_for(place.origin,Vector2(1.6,7.5),place.basis): continue
+			claim(place,Vector2(1.6,7.5))
+			if row==0:
+				var team: Color = colours[k%colours.size()]
+				put(place,Vector3(0,2.35,-1.2),Vector3(2.5,3.9,13.4),team,true,true)
+				put(place,Vector3(0,2.0,6.9),Vector3(2.5,3.0,2.4),Color("#e8e4d8"),true,true)
+				put(place,Vector3(0,0.35,0),Vector3(2.3,0.7,15.5),Color("#2b2f36"),true,true)
+			else:
+				put(place,Vector3(0,1.95,0),Vector3(2.6,3.3,11.0),Color("#efece3"),true,true)
+				put(place,Vector3(-1.32,2.2,0),Vector3(0.05,0.9,10.6),Color("#2f3d45"),false,true)
+				put(place,Vector3(-1.32,1.1,0),Vector3(0.05,0.25,10.6),colours[(k+3)%colours.size()],false,true)
+
+# A field of parked cars beside the circuit near the start, where the ground is free.
+func build_car_park() -> void:
+	var best := Transform3D()
+	var found := false
+	# Look outward from the start, a little further each way in turn.
+	for k in range(24):
+		var s: float = track.LINE+(1.0 if k%2==0 else -1.0)*(150.0+floori(k/2.0)*60.0)
+		for side: float in [-track.pit_side,track.pit_side]:
+			for lane: float in [80.0,110.0]:
+				var place := frame(s,side*lane)
+				if not track.clear_of_road(place.origin,45.0) or track.in_pits(place.origin,40.0): continue
+				if not room_for(place.origin,Vector2(22,32),place.basis): continue
+				best = place
+				found = true
+				break
+			if found: break
+		if found: break
+	if not found: return
+	claim(best,Vector2(22,32))
+	for row in range(6):
+		for column in range(14):
+			if rng.randf()<0.18: continue
+			var local := Vector3(-18.0+row*7.2,0,-28.0+column*4.3)
+			var at: Vector3 = best*local
+			at = track.forest_floor(Vector3(at.x,0,at.z))
+			var spot := Transform3D(best.basis*Basis(Vector3.UP,PI*0.5),at)
+			var colour: Color = CAR_COLOURS[rng.randi_range(0,CAR_COLOURS.size()-1)]
+			put(spot,Vector3(0,0.55,0),Vector3(1.8,0.75,4.3),colour,true,true)
+			put(spot,Vector3(0,1.15,-0.2),Vector3(1.6,0.5,2.2),Color("#3a4a55"),false,true)
+
+# A footbridge over the road on one or two straights, away from the start, standing on pillars
+# behind the tyre walls. A long lap has two.
+func build_footbridges() -> void:
+	var wanted := 2 if track.length_m>5000.0 else 1
+	var built := 0
+	var s: float = track.LINE+500.0
+	var spacing: float = track.length_m/(wanted+1)
+	while built<wanted and s<track.LINE+track.length_m-500.0:
+		var straight := absf(track.turn_ahead(s-30.0,60.0))<0.05
+		var ok: bool = straight and track.barrier_allowed(s,-1.0) and track.barrier_allowed(s,1.0) and not track.in_landmark_zone(s,-1.0) and not track.in_landmark_zone(s,1.0)
+		if ok:
+			for lane: float in [-19.0,19.0]:
+				var place := frame(s,lane)
+				if not track.clear_of_road(track.road(s,lane),13.0) or not room_for(place.origin,Vector2(1.5,2.0),place.basis): ok = false
+		if ok:
+			build_footbridge(s)
+			built += 1
+			s += spacing
+		else:
+			s += 25.0
+
+func build_footbridge(s: float) -> void:
+	var ahead: Vector3 = track.direction(s)
+	var yaw := atan2(-ahead.x,-ahead.z)
+	var top: float = maxf(track.road(s,-19.0).y,track.road(s,19.0).y)+7.2
+	var middle: Vector3 = track.road(s)
+	middle.y = top
+	var deck: MeshInstance3D = track.block(Vector3(40,1.0,2.8),middle,Color("#dfe3e6"))
+	deck.rotation.y = yaw
+	deck.name = "Footbridge"
+	var band: MeshInstance3D = track.block(Vector3(40.1,0.45,2.9),middle+Vector3.UP*0.1,BOARDS[int(s)%BOARDS.size()][0])
+	band.rotation.y = yaw
+	for edge: float in [-1.3,1.3]:
+		var rail: MeshInstance3D = track.block(Vector3(40,1.0,0.08),middle+Vector3.UP*1.0,Color("#b8bdc0"))
+		rail.rotation.y = yaw
+		rail.position += rail.basis.z*edge
+	for lane: float in [-19.0,19.0]:
+		var foot: Vector3 = ground(s,lane)
+		var pillar: MeshInstance3D = track.block(Vector3(1.4,top-foot.y,1.4),foot+Vector3.UP*(top-foot.y)*0.5,Color("#b8bdc0"))
+		pillar.rotation.y = yaw
+		track.make_barrier(pillar)
+		claim(frame(s,lane),Vector2(1.5,2.0))
+	track.landmark_zones.append(Vector3(s-30.0,s+30.0,-1.0))
+	track.landmark_zones.append(Vector3(s-30.0,s+30.0,1.0))

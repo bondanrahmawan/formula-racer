@@ -3,12 +3,13 @@ extends Node3D
 const STEEL := Color("#455460")
 const CONCRETE := Color("#aaa99e")
 const SHIRTS := [Color("#e7ded1"),Color("#474f60"),Color("#b94038"),Color("#447c9c"),Color("#d9a74f")]
-const SKIN := [Color("#dfa985"),Color("#ad7657"),Color("#885b46"),Color("#edc4a3")]
+const CROWD_SHADER := preload("res://src/tracks/crowd.gdshader")
+const Trackside := preload("res://src/tracks/trackside.gd")
 
 var parts: Array[Transform3D] = []
 var colors: Array[Color] = []
-var heads: Array[Transform3D] = []
-var skin: Array[Color] = []
+var people: Array[Transform3D] = []
+var shirts: Array[Color] = []
 
 func piece(at: Vector3,size: Vector3,color: Color) -> void:
 	parts.append(Transform3D(Basis.from_scale(size),at))
@@ -32,9 +33,9 @@ func populate(length_m: float,rows: int,accent: Color,covered: bool,seed_value: 
 			var h := rng.randf_range(0.44,0.61)
 			var shirt: Color = accent if rng.randf()<0.32 else SHIRTS[rng.randi_range(0,SHIRTS.size()-1)]
 			piece(Vector3(x-0.23,y+0.20,z),Vector3(0.47,0.20,0.35),Color("#424955"))
-			piece(Vector3(x,y+0.27+h/2,z),Vector3(0.31,h,0.44),shirt)
-			heads.append(Transform3D(Basis.from_scale(Vector3(0.25,0.29,0.24)),Vector3(x,y+h+0.40,z)))
-			skin.append(SKIN[rng.randi_range(0,SKIN.size()-1)])
+			# Seated, facing the track: the person mesh turned so its shoulders run along the row.
+			people.append(Transform3D(Basis(Vector3.UP,PI*0.5).scaled(Vector3(1.1,h/0.5,1.05)),Vector3(x,y+0.27,z)))
+			shirts.append(shirt)
 		piece(Vector3(x-0.90,y-0.29,0),Vector3(0.36,0.14,1.4),Color("#c8bf9d"))
 	var back := depth-0.9
 	var top := 1.05+(rows-1)*0.72
@@ -59,17 +60,15 @@ func populate(length_m: float,rows: int,accent: Color,covered: bool,seed_value: 
 	var boxes := BoxMesh.new()
 	boxes.material = mat
 	add_batch(boxes,parts,colors)
-	var head := SphereMesh.new()
-	head.radius = 0.5
-	head.height = 1.0
-	head.radial_segments = 6
-	head.rings = 2
-	head.material = mat
-	add_batch(head,heads,skin)
+	var crowd := ShaderMaterial.new()
+	crowd.shader = CROWD_SHADER
+	var seated := Trackside.person_mesh(0.5)
+	seated.surface_set_material(0,crowd)
+	add_batch(seated,people,shirts)
 	parts.clear()
 	colors.clear()
-	heads.clear()
-	skin.clear()
+	people.clear()
+	shirts.clear()
 
 func add_batch(mesh: Mesh,poses: Array[Transform3D],tints: Array[Color]) -> void:
 	var batch := MultiMesh.new()

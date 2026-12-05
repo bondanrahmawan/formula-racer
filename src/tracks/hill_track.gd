@@ -96,7 +96,7 @@ func build_ground() -> void:
 
 	var shoulder := SurfaceTool.new()
 	shoulder.begin(Mesh.PRIMITIVE_TRIANGLES)
-	shoulder.set_material(ground_material(verge_color))
+	shoulder.set_material(ground_material(verge_color,true))
 	var faces := PackedVector3Array()
 	for i in range(centres.size()-1):
 		var s := i*STEP
@@ -126,13 +126,13 @@ func build_ground() -> void:
 			if not banks.is_empty():
 				var kink := road(s,side*bank_reach)+Vector3.DOWN*0.015
 				var end_kink := road(s+STEP,side*bank_reach)+Vector3.DOWN*0.015
-				add_quad(shoulder,inner,kink,end_inner,end_kink)
+				add_quad(shoulder,inner,kink,end_inner,end_kink,s)
 				inner = kink
 				end_inner = end_kink
-			add_quad(shoulder,inner,verge,end_inner,end_verge)
+			add_quad(shoulder,inner,verge,end_inner,end_verge,s)
 			var outer := forest_floor(road(s,side*embankment_width))
 			var end_outer := forest_floor(road(s+STEP,side*embankment_width))
-			add_quad(shoulder,verge,outer,end_verge,end_outer)
+			add_quad(shoulder,verge,outer,end_verge,end_outer,s)
 			faces.append_array(PackedVector3Array([verge,end_verge,outer,outer,end_verge,end_outer]))
 	add_ground_mesh(shoulder)
 	var shape := ConcavePolygonShape3D.new()
@@ -287,12 +287,17 @@ func forest_floor(location: Vector3) -> Vector3:
 		location.y = d+(1-dx)*(c-d)+(1-dz)*(b-d)
 	return location
 
-func add_quad(surface: SurfaceTool,a: Vector3,b: Vector3,c: Vector3,d: Vector3) -> void:
+# A flat quad; with a station, its UV.x carries metres along the lap (a and b at station, c and d
+# STEP further on), for the verge's mown stripes.
+func add_quad(surface: SurfaceTool,a: Vector3,b: Vector3,c: Vector3,d: Vector3,station := NAN) -> void:
 	var normal := (c-a).cross(b-a).normalized()
 	if normal.y<0: normal = -normal
-	for vertex in [a,b,c,b,d,c]:
+	var stations := [0.0,0.0,STEP,0.0,STEP,STEP]
+	var vertices := [a,b,c,b,d,c]
+	for k in range(6):
+		if not is_nan(station): surface.set_uv(Vector2(station+stations[k],0.0))
 		surface.set_normal(normal)
-		surface.add_vertex(vertex)
+		surface.add_vertex(vertices[k])
 
 func add_ground_mesh(surface: SurfaceTool) -> void:
 	surface.index()

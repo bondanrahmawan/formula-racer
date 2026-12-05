@@ -3,10 +3,19 @@ render_mode cull_disabled;
 
 uniform vec4 ground_color : source_color;
 uniform bool wet;
+// Mown stripes across the verge, from UV.x (metres along the lap); gravel is a fine, strong grain
+// in place of the patches.
+uniform bool mown;
+uniform bool gravel;
+// Cloud shadows drifting over the ground: how much they darken it, and their drift in m/s.
+uniform float cloud_shadow = 0.0;
+uniform vec2 cloud_drift = vec2(3.0, 1.0);
 varying vec2 ground_metres;
+varying float level;
 
 void vertex() {
 	ground_metres = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
+	level = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz).y;
 }
 
 float hash_cell(vec2 cell) {
@@ -23,21 +32,53 @@ float mottling(vec2 p) {
 	           mix(hash_cell(cell + vec2(0, 1)), hash_cell(cell + 1.0), f.x), f.y);
 }
 
+// A smooth value cut into a few flat steps, with each step's edge one pixel soft.
+float stepped(float value, float steps) {
+	float q = value * steps;
+	float edge = fwidth(q);
+	return (floor(q) + smoothstep(1.0 - edge, 1.0, fract(q))) / steps;
+}
+
+// Share of light the clouds take at this point, 0 in the sun.
+float cloud_cover_at(vec2 metres) {
+	vec2 p = (metres - cloud_drift * TIME) * 0.0045;
+	float n = 0.65 * mottling(p) + 0.35 * mottling(p * 2.3 + 7.1);
+	return smoothstep(0.56, 0.68, n);
+}
+
 void fragment() {
-	vec2 cover_uv = ground_metres * 0.086;
-	float cover_width = max(fwidth(cover_uv.x), fwidth(cover_uv.y));
-	float cover = mix(mottling(cover_uv), 0.5, smoothstep(0.35, 1.0, cover_width));
-	vec2 grain_uv = ground_metres * vec2(2.8, 3.3);
-	float footprint = max(fwidth(grain_uv.x), fwidth(grain_uv.y));
-	float grain = (mottling(grain_uv) - 0.5) * (1.0 - smoothstep(0.28, 1.0, footprint));
-	vec3 tint = mix(vec3(0.86, 0.90, 0.85), vec3(1.06, 1.03, 0.98), cover);
-	// Ground drawn in several colours at once (the land toward the horizon) carries them as
-	// vertex colours; elsewhere they are white.
 	vec3 paint = COLOR.rgb;
 	if (!OUTPUT_IS_SRGB) {
 		paint = pow(paint, vec3(2.2));
 	}
-	ALBEDO = ground_color.rgb * paint * tint * (1.0 + grain * 0.23) * (wet ? 0.78 : 1.0);
+	vec3 tint;
+	float grain;
+	if (gravel) {
+		vec2 pebble_uv = ground_metres * 7.0;
+		float footprint = max(fwidth(pebble_uv.x), fwidth(pebble_uv.y));
+		float pebbles = hash_cell(floor(pebble_uv)) - 0.5;
+		grain = pebbles * (1.0 - smoothstep(0.35, 1.2, footprint)) * 2.4;
+		tint = vec3(1.0);
+	} else {
+		// Patches of grass in a few flat shades, tens of metres across.
+		vec2 cover_uv = ground_metres * 0.05;
+		float cover = stepped(mottling(cover_uv) * 0.7 + mottling(cover_uv * 2.7) * 0.3, 4.0);
+		tint = mix(vec3(0.88, 0.91, 0.86), vec3(1.05, 1.03, 0.97), cover);
+		vec2 grain_uv = ground_metres * vec2(2.8, 3.3);
+		float footprint = max(fwidth(grain_uv.x), fwidth(grain_uv.y));
+		grain = (mottling(grain_uv) - 0.5) * (1.0 - smoothstep(0.28, 1.0, footprint)) * 0.5;
+		if (mown) {
+			float band = UV.x / 9.0;
+			float soft = fwidth(band);
+			float stripe = smoothstep(0.5 - soft, 0.5 + soft, abs(fract(band) - 0.5) * 2.0);
+			tint *= mix(1.0, 1.07, stripe * (1.0 - smoothstep(0.2, 0.6, soft)));
+		}
+		// Slopes take a darker, browner green than level ground.
+		float slope = smoothstep(0.92, 0.75, level);
+		tint *= mix(vec3(1.0), vec3(0.80, 0.80, 0.70), slope);
+	}
+	float shade = 1.0 - cloud_shadow * cloud_cover_at(ground_metres);
+	ALBEDO = ground_color.rgb * paint * tint * (1.0 + grain * 0.23) * shade * (wet ? 0.78 : 1.0);
 	ROUGHNESS = wet ? 0.79 : 0.96;
 	SPECULAR = 0.17;
 	if (!FRONT_FACING) {

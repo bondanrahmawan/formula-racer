@@ -1,56 +1,101 @@
 extends Node3D
 
 # Static scenery drawn in few draw calls. Pieces that share a mesh, a material and a shadow
-# setting are drawn together: one MultiMesh for each CELL-metre square of ground, so whatever
-# lies out of view is still left out. Small pieces stop being drawn at a distance where they
-# would be a few pixels across; larger ones are always drawn.
+# setting are drawn together: one MultiMesh for each square of ground (CELL metres across unless
+# a piece asks for another size), so whatever lies out of view is still left out. Small pieces
+# stop being drawn at a distance where they would be a few pixels across; larger ones are always
+# drawn, unless a piece gives its own distances.
 const CELL := 160.0
 # Reach in metres by the piece's largest dimension: under 1.5 m, under 6 m, larger.
 const SMALL := 1.5
 const SMALL_REACH := 300.0
 const MEDIUM := 6.0
 const MEDIUM_REACH := 1000.0
-# A cell is measured from its middle, so its reach allows for its half diagonal.
-const CELL_MARGIN := CELL*0.71
+# A box standing on the ground darkens toward its foot, where the ground and its neighbours hide
+# the sky: BASE_SHADE of its colour at the foot. A low box darkens over its whole height, a box
+# taller than TALL over its lowest quarter.
+const BASE_SHADE := 0.72
+const TALL := 4.0
 
-# A unit cube: a box piece is this cube scaled to the box's size.
+# Unit cubes: a box piece is one of these scaled to the box's size. Boxes that stand on the
+# ground use the ones shaded toward their foot; boxes held up off it, or tipped over, use the
+# plain one.
 var unit_box := BoxMesh.new()
+var low_box := shaded_box(1)
+var tall_box := shaded_box(4)
 var groups := {}
 var box_poses: Array[Transform3D] = []
+# Pieces left out with Low graphics are drawn under this node.
+var extras := Node3D.new()
 
-# Adds a piece: mesh placed by pose, in this node's space, drawn with material.
-func add(mesh: Mesh, pose: Transform3D, material: Material, shadows := GeometryInstance3D.SHADOW_CASTING_SETTING_ON) -> void:
-	var extent := mesh.get_aabb().size*pose.basis.get_scale()
-	var size := maxf(extent.x,maxf(extent.y,extent.z))
-	var reach := SMALL_REACH if size<SMALL else (MEDIUM_REACH if size<MEDIUM else 0.0)
-	var cell := Vector2i(floori(pose.origin.x/CELL),floori(pose.origin.z/CELL))
-	var key := [mesh,material,shadows,cell,reach]
-	if not groups.has(key): groups[key] = []
-	groups[key].append(pose)
-	if mesh==unit_box: box_poses.append(pose)
+func _ready() -> void:
+	extras.name = "Extras"
+	add_child(extras)
 
-func add_box(size: Vector3, pose: Transform3D, material: Material, shadows := GeometryInstance3D.SHADOW_CASTING_SETTING_ON) -> void:
-	add(unit_box,pose*Transform3D(Basis.from_scale(size),Vector3.ZERO),material,shadows)
+# A unit cube in rows from foot to top, coloured from BASE_SHADE at the foot to white.
+func shaded_box(rows: int) -> ArrayMesh:
+	var box := BoxMesh.new()
+	box.subdivide_height = rows-1
+	var arrays := box.get_mesh_arrays()
+	var colors := PackedColorArray()
+	for vertex: Vector3 in arrays[Mesh.ARRAY_VERTEX]:
+		var shade := lerpf(BASE_SHADE,1.0,clampf((vertex.y+0.5)*rows,0.0,1.0))
+		colors.append(Color(shade,shade,shade))
+	arrays[Mesh.ARRAY_COLOR] = colors
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	return mesh
+
+# Adds a piece: mesh placed by pose, in this node's space, drawn with material and tinted by
+# tint. It is drawn from begin to end metres away; an end below zero picks one by its size,
+# and zero draws it at any distance. An extra piece is left out with Low graphics. cell is the
+# size of the square of ground it is drawn with.
+func add(mesh: Mesh, pose: Transform3D, material: Material, shadows := GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
+		tint := Color.WHITE, begin := 0.0, end := -1.0, extra := false, cell := CELL) -> void:
+	if end<0.0:
+		var extent := mesh.get_aabb().size*pose.basis.get_scale()
+		var size := maxf(extent.x,maxf(extent.y,extent.z))
+		# A square is measured from its middle, so its reach allows for its half diagonal.
+		end = SMALL_REACH+cell*0.71 if size<SMALL else (MEDIUM_REACH+cell*0.71 if size<MEDIUM else 0.0)
+	var square := Vector2i(floori(pose.origin.x/cell),floori(pose.origin.z/cell))
+	var key := [mesh,material,shadows,cell,square,begin,end,extra,tint!=Color.WHITE]
+	if not groups.has(key): groups[key] = [[],[]]
+	groups[key][0].append(pose)
+	groups[key][1].append(tint)
+	if mesh==unit_box or mesh==low_box or mesh==tall_box: box_poses.append(pose)
+
+# Adds a box of size placed by pose. grounded says it stands on the ground, so its foot is
+# shaded when it stands upright.
+func add_box(size: Vector3, pose: Transform3D, material: Material, shadows := GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
+		grounded := false, tint := Color.WHITE, extra := false, cell := CELL) -> void:
+	var mesh: Mesh = unit_box
+	if grounded and pose.basis.y.normalized().y>0.9:
+		mesh = tall_box if size.y*pose.basis.get_scale().y>TALL else low_box
+	add(mesh,pose*Transform3D(Basis.from_scale(size),Vector3.ZERO),material,shadows,tint,0.0,-1.0,extra,cell)
 
 # Builds the draw batches. Call once, after every piece is added.
 func finish() -> void:
 	for key: Array in groups:
-		var poses: Array = groups[key]
+		var poses: Array = groups[key][0]
+		var tints: Array = groups[key][1]
 		# The batch stands at the middle of its pieces, where its distance is measured from.
 		var middle := Vector3.ZERO
 		for pose: Transform3D in poses: middle += pose.origin
 		middle /= poses.size()
 		var multimesh := MultiMesh.new()
 		multimesh.transform_format = MultiMesh.TRANSFORM_3D
+		multimesh.use_colors = key[8]
 		multimesh.mesh = key[0]
 		multimesh.instance_count = poses.size()
 		for i in range(poses.size()):
 			multimesh.set_instance_transform(i,poses[i].translated(-middle))
+			if key[8]: multimesh.set_instance_color(i,tints[i])
 		var item := MultiMeshInstance3D.new()
 		item.position = middle
 		item.multimesh = multimesh
 		item.material_override = key[1]
 		item.cast_shadow = key[2]
-		if key[4]>0.0: item.visibility_range_end = key[4]+CELL_MARGIN
-		add_child(item)
+		item.visibility_range_begin = key[5]
+		item.visibility_range_end = key[6]
+		(extras if key[7] else self).add_child(item)
 	groups.clear()

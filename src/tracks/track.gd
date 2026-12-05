@@ -142,11 +142,35 @@ var last_light_view := Vector3.INF
 const GROUND_SHADER := preload("res://src/tracks/trackside_ground.gdshader")
 const FENCE_SHADER := preload("res://src/tracks/catch_fence.gdshader")
 var ground_materials := {}
-var tree_material := StandardMaterial3D.new()
+const TREE_SHADER := preload("res://src/tracks/tree.gdshader")
+const WATER_SHADER := preload("res://src/tracks/water.gdshader")
+const HALO_SHADER := preload("res://src/tracks/halo.gdshader")
+var tree_material := ShaderMaterial.new()
 var batches := {}
 var materials := {}
+# Materials that glow at night, as [material, glow colour].
+var night_materials := {}
+var night := false
+# Cloud shadows over the ground and road: how much they darken it, and their drift in m/s.
+var cloud_shadow := 0.0
+var cloud_drift := Vector2(1.5,0.6)
+
+# Sets how much cloud shadows darken the ground and road: none under an overcast sky or at night.
+func set_cloud_shadow(amount: float) -> void:
+	cloud_shadow = amount
+	update_clouds()
+
+func update_clouds() -> void:
+	for m: ShaderMaterial in ground_materials.values()+pavement_materials.values():
+		m.set_shader_parameter("cloud_shadow",cloud_shadow)
+		m.set_shader_parameter("cloud_drift",cloud_drift)
 
 func _ready() -> void:
+	scenery = SceneryBatch.new()
+	scenery.name = "Scenery"
+	add_child(scenery)
+	tree_material.shader = TREE_SHADER
+	tree_material.set_shader_parameter("wet",wet)
 	build_layout()
 	set_air(usual_temp_c,Vector3.ZERO)
 	build_bank_into()
@@ -299,6 +323,10 @@ func set_air(celsius: float, wind_velocity: Vector3) -> void:
 	air_density = density_at(altitude_m,celsius)
 	top_speed = minf(CAR_TOP_SPEED*pow(air_density*drag_scale,-1.0/3.0),geared_top)
 	wind = Vector3(wind_velocity.x,0,wind_velocity.z)
+	# Trees sway a little in still air and more as the wind rises; cloud shadows drift with it.
+	tree_material.set_shader_parameter("sway",0.012+0.004*wind.length())
+	cloud_drift = Vector2(wind.x,wind.z) if wind.length_squared()>0.25 else Vector2(1.5,0.6)
+	update_clouds()
 	tailwinds.clear()
 	top_speeds.clear()
 	if wind.length_squared()<0.01 or centres.size()<2: return
@@ -611,6 +639,10 @@ func material(color: Color) -> StandardMaterial3D:
 	if not materials.has(color):
 		var m := StandardMaterial3D.new()
 		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		# Scenery boxes shade their foot in vertex colours and may be tinted by their instance;
+		# other meshes have neither and stay white.
+		m.vertex_color_use_as_albedo = true
+		m.vertex_color_is_srgb = true
 		materials[color] = m
 		paint(m,color)
 	return materials[color]
@@ -622,20 +654,57 @@ func paint(m: StandardMaterial3D, color: Color) -> void:
 	if wet:
 		m.roughness = 0.28 if color.get_luminance()<0.32 or color==Color("#f2f0d8") else 0.6
 
-func ground_material(color: Color) -> ShaderMaterial:
-	if not ground_materials.has(color):
+func ground_material(color: Color, mown := false) -> ShaderMaterial:
+	var key := [color,mown]
+	if not ground_materials.has(key):
 		var m := ShaderMaterial.new()
 		m.shader = GROUND_SHADER
 		m.set_shader_parameter("ground_color",color)
 		m.set_shader_parameter("wet",wet)
-		ground_materials[color] = m
-	return ground_materials[color]
+		m.set_shader_parameter("mown",mown)
+		m.set_shader_parameter("cloud_shadow",cloud_shadow)
+		m.set_shader_parameter("cloud_drift",cloud_drift)
+		ground_materials[key] = m
+	return ground_materials[key]
+
+# Gravel traps: the ground shader's fine, strong grain in the gravel's colour.
+const GRAVEL := Color("#c5ac85")
+func gravel_material() -> ShaderMaterial:
+	if not ground_materials.has("gravel"):
+		var m := ground_material(GRAVEL).duplicate()
+		m.set_shader_parameter("gravel",true)
+		ground_materials["gravel"] = m
+	return ground_materials["gravel"]
+
+# A plain material that glows in glow's colour at night, such as lit windows or a tent's canvas.
+func night_material(color: Color, glow: Color) -> StandardMaterial3D:
+	var key := [color,glow]
+	if not night_materials.has(key):
+		var m := StandardMaterial3D.new()
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		m.vertex_color_use_as_albedo = true
+		m.vertex_color_is_srgb = true
+		paint(m,color)
+		m.emission = glow
+		m.emission_energy_multiplier = 0.9
+		m.emission_enabled = night
+		night_materials[key] = m
+	return night_materials[key]
+
+# Water that moves in small flat-faced waves.
+func water_material(color: Color) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = WATER_SHADER
+	m.set_shader_parameter("water_color",color)
+	return m
 
 func set_wet(value: bool) -> void:
 	wet = value
-	paint(tree_material,Color.WHITE)
+	tree_material.set_shader_parameter("wet",wet)
 	for color: Color in materials:
 		paint(materials[color],color)
+	for key: Array in night_materials:
+		paint(night_materials[key],key[0])
 	for ground: ShaderMaterial in ground_materials.values():
 		ground.set_shader_parameter("wet",wet)
 	if not wet: hide_wet_lights()
@@ -663,12 +732,14 @@ func ribbon(s: float, end: float, left: float, right: float, height: float, colo
 		var surface := SurfaceTool.new()
 		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 		if pavement==Pavement.NONE:
-			surface.set_material(material(color))
+			surface.set_material(gravel_material() if color==GRAVEL else material(color))
 		else:
 			var m := ShaderMaterial.new()
 			m.shader = ROAD_SHADER
 			m.set_shader_parameter("wetness",wetness)
 			m.set_shader_parameter("line_wetness",line_wetness)
+			m.set_shader_parameter("cloud_shadow",cloud_shadow)
+			m.set_shader_parameter("cloud_drift",cloud_drift)
 			m.set_shader_parameter("kerb",pavement==Pavement.KERB)
 			pavement_materials[pavement] = m
 			surface.set_material(m)
@@ -719,17 +790,35 @@ const SceneryBatch := preload("res://src/tracks/scenery_batch.gd")
 var scenery: SceneryBatch
 
 func batch_scenery() -> void:
-	scenery = SceneryBatch.new()
-	scenery.name = "Scenery"
 	gather_boxes(self)
-	add_child(scenery)
+	if trackside_furniture:
+		Trackside.new(self).build()
+		gather_boxes(self)
+	if forest_count>0:
+		Woodland.new(self,forest_rng,tree_material).plant(forest_count,tree_mix)
 	scenery.finish()
+
+# Marshal posts, boards, fences, spectators, the paddock and footbridges (trackside.gd); a
+# street circuit lined by its own town leaves them out.
+const Trackside := preload("res://src/tracks/trackside.gd")
+const Town := preload("res://src/tracks/town.gd")
+var trackside_furniture := true
+# Woodland (woodland.gd): the circuit's old tree count sets how much ground is wooded, and the
+# species mix by weight.
+const Woodland := preload("res://src/tracks/woodland.gd")
+var forest_count := 0
+var forest_rng: RandomNumberGenerator
+var tree_mix := {"conifer":0.45,"broadleaf":0.45,"poplar":0.1}
+
+# A box whose foot is less than this many metres above the ground stands on it.
+const FOOTING := 0.5
 
 # Moves every static box under parent into the scenery batch. A box's collision, labels and
 # child pieces stay where they were, on a plain node in its place that also keeps a named box's
 # name. The start lights change colour, so they stay as they are.
 func gather_boxes(parent: Node) -> void:
 	for child in parent.get_children():
+		if child==scenery: continue
 		gather_boxes(child)
 		if not (child is MeshInstance3D and child.mesh is BoxMesh) or start_lamps.has(child): continue
 		var item: MeshInstance3D = child
@@ -738,7 +827,10 @@ func gather_boxes(parent: Node) -> void:
 		if look==null: look = item.get_surface_override_material(0)
 		if look==null: look = box.material
 		if look==null or not item.is_visible_in_tree() or box.size[box.size.max_axis_index()]>200.0: continue
-		scenery.add_box(box.size,global_transform.affine_inverse()*item.global_transform,look,item.cast_shadow)
+		var pose := global_transform.affine_inverse()*item.global_transform
+		var foot := pose*(Vector3.DOWN*box.size.y*0.5)
+		var grounded := foot.y-forest_floor(Vector3(foot.x,0.0,foot.z)).y<FOOTING
+		scenery.add_box(box.size,pose,look,item.cast_shadow,grounded)
 		if item.get_child_count()>0 or not str(item.name).begins_with("@"):
 			var stand_in := Node3D.new()
 			stand_in.transform = item.transform
@@ -925,7 +1017,7 @@ func build_road() -> void:
 			var turn := angle_difference(headings[posmod(i-4,segments)],headings[(i+4)%segments])
 			if absf(turn)>0.02:
 				runoff_side = -1.0 if turn>0 else 1.0
-			ribbon(s,s+STEP,runoff_side*(BARRIER-0.3),runoff_side*(half_width+1.1),0.006,Color("#5a5d63") if runoff_paved else Color("#c5ac85"))
+			ribbon(s,s+STEP,runoff_side*(BARRIER-0.3),runoff_side*(half_width+1.1),0.006,Color("#5a5d63") if runoff_paved else GRAVEL)
 			runoff_sides[i] = runoff_side
 	for i in range(-6,6):
 		var s := grid_station(i)
@@ -1273,69 +1365,12 @@ func build_scenery() -> void:
 func forest_floor(location: Vector3) -> Vector3:
 	return location
 
+# Asks for woodland around the circuit (woodland.gd), planted once the rest of the scenery is
+# built so that no tree stands on it. count is the circuit's tree count of old, which now sets
+# how much of the ground is wooded.
 func build_forest(rng: RandomNumberGenerator, count: int) -> void:
-	var trees: Array[Transform3D] = []
-	for i in range(count):
-		var s := rng.randf_range(3,length_m)
-		var side := -1.0 if i%2==0 else 1.0
-		var offset := side*rng.randf_range(23,91)
-		if tree_excluded(s,side):
-			continue
-		var height := rng.randf_range(4.0,10.0)
-		var location := road(s,offset)
-		var too_close := false
-		for j in range(0,centres.size(),5):
-			if Vector2(centres[j].x-location.x,centres[j].z-location.z).length_squared()<24.0*24.0:
-				too_close = true
-				break
-		if too_close or not tree_allowed(location):
-			continue
-		var tree_scale := Vector3(height*0.42,height,height*0.42)
-		trees.append(Transform3D(Basis(Vector3.UP,rng.randf_range(0,TAU)).scaled(tree_scale),forest_floor(location)+Vector3.UP*(height*0.48)))
-	tree_material.vertex_color_use_as_albedo = true
-	tree_material.vertex_color_is_srgb = true
-	paint(tree_material,Color.WHITE)
-	for species in range(2):
-		var grove := MultiMesh.new()
-		grove.transform_format = MultiMesh.TRANSFORM_3D
-		grove.use_colors = true
-		grove.mesh = tree_mesh(species==0)
-		grove.instance_count = floori((trees.size()+1-species)*0.5)
-		for i in range(grove.instance_count):
-			grove.set_instance_transform(i,trees[2*i+species])
-			var tint := rng.randf_range(0.79,1.0)
-			grove.set_instance_color(i,Color(tint,tint,0.92))
-		var forest := MultiMeshInstance3D.new()
-		forest.multimesh = grove
-		add_child(forest)
-
-# Both profiles share a short exposed trunk. Ring heights are fractions of tree height.
-func tree_mesh(conifer: bool) -> ArrayMesh:
-	var profile := [Vector2(0.055,-0.48),Vector2(0.045,-0.23),Vector2(0.52,-0.21),
-		Vector2(0.30,0.05),Vector2(0.40,0.02),Vector2(0.01,0.52)] if conifer else [
-		Vector2(0.065,-0.48),Vector2(0.055,-0.20),Vector2(0.39,-0.16),
-		Vector2(0.61,0.02),Vector2(0.50,0.22),Vector2(0.24,0.34),Vector2(0.01,0.36)]
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var foliage := Color("#3e6654") if conifer else Color("#587747")
-	for band in range(profile.size()-1):
-		for side in range(7):
-			var points := PackedVector3Array()
-			for ring: int in [band,band+1]:
-				var section: Vector2 = profile[ring]
-				for k in range(2):
-					var angle := TAU*((side+k)%7)/7.0
-					var radius := section.x*(1.0+0.09*sin(3.0*angle+ring))
-					points.append(Vector3(cos(angle)*radius,section.y,sin(angle)*radius))
-			var normal := (points[2]-points[0]).cross(points[1]-points[0]).normalized()
-			var shade := Color("#695548") if band==0 else foliage.lightened(0.035*band)
-			for j: int in [0,1,2,1,3,2]:
-				surface.set_color(shade)
-				surface.set_normal(normal)
-				surface.add_vertex(points[j])
-	surface.set_material(tree_material)
-	surface.index()
-	return surface.commit()
+	forest_rng = rng
+	forest_count = count
 
 # Whether a tree may stand at this ground point; a circuit leaves out water and buildings.
 func tree_allowed(_location: Vector3) -> bool:
@@ -1378,6 +1413,8 @@ func build_start_bridge(caption: String) -> void:
 # hidden by day, so a day session costs nothing. The race lights the scene; the masts show where
 # the light comes from.
 func set_night(value: bool) -> void:
+	night = value
+	for m: StandardMaterial3D in night_materials.values(): m.emission_enabled = value
 	if value and floodlights==null: build_floodlights()
 	if floodlights!=null: floodlights.visible = value
 	if not value: hide_wet_lights()
@@ -1456,6 +1493,22 @@ func build_floodlights() -> void:
 	heads.mesh = lamps.commit()
 	heads.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	floodlights.add_child(heads)
+	# A soft glow round each lamp, facing the camera.
+	var quad := QuadMesh.new()
+	var halo := ShaderMaterial.new()
+	halo.shader = HALO_SHADER
+	quad.material = halo
+	var glows := MultiMesh.new()
+	glows.transform_format = MultiMesh.TRANSFORM_3D
+	glows.mesh = quad
+	glows.instance_count = mast_heads.size()
+	for i in range(mast_heads.size()):
+		glows.set_instance_transform(i,Transform3D(Basis.from_scale(Vector3.ONE*9.0),mast_heads[i]))
+	var halos := MultiMeshInstance3D.new()
+	halos.name = "Halos"
+	halos.multimesh = glows
+	halos.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	floodlights.add_child(halos)
 
 func set_start_lights(count: int) -> void:
 	for k in range(start_lamps.size()):

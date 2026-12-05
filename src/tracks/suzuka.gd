@@ -257,6 +257,7 @@ func build_scenery() -> void:
 	crowd_spots.append(road(LINE,-25)+Vector3.UP*3.0)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1962
+	tree_mix = {"conifer":0.55,"broadleaf":0.45}
 	build_forest(rng,640)
 
 func build_ferris_wheel() -> void:

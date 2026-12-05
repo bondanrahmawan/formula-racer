@@ -84,6 +84,9 @@ func night() -> void:
 	var masts := track.floodlight_count
 	var nearest := INF
 	for child in track.floodlights.get_children():
+		# The glow halos sit on the mast heads, so the masts alone measure the clearance.
+		if not child is MeshInstance3D:
+			continue
 		var vertices: PackedVector3Array = (child as MeshInstance3D).mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 		for k in range(0,vertices.size(),6):
 			for j in range(0,track.centres.size(),3):

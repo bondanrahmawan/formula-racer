@@ -93,6 +93,8 @@ func build_layout() -> void:
 		Vector2(1047,42),Vector2(1210,28),Vector2(1420,28),Vector2(1540,17),
 		Vector2(1663,6),Vector2(1931,2),Vector2(2843,2),Vector2(LAP_METRES,3)],LAP_METRES)
 	embankment_width = 14.0
+	# The town lines the streets in place of trackside furniture.
+	trackside_furniture = false
 	pit_from = -155
 	pit_to = 175
 	pit_taper = 58
@@ -218,24 +220,44 @@ func build_scenery() -> void:
 	add_child(glazing)
 	# Port Hercule lies inside the harbour-front section, on the driver's left.
 	var harbour := (bends[10].y+bends[12].x)*0.5
-	var water := block(Vector3(40,0.15,75),road(harbour,-46)-Vector3.UP*0.4,Color("#467f92"))
+	# The harbour's water moves in small flat-faced waves.
+	var water := MeshInstance3D.new()
+	var surface := PlaneMesh.new()
+	surface.size = Vector2(40,75)
+	surface.subdivide_width = 12
+	surface.subdivide_depth = 24
+	surface.material = water_material(Color("#467f92"))
+	water.mesh = surface
+	water.name = "Harbour"
+	water.position = road(harbour,-46)-Vector3.UP*0.35
 	water.rotation.y = atan2(-direction(harbour).x,-direction(harbour).z)
-	for i in range(4):
-		var at := water.to_global(Vector3(-5,0.4,-25+i*15))
-		var hull := block(Vector3(4,1.3,11),at,Color("#ece6d9"))
+	add_child(water)
+	# Yachts moored in two rows, of a few sizes.
+	var sizes := [1.0,0.8,1.25,0.9,1.0,1.4,0.75,1.1,0.85]
+	for i in range(sizes.size()):
+		var size: float = sizes[i]
+		var row := i%2
+		var at := water.to_global(Vector3(-5.0 if row==0 else 9.0,0.35,-27+floori(i/2.0)*13.0+row*5.0))
+		var hull := block(Vector3(4,1.3,11)*size,at,Color("#ece6d9"))
 		hull.rotation.y = water.rotation.y
-		var cabin := block(Vector3(3,1.7,5),at+Vector3.UP*1.1,Color("#aebfc2"))
+		var cabin := block(Vector3(3,1.7,5)*size,at+Vector3.UP*1.1*size,Color("#aebfc2"))
 		cabin.rotation.y = water.rotation.y
-		var mast := block(Vector3(0.16,8,0.16),at+Vector3.UP*4.4,Color("#52585a"))
+		var mast := block(Vector3(0.16,8*size,0.16),at+Vector3.UP*4.4*size,Color("#52585a"))
 		mast.rotation.y = water.rotation.y
-		var upper := block(Vector3(2.8,0.65,4.4),cabin.position+Vector3.UP*1.10,Color("#385f70"))
+		var upper := block(Vector3(2.8,0.65,4.4)*size,cabin.position+Vector3.UP*1.10*size,Color("#385f70"))
 		upper.rotation.y = cabin.rotation.y
-		var pennant := block(Vector3(1.15,0.42,0.05),mast.position+Vector3.UP*3.66+water.basis.x*0.52,Color("#c04c43"))
+		var pennant := block(Vector3(1.15,0.42,0.05),mast.position+Vector3.UP*3.66*size+water.basis.x*0.52,Color("#c04c43"))
 		pennant.rotation.y = mast.rotation.y
 	crowd_spots.append(road(bends[3].x,-23))
 	for offset: float in [-22.0,0.0,22.0]:
 		grandstand(harbour+offset,16,18,3,Color("#a44b45"))
 	crowd_spots.append(road(harbour,20))
+	# The town fills the hillside beyond the first row of buildings, and palms grow in its gaps.
+	Town.new(self,1929).build()
+	tree_mix = {"palm":0.7,"broadleaf":0.3}
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1929
+	build_forest(rng,160)
 
 # The streets are lined with steel rails instead of tyre walls.
 func build_barriers() -> void:

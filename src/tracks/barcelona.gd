@@ -137,6 +137,7 @@ func build_scenery() -> void:
 	# Stone pine and holm oak on the slopes around the circuit.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1991
+	tree_mix = {"conifer":0.5,"broadleaf":0.35,"palm":0.15}
 	build_forest(rng,380)
 
 # Distant scenery in the sky (track.gd backdrop()).

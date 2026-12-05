@@ -281,7 +281,16 @@ func _ready() -> void:
 	sky.process_mode = Sky.PROCESS_MODE_QUALITY
 	sky.sky_material = air
 	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	# Ambient light is part sky, part plain colour: faces that look up take the sky's blue,
+	# faces that look out or down take the horizon and the land's colour.
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	# A linear curve keeps each team's colour true; a little less exposure keeps sunlit pale
+	# walls from burning out, and the grade lifts colour and contrast.
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	env.tonemap_exposure = GRADE_EXPOSURE
+	env.adjustment_enabled = true
+	env.adjustment_contrast = GRADE_CONTRAST
+	env.adjustment_saturation = GRADE_SATURATION
 	build_rain()
 	var world := WorldEnvironment.new()
 	world.environment = env
@@ -420,6 +429,7 @@ func load_course(script: GDScript) -> void:
 	track.wetness = wetness
 	track.line_wetness = line_wetness
 	add_child(track)
+	track.scenery.extras.visible = profile.options.detail==1
 	track.set_setup(track.default_setup())
 	apply_air()
 	if env!=null: refresh_night()
@@ -554,6 +564,9 @@ func apply_options() -> void:
 	# Standard graphics casts real shadows; Low keeps a dark pad under each car instead.
 	sun.shadow_enabled = sun_shadows()
 	for pad in shadow_pads: pad.visible = profile.options.detail!=1
+	# Low graphics leaves out the extra scenery: most of the trees, the crowds, the paddock and the
+	# far part of a town.
+	if is_instance_valid(track): track.scenery.extras.visible = profile.options.detail==1
 	if not profile.options.vibration: stop_rumble()
 	# Frame pacing: wait for the display, or cap the frame rate with the display not waited for.
 	var frame_limit := int(profile.options.frame_limit)
@@ -1285,6 +1298,10 @@ func sun_shadows() -> bool:
 const DAY_HORIZON := Color("#f0d6ad")
 const HAZE_BEGIN := 150.0
 const HAZE_END := 3600.0
+# The picture's grade: exposure, then contrast and colour.
+const GRADE_EXPOSURE := 0.85
+const GRADE_CONTRAST := 1.05
+const GRADE_SATURATION := 1.15
 
 # Sky, ambient light, mist and the main light for the weather and time of day. At night the
 # main light stands in for the floodlights: high overhead, warm white, with no single shadow,
@@ -1296,6 +1313,7 @@ func apply_sky() -> void:
 		air.set_shader_parameter("horizon",Color("#403e43") if wet else Color("#29364b"))
 		env.ambient_light_color = Color("#9aa6c0")
 		env.ambient_light_energy = 0.30 if wet else 0.34
+		env.ambient_light_sky_contribution = 0.2
 		env.fog_enabled = true
 		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 		env.fog_light_color = Color("#151a21") if wet else Color("#0a0e15")
@@ -1310,6 +1328,7 @@ func apply_sky() -> void:
 		air.set_shader_parameter("horizon",Color("#b6bdc4") if wet else DAY_HORIZON)
 		env.ambient_light_color = Color("#c3cbcf") if wet else Color("#ebeee2")
 		env.ambient_light_energy = 0.62 if wet else 0.75
+		env.ambient_light_sky_contribution = 0.5
 		# Rain brings mist. A dry day has haze that thickens with distance, so the land fades
 		# into the horizon's colour where it meets the distant scenery in the sky.
 		env.fog_enabled = true
@@ -1342,6 +1361,8 @@ func apply_sky() -> void:
 		air.set_shader_parameter("land_tint",track.land_tint)
 		air.set_shader_parameter("city_tint",track.city_tint)
 		air.set_shader_parameter("sea_tint",track.sea_tint)
+		# Clouds cast drifting shadows on a dry day; an overcast sky or the night has none.
+		track.set_cloud_shadow(0.0 if night or wet else 0.2)
 	sun.shadow_enabled = sun_shadows()
 
 # Falling streaks in a box around the camera, drawn as thin quads that turn to face it.

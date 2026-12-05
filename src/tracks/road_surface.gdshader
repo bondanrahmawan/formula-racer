@@ -5,6 +5,34 @@ render_mode cull_disabled;
 uniform float wetness = 0.0;
 uniform float line_wetness = 0.0;
 uniform bool kerb;
+// Cloud shadows drifting over the road, matching the ground's (trackside_ground.gdshader).
+uniform float cloud_shadow = 0.0;
+uniform vec2 cloud_drift = vec2(3.0, 1.0);
+varying vec2 road_metres;
+
+void vertex() {
+	road_metres = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
+}
+
+float hash_cell(vec2 cell) {
+	vec3 h = fract(vec3(cell.xyx) * vec3(0.1031, 0.1030, 0.0973));
+	h += dot(h, h.yzx + 33.33);
+	return fract((h.x + h.y) * h.z);
+}
+
+float mottling(vec2 p) {
+	vec2 cell = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash_cell(cell), hash_cell(cell + vec2(1, 0)), f.x),
+	           mix(hash_cell(cell + vec2(0, 1)), hash_cell(cell + 1.0), f.x), f.y);
+}
+
+float cloud_cover_at(vec2 metres) {
+	vec2 p = (metres - cloud_drift * TIME) * 0.0045;
+	float n = 0.65 * mottling(p) + 0.35 * mottling(p * 2.3 + 7.1);
+	return smoothstep(0.56, 0.68, n);
+}
 
 // Smooth metre-scale variation stays legible at speed without a large road texture.
 float noise2(vec2 p) {
@@ -39,7 +67,7 @@ void fragment() {
 	float water = mix(line_wetness, wetness, smoothstep(1.5, 4.0, distance_to_line));
 	float sheen = smoothstep(0.05, 0.6, water) * (0.85 + 0.3 * variation);
 	sheen = clamp(sheen, 0.0, 1.0);
-	ALBEDO = paint * (0.96 + 0.08 * variation) * (1.0 - rubber) * mix(1.0, 0.78, sheen);
+	ALBEDO = paint * (0.96 + 0.08 * variation) * (1.0 - rubber) * mix(1.0, 0.78, sheen) * (1.0 - cloud_shadow * cloud_cover_at(road_metres));
 	ROUGHNESS = mix(0.88 - rubber * 0.19, mix(0.13, 0.33, variation), sheen);
 	SPECULAR = mix(0.33, 0.78, sheen);
 }

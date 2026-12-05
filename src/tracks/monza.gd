@@ -111,6 +111,7 @@ func build_scenery() -> void:
 			band.rotation.y = pylon.rotation.y
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1922
+	tree_mix = {"broadleaf":0.6,"conifer":0.2,"poplar":0.2}
 	build_forest(rng,720)
 
 # Distant scenery in the sky (track.gd backdrop()).

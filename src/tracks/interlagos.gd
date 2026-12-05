@@ -136,6 +136,7 @@ func build_scenery() -> void:
 	build_landmarks()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1940
+	tree_mix = {"broadleaf":0.7,"palm":0.2,"conifer":0.1}
 	build_forest(rng,560)
 
 # Distant scenery in the sky (track.gd backdrop()).

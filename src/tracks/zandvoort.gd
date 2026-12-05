@@ -119,6 +119,7 @@ func build_scenery() -> void:
 		crowd_spots.append(road(middle,outside*34)+Vector3.UP*3.0)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1948
+	tree_mix = {"conifer":0.7,"broadleaf":0.3}
 	build_forest(rng,300)
 
 # Distant scenery in the sky (track.gd backdrop()).
