@@ -12,7 +12,7 @@ const CarSetup := preload("res://src/car/car_setup.gd")
 const CREAM := Color("#fff2d2")
 const GOLD := Color("#ffcb64")
 const WIDTH := 600
-const TITLES := {"home":"Race weekend","history":"Championship history","pause":"Paused","settings":"Settings","controls":"Controls","results":"Results","credits":"Credits","school":"Driving school","driver":"Driver","circuits":"Circuit","teams":"Team car","pit_tyres":"Choose pit tyres","setup":"Car setup","race_options":"Race options","new_season":"Championship"}
+const TITLES := {"home":"Race weekend","history":"Championship history","standings":"Championship standings","pause":"Paused","settings":"Settings","controls":"Controls","results":"Results","credits":"Credits","school":"Driving school","driver":"Driver","circuits":"Circuit","teams":"Team car","pit_tyres":"Choose pit tyres","setup":"Car setup","race_options":"Race options","new_season":"Championship"}
 # Each saved option's row title and the help shown while it has focus.
 const OPTIONS := {
 	"grid_size":["Cars including you","Cars in a Quick Race, sprint or new championship, yours included. Each team enters once. A championship in progress keeps the field and team it started with; continuing it after a change offers a new one."],
@@ -43,7 +43,7 @@ const OPTIONS := {
 	"ghost":["Time Trial ghost","A see-through car drives the lap you are chasing: your personal best, or the session's best lap until you have one."],
 }
 # The row on the parent page that a page is reached from, for Back when no page opened it.
-const PARENT_ROW := {"settings":"settings","controls":"remap","circuits":"circuit","teams":"team","setup":"setup","driver":"driver","race_options":"race_options","credits":"credits","school":"school","history":"history","new_season":"championship"}
+const PARENT_ROW := {"settings":"settings","controls":"remap","circuits":"circuit","teams":"team","setup":"setup","driver":"driver","race_options":"race_options","credits":"credits","school":"school","history":"history","standings":"standings","new_season":"championship"}
 const CREDITS := "Car models, scenery and audio created for Formula Racer. Monza, Spa, Suzuka, Imola, Interlagos, Silverstone, Monaco, Zandvoort, Mexico City, Bahrain, Jeddah, Red Bull Ring, Circuit of the Americas, Hungaroring, Barcelona-Catalunya and Montreal layouts adapted from Tomislav Bacinger’s f1-circuits maps. Spa elevations follow the circuit operator’s published altitude markers. Imola elevations and the altitudes of Monza and Silverstone come from EU-DEM, produced using Copernicus data and information funded by the European Union. Zandvoort elevations come from AHN, the Dutch national height model (Rijkswaterstaat and the water boards, CC0), read through PDOK. Interlagos, Mexico City and Bahrain elevations and Suzuka's altitude come from NASA SRTM data. Red Bull Ring elevations come from the Austrian digital terrain model, © offene Daten Österreichs – Digitales Geländemodell (DGM) Österreich, CC BY 4.0, read through the Mapzen terrain tiles. Circuit of the Americas elevations come from USGS 3DEP. Hungaroring elevations come from EU-DEM. Barcelona-Catalunya elevations come from the Spanish national terrain model MDT05, © Instituto Geográfico Nacional, CC BY 4.0. Montreal's height comes from the Canadian Digital Elevation Model (Natural Resources Canada, Open Government Licence – Canada), and its shoreline, lakes and buildings from OpenStreetMap, © OpenStreetMap contributors, ODbL. EU-DEM, SRTM and 3DEP were sampled through OpenTopoData."
 var profile: Profile
 var backdrop := ColorRect.new()
@@ -426,7 +426,7 @@ func build(which: String, restore_scroll := -1) -> void:
 	capture = ""
 	visible = true
 	# Results tables need more room than the menu column.
-	pane.offset_right = 900 if which=="history" else (760 if which=="results" else WIDTH)
+	pane.offset_right = 900 if which=="history" else (760 if which in ["results","standings"] else WIDTH)
 	if not new_page:
 		var focused := column.get_viewport().gui_get_focus_owner()
 		if focus_key=="" and focused!=null and column.is_ancestor_of(focused): focus_key = focused.get_meta("key","")
@@ -460,6 +460,7 @@ func build(which: String, restore_scroll := -1) -> void:
 			if replay_ready.call(): command("Replay last 30 seconds","replay")
 			if crash_ready.call(): command("Replay the last crash","replay_crash")
 			if mode!="school": command("Return car to track","recover")
+			if championship and rounds_scored()>0: link("Championship standings   ›","standings","standings")
 			if not (championship and mode=="race"): command("Restart session","restart")
 			if mode=="trial": command("Finish Time Trial","end_trial")
 			if mode=="qualify": command("Finish qualifying","end_qualifying")
@@ -534,6 +535,7 @@ func build(which: String, restore_scroll := -1) -> void:
 			button("Back",back,"back")
 		"results": build_results()
 		"history": draw_history()
+		"standings": draw_standings()
 		"credits":
 			text_row(CREDITS,18,CREAM)
 			button("Back",back,"back")
@@ -584,6 +586,7 @@ func build_home() -> void:
 	command(quick_race_caption,"race","race",func(): return profile.last_race if profile.last_race!="" else "Race the selected circuit. Race options set the field, laps, qualifying and weather.")
 	command(championship_caption,"championship","championship",championship_hint)
 	if profile.season_round>0: default_focus = "championship"
+	if rounds_scored()>0: link(standings_caption,"standings","standings","Every driver's points, wins and podiums so far.")
 	if not profile.championship_history.is_empty(): button("Championship history   ›",open_history,"history","Every season's rounds, points and leaders.")
 	command(func(): return "Time Trial   ·   best "+Profile.clock_time(profile.best) if profile.best>0 else "Time Trial   ·   Solo laps","trial","trial","Solo laps on the selected circuit against your personal best, with the delta on screen.")
 	command("Opening-sector sprint","sprint","sprint","Race the same grid to the gold stripe after the opening corners.")
@@ -614,6 +617,11 @@ func quick_race_caption() -> String:
 func championship_caption() -> String:
 	if profile.season_round>0: return "Championship   ·   Round %d of %d   ·   %s" % [profile.season_round,Profile.SEASON.size(),Profile.CIRCUITS[Profile.SEASON[profile.season_round-1]]]
 	return "Championship   ·   %d rounds" % Profile.SEASON.size()
+
+func standings_caption() -> String:
+	var points: int = profile.season_points[0]
+	var label := "Championship standings" if profile.season_round>0 else "Last championship standings"
+	return "%s   ·   P%d   ·   %d %s   ›" % [label,profile.standings().find(0)+1,points,"point" if points==1 else "points"]
 
 func setup_caption() -> String:
 	var own := own_setup()
@@ -748,6 +756,47 @@ func draw_history() -> void:
 	if history_index>0: button("Previous season",browse_history.bind(history_index-1))
 	if history_index+1<profile.championship_history.size(): button("Next season",browse_history.bind(history_index+1))
 	button("Back",back)
+
+# Rounds scored in the championship in progress, or in the last one once it has ended; 0 when
+# there is nothing to show.
+func rounds_scored() -> int:
+	if profile.season_round>0: return profile.season_round-1
+	for points in profile.season_points:
+		if points>0: return Profile.SEASON.size()
+	return 0
+
+# The championship table: every driver's points, gap to the leader, wins and podiums.
+func draw_standings() -> void:
+	var done := rounds_scored()
+	if done==0:
+		text_row("No rounds scored yet.",20,CREAM)
+		button("Back",back,"back")
+		return
+	var table := profile.standings()
+	var leader: int = profile.season_points[table[0]]
+	var caption := "After round %d of %d" % [done,Profile.SEASON.size()]
+	if profile.season_round>0: caption += "   ·   Next   %s" % Profile.CIRCUITS[Profile.SEASON[profile.season_round-1]]
+	else: caption = "Final standings   ·   Champion   %s" % standings_name(table[0])
+	text_row(caption,20,GOLD)
+	details = VBoxContainer.new()
+	column.add_child(details)
+	var lines := PackedStringArray(["Pos\tDriver\tPoints\tGap\tWins\tPodiums"])
+	for place in range(table.size()):
+		var i: int = table[place]
+		var points: int = profile.season_points[i]
+		var places: Array = profile.season_places[i]
+		var podiums := 0
+		for k in range(mini(3,places.size())): podiums += int(places[k])
+		lines.append("%d\t%s\t%d\t%s\t%d\t%d" % [place+1,standings_name(i)+("   ·   you" if i==0 and profile.driver_name!="" else ""),points,"—" if place==0 else "-%d" % (leader-points),int(places[0]) if places.size()>0 else 0,podiums])
+	draw_report("\n".join(lines))
+	var own := table.find(0)+1
+	if own>1:
+		text_row("You are P%d, %d %s behind the leader." % [own,leader-int(profile.season_points[0]),"point" if leader-int(profile.season_points[0])==1 else "points"],16,CREAM)
+	if not profile.championship_history.is_empty(): button("Championship history   ›",open_history,"history")
+	button("Back",back,"back")
+
+func standings_name(i: int) -> String:
+	return profile.shown_name() if i==0 else str(Profile.Teams.NAMES[int(profile.season_teams[i])])
 
 func refresh_report() -> void:
 	draw_report(report)

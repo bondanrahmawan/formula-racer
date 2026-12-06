@@ -1,9 +1,10 @@
 extends SceneTree
 
 # Replays on Monza. A race is driven for a few seconds, then paused: the pause menu offers a replay
-# of the last seconds, which moves the cars back to where they were, watches the player's car
-# from beside the road, and on Escape puts every car back exactly as it was, returns to the pause
-# menu and lets the race carry on. Left and Right change to chase and onboard views, holding Down
+# of the last seconds, which moves copies of the cars from where they were, watches the player's
+# car from beside the road, and on Escape leaves every car exactly as it was, returns to the pause
+# menu and lets the race carry on. A replay watched from the results after the player finishes
+# leaves the rivals racing to the line. Left and Right change to chase and onboard views, holding Down
 # plays slowly, and a heavy hit is kept to watch again from the pause menu. A new session forgets
 # the old replay. Nothing here saves.
 const Race := preload("res://src/race/race.gd")
@@ -59,6 +60,41 @@ func press_menu(prefix: String) -> void:
 			return
 	check(false,"missing menu button "+prefix)
 
+func live_cars_hidden() -> bool:
+	for car in race.cars:
+		if car.shell.layers!=race.replay.LIVE_LAYER: return false
+	return race.replay.camera.cull_mask & race.replay.LIVE_LAYER==0
+
+# The player finishes while the rivals are still racing; the replay watched from the results
+# leaves the race running, so the rivals carry on to the line and the results fill in.
+func replay_after_finish() -> void:
+	while race.countdown>0: await physics_frame
+	await drive(8)
+	race.clocks[0].finished_at = race.elapsed
+	while race.menu.page!="results" or not race.menu.visible: await physics_frame
+	await drive(0.5)
+	check(not paused and race.results.size()<race.cars.size(),"the results show while rivals are still racing")
+	var stations: Array[float] = []
+	for car in race.cars: stations.append(car.s)
+	var started: float = race.elapsed
+	press_menu("Watch replay")
+	check(race.replay.playing and not paused,"a replay from the results leaves the race running")
+	while race.replay.playing and race.elapsed-started<2.0: await process_frame
+	var moved := 0
+	for i in range(1,race.cars.size()):
+		if race.cars[i].s>stations[i]+20.0: moved += 1
+	print("race ran %.1f s during the replay, %d rivals moved on" % [race.elapsed-started,moved])
+	check(race.replay.playing and moved==race.cars.size()-1,"the rivals race on while the replay plays")
+	check(live_cars_hidden(),"and are kept out of the replay's picture")
+	var escape := InputEventKey.new()
+	escape.physical_keycode = KEY_ESCAPE
+	escape.keycode = KEY_ESCAPE
+	escape.pressed = true
+	Input.parse_input_event(escape)
+	Input.flush_buffered_events()
+	await process_frame
+	check(not race.replay.playing and race.menu.visible and race.menu.page=="results","Escape ends it back at the results, without pausing the race")
+
 func run() -> void:
 	race = load("res://src/race/race.tscn").instantiate()
 	root.add_child(race)
@@ -89,22 +125,23 @@ func run() -> void:
 	var first: Transform3D = race.replay.frames[0].poses[0]
 	press_menu("Replay")
 	check(race.replay.playing and race.replay.camera.current and not race.menu.visible and not race.hud.visible,"the replay plays through its own camera with the menu and dashboard hidden")
-	check(race.cars[0].global_position.distance_to(first.origin)<0.5,"the replay starts where the player's car was at the start of the kept seconds")
+	check(race.replay.puppets[0].global_position.distance_to(first.origin)<0.5,"the replay starts where the player's car was at the start of the kept seconds")
 	while race.replay.playing and race.replay.clock<3.0: await process_frame
-	print("replay clock %.2f s, player moved %.1f m" % [race.replay.clock,race.cars[0].global_position.distance_to(first.origin)])
-	check(race.replay.playing and race.cars[0].global_position.distance_to(first.origin)>5.0,"the cars move through the replay")
+	print("replay clock %.2f s, player moved %.1f m" % [race.replay.clock,race.replay.puppets[0].global_position.distance_to(first.origin)])
+	check(race.replay.playing and race.replay.puppets[0].global_position.distance_to(first.origin)>5.0,"the cars move through the replay")
+	check(live_cars_hidden(),"the replay moves copies of the cars; the cars themselves stay put, out of its camera's sight")
 	var camera := race.replay.camera
-	var toward := (race.cars[0].global_position-camera.global_position)
+	var toward := (race.replay.puppets[0].global_position-camera.global_position)
 	check(toward.normalized().dot(-camera.global_transform.basis.z)>0.98 and toward.length()<400.0,"the replay camera watches the player's car from beside the road (%.0f m)" % toward.length())
 	tap("ui_right")
 	await process_frame
-	var car_basis: Basis = race.cars[0].global_transform.basis
-	var behind: Vector3 = camera.global_position-race.cars[0].global_position
+	var car_basis: Basis = race.replay.puppets[0].global_transform.basis
+	var behind: Vector3 = camera.global_position-race.replay.puppets[0].global_position
 	check(race.replay.VIEWS[race.replay.view]=="CHASE" and behind.length()<10.0 and behind.dot(car_basis.z)<-4.0,"Right changes to a chase view behind the car (%.1f m)" % behind.length())
 	tap("ui_right")
 	await process_frame
-	var onboard: Vector3 = camera.global_position-race.cars[0].global_position
-	check(race.replay.VIEWS[race.replay.view]=="ONBOARD" and onboard.length()<1.6 and (-camera.global_transform.basis.z).dot(race.cars[0].global_transform.basis.z)>0.95,"and again to an onboard view looking ahead (%.1f m)" % onboard.length())
+	var onboard: Vector3 = camera.global_position-race.replay.puppets[0].global_position
+	check(race.replay.VIEWS[race.replay.view]=="ONBOARD" and onboard.length()<1.6 and (-camera.global_transform.basis.z).dot(race.replay.puppets[0].global_transform.basis.z)>0.95,"and again to an onboard view looking ahead (%.1f m)" % onboard.length())
 	tap("ui_left")
 	tap("ui_left")
 	await process_frame
@@ -127,7 +164,8 @@ func run() -> void:
 	var restored := true
 	for i in range(race.cars.size()):
 		if not race.cars[i].global_transform.is_equal_approx(kept[i]): restored = false
-	check(restored,"every car is put back exactly where it was")
+	check(restored,"every car is still exactly where it was")
+	check(race.replay.puppets.is_empty() and race.cars[0].shell.layers==1,"the copies go and the cars are drawn for the race camera again")
 	check(race.menu.visible and race.menu.page=="pause" and race.camera.current and race.hud.visible,"the pause menu, race camera and dashboard come back")
 	var s: float = race.cars[0].s
 	press_menu("Resume")
@@ -159,5 +197,6 @@ func run() -> void:
 	press_menu("Resume")
 	race.start_session("race")
 	check(not race.replay.has_frames() and not race.replay.has_crash(),"a new session forgets the last one's replay and crash")
+	await replay_after_finish()
 	print("Replay checks finished with %d failures" % failures)
 	quit(1 if failures>0 else 0)

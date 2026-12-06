@@ -765,6 +765,10 @@ func reset_grid() -> void:
 	trial_reference = PackedFloat32Array()
 	trial_reference_best = 0.0
 	telemetry.reset()
+	log_lap_seen = 0
+	log_slide = 0.0
+	log_ticks = 0
+	log_hot = 0.0
 	telemetry_reference = {}
 	ghost.visible = false
 	replay.clear()
@@ -924,6 +928,45 @@ func live_gaps() -> String:
 			if is_nan(when) and player.s-cars[behind].s<GAP_BIN*2.0: when = elapsed-maxf(0.0,player.s-cars[behind].s)/maxf(cars[behind].speed,1.0)
 			if not is_nan(when): rows.append("BEHIND    %s    %.1f S" % [driver_name(behind).to_upper(),elapsed-when])
 	return "\n".join(rows)
+
+# Race log: one line per player lap in user://race_log.txt (tyre wear and temperature, grip,
+# damage, fuel, road water, contacts), to see why a lap felt different. Not written when the
+# profile does not persist.
+const RACE_LOG := "user://race_log.txt"
+var log_slide := 0.0
+var log_ticks := 0
+var log_hot := 0.0
+
+var log_lap_seen := 0
+
+# Every tick of a race: gathers the lap's slide and peak tyre heat, and logs a lap when the
+# player starts the next one.
+func watch_race_lap() -> void:
+	var lap: int = clocks[0].lap
+	if lap!=log_lap_seen:
+		if log_lap_seen>=1: log_lap("lap %d" % log_lap_seen)
+		log_lap_seen = lap
+	for k in range(4):
+		log_slide += cars[0].wheel_slide[k]
+		log_hot = maxf(log_hot,cars[0].tyre_temp[k])
+	log_ticks += 4
+
+func log_lap(tag: String) -> void:
+	if not profile.persist or cars.is_empty(): return
+	var car := cars[0]
+	var clock := clocks[0]
+	var text := "%s  %s  time %s%s  wear %.2f/%.2f/%.2f/%.2f  temp %d/%d/%d/%d (peak %d)  tyre grip %.3f  mean slide %.2f  fuel %.1f kg  road water %.2f line %.2f  wing %.2f floor %.2f punctured %s  contacts %d  recoveries %d" % [
+		profile.circuit,tag,Profile.clock_time(clock.last_lap),"" if clock.last_was_valid else " (invalid)",
+		car.wear[0],car.wear[1],car.wear[2],car.wear[3],car.tyre_temp[0],car.tyre_temp[1],car.tyre_temp[2],car.tyre_temp[3],log_hot,
+		car.tyre_grip(),log_slide/maxf(log_ticks,1),car.fuel,wetness,line_wetness,car.front_wing,car.floor_damage,str(car.punctured),car.car_contacts,clock.recoveries]
+	var stored := FileAccess.open(RACE_LOG,FileAccess.READ_WRITE if FileAccess.file_exists(RACE_LOG) else FileAccess.WRITE)
+	if stored!=null:
+		stored.seek_end()
+		stored.store_line(text)
+		stored.close()
+	log_slide = 0.0
+	log_ticks = 0
+	log_hot = 0.0
 
 # The player's lap time at every TRACE_BIN metres, and the delta to the best lap's.
 func record_lap(previous: float, dt: float) -> void:
@@ -1431,7 +1474,7 @@ func build_rain() -> void:
 	add_child(rain_voice)
 
 func open_pause() -> void:
-	if finish_reveal>=0: return
+	if finish_reveal>=0 or replay.playing: return
 	if session_active and not menu.visible:
 		radio.dismiss()
 		stop_rumble()
@@ -1532,12 +1575,12 @@ func menu_command(action: String) -> void:
 		"replay","replay_crash":
 			replay_page = menu.page
 			replay_hud = hud.visible
-			replay_paused = get_tree().paused
-			get_tree().paused = true
 			menu.visible = false
 			hud.visible = false
 			ghost.visible = false
-			replay.play(track,cars,"crash" if action=="replay_crash" else "last")
+			# The skid marks stay; the smoke, spray and sparks of the live cars do not.
+			var live_effects := effects.get_children().filter(func(item: Node) -> bool: return item!=effects.marks)
+			replay.play(track,cars,"crash" if action=="replay_crash" else "last",live_effects)
 		"home": open_home()
 		"quit": get_tree().quit()
 
@@ -1549,7 +1592,7 @@ func _input(event: InputEvent) -> void:
 		refresh_hud()
 		get_viewport().set_input_as_handled()
 		return
-	if not session_active or menu.visible or finish_reveal>=0 or (event is InputEventKey and event.echo):
+	if not session_active or menu.visible or replay.playing or finish_reveal>=0 or (event is InputEventKey and event.echo):
 		return
 	if mode=="race" and countdown<=0 and not finished and not clocks[0].out_of_race() and radio.handle(event):
 		get_viewport().set_input_as_handled()
@@ -2287,6 +2330,7 @@ func update_progress(i: int,dt: float) -> void:
 		if not is_nan(clock.sector_delta): split += "   %s%.3f" % ["+" if clock.sector_delta>=0 else "-",absf(clock.sector_delta)]
 		notify_driver(split)
 	if i==0 and (mode=="trial" or mode=="qualify"): record_lap(previous,dt)
+	if i==0 and mode=="race" and not finished: watch_race_lap()
 	if i==0: update_ghost()
 	if i>0 and pit_phase[i]==0:
 		var reversed := car.global_transform.basis.z.dot(track.direction(car.s)) < -0.35
@@ -2393,8 +2437,7 @@ func _physics_process(dt: float) -> void:
 		for i in order:
 			if clocks[i].finished_at>=0 or not clocks[i].retired.is_empty(): results[i] = order.find(i)+1
 	if not finished and results.has(0):
-		finished = true
-		# The replay keeps the run to the line and a few seconds past it.
+		finished = true		# The replay keeps the run to the line and a few seconds past it.
 		replay.hold(4.0)
 		frozen_result = results[0]
 		finish_session()
@@ -2781,14 +2824,12 @@ func refresh_hud() -> void:
 	if not damage.is_empty(): condition += ("     " if not condition.is_empty() else "")+damage
 	hud.show_race(pos_label,lap_label,Profile.clock_time(timing),record,banner,player.speed,player.gear,player.rpm,condition)
 
-# Back to the page a replay was watched from once it ends, the cars put back where they were;
-# the race runs on again if it was running.
 # A hit on the player's car at least this hard, in metres a second, is kept to watch again.
 const HEAVY_HIT := 12.0
+# Back to the page a replay was watched from once it ends. The replay leaves the game paused or
+# running as it was, so after the finish the rivals race on to the line while it plays.
 var replay_page := "pause"
 var replay_hud := true
-var replay_paused := true
 func replay_finished() -> void:
 	hud.visible = replay_hud
 	menu.show_page(replay_page)
-	get_tree().paused = replay_paused
