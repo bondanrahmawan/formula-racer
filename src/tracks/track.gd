@@ -805,6 +805,9 @@ const Trackside := preload("res://src/tracks/trackside.gd")
 const Town := preload("res://src/tracks/town.gd")
 var trackside_furniture := true
 var service_vehicles := false
+# Ground under a circuit's own large buildings, as bounding boxes on the plan: trackside pieces
+# and town blocks keep off it. The buildings' meshes are too large for them to find it there.
+var taken_ground: Array[Rect2] = []
 # Woodland (woodland.gd): the circuit's old tree count sets how much ground is wooded, and the
 # species mix by weight.
 const Woodland := preload("res://src/tracks/woodland.gd")

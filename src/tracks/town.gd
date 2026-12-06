@@ -43,6 +43,7 @@ func _init(owner, seed_value: int) -> void:
 	towers = track.night_material(Color.WHITE,Color("#4a3c28"))
 
 func build() -> void:
+	for rect: Rect2 in track.taken_ground: claim(rect)
 	var into: Transform3D = track.global_transform.affine_inverse()
 	for pose: Transform3D in track.scenery.box_poses:
 		take(pose*AABB(Vector3(-0.5,-0.5,-0.5),Vector3.ONE))

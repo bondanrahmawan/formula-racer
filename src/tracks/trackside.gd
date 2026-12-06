@@ -79,6 +79,7 @@ func build() -> void:
 
 # Footprints of the scenery already built, so nothing new stands on it.
 func mark_taken() -> void:
+	for rect: Rect2 in track.taken_ground: mark(rect)
 	var into: Transform3D = track.global_transform.affine_inverse()
 	for pose: Transform3D in track.scenery.box_poses:
 		take(pose*AABB(Vector3(-0.5,-0.5,-0.5),Vector3.ONE))
