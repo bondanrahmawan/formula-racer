@@ -25,7 +25,10 @@ var paint: StandardMaterial3D
 var people: ShaderMaterial
 var flags: ShaderMaterial
 var person: ArrayMesh
-var taken: Array[Rect2] = []
+# Footprints already taken, kept in BUCKET-metre squares, each listing the footprints that
+# reach into it.
+const BUCKET := 64.0
+var taken := {}
 
 func _init(owner) -> void:
 	track = owner
@@ -72,6 +75,7 @@ func build() -> void:
 	build_paddock()
 	build_car_park()
 	build_footbridges()
+	build_service_roads()
 
 # Footprints of the scenery already built, so nothing new stands on it.
 func mark_taken() -> void:
@@ -85,15 +89,24 @@ func mark_taken() -> void:
 
 func take(box: AABB) -> void:
 	if box.size.x>120.0 or box.size.z>120.0 or box.size.y<0.3: return
-	taken.append(Rect2(box.position.x,box.position.z,box.size.x,box.size.z))
+	mark(Rect2(box.position.x,box.position.z,box.size.x,box.size.z))
 
 func room_for(centre: Vector3, half: Vector2, frame: Basis) -> bool:
 	var reach := absf(frame.x.x)*half.x+absf(frame.z.x)*half.y
 	var depth := absf(frame.x.z)*half.x+absf(frame.z.z)*half.y
 	var area := Rect2(centre.x-reach,centre.z-depth,reach*2.0,depth*2.0)
-	for rect in taken:
-		if rect.intersects(area): return false
+	for z in range(floori(area.position.y/BUCKET),floori(area.end.y/BUCKET)+1):
+		for x in range(floori(area.position.x/BUCKET),floori(area.end.x/BUCKET)+1):
+			for rect: Rect2 in taken.get(Vector2i(x,z),[]):
+				if rect.intersects(area): return false
 	return true
+
+func mark(rect: Rect2) -> void:
+	for z in range(floori(rect.position.y/BUCKET),floori(rect.end.y/BUCKET)+1):
+		for x in range(floori(rect.position.x/BUCKET),floori(rect.end.x/BUCKET)+1):
+			var key := Vector2i(x,z)
+			if not taken.has(key): taken[key] = []
+			taken[key].append(rect)
 
 # Ground level lane metres beside station s, past the embankment as well.
 func ground(s: float, lane: float) -> Vector3:
@@ -118,7 +131,7 @@ func allowed(s: float, lane: float, place: Transform3D, half: Vector2) -> bool:
 func claim(place: Transform3D, half: Vector2) -> void:
 	var reach := absf(place.basis.x.x)*half.x+absf(place.basis.z.x)*half.y
 	var depth := absf(place.basis.x.z)*half.x+absf(place.basis.z.z)*half.y
-	taken.append(Rect2(place.origin.x-reach,place.origin.z-depth,reach*2.0,depth*2.0))
+	mark(Rect2(place.origin.x-reach,place.origin.z-depth,reach*2.0,depth*2.0))
 
 func put(place: Transform3D, at: Vector3, size: Vector3, tint: Color, grounded := false, extra := false) -> void:
 	track.scenery.add_box(size,place*Transform3D(Basis.IDENTITY,at),paint,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,grounded,tint,extra)
@@ -228,6 +241,8 @@ func build_spectators(bend: Vector2, side: float) -> bool:
 	var zone := frame((from+to)*0.5,side*(near+far)*0.5)
 	claim(zone,Vector2((far-near)*0.5,(to-from)*0.5))
 	track.landmark_zones.append(Vector3(from,to,side))
+	# The crowd is heard here as at the grandstands.
+	track.crowd_spots.append(zone.origin+Vector3.UP*2.0)
 	return true
 
 # A pitched-roof tent, its canvas lit from inside at night.
@@ -336,3 +351,62 @@ func build_footbridge(s: float) -> void:
 		claim(frame(s,lane),Vector2(1.5,2.0))
 	track.landmark_zones.append(Vector3(s-30.0,s+30.0,-1.0))
 	track.landmark_zones.append(Vector3(s-30.0,s+30.0,1.0))
+
+# A service road for the marshals' and rescue vehicles behind the barrier along the straights,
+# SERVICE_LANE metres beyond it, with lamp posts on its far side that light at night. It is laid
+# in pieces that follow the ground, on one side of each straight, and only where a run of at
+# least SERVICE_RUN metres is free.
+const SERVICE_LANE := 11.0
+const SERVICE_WIDTH := 4.0
+const SERVICE_PIECE := 8.0
+const SERVICE_RUN := 120.0
+const LAMP_SPACING := 48.0
+const ASPHALT := Color("#55585b")
+func build_service_roads() -> void:
+	var used := {}
+	for side: float in [-track.pit_side,track.pit_side]:
+		var lane: float = side*(track.BARRIER+SERVICE_LANE)
+		var run: Array[float] = []
+		var s: float = track.LINE
+		while s<track.LINE+track.length_m:
+			var piece := int((s-track.LINE)/SERVICE_PIECE)
+			var place := frame(s+SERVICE_PIECE*0.5,lane)
+			var ok: bool = not used.has(piece) and absf(track.turn_ahead(s-20.0,SERVICE_PIECE+40.0))<0.06
+			ok = ok and allowed(s+SERVICE_PIECE*0.5,lane,place,Vector2(SERVICE_WIDTH*0.5+0.5,SERVICE_PIECE*0.5+1.0))
+			if ok:
+				run.append(s)
+			else:
+				lay_service_road(run,lane,side,used)
+				run = []
+			s += SERVICE_PIECE
+		lay_service_road(run,lane,side,used)
+
+func lay_service_road(run: Array[float], lane: float, side: float, used: Dictionary) -> void:
+	if run.size()*SERVICE_PIECE<SERVICE_RUN: return
+	var head: StandardMaterial3D = track.night_material(Color("#d9d8d0"),Color("#ffe2a8"))
+	var steel := Color("#8a9194")
+	var shadows := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var since_lamp := LAMP_SPACING*0.5
+	for s in run:
+		used[int((s-track.LINE)/SERVICE_PIECE)] = true
+		var a := ground(s,lane)
+		var b := ground(s+SERVICE_PIECE,lane)
+		var middle := s+SERVICE_PIECE*0.5
+		var ahead := (b-a).normalized()
+		var tilt: Vector3 = ground(middle,lane+side*SERVICE_WIDTH*0.5)-ground(middle,lane-side*SERVICE_WIDTH*0.5)
+		var across := (tilt-ahead*tilt.dot(ahead)).normalized()
+		var up := ahead.cross(across)
+		if up.y<0.0:
+			across = -across
+			up = -up
+		var centre := (a+b)*0.5+up*0.02
+		track.scenery.add_box(Vector3(SERVICE_WIDTH,0.3,SERVICE_PIECE+0.4),Transform3D(Basis(across,up,ahead),centre),paint,shadows,false,ASPHALT)
+		claim(frame(middle,lane),Vector2(SERVICE_WIDTH*0.5+0.5,SERVICE_PIECE*0.5+1.0))
+		since_lamp += SERVICE_PIECE
+		if since_lamp<LAMP_SPACING: continue
+		since_lamp = 0.0
+		# A lamp post on the far side, its arm reaching back over the road.
+		var post := frame(middle,lane+side*(SERVICE_WIDTH*0.5+0.8))
+		put(post,Vector3(0,4.0,0),Vector3(0.16,8.0,0.16),steel,true)
+		put(post,Vector3(-1.0,7.95,0),Vector3(2.1,0.1,0.1),steel)
+		track.scenery.add_box(Vector3(0.9,0.16,0.45),post*Transform3D(Basis.IDENTITY,Vector3(-1.9,7.85,0)),head,shadows)

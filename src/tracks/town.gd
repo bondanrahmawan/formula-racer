@@ -20,6 +20,16 @@ var rng := RandomNumberGenerator.new()
 var walls: StandardMaterial3D
 var windows: StandardMaterial3D
 var dark_windows: StandardMaterial3D
+var towers: StandardMaterial3D
+# The town's style, which a circuit may change before build(): wall colours, the share of blocks
+# with pitched roofs, the share of plots left empty, floors of an ordinary block, and the share
+# and floors of tall ones.
+var wall_colours: Array = WALLS
+var pitched_share := 0.45
+var empty_share := 0.06
+var floors := Vector2i(3,8)
+var tall_share := 0.12
+var tall_floors := Vector2i(10,18)
 
 func _init(owner, seed_value: int) -> void:
 	track = owner
@@ -27,6 +37,8 @@ func _init(owner, seed_value: int) -> void:
 	walls = track.material(Color.WHITE)
 	windows = track.night_material(Color("#5d7480"),Color("#ffd99a"))
 	dark_windows = track.material(Color("#4f636c"))
+	# From afar a tower's many lit windows blur into a faint glow over its whole face.
+	towers = track.night_material(Color.WHITE,Color("#4a3c28"))
 
 func build() -> void:
 	var into: Transform3D = track.global_transform.affine_inverse()
@@ -41,7 +53,7 @@ func build() -> void:
 	var spin := rng.randf_range(0,PI*0.5)
 	for z in range(floori(size.z/PLOT)):
 		for x in range(floori(size.x/PLOT)):
-			if rng.randf()<0.06: continue
+			if rng.randf()<empty_share: continue
 			var at := corner+(Vector2(x,z)+Vector2(rng.randf_range(0.3,0.7),rng.randf_range(0.3,0.7)))*PLOT
 			var width := rng.randf_range(14.0,24.0)
 			var depth := rng.randf_range(14.0,24.0)
@@ -80,7 +92,7 @@ func plot(at: Vector2, width: float, depth: float, yaw: float) -> void:
 			corners.append(track.forest_floor(c))
 	var reach := maxf(width,depth)*0.71
 	var area := Rect2(at.x-reach,at.y-reach,reach*2.0,reach*2.0)
-	if is_taken(area): return
+	if not track.town_allowed(Vector3(at.x,0,at.y)) or is_taken(area): return
 	var gap: float = track.half_width+ROAD_GAP+reach
 	if not track.clear_of_road(Vector3(at.x,0,at.y),gap): return
 	var extra: bool = track.clear_of_road(Vector3(at.x,0,at.y),gap+NEAR_TOWN)
@@ -89,22 +101,22 @@ func plot(at: Vector2, width: float, depth: float, yaw: float) -> void:
 	for c in corners:
 		low = minf(low,c.y)
 		high = maxf(high,c.y)
-	var floors := rng.randi_range(3,8)
-	if rng.randf()<0.12: floors = rng.randi_range(10,18)
-	var height := floors*FLOOR+1.0
+	var storeys := rng.randi_range(floors.x,floors.y)
+	if rng.randf()<tall_share: storeys = rng.randi_range(tall_floors.x,tall_floors.y)
+	var height := storeys*FLOOR+1.0
 	var base := low-0.6
 	var top := high+height
 	var pose := Transform3D(turn,Vector3(at.x,(base+top)*0.5,at.y))
-	var colour: Color = WALLS[rng.randi_range(0,WALLS.size()-1)]
+	var colour: Color = wall_colours[rng.randi_range(0,wall_colours.size()-1)]
 	var shadows := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	track.scenery.add_box(Vector3(width,top-base,depth),pose,walls,shadows,true,colour,extra,CELL)
 	# A band of windows round each floor above the slope's highest corner.
-	for k in range(floors):
+	for k in range(storeys):
 		var y := high+1.0+k*FLOOR+1.2
 		var lit := rng.randf()<0.55
 		track.scenery.add_box(Vector3(width+0.12,1.0,depth+0.12),Transform3D(turn,Vector3(at.x,y,at.y)),
 			windows if lit else dark_windows,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,Color.WHITE,extra,CELL)
-	if rng.randf()<0.45:
+	if rng.randf()<pitched_share:
 		# Terracotta roof: two slopes meeting along the block's length.
 		for side: float in [-1.0,1.0]:
 			var slope := turn*Basis(Vector3.BACK,-side*0.45)
@@ -115,3 +127,49 @@ func plot(at: Vector2, width: float, depth: float, yaw: float) -> void:
 		if rng.randf()<0.4:
 			track.scenery.add_box(Vector3(width*0.3,2.4,depth*0.3),Transform3D(turn,Vector3(at.x,top+1.2,at.y)),walls,shadows,false,colour,extra,CELL)
 	claim(Rect2(at.x-reach-2.0,at.y-reach-2.0,reach*2.0+4.0,reach*2.0+4.0))
+
+# Distant towers of a city beyond the circuit's ground, between two bearings in degrees clockwise
+# from north, from near to far metres past the ground's edge, thickest about the middle bearing.
+# Heights run from lowest to highest metres, few of them tall. They cast no shadows, are drawn at
+# any distance, and their faces glow faintly at night. Their feet are sunk below the ground's edge
+# so that they meet the low hills beyond it.
+const SKYLINE_CELL := 800.0
+const GLASS := [Color("#7f95a1"),Color("#62798a"),Color("#93a6b0"),Color("#55697a")]
+const STONE := [Color("#d2c9b8"),Color("#bdb6aa"),Color("#ddd5c4"),Color("#a9a49b")]
+func skyline(from_bearing: float, to_bearing: float, near: float, far: float, count: int, lowest: float, highest: float) -> void:
+	var middle := Vector2(track.ground_centre.x,track.ground_centre.z)
+	var half := Vector2(track.ground_size.x,track.ground_size.z)*0.5
+	var north: Vector2 = track.north
+	var east := Vector2(-north.y,north.x)
+	var span := fposmod(to_bearing-from_bearing,360.0)
+	var shadows := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var placed := 0
+	var tries := 0
+	while placed<count and tries<count*8:
+		tries += 1
+		var bearing := deg_to_rad(from_bearing+clampf(rng.randfn(0.5,0.22),0.0,1.0)*span)
+		var out := north*cos(bearing)+east*sin(bearing)
+		var rim := minf(half.x/maxf(absf(out.x),0.001),half.y/maxf(absf(out.y),0.001))
+		var edge := middle+out*(rim-5.0)
+		var level: float = track.forest_floor(Vector3(edge.x,0,edge.y)).y
+		var at := middle+out*(rim+rng.randf_range(near,far))
+		var width := rng.randf_range(18.0,38.0)
+		var depth := rng.randf_range(18.0,38.0)
+		var reach := maxf(width,depth)*0.71+6.0
+		var area := Rect2(at.x-reach,at.y-reach,reach*2.0,reach*2.0)
+		if is_taken(area): continue
+		claim(area)
+		placed += 1
+		var height := lerpf(lowest,highest,pow(rng.randf(),2.2))
+		var base := level-20.0
+		var turn := Basis(Vector3.UP,atan2(out.x,out.y)+rng.randf_range(-0.2,0.2))
+		var glass := rng.randf()<0.55
+		var colour: Color = (GLASS if glass else STONE)[rng.randi_range(0,3)]
+		var top := level+height
+		track.scenery.add_box(Vector3(width,top-base,depth),Transform3D(turn,Vector3(at.x,(base+top)*0.5,at.y)),towers,shadows,false,colour,false,SKYLINE_CELL)
+		# A narrower crown on some, and a plant room on the roof of the rest.
+		if rng.randf()<0.35:
+			var crown := height*rng.randf_range(0.12,0.25)
+			track.scenery.add_box(Vector3(width*0.6,crown,depth*0.6),Transform3D(turn,Vector3(at.x,top+crown*0.5,at.y)),towers,shadows,false,colour.darkened(0.08),false,SKYLINE_CELL)
+		else:
+			track.scenery.add_box(Vector3(width*0.4,4.0,depth*0.4),Transform3D(turn,Vector3(at.x,top+2.0,at.y)),walls,shadows,false,Color("#6d7378"),false,SKYLINE_CELL)

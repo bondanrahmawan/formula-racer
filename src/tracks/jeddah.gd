@@ -133,6 +133,36 @@ func build_scenery() -> void:
 	build_sea()
 	build_towers()
 	build_hospitality()
+	build_city()
+
+# Low white and sand-coloured blocks of the city fill the ground inland of the circuit, and
+# towers rise beyond it to the east and north-east.
+func build_city() -> void:
+	var city := Town.new(self,2021)
+	city.wall_colours = [Color("#e2dac8"),Color("#d6cab2"),Color("#c9bb9d"),Color("#e6e0d2"),Color("#bdaf94"),Color("#d3c6ab")]
+	city.pitched_share = 0.0
+	city.empty_share = 0.2
+	city.floors = Vector2i(2,5)
+	city.tall_share = 0.08
+	city.tall_floors = Vector2i(8,14)
+	city.build()
+	city.skyline(30.0,150.0,150.0,1300.0,55,30.0,150.0)
+
+# East of the whole circuit, measured in 40 m bands from south to north: the city lies inland, and
+# the sea and the lagoon to the west of it.
+const INLAND_BAND := 40.0
+var inland_edge := {}
+func town_allowed(location: Vector3) -> bool:
+	var east := Vector2(-north.y,north.x)
+	if inland_edge.is_empty():
+		for point in centres:
+			var at := Vector2(point.x,point.z)
+			var band := floori(at.dot(north)/INLAND_BAND)
+			for k in range(band-1,band+2):
+				inland_edge[k] = maxf(inland_edge.get(k,-INF),at.dot(east))
+	var spot := Vector2(location.x,location.z)
+	var key := floori(spot.dot(north)/INLAND_BAND)
+	return inland_edge.has(key) and spot.dot(east)>inland_edge[key]
 
 # The Red Sea lies west of the return leg along the corniche, on the driver's right there.
 func build_sea() -> void:

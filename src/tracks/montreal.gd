@@ -241,6 +241,11 @@ func build_scenery() -> void:
 	build_wall_of_champions()
 	build_casino()
 	build_biosphere()
+	# Downtown's towers across the river to the north-west, the tallest about 200 m, and the low
+	# blocks of the south shore.
+	var city := Town.new(self,1967)
+	city.skyline(285.0,335.0,300.0,1200.0,45,40.0,200.0)
+	city.skyline(70.0,220.0,600.0,1600.0,25,12.0,40.0)
 	# Maple, ash and willow across the island park.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1978

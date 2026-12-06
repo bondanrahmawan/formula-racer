@@ -7,6 +7,9 @@ extends RefCounted
 # air drag lost to a car ahead, and aero_front as the front share of the downforce.
 const BIN := 2.0
 const CHANNELS := ["speed","throttle","brake","steer","gear","rpm","lateral_g","long_g","slide","tow","aero_front"]
+# Also kept, though older saved laps lack it: lane, the car's offset from the centreline in
+# metres (positive right), which the Time Trial ghost drives along.
+const EXTRA := ["lane"]
 const G := 9.81
 # The lap being recorded, its number, and the session's best clean lap.
 var lap := {}
@@ -26,7 +29,7 @@ func reset() -> void:
 
 static func empty() -> Dictionary:
 	var data := {}
-	for channel: String in CHANNELS: data[channel] = PackedFloat32Array()
+	for channel: String in CHANNELS+EXTRA: data[channel] = PackedFloat32Array()
 	return data
 
 static func samples(data: Dictionary) -> int:
@@ -60,12 +63,12 @@ func record(car: Node, distance: float, before: float, length_m := INF) -> void:
 	for i in range(4): slide = maxf(slide,car.wheel_slide[i])
 	var now := {"speed":car.speed,"throttle":car.gas,"brake":car.brake_pedal,"steer":car.wheel_angle,
 		"gear":float(car.gear),"rpm":car.rpm,"lateral_g":car.lateral_accel/G,"long_g":car.long_accel/G,
-		"slide":slide,"tow":car.tow,"aero_front":car.aero_front}
+		"slide":slide,"tow":car.tow,"aero_front":car.aero_front,"lane":car.lane}
 	var count := samples(lap)
 	while count*BIN<=distance and count*BIN<length_m:
 		var share := 1.0
 		if not previous.is_empty() and distance>before: share = clampf((count*BIN-before)/(distance-before),0.0,1.0)
-		for channel: String in CHANNELS:
+		for channel: String in CHANNELS+EXTRA:
 			var value: float = now[channel]
 			if share<1.0:
 				if channel=="gear": value = previous[channel] if share<0.5 else value

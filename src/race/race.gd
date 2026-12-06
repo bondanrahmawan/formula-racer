@@ -169,6 +169,10 @@ var final_saved := false
 var classification_clock := 0.0
 const Guide := preload("res://src/race/racing_guide.gd")
 var guide := Guide.new()
+const GhostCar := preload("res://src/race/ghost_car.gd")
+var ghost := GhostCar.new()
+const Replay := preload("res://src/race/replay.gd")
+var replay := Replay.new()
 var guide_key := ""
 var guide_water_step := -1
 # The player's own speed plan, for the racing-line guide and the driving-school targets.
@@ -303,6 +307,9 @@ func _ready() -> void:
 	add_child(sun)
 	add_child(effects)
 	add_child(guide)
+	add_child(ghost)
+	add_child(replay)
+	replay.finished.connect(replay_finished)
 	sounds = {"engine":Sound.engine_sample(true),"engine_low":Sound.engine_sample(true,true),"engine_off":Sound.engine_sample(false),"exhaust":Sound.exhaust_sample(),"turbo":Sound.turbo_sample(),"curb":Sound.curb_sample(),"shift":Sound.shift_sample(),"pop":Sound.pop_sample(),"tires":Sound.tire_sample(),"impact":Sound.impact_sample()}
 	configure_grid()
 	add_child(camera)
@@ -494,7 +501,12 @@ func build_crowd() -> void:
 		voice.volume_db = linear_to_db(maxf(float(profile.options.effects)*0.3,0.00001))
 		track.add_child(voice)
 		crowd_voices.append(voice)
-		if ambience_on and DisplayServer.get_name()!="headless": voice.play()
+		if ambience_on and DisplayServer.get_name()!="headless": play_crowd(voice)
+
+# Starts a crowd voice at a point in the loop set by where it stands, so that crowds near each other
+# do not swell and cheer in step.
+func play_crowd(voice: AudioStreamPlayer3D) -> void:
+	voice.play(fposmod(voice.position.x*0.37+voice.position.z*0.11,crowd_stream.get_length()))
 
 func plan_rivals() -> void:
 	var skill := int(profile.options.rival_skill)
@@ -674,7 +686,7 @@ var ambience_on := false
 func start_ambience() -> void:
 	ambience_on = true
 	if DisplayServer.get_name()=="headless": return
-	for voice in crowd_voices: voice.play()
+	for voice in crowd_voices: play_crowd(voice)
 	for voice in [wind_voice,fast_wind_voice,road_voice]:
 		voice.volume_db = -80
 		voice.play()
@@ -752,6 +764,8 @@ func reset_grid() -> void:
 	trial_reference_best = 0.0
 	telemetry.reset()
 	telemetry_reference = {}
+	ghost.visible = false
+	replay.clear()
 	menu.graph = {}
 	if mode=="trial" and not wet:
 		var saved: PackedFloat32Array = profile.best_traces.get(profile.circuit,PackedFloat32Array())
@@ -933,6 +947,22 @@ func record_lap(previous: float, dt: float) -> void:
 	if clock.valid and reference.size()>0:
 		var then := time_at(reference,d,TRACE_BIN)
 		if not is_nan(then): delta = (elapsed-clock.lap_start)-then
+
+# The Time Trial ghost drives the lap the delta is measured against: the saved personal best,
+# or this session's best lap until there is one, from its start at each crossing of the line.
+func update_ghost() -> void:
+	var clock := clocks[0]
+	var player := cars[0]
+	if mode!="trial" or not profile.options.ghost or clock.lap<1 or finished:
+		ghost.visible = false
+		return
+	ghost.learn_ride(track,player,player.s,player.lane)
+	var times := best_trace()
+	var saved: PackedFloat32Array = profile.best_traces.get(profile.circuit,PackedFloat32Array())
+	var data: Dictionary = profile.best_telemetry.get(profile.circuit,{}) if saved.size()>=floori(track.length_m/TRACE_BIN)-2 else telemetry.best
+	ghost.set_team(team_ids[0])
+	var start := Track.LINE+(clock.lap-1)*track.length_m
+	ghost.follow(track,times,TRACE_BIN,data.get("lane",PackedFloat32Array()),Telemetry.BIN,elapsed-clock.lap_start,start,player)
 
 # The saved personal-best lap when it covers this circuit, otherwise this session's best lap.
 func best_trace() -> PackedFloat32Array:
@@ -1402,6 +1432,7 @@ func open_pause() -> void:
 	if session_active and not menu.visible:
 		radio.dismiss()
 		stop_rumble()
+		menu.can_replay = replay.has_frames()
 		get_tree().paused = true
 		menu.show_page("pause")
 
@@ -1496,6 +1527,11 @@ func menu_command(action: String) -> void:
 			get_tree().paused = false
 			if action=="recover": recover(0)
 		"end_trial": finish_session()
+		"replay":
+			menu.visible = false
+			hud.visible = false
+			ghost.visible = false
+			replay.play(track,cars)
 		"home": open_home()
 		"quit": get_tree().quit()
 
@@ -2245,6 +2281,7 @@ func update_progress(i: int,dt: float) -> void:
 		if not is_nan(clock.sector_delta): split += "   %s%.3f" % ["+" if clock.sector_delta>=0 else "-",absf(clock.sector_delta)]
 		notify_driver(split)
 	if i==0 and (mode=="trial" or mode=="qualify"): record_lap(previous,dt)
+	if i==0: update_ghost()
 	if i>0 and pit_phase[i]==0:
 		var reversed := car.global_transform.basis.z.dot(track.direction(car.s)) < -0.35
 		if car.speed<1 or reversed: clock.stalled += dt
@@ -2292,6 +2329,7 @@ func _physics_process(dt: float) -> void:
 		control.update(dt)
 		update_weather(dt)
 		if mode=="qualify" and not qualifying_final: run_qualifying(dt)
+	if countdown<=0: replay.record(cars,dt)
 	update_air()
 	var arrivals := false
 	for i in range(cars.size()):
@@ -2734,3 +2772,8 @@ func refresh_hud() -> void:
 	if not clock.retired.is_empty(): damage = "RETIRED · "+str(RETIRE_REASONS[clock.retired]).to_upper()
 	if not damage.is_empty(): condition += ("     " if not condition.is_empty() else "")+damage
 	hud.show_race(pos_label,lap_label,Profile.clock_time(timing),record,banner,player.speed,player.gear,player.rpm,condition)
+
+# Back to the pause menu once a replay ends, the cars put back where they were.
+func replay_finished() -> void:
+	hud.visible = true
+	menu.show_page("pause")

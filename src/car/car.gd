@@ -302,6 +302,13 @@ var brake_front := BRAKE_FRONT_SHARE
 var shifts := 0
 var last_shift_up := true
 var rain_flash := 0.0
+# Brake heat from 0 (cold) to 1: it builds with braking power and cools over a few seconds, and
+# above GLOW_HEAT the discs glow orange.
+var brake_heat := 0.0
+var discs := StandardMaterial3D.new()
+const HEAT_RATE := 0.012
+const COOLING := 0.7
+const GLOW_HEAT := 0.35
 var rear_lamp: MeshInstance3D
 var lamp_on := StandardMaterial3D.new()
 var lamp_off := StandardMaterial3D.new()
@@ -391,7 +398,11 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 	hub.height = 0.025
 	hub.rings = 0
 	hub.radial_segments = 12
-	hub.material = carbon
+	discs.albedo_color = carbon.albedo_color
+	discs.emission = Color("#ff6a1f")
+	discs.emission_enabled = true
+	discs.emission_energy_multiplier = 0.0
+	hub.material = discs
 	var stripe := TorusMesh.new()
 	stripe.inner_radius = WHEEL_RADIUS*0.79
 	stripe.outer_radius = WHEEL_RADIUS*0.87
@@ -1198,6 +1209,8 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 			update_wishbones(i)
 		turned[i] = fposmod(turned[i]+spin[i]*dt,TAU)
 		spin_nodes[i].rotation.x = turned[i]
+	brake_heat = clampf(brake_heat+(brake_pedal*absf(speed)*HEAT_RATE-brake_heat*COOLING)*dt,0.0,1.0)
+	discs.emission_energy_multiplier = 3.0*smoothstep(GLOW_HEAT,1.0,brake_heat)
 	rain_flash = fmod(rain_flash+dt,0.46)
 	rear_lamp.material_override = lamp_on if pedal>0.15 or (wetness>0.2 and rain_flash<0.29) else lamp_off
 	# What this tick's forces and gravity will change the velocity by, for the next hit check.

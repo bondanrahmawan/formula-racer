@@ -40,6 +40,7 @@ const OPTIONS := {
 	"fps_counter":["Frame counter","Frames per second, with the average and slowest frame time over the last two seconds."],
 	"camera_shake":["Camera shake","Curbs, grass and impacts shake the camera."],
 	"name_tags":["Rival name tags","Rival names float over the cars near you in a race."],
+	"ghost":["Time Trial ghost","A see-through car drives the lap you are chasing: your personal best, or the session's best lap until you have one."],
 }
 # The row on the parent page that a page is reached from, for Back when no page opened it.
 const PARENT_ROW := {"settings":"settings","controls":"remap","circuits":"circuit","teams":"team","setup":"setup","driver":"driver","race_options":"race_options","credits":"credits","school":"school","history":"history","new_season":"championship"}
@@ -75,6 +76,8 @@ var strip: HBoxContainer
 var help := Label.new()
 # Set by the race: a championship round is in progress, and the circuit of the next round.
 var championship := false
+# Whether the pause menu offers a replay of the last seconds.
+var can_replay := false
 var season_next := ""
 var history_return := "home"
 var history_index := 0
@@ -453,6 +456,7 @@ func build(which: String, restore_scroll := -1) -> void:
 		"pause":
 			return_page = "pause"
 			command("Resume","resume")
+			if can_replay: command("Replay last 30 seconds","replay")
 			if mode!="school": command("Return car to track","recover")
 			if not (championship and mode=="race"): command("Restart session","restart")
 			if mode=="trial": command("Finish Time Trial","end_trial")
@@ -656,7 +660,7 @@ func build_settings() -> void:
 	section("AUDIO")
 	for key in ["engine","radio_volume","effects","music"]: option(key)
 	section("DISPLAY")
-	for key in ["detail","fullscreen","frame_limit","fps_counter","camera_shake","name_tags"]: option(key)
+	for key in ["detail","fullscreen","frame_limit","fps_counter","camera_shake","name_tags","ghost"]: option(key)
 	button("Back",back,"back")
 
 func build_setup() -> void:
@@ -811,7 +815,7 @@ func option_values(key: String) -> Array:
 		"sensitivity": return [0.5,0.75,1.0,1.25,1.5]
 		"dead_zone": return [0.05,0.12,0.20,0.30]
 		"engine","radio_volume","effects","music": return [0.0,0.2,0.4,0.6,0.8,1.0]
-		"steering_aid","traction_aid","abs","stability_aid","vibration","camera_shake","name_tags","qualifying": return [true,false]
+		"steering_aid","traction_aid","abs","stability_aid","vibration","camera_shake","name_tags","ghost","qualifying": return [true,false]
 		"fullscreen","fps_counter": return [false,true]
 	return []
 
@@ -821,7 +825,7 @@ func shown_value(key: String) -> String:
 		"start_tyre": return Profile.Tyres.description(int(val))
 		"detail": return "Standard" if val else "Low"
 		"rival_skill": return str(Profile.SKILL_NAMES[int(val)])
-		"fullscreen","steering_aid","traction_aid","abs","stability_aid","vibration","camera_shake","name_tags","fps_counter","qualifying": return "On" if val else "Off"
+		"fullscreen","steering_aid","traction_aid","abs","stability_aid","vibration","camera_shake","name_tags","ghost","fps_counter","qualifying": return "On" if val else "Off"
 		"frame_limit": return str(Profile.FRAME_NAMES[int(val)])
 		"radio_volume","effects","engine","dead_zone","music": return "%d%%" % roundi(float(val)*100)
 		"racing_line": return str(Profile.LINE_NAMES[int(val)])

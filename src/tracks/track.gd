@@ -172,6 +172,7 @@ func _ready() -> void:
 	tree_material.shader = TREE_SHADER
 	tree_material.set_shader_parameter("wet",wet)
 	build_layout()
+	bucket_road()
 	set_air(usual_temp_c,Vector3.ZERO)
 	build_bank_into()
 	build_elevation()
@@ -959,11 +960,28 @@ func in_landmark_zone(s: float, side: float) -> bool:
 		if signf(side)==zone.z and fposmod(s-zone.x,length_m)<=zone.y-zone.x: return true
 	return false
 
-# True when a point is at least margin metres from every part of the road.
+# True when a point is at least margin metres from every part of the road: from every third
+# centreline point. Once the layout is built, those points are kept in ROAD_BUCKET-metre squares
+# so that only the squares within margin are searched.
+const ROAD_BUCKET := 64.0
+var road_buckets := {}
 func clear_of_road(location: Vector3, margin: float) -> bool:
-	for j in range(0,centres.size(),3):
-		if Vector2(centres[j].x-location.x,centres[j].z-location.z).length_squared()<margin*margin: return false
+	if road_buckets.is_empty():
+		for j in range(0,centres.size(),3):
+			if Vector2(centres[j].x-location.x,centres[j].z-location.z).length_squared()<margin*margin: return false
+		return true
+	for z in range(floori((location.z-margin)/ROAD_BUCKET),floori((location.z+margin)/ROAD_BUCKET)+1):
+		for x in range(floori((location.x-margin)/ROAD_BUCKET),floori((location.x+margin)/ROAD_BUCKET)+1):
+			for point: Vector2 in road_buckets.get(Vector2i(x,z),[]):
+				if Vector2(point.x-location.x,point.y-location.z).length_squared()<margin*margin: return false
 	return true
+
+func bucket_road() -> void:
+	road_buckets = {}
+	for j in range(0,centres.size(),3):
+		var key := Vector2i(floori(centres[j].x/ROAD_BUCKET),floori(centres[j].z/ROAD_BUCKET))
+		if not road_buckets.has(key): road_buckets[key] = []
+		road_buckets[key].append(Vector2(centres[j].x,centres[j].z))
 
 # A box standing on the ground beside station s, turned to the road; null where it would
 # reach within reach metres of any part of the road.
@@ -1242,14 +1260,23 @@ func verge_floor(s: float, lane: float) -> Vector3:
 func barrier_allowed(s: float, side: float) -> bool:
 	return not (side*pit_side>0 and pit_approach(s)>=-8.0 and pit_approach(s)<pit_length()+8.0)
 
-# Tyre walls along both sides of the lap, BARRIER metres out: a striped belt on the face toward
-# the road and dark tyres on top. A wall is left out beside the pit lane, and wherever it would
-# come within BARRIER-1.2 metres of the centreline of another part of the road, such as the
-# inside of a hairpin or a nearby straight, so it never stands on a road.
+# Whether the barrier at station s is a tyre wall rather than a steel guardrail.
+func tyres_at(_s: float) -> bool:
+	return true
+
+const ARMCO := Color("#8b9296")
+const ARMCO_POST := Color("#5f666b")
+
+# Barriers along both sides of the lap, BARRIER metres out. Where tyres_at says so it is a tyre
+# wall: a striped belt on the face toward the road and dark tyres on top; elsewhere it is a steel
+# guardrail of two rails on posts, its rails' face where the tyre wall's would be, and the same
+# to the cars. A barrier is left out beside the pit lane, and wherever it would come within
+# BARRIER-1.2 metres of the centreline of another part of the road, such as the inside of a
+# hairpin or a nearby straight, so it never stands on a road.
 func build_barriers() -> void:
-	var belts := [SurfaceTool.new(),SurfaceTool.new(),SurfaceTool.new()]
-	var colours := [Color("#c8423a"),Color("#ebe6d8"),Color("#26272b")]
-	for k in range(3):
+	var belts := [SurfaceTool.new(),SurfaceTool.new(),SurfaceTool.new(),SurfaceTool.new(),SurfaceTool.new()]
+	var colours := [Color("#c8423a"),Color("#ebe6d8"),Color("#26272b"),ARMCO,ARMCO_POST]
+	for k in range(belts.size()):
 		belts[k].begin(Mesh.PRIMITIVE_TRIANGLES)
 		belts[k].set_material(material(colours[k]))
 	var faces := PackedVector3Array()
@@ -1264,15 +1291,18 @@ func build_barriers() -> void:
 			var rise := Vector3.UP*(BARRIER_HEIGHT+0.4)
 			var toward: Vector3 = -across((s+end)*0.5)*side
 			var depth: Vector3 = -toward*0.7
-			wall_face(belts[0 if i%4<2 else 1],a,b,a+rise,b+rise,toward)
-			wall_face(belts[2],a+rise,b+rise,a+rise+depth,b+rise+depth,Vector3.UP)
-			wall_face(belts[2],a+depth,b+depth,a+rise+depth,b+rise+depth,-toward)
+			if tyres_at((s+end)*0.5):
+				wall_face(belts[0 if i%4<2 else 1],a,b,a+rise,b+rise,toward)
+				wall_face(belts[2],a+rise,b+rise,a+rise+depth,b+rise+depth,Vector3.UP)
+				wall_face(belts[2],a+depth,b+depth,a+rise+depth,b+rise+depth,-toward)
+			else:
+				build_guardrail(belts[3],belts[4],a+Vector3.UP*0.4,b+Vector3.UP*0.4,toward)
 			faces.append_array(PackedVector3Array([a,b,a+rise,b,b+rise,a+rise]))
 	if faces.is_empty(): return
 	var walls := MeshInstance3D.new()
 	walls.name = "TyreWalls"
 	var mesh: ArrayMesh = null
-	for k in range(3):
+	for k in range(belts.size()):
 		mesh = belts[k].commit(mesh)
 	walls.mesh = mesh
 	add_child(walls)
@@ -1285,6 +1315,24 @@ func build_barriers() -> void:
 	body.add_child(collider)
 	body.add_to_group(BARRIER_GROUP)
 	walls.add_child(body)
+
+# One length of guardrail between ground points a and b, its face toward the road: two rails,
+# each shaded as a folded W-beam by tilting the normals of its halves, and a post behind them
+# at a.
+func build_guardrail(rails: SurfaceTool, posts: SurfaceTool, a: Vector3, b: Vector3, toward: Vector3) -> void:
+	for rail: Vector2 in [Vector2(0.3,0.58),Vector2(0.62,0.9)]:
+		var middle := (rail.x+rail.y)*0.5
+		for half: Vector2 in [Vector2(rail.x,middle),Vector2(middle,rail.y)]:
+			var tilt := -0.5 if half.x==rail.x else 0.5
+			var normal := (toward+Vector3.UP*tilt).normalized()
+			wall_face(rails,a+Vector3.UP*half.x,b+Vector3.UP*half.x,a+Vector3.UP*half.y,b+Vector3.UP*half.y,normal)
+	var along := (b-a).normalized()*0.07
+	var front := a-toward*0.05+Vector3.DOWN*0.4
+	var back := a-toward*0.19+Vector3.DOWN*0.4
+	var rise := Vector3.UP*1.25
+	wall_face(posts,front-along,front+along,front-along+rise,front+along+rise,toward)
+	for edge: Vector3 in [-along,along]:
+		wall_face(posts,front+edge,back+edge,front+edge+rise,back+edge+rise,edge.normalized())
 
 func wall_face(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, normal: Vector3) -> void:
 	for point in [a,b,c,b,d,c]:
@@ -1374,6 +1422,11 @@ func build_forest(rng: RandomNumberGenerator, count: int) -> void:
 
 # Whether a tree may stand at this ground point; a circuit leaves out water and buildings.
 func tree_allowed(_location: Vector3) -> bool:
+	return true
+
+# Whether a town block (town.gd) may stand at this ground point; a circuit keeps its town to the
+# side where the real town lies.
+func town_allowed(_location: Vector3) -> bool:
 	return true
 
 func tree_excluded(s: float,side: float) -> bool:

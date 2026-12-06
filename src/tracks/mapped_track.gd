@@ -29,6 +29,17 @@ func min_radius() -> float:
 	return half_width+1.05+1.5
 const SMOOTHING_PASSES := 9
 
+# Tyre walls guard each named bend from this many metres before it to this many after; the
+# straights between are lined with steel guardrail.
+const TYRES_BEFORE := 120.0
+const TYRES_AFTER := 40.0
+func tyres_at(s: float) -> bool:
+	if bends.is_empty(): return true
+	for bend in bends:
+		var span := fposmod(bend.y-bend.x,length_m)+TYRES_BEFORE+TYRES_AFTER
+		if fposmod(s-bend.x+TYRES_BEFORE,length_m)<span: return true
+	return false
+
 func build_mapped_layout(points: Array, corner_ranges: Array, lap_metres: float) -> void:
 	var path := Curve3D.new()
 	path.bake_interval = 1.0
