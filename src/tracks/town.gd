@@ -30,6 +30,8 @@ var empty_share := 0.06
 var floors := Vector2i(3,8)
 var tall_share := 0.12
 var tall_floors := Vector2i(10,18)
+# The colour of pitched roofs.
+var roof_colour := TERRACOTTA
 
 func _init(owner, seed_value: int) -> void:
 	track = owner
@@ -117,11 +119,12 @@ func plot(at: Vector2, width: float, depth: float, yaw: float) -> void:
 		track.scenery.add_box(Vector3(width+0.12,1.0,depth+0.12),Transform3D(turn,Vector3(at.x,y,at.y)),
 			windows if lit else dark_windows,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,Color.WHITE,extra,CELL)
 	if rng.randf()<pitched_share:
-		# Terracotta roof: two slopes meeting along the block's length.
+		# A pitched roof, terracotta unless the circuit sets roof_colour: two slopes meeting along
+		# the block's length.
 		for side: float in [-1.0,1.0]:
 			var slope := turn*Basis(Vector3.BACK,-side*0.45)
 			var at_roof := Vector3(at.x,top+width*0.11,at.y)+turn*Vector3(side*width*0.24,0,0)
-			track.scenery.add_box(Vector3(width*0.56,0.3,depth+0.6),Transform3D(slope,at_roof),walls,shadows,false,TERRACOTTA,extra,CELL)
+			track.scenery.add_box(Vector3(width*0.56,0.3,depth+0.6),Transform3D(slope,at_roof),walls,shadows,false,roof_colour,extra,CELL)
 	else:
 		track.scenery.add_box(Vector3(width+0.4,0.6,depth+0.4),Transform3D(turn,Vector3(at.x,top+0.3,at.y)),walls,shadows,false,colour.darkened(0.12),extra,CELL)
 		if rng.randf()<0.4:

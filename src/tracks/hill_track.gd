@@ -326,6 +326,7 @@ func build_rolling_heights() -> void:
 			var at := hill_origin+Vector2(x,z)*grid_spacing
 			var relief := 2.8*sin(at.x/72.0)*cos(at.y/58.0)+1.6*sin((at.x+at.y)/43.0)
 			hill_heights[z*hill_columns+x] = lerpf(a,b,v-floorf(v))+relief
+	if upland_rise>0.0 or fill_grade>0.0: shape_hillsides()
 	# Limit only nearby vertices, including the pit-side extension.
 	var radius := ceili(132.0/grid_spacing)
 	for i in range(0,centres.size()-1,4):
@@ -339,6 +340,67 @@ func build_rolling_heights() -> void:
 				var limit := p.y+maxf(0.0,distance-clearance)*terrain_clearance_grade-0.35
 				var index := z*hill_columns+x
 				hill_heights[index] = minf(hill_heights[index],limit)
+
+# Hillsides, with rolling terrain. Uplands are hills that climb away from the road, at most
+# upland_rise metres above the rolling ground, fading in between upland_reach.x and
+# upland_reach.y metres from the nearest part of the road and broken up by a broad noise. Within
+# upland_reach.y of the road they climb no more steeply than upland_grade beyond the verge's
+# clearance, so the road runs through a valley or a cutting rather than along a ridge. Fill grades the ground up toward the road: no
+# lower than the road beyond the verge's clearance, falling away from it at most fill_grade, so
+# the road sits on the land rather than on an embankment wherever no lower part of the road
+# nearby holds the ground down. The defaults, 0, leave the ground as it is.
+var upland_rise := 0.0
+var upland_reach := Vector2(45.0,200.0)
+var upland_grade := 0.3
+var upland_seed := 0
+var fill_grade := 0.0
+
+func shape_hillsides() -> void:
+	var count := hill_heights.size()
+	var support := PackedFloat32Array()
+	support.resize(count)
+	support.fill(-INF)
+	# Each vertex's distance from the nearest part of the road, out to upland_reach.y.
+	var road_distance := PackedFloat32Array()
+	road_distance.resize(count)
+	road_distance.fill(upland_reach.y)
+	var ceiling := PackedFloat32Array()
+	ceiling.resize(count)
+	ceiling.fill(INF)
+	var radius := ceili(upland_reach.y/grid_spacing)
+	# One centreline point in each cell's width is enough this far out.
+	var stride := maxi(1,floori(grid_spacing/STEP))
+	for i in range(0,centres.size()-1,stride):
+		var p := centres[i]
+		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
+		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
+		var clearance := verge+(grid_spacing*sqrt(2.0) if terrain_margin<0 else terrain_margin)
+		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
+			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
+				var distance := cell.distance_to(Vector2(x,z))*grid_spacing
+				if distance>upland_reach.y: continue
+				var k := z*hill_columns+x
+				road_distance[k] = minf(road_distance[k],distance)
+				ceiling[k] = minf(ceiling[k],p.y+maxf(0.0,distance-clearance)*upland_grade-0.35)
+				if fill_grade>0.0: support[k] = maxf(support[k],p.y-0.35-maxf(0.0,distance-clearance)*fill_grade)
+	var relief := FastNoiseLite.new()
+	relief.seed = upland_seed
+	relief.frequency = 1.0/420.0
+	relief.fractal_octaves = 3
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var k := z*hill_columns+x
+			var at := hill_origin+Vector2(x,z)*grid_spacing
+			var lift := upland_rise*smoothstep(upland_reach.x,upland_reach.y,road_distance[k])
+			lift *= clampf(0.6+0.6*relief.get_noise_2d(at.x,at.y),0.15,1.0)*upland_share(at)
+			var raised := maxf(hill_heights[k]+lift,support[k])
+			hill_heights[k] = minf(raised,maxf(ceiling[k],hill_heights[k]))
+
+# Share of the uplands kept at a ground point (x, z): by default they flatten out around the
+# start, where the paddock and car park stand.
+func upland_share(at: Vector2) -> float:
+	var start := road(LINE)
+	return smoothstep(220.0,380.0,at.distance_to(Vector2(start.x,start.z)))
 
 const BANK_STRIPS := 4
 

@@ -10,7 +10,9 @@ func _initialize() -> void:
 func run() -> void:
 	check_terrain(Imola.new(),[2250,2800,3400,3900])
 
-func check_terrain(track: HillTrack, distances: Array) -> void:
+# steep_ok lists [from, to] stations, in metres along the lap, where a circuit expects steep
+# banks: between two parts of the road at different heights that run close together.
+func check_terrain(track: HillTrack, distances: Array, steep_ok := []) -> void:
 	root.add_child(track)
 	var failures := 0
 	var min_clearance := INF
@@ -21,6 +23,10 @@ func check_terrain(track: HillTrack, distances: Array) -> void:
 		var steep_run := 0.0
 		for i in range(track.centres.size()-1):
 			var s := i*track.STEP
+			# A bridge and its ramps build their own surface and sides.
+			if track.shoulder_skipped(s):
+				steep_run = 0.0
+				continue
 			var start := track.bank_start(s,side)
 			for lane: float in [0.0,track.half_width,start]:
 				var point := track.road(s,lane*side)
@@ -35,6 +41,8 @@ func check_terrain(track: HillTrack, distances: Array) -> void:
 				grade = maxf(grade,absf(point.y-prev.y)*track.BANK_STRIPS/(width-start))
 				prev = point
 			steepest = maxf(steepest,grade)
+			for range_m: Array in steep_ok:
+				if s>=range_m[0] and s<=range_m[1]: grade = minf(grade,0.3)
 			steep_run = steep_run+track.STEP if grade>0.3 else 0.0
 			longest = maxf(longest,steep_run)
 		for distance: int in distances:

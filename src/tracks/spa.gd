@@ -74,6 +74,119 @@ func build_layout() -> void:
 	pit_box_from = -100.0
 	sprint_finish = bends[2].y+75
 	apply_profile(PROFILE,LAP_METRES)
+	# The foot of the dip between La Source and Raidillon, where the road crosses the stream.
+	var lowest := INF
+	for i in range(floori(bends[0].y/STEP),ceili(bends[2].x/STEP)):
+		if centres[i].y<lowest:
+			lowest = centres[i].y
+			eau_rouge_station = i*STEP
+
+func _init() -> void:
+	# The road runs along wooded Ardennes hillsides: rolling ground that rises into hills away
+	# from it, rather than a plain below it.
+	rolling_terrain = true
+	service_vehicles = true
+	grid_spacing = 12.0
+	terrain_clearance_grade = 0.3
+	fill_grade = 0.2
+	embankment_width = 30.0
+	embankment_most = 50.0
+	upland_rise = 30.0
+	upland_reach = Vector2(50.0,240.0)
+	upland_grade = 0.32
+	upland_seed = 1921
+	grass_color = Color("#7a8d52")
+	verge_color = Color("#82945a")
+
+# The Eau Rouge stream crosses under the road at the foot of the dip, in a valley of its own.
+var eau_rouge_station := 0.0
+# The stream's course, its bed's height in y, from one side of the road to the other.
+var stream := PackedVector3Array()
+const STREAM_REACH := 460.0
+# The bed lies this far below the road where the road crosses it, and falls this much a metre.
+const STREAM_DEPTH := 5.0
+const STREAM_FALL := 0.022
+# The valley's sides climb this steeply from a bed this many metres either side of the stream.
+const VALLEY_GRADE := 0.3
+const BED_HALF := 5.0
+
+func build_rolling_heights() -> void:
+	super.build_rolling_heights()
+	lay_stream()
+	if stream.size()<2: return
+	# Carve the valley: never raise the ground, only lower it toward the stream.
+	var lo := Vector2(INF,INF)
+	var hi := Vector2(-INF,-INF)
+	for point in stream:
+		lo = lo.min(Vector2(point.x,point.z))
+		hi = hi.max(Vector2(point.x,point.z))
+	var margin := 160.0
+	# Other parts of the road nearby, which the valley must not undercut.
+	var others := PackedVector2Array()
+	for j in range(0,centres.size()-1,3):
+		var p := Vector2(centres[j].x,centres[j].z)
+		if absf(wrapf(j*STEP-eau_rouge_station,-length_m/2,length_m/2))<200.0: continue
+		if p.x>lo.x-margin-150.0 and p.x<hi.x+margin+150.0 and p.y>lo.y-margin-150.0 and p.y<hi.y+margin+150.0: others.append(p)
+	var x0 := maxi(0,floori((lo.x-margin-hill_origin.x)/grid_spacing))
+	var x1 := mini(hill_columns-1,ceili((hi.x+margin-hill_origin.x)/grid_spacing))
+	var z0 := maxi(0,floori((lo.y-margin-hill_origin.y)/grid_spacing))
+	var z1 := mini(hill_rows-1,ceili((hi.y+margin-hill_origin.y)/grid_spacing))
+	for z in range(z0,z1+1):
+		for x in range(x0,x1+1):
+			var at := hill_origin+Vector2(x,z)*grid_spacing
+			var best := INF
+			var level := 0.0
+			for k in range(stream.size()-1):
+				var a := Vector2(stream[k].x,stream[k].z)
+				var b := Vector2(stream[k+1].x,stream[k+1].z)
+				var t := clampf((at-a).dot(b-a)/maxf((b-a).length_squared(),0.001),0.0,1.0)
+				var d := at.distance_to(a.lerp(b,t))
+				if d<best:
+					best = d
+					level = lerpf(stream[k].y,stream[k+1].y,t)
+			var floor_y := level+maxf(0.0,best-BED_HALF)*VALLEY_GRADE
+			var near := INF
+			for p in others: near = minf(near,at.distance_to(p))
+			var k := z*hill_columns+x
+			var carved := minf(hill_heights[k],floor_y)
+			hill_heights[k] = lerpf(hill_heights[k],carved,smoothstep(50.0,150.0,near))
+
+# The stream runs square across the road at the foot of the dip, then wanders away down its
+# valley on one side and up toward its source on the other. It stops well short of any other
+# part of the road.
+func lay_stream() -> void:
+	stream.clear()
+	var crossing := road(eau_rouge_station)
+	var out := across(eau_rouge_station)
+	var ahead := direction(eau_rouge_station)
+	ahead.y = 0.0
+	ahead = ahead.normalized()
+	var bed := crossing.y-STREAM_DEPTH
+	# Downstream is the side where the ground lies lower, 300 m out.
+	var left := forest_floor(crossing-out*300.0).y
+	var right := forest_floor(crossing+out*300.0).y
+	var down := -1.0 if left<right else 1.0
+	var halves := []
+	for side: float in [-1.0,1.0]:
+		var half := PackedVector3Array()
+		var t := 0.0
+		while t<=STREAM_REACH:
+			var wander := 16.0*sin(t/62.0)*smoothstep(50.0,140.0,t)
+			var at := crossing+out*side*t+ahead*wander
+			if t>60.0 and not clear_of_other_road(at,eau_rouge_station,150.0): break
+			at.y = bed-STREAM_FALL*t if side==down else bed+STREAM_FALL*0.6*t
+			half.append(at)
+			t += 10.0
+		halves.append(half)
+	for k in range(halves[0].size()-1,0,-1): stream.append(halves[0][k])
+	stream.append_array(halves[1])
+
+# Whether a point lies margin metres from every part of the road except within 200 m of station s.
+func clear_of_other_road(location: Vector3, s: float, margin: float) -> bool:
+	for j in range(0,centres.size()-1,3):
+		if absf(wrapf(j*STEP-s,-length_m/2,length_m/2))<200.0: continue
+		if Vector2(centres[j].x-location.x,centres[j].z-location.z).length_squared()<margin*margin: return false
+	return true
 
 func has_outside_runoff(s: float) -> bool:
 	for i in [0,3,5,12]:
@@ -93,13 +206,155 @@ func build_scenery() -> void:
 			roof.basis = chalet.basis*Basis(Vector3.BACK,-side*0.40)
 	sign_at(bends[2].y+160,14,"KEMMEL",7,1.55)
 	build_pit_garages(Color("#823f33"))
+	# The covered stand on the hillside beside Raidillon, its seats stepping up the slope.
 	for section in range(5):
-		grandstand(bends[2].y-76+section*16,-22,15,4,Color("#436985"),true)
-	crowd_spots.append(road(bends[2].y-44,-29)+Vector3.UP*3.0)
+		grandstand(bends[2].y-76+section*16,-22,15,4,Color("#436985"),true,true)
+	crowd_spots.append(verge_floor(bends[2].y-44,-29)+Vector3.UP*3.0)
+	build_stream()
+	build_spruce_plantation()
+	build_campsite()
+	build_hamlet()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1925
 	tree_mix = {"conifer":0.65,"broadleaf":0.35}
 	build_forest(rng,1150)
+
+# The Eau Rouge in its valley: water over a stony bed from the foot of the road's embankment
+# on each side, where it leaves a stone culvert under the road, wandering away down the valley.
+const WATER := Color("#3d5b5e")
+func build_stream() -> void:
+	if stream.size()<2: return
+	var water := SurfaceTool.new()
+	water.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1926
+	var stone := SphereMesh.new()
+	stone.radial_segments = 6
+	stone.rings = 2
+	var mouths := []
+	for k in range(stream.size()-1):
+		var a := stream[k]
+		var b := stream[k+1]
+		var a_clear := clear_of_road(a,34.0)
+		var b_clear := clear_of_road(b,34.0)
+		# The culvert's mouth: where the stream comes out of the embankment.
+		if a_clear!=b_clear: mouths.append([a if a_clear else b,(b-a) if a_clear else (a-b)])
+		if not (a_clear and b_clear): continue
+		var ahead := Vector3(b.x-a.x,0,b.z-a.z).normalized()
+		var side := Vector3(-ahead.z,0,ahead.x)*2.3
+		var corners: Array[Vector3] = []
+		for p: Vector3 in [a-side,a+side,b-side,b+side]:
+			corners.append(forest_floor(p)+Vector3.UP*0.14)
+		add_quad(water,corners[0],corners[1],corners[2],corners[3])
+		# Stones along the banks; the small ones go with Low graphics.
+		for n in range(2):
+			var bank := a.lerp(b,rng.randf())+side*rng.randf_range(1.0,1.5)*(1.0 if rng.randf()<0.5 else -1.0)
+			var size := Vector3(rng.randf_range(0.6,1.6),rng.randf_range(0.35,0.8),rng.randf_range(0.5,1.3))
+			var turn := Basis(Vector3.UP,rng.randf_range(0,TAU))
+			scenery.add(stone,Transform3D(turn*Basis.from_scale(size),forest_floor(bank)),material(Color.WHITE),
+				GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,Color("#8d877a").lerp(Color("#5e5a52"),rng.randf()),0.0,-1.0,true)
+	var mesh := MeshInstance3D.new()
+	mesh.name = "EauRouge"
+	var look := water_material(WATER)
+	look.set_shader_parameter("height",0.03)
+	water.set_material(look)
+	mesh.mesh = water.commit()
+	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mesh)
+	for mouth: Array in mouths:
+		var at: Vector3 = mouth[0]
+		var out: Vector3 = mouth[1]
+		out.y = 0.0
+		var frame := Basis.looking_at(out.normalized())
+		var foot := forest_floor(at)
+		# A stone headwall round a dark arch, set into the embankment.
+		var wall := Transform3D(frame,foot+frame*Vector3(0,1.3,0.6))
+		scenery.add_box(Vector3(7.5,3.0,0.9),wall,material(Color("#8f897d")),GeometryInstance3D.SHADOW_CASTING_SETTING_ON,true)
+		scenery.add_box(Vector3(2.6,1.7,0.2),wall*Transform3D(Basis.IDENTITY,Vector3(0,-0.45,-0.5)),material(Color("#26241f")),
+			GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+		scenery.add_box(Vector3(8.1,0.35,1.3),wall*Transform3D(Basis.IDENTITY,Vector3(0,1.6,0)),material(Color("#6f6a61")),
+			GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+
+# Rows of spruce planted on the hillsides along the Kemmel straight, stopping well before the
+# braking boards for Les Combes so the corner shows from the end of the climb.
+# The plantations come in blocks of different ages, with rides and clearings between them, so
+# the straight reads as a forest edge rather than an avenue.
+func build_spruce_plantation() -> void:
+	var from_s := bends[2].y+260.0
+	var to_s := bends[3].x-300.0
+	for side: float in [-1.0,1.0]:
+		var s := from_s+(40.0 if side>0 else 0.0)
+		var block := 0
+		while s<to_s-60.0:
+			var length := minf(110.0+fposmod(block*67.0+side*23.0,90.0),to_s-s)
+			var set_back := 31.0+fposmod(block*5.0+side*3.0,9.0)
+			var height := 10.0+fposmod(block*3.1+side*1.7,5.0)
+			for row in range(6):
+				var spacing := 6.2
+				var count := floori((length-row*1.5)/spacing)
+				planted_rows.append(["conifer",s+fposmod(row*3.1,spacing),side*(set_back+row*5.4),count,spacing,height+row*0.35])
+			s += length+45.0+fposmod(block*41.0,50.0)
+			block += 1
+
+# A campsite in a meadow beside the run to Malmedy: tents, camper vans and flags on poles.
+const CAMP_COLOURS := [Color("#d9772c"),Color("#3d6ea8"),Color("#5f8a3a"),Color("#c9b43c"),Color("#b8433b"),Color("#e2ddcf")]
+const FLAGS := [[Color("#d9772c"),Color("#d9772c"),Color("#d9772c")],[Color("#c8312f"),Color("#c8312f"),Color("#c8312f")],
+	[Color("#c8312f"),Color("#f2f0e8"),Color("#2d4f9b")],[Color("#3f7d45"),Color("#f2f0e8"),Color("#3f7d45")]]
+func build_campsite() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1927
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var flat := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var canvas := material(Color.WHITE)
+	var middle := bends[3].y+(bends[4].x-bends[3].y)*0.5
+	var side := -outside_of(bends[4])
+	for row in range(5):
+		for k in range(9):
+			var s := middle-56.0+k*14.0+rng.randf_range(-3.0,3.0)
+			var lane := side*(52.0+row*11.0+rng.randf_range(-2.0,2.0))
+			var foot := forest_floor(road(s,lane))
+			if not clear_of_road(foot,44.0) or rng.randf()<0.12: continue
+			var turn := Basis(Vector3.UP,atan2(-direction(s).x,-direction(s).z)+rng.randf_range(-0.5,0.5))
+			var colour: Color = CAMP_COLOURS[rng.randi_range(0,CAMP_COLOURS.size()-1)]
+			if rng.randf()<0.3:
+				# A camper van, with a band of windows and an awning.
+				scenery.add_box(Vector3(2.3,2.6,6.4),Transform3D(turn,foot+Vector3.UP*1.45),canvas,shade,true,Color("#ece9e0"))
+				scenery.add_box(Vector3(2.35,0.6,4.0),Transform3D(turn,foot+Vector3.UP*2.0+turn*Vector3(0,0,0.6)),canvas,flat,false,Color("#3a4650"))
+				scenery.add_box(Vector3(2.8,0.08,3.6),Transform3D(turn*Basis(Vector3.BACK,0.12),foot+Vector3.UP*2.4+turn*Vector3(2.5,0,0.4)),canvas,shade,false,colour,true)
+			else:
+				# A ridge tent: two sloping sides.
+				var size := rng.randf_range(0.8,1.25)
+				for slope: float in [-1.0,1.0]:
+					var pose := Transform3D(turn*Basis(Vector3.BACK,-slope*0.75),foot+Vector3.UP*0.62*size+turn*Vector3(slope*0.5*size,0,0))
+					scenery.add_box(Vector3(1.6*size,0.06,2.8*size),pose,canvas,shade,false,colour,true)
+			if rng.randf()<0.22:
+				# A flag on a pole over the pitch.
+				var pole := foot+turn*Vector3(1.8,0,1.5)
+				scenery.add_box(Vector3(0.08,6.0,0.08),Transform3D(Basis.IDENTITY,pole+Vector3.UP*3.0),canvas,flat,true,Color("#c9c6bd"),true)
+				var flag: Array = FLAGS[rng.randi_range(0,FLAGS.size()-1)]
+				for band in range(3):
+					var piece := Transform3D(turn,pole+Vector3.UP*(5.55-band*0.36)+turn*Vector3(0.0,0,-0.85))
+					scenery.add_box(Vector3(0.04,0.36,1.6),piece,canvas,flat,false,flag[band],true)
+
+# A hamlet of stone houses with slate roofs on the hillside beyond Stavelot.
+func build_hamlet() -> void:
+	var hamlet := Town.new(self,1928)
+	hamlet.wall_colours = [Color("#d8d1c2"),Color("#b7ad9c"),Color("#9b9282"),Color("#e7e1d3")]
+	hamlet.roof_colour = Color("#474c55")
+	hamlet.floors = Vector2i(1,2)
+	hamlet.tall_share = 0.0
+	hamlet.pitched_share = 1.0
+	var stavelot := bends[9]
+	var side := outside_of(stavelot)
+	for site: Vector2 in [Vector2(-150,82),Vector2(-118,98),Vector2(-92,76),Vector2(-60,104),
+			Vector2(-30,88),Vector2(-128,130),Vector2(-84,138)]:
+		var s := stavelot.x+site.x
+		var p := road(s,side*site.y)
+		hamlet.plot(Vector2(p.x,p.z),rng_size(s,9.0,13.0),rng_size(s+7.0,12.0,17.0),atan2(-direction(s).x,-direction(s).z)+sin(s)*0.3)
+
+# A size between low and high that depends only on the station, so a plot keeps its size.
+func rng_size(s: float, low: float, high: float) -> float:
+	return lerpf(low,high,0.5+0.5*sin(s*12.9898))
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:

@@ -104,6 +104,22 @@ const DECK_DEPTH := 0.95
 const DECK_HALF_SPAN := 32.0
 const APPROACH := 168.0
 const DECK_HALF_WIDTH := 10.0
+# Within this many metres of the crossing, along the upper road, its ramps stand on wing walls.
+const ABUTMENT := 60.0
+func _init() -> void:
+	# Rolling hillsides: the circuit climbs a low ridge from the plain, with wooded hills behind.
+	rolling_terrain = true
+	service_vehicles = true
+	grid_spacing = 10.0
+	fill_grade = 0.2
+	embankment_width = 30.0
+	embankment_most = 40.0
+	upland_rise = 14.0
+	upland_reach = Vector2(50.0,200.0)
+	upland_seed = 1962
+	grass_color = Color("#83955a")
+	verge_color = Color("#86985c")
+
 var bridge_station := 0.0
 # Where the lower road passes under the bridge, in metres along the lap.
 var under_station := 0.0
@@ -172,7 +188,9 @@ func build_ground() -> void:
 	super.build_ground()
 	var faces := PackedVector3Array()
 	var asphalt := Color("#42494a")
-	var grass := Color("#8a956a")
+	var banks_grass := SurfaceTool.new()
+	banks_grass.begin(Mesh.PRIMITIVE_TRIANGLES)
+	banks_grass.set_material(ground_material(grass_color))
 	var concrete := Color("#a9aaa1")
 	var start := floori((bridge_station-APPROACH)/STEP)
 	var end := ceili((bridge_station+APPROACH)/STEP)
@@ -189,16 +207,24 @@ func build_ground() -> void:
 			solid_quad(faces,a-Vector3.UP*DECK_DEPTH,b-Vector3.UP*DECK_DEPTH,c-Vector3.UP*DECK_DEPTH,d-Vector3.UP*DECK_DEPTH)
 		else:
 			for side in [-1.0,1.0]:
-				# The ramp's side falls from the road edge to the hillside at 1 in 1.4.
 				var top := road(s,side*DECK_HALF_WIDTH)
 				var next_top := road(s+STEP,side*DECK_HALF_WIDTH)
 				var rise := top.y-forest_floor(top).y
 				var next_rise := next_top.y-forest_floor(next_top).y
+				if rise+next_rise<0.001: continue
+				if absf(s+STEP/2-bridge_station)<ABUTMENT:
+					# Next to the lower road the ramp stands on concrete wing walls, clear of it.
+					var foot := forest_floor(top)-Vector3.UP*0.3
+					var next_foot := forest_floor(next_top)-Vector3.UP*0.3
+					solid_quad(faces,top,foot,next_top,next_foot)
+					land_quad(top,foot,next_top,next_foot,concrete if i%6<5 else concrete.darkened(0.12))
+					continue
+				# Further out the ramp's side falls from the road edge to the hillside at 1 in
+				# 1.4, grassed like the hillside.
 				var base := forest_floor(road(s,side*(DECK_HALF_WIDTH+maxf(rise,0.0)*1.4)))
 				var next_base := forest_floor(road(s+STEP,side*(DECK_HALF_WIDTH+maxf(next_rise,0.0)*1.4)))
-				if rise+next_rise<0.001: continue
 				solid_quad(faces,top,base,next_top,next_base)
-				land_quad(top,base,next_top,next_base,grass)
+				add_quad(banks_grass,top,base,next_top,next_base)
 	for side in [-1.0,1.0]:
 		# Continuous rails and fascia share the deck's collision body.
 		for i in range(start,end):
@@ -214,6 +240,7 @@ func build_ground() -> void:
 				var outward: Vector3 = across(s)*side*0.04
 				land_quad(left+outward,low+outward,right+outward,next_low+outward,Color("#ad4135") if i%8<4 else Color("#eee9d5"))
 			solid_quad(faces,low,high,next_low,next_high)
+	add_ground_mesh(banks_grass)
 	var shape := ConcavePolygonShape3D.new()
 	shape.backface_collision = true
 	shape.set_faces(faces)
@@ -255,15 +282,102 @@ func build_scenery() -> void:
 	for section in range(4):
 		grandstand(LINE-43+section*29,-20,27.5,5,Color("#ad4d48"),true)
 	crowd_spots.append(road(LINE,-25)+Vector3.UP*3.0)
+	build_roller_coaster()
+	build_hillside_stands()
+	build_tea_fields()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1962
-	tree_mix = {"conifer":0.55,"broadleaf":0.45}
+	# Japanese cedar and cypress, with broadleaf woods between.
+	tree_mix = {"conifer":0.6,"broadleaf":0.4}
 	build_forest(rng,640)
+
+# The side of the road, -1 left or 1 right, where the ground rises higher 45 m out.
+func uphill_side(s: float) -> float:
+	var left := forest_floor(road(s,-45.0)).y
+	var right := forest_floor(road(s,45.0)).y
+	return -1.0 if left>right else 1.0
+
+# Uncovered stands on the grass banks above the S curves and round the outside of the hairpin,
+# their seats stepping up the slope.
+func build_hillside_stands() -> void:
+	var curves := bends[1]
+	for k in range(3):
+		var s := lerpf(curves.x,curves.y,0.18+k*0.3)
+		var side := uphill_side(s)
+		var front := verge_floor(s,side*31.0)
+		if in_pits(front,12.0) or not clear_of_road(front,26.0): continue
+		grandstand(s,side*31.0,24,6,Color("#3f6b8f"),false,true)
+		crowd_spots.append(front+Vector3.UP*3.0)
+	var hairpin := bends[5]
+	var middle := (hairpin.x+hairpin.y)*0.5
+	var a := direction(hairpin.x)
+	var b := direction(middle)
+	var outside := 1.0 if Vector2(a.x,a.z).cross(Vector2(b.x,b.z))<0 else -1.0
+	for offset: float in [-34.0,-6.0]:
+		var s := middle+offset
+		var front := verge_floor(s,outside*30.0)
+		if not clear_of_road(front,25.0): continue
+		grandstand(s,outside*30.0,24,5,Color("#ad4d48"),false,true)
+		crowd_spots.append(front+Vector3.UP*3.0)
+
+# Tea grows in low, clipped rows on the slopes of Mie: two fields beside the climb from the
+# hairpin and one before Spoon, on whichever side is clear of other roads.
+func build_tea_fields() -> void:
+	for start: float in [bends[5].y+70.0,bends[5].y+190.0,bends[6].x-210.0]:
+		var side := 1.0
+		for choice: float in [uphill_side(start),-uphill_side(start)]:
+			if clear_of_road(road(start+40.0,choice*52.0),40.0):
+				side = choice
+				break
+		for row in range(9):
+			planted_rows.append(["bush",start+row*0.9,side*(34.0+row*2.3),44,1.75,1.05])
+
+# A roller coaster in the amusement park beside the Ferris wheel: a figure of eight on white
+# trestles, its high side crossing over its low side.
+func build_roller_coaster() -> void:
+	var s := bends[8].y+30.0
+	var centre := road(s,-150.0)
+	for lane: float in [-150.0,-175.0,-200.0,-130.0]:
+		centre = road(s,lane)
+		if clear_of_road(centre,85.0): break
+	if not clear_of_road(centre,80.0): return
+	var ahead := direction(s)
+	ahead.y = 0.0
+	var frame := Basis.looking_at(ahead.normalized())
+	var steps := 120
+	var path: Array[Vector3] = []
+	var base := -INF
+	for k in range(steps):
+		var angle := TAU*k/steps
+		var local := Vector3(48.0*sin(angle),0,22.0*sin(2.0*angle))
+		var at := centre+frame*local
+		base = maxf(base,forest_floor(at).y)
+		path.append(Vector3(at.x,11.0+8.5*cos(angle)+2.5*sin(3.0*angle),at.z))
+	var rail := material(Color.WHITE)
+	var shadows := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	for k in range(steps):
+		var a := path[k]+Vector3.UP*base
+		var b := path[(k+1)%steps]+Vector3.UP*base
+		var pose := Transform3D(Basis.looking_at(b-a),(a+b)*0.5)
+		scenery.add_box(Vector3(1.5,0.5,a.distance_to(b)+0.1),pose,rail,shadows,false,Color("#c8433a"))
+		if k%4!=0: continue
+		var foot := forest_floor(a)
+		var height := a.y-0.25-foot.y
+		if height<0.6: continue
+		for x: float in [-0.6,0.6]:
+			var post := pose.origin+pose.basis.x*x
+			scenery.add_box(Vector3(0.35,height,0.35),Transform3D(Basis.IDENTITY,Vector3(post.x,foot.y+height*0.5,post.z)),
+				rail,shadows,true,Color("#e8e4d8"))
+	# The station, under the track at one end of the ride.
+	var platform := centre+frame*Vector3(-48.0*sin(PI*0.5),0,0)
+	var floor_y := forest_floor(platform).y
+	scenery.add_box(Vector3(9.0,4.2,16.0),Transform3D(frame,Vector3(platform.x,floor_y+1.9,platform.z)),rail,shadows,true,Color("#f0eadb"))
+	scenery.add_box(Vector3(10.0,0.5,17.0),Transform3D(frame,Vector3(platform.x,floor_y+4.25,platform.z)),rail,shadows,false,Color("#3f6b8f"))
 
 func build_ferris_wheel() -> void:
 	# A static landmark outside the final chicane. Batch all framing into one surface.
 	var wheel := MeshInstance3D.new()
-	wheel.position = road(bends[8].y,-78)
+	wheel.position = forest_floor(road(bends[8].y,-78))
 	wheel.rotation.y = -0.5
 	add_child(wheel)
 	var frame := SurfaceTool.new()
