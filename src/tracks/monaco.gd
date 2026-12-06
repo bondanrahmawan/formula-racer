@@ -195,6 +195,10 @@ func adjust_centreline(count: int) -> void:
 				push[i] = (source[posmod(i-1,count)]+source[i]*2+source[(i+1)%count])/4.0
 		for i in range(count): centres[i] = original[i]+push[i]
 
+# Name boards stand behind the steel rails, never between them and a neighbouring street.
+func board_margin() -> float:
+	return half_width+RAIL_OFFSET+0.8
+
 # The escape road on the outside of Sainte Devote.
 func has_outside_runoff(s: float) -> bool:
 	return s>=bends[0].x-12 and s<bends[0].y+10

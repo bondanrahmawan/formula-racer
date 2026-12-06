@@ -156,8 +156,40 @@ func build_corner_boards(corner_ranges: Array, braking_corners: Array) -> void:
 				var post := block(Vector3(0.18,0.72,0.14),road(station,marker_lane)+Vector3.UP*0.36,Color("#384451"))
 				var reflector := block(Vector3(0.22,0.18,0.16),post.position+Vector3.UP*0.22,Color.WHITE)
 				reflector.material_override = reflector_material
-		sign_at(entry+3,side*16,corner_ranges[i][2],10,1.6)
-	sign_at(sprint_finish,-12,"SPRINT",4.8,1.4)
+		board_near(entry+3,side,str(corner_ranges[i][2]),10,1.6)
+	board_near(sprint_finish,-1.0,"SPRINT",4.8,1.4)
+
+# A name board beside station s, preferring the given side. On packed street circuits another
+# leg of the road can run within reach of the board, so the whole plate must clear every part
+# of the road; failing that it moves along the road a little, or is left out.
+func board_near(s: float, side: float, caption: String, width: float, height: float) -> Node3D:
+	for shift: float in [0.0,-8.0,8.0,-16.0,16.0]:
+		var lane := board_lane(s+shift,side,width)
+		if lane!=0.0: return sign_at(s+shift,lane,caption,width,height)
+	return null
+
+# The lane, nearest the preferred side, where a board width metres wide stands clear of the
+# road and the pit lane; 0 where none does.
+func board_lane(s: float, side: float, width: float) -> float:
+	var margin := board_margin()
+	var nearest := margin+width*0.5+0.5
+	for preferred: float in [side,-side]:
+		if preferred*pit_side>0 and paved_pit_side(s)>0: continue
+		for reach: float in [16.0,nearest,20.0,24.0]:
+			if reach<nearest: continue
+			var lane := preferred*reach
+			var clear := true
+			for k in range(5):
+				var point := road(s,lane+(k/4.0-0.5)*width)
+				if not clear_of_road(point,margin) or in_pits(point,1.0):
+					clear = false
+					break
+			if clear: return lane
+	return 0.0
+
+# How near any part of a name board may come to a centreline, in metres: past the curb.
+func board_margin() -> float:
+	return half_width+1.5
 
 var reflector_material := StandardMaterial3D.new()
 
@@ -166,5 +198,7 @@ func cue_lane(s: float,side: float) -> float:
 	for preferred: float in [first,-first]:
 		var lane := preferred*12.0
 		if lane*pit_side>0 and paved_pit_side(s)>0: continue
-		if clear_of_road(road(s,lane),half_width+2.0): return lane
+		# The 150/100/50 boards are 3 m wide: both plate edges must clear the road too.
+		if clear_of_road(road(s,lane),half_width+2.0) and clear_of_road(road(s,lane-1.5),half_width+1.5) \
+				and clear_of_road(road(s,lane+1.5),half_width+1.5): return lane
 	return 0.0
