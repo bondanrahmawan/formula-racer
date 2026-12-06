@@ -132,6 +132,9 @@ var env: Environment
 var air: ShaderMaterial
 var rain := CPUParticles3D.new()
 var rain_voice := AudioStreamPlayer.new()
+# Rain is broadband hiss in the range the ear hears best, so it plays well below the engine
+# loops: the motor stays on top even idling or coasting in the nose view.
+const RAIN_LEVEL := 0.2
 # Each driver's share of the planned speed; the player's entry is unused.
 const PACE := [1.0,0.995,1.015,0.985,1.008,1.0]
 # Rival skill levels: share of the car's measured grip and braking, and random pace change per lap.
@@ -595,7 +598,7 @@ func apply_options() -> void:
 	for car in cars:
 		car.engine_gain = float(profile.options.engine)
 		car.effects_gain = float(profile.options.effects)
-	rain_voice.volume_db = linear_to_db(maxf(float(profile.options.effects)*0.45,0.00001))
+	rain_voice.volume_db = linear_to_db(maxf(float(profile.options.effects)*RAIN_LEVEL,0.00001))
 	for voice in crowd_voices: voice.volume_db = linear_to_db(maxf(float(profile.options.effects)*0.3,0.00001))
 	if is_instance_valid(track):
 		plan_rivals()

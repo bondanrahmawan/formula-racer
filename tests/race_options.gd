@@ -46,6 +46,44 @@ func check_rain_audio() -> void:
 		previous = sample
 	var rms := sqrt(mean_square(stream))
 	check(rms>0.04 and max_step/32768.0<2.0*rms,"rain stays audible without sharp sample jumps, including the loop seam")
+	# Rain hiss sits where hearing is most sensitive and the motor's firing note where it is
+	# least, so compare loudness-weighted power rather than plain RMS.
+	var rain_power := weighted_power(stream,1.0)*pow(db_to_linear(race.rain_voice.volume_db),2)
+	var car := race.cars[0]
+	var minimum_margin := INF
+	for view in [0,1]:
+		for rpm in [car.IDLE_RPM,5500.0,9000.0]:
+			for load_value in [0.0,1.0]:
+				car.rpm = rpm
+				car.gas = load_value
+				car.delivered_load = load_value
+				car.update_audio(false,1.0,view==1)
+				var motor_power := 0.0
+				for voice: AudioStreamPlayer3D in [car.engine_low_voice,car.engine_voice,car.engine_off_voice,car.exhaust_voice]:
+					if voice.stream==null: continue
+					motor_power += weighted_power(voice.stream,voice.pitch_scale)*pow(db_to_linear(voice.volume_db),2)
+				minimum_margin = minf(minimum_margin,linear_to_db(sqrt(motor_power/rain_power)))
+	car.stop_audio()
+	check(minimum_margin>=6.0,"engine leads rain by at least 6 dB of weighted loudness at idle, coasting and full load in both cameras (minimum %.1f dB)" % minimum_margin)
+
+# Mean square after two high-pass stages near 400 Hz of playback frequency, a rough stand-in
+# for how much quieter low notes sound. A raised pitch moves the content above the cut.
+func weighted_power(stream: AudioStreamWAV, pitch: float) -> float:
+	var data := stream.data
+	var a := exp(-TAU*400.0/(stream.mix_rate*pitch))
+	var x1 := 0.0
+	var y1 := 0.0
+	var z := 0.0
+	var y2 := 0.0
+	var energy := 0.0
+	for offset in range(0,data.size(),2):
+		var x := data.decode_s16(offset)/32768.0
+		y1 = a*(y1+x-x1)
+		x1 = x
+		y2 = a*(y2+y1-z)
+		z = y1
+		energy += y2*y2
+	return energy/(data.size()/2)
 
 # Measure the third harmonic relative to the firing note, independent of volume.
 func third_harmonic_db(car: Race.Car) -> float:
