@@ -7,6 +7,7 @@ var rolling_terrain := false
 # Horizontal margin beyond the verge before the hillside can rise. A negative
 # value reserves a full cell diagonal, including on coarse grids.
 var terrain_margin := -1.0
+var terrain_clearance_grade := 0.24
 const VERGE := 13.0
 var embankment_width := 26.0
 # How steeply the ground rises away from the road beyond 78 m, in metres per metre.
@@ -335,7 +336,7 @@ func build_rolling_heights() -> void:
 		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
 			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
 				var distance := cell.distance_to(Vector2(x,z))*grid_spacing
-				var limit := p.y+maxf(0.0,distance-clearance)*0.24-0.35
+				var limit := p.y+maxf(0.0,distance-clearance)*terrain_clearance_grade-0.35
 				var index := z*hill_columns+x
 				hill_heights[index] = minf(hill_heights[index],limit)
 

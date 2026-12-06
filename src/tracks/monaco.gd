@@ -92,8 +92,13 @@ func build_layout() -> void:
 	apply_profile([Vector2(0,3),Vector2(295,4),Vector2(703,28),Vector2(944,43),
 		Vector2(1047,42),Vector2(1210,28),Vector2(1420,28),Vector2(1540,17),
 		Vector2(1663,6),Vector2(1931,2),Vector2(2843,2),Vector2(LAP_METRES,3)],LAP_METRES)
-	embankment_width = 14.0
-	# The streets cut into the steep hillside: the embankment keeps its width.
+	rolling_terrain = true
+	grid_spacing = 8.0
+	terrain_margin = 6.0
+	# Steep urban terraces let the upper streets keep their elevation above the tunnel.
+	terrain_clearance_grade = 0.82
+	embankment_width = 25.0
+	# Keep transitions compact between the stacked streets at Mirabeau and Portier.
 	embankment_most = embankment_width
 	# The town lines the streets in place of trackside furniture.
 	trackside_furniture = false
@@ -106,6 +111,45 @@ func build_layout() -> void:
 	verge_color = Color("#777571")
 	tunnel_start = floorf(bends[7].y+16)
 	tunnel_end = tunnel_start+10.0*ceilf((floorf(bends[8].y)-tunnel_start)/10.0)
+
+var basin := Transform3D.IDENTITY
+const BASIN_HALF := Vector2(20,37.5)
+
+func build_rolling_heights() -> void:
+	super.build_rolling_heights()
+	var harbour := (bends[10].y+bends[12].x)*0.5
+	var heading := direction(harbour)
+	basin = Transform3D(Basis(Vector3.UP,atan2(-heading.x,-heading.z)),road(harbour,-46)-Vector3.UP*0.35)
+	basin.origin -= basin.basis.x*5.0
+	var into := basin.affine_inverse()
+	var inland := north.rotated(-PI*0.25)
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var point := hill_vertex(x,z)
+			var local := into*point
+			var edge := (Vector2(local.x,local.z).abs()-BASIN_HALF).max(Vector2.ZERO).length()
+			var index := z*hill_columns+x
+			if edge<grid_spacing*2.5:
+				var bed := basin.origin.y-1.4
+				hill_heights[index] = lerpf(minf(point.y,bed),point.y,smoothstep(grid_spacing*1.5,grid_spacing*2.5,edge))
+			else:
+				# The city rises inland beyond the circuit. Only lift ground clear of all streets.
+				var delta := Vector2(point.x-basin.origin.x,point.z-basin.origin.z)
+				var rise := clampf(delta.dot(inland)*0.17,0.0,110.0)
+				if rise>0.0:
+					var closest := INF
+					for i in range(0,centres.size()-1,24):
+						var p := centres[i]
+						closest = minf(closest,Vector2(point.x-p.x,point.z-p.z).length_squared())
+					hill_heights[index] += rise*smoothstep(72.0,280.0,sqrt(closest))
+
+func town_allowed(location: Vector3) -> bool:
+	var local := basin.affine_inverse()*location
+	return absf(local.x)>BASIN_HALF.x+17.0 or absf(local.z)>BASIN_HALF.y+17.0
+
+func tree_allowed(location: Vector3) -> bool:
+	var local := basin.affine_inverse()*location
+	return absf(local.x)>BASIN_HALF.x+4.0 or absf(local.z)>BASIN_HALF.y+4.0
 
 # Stations, as [index, nearest index], where another part of the lap more than 120 m away along
 # it runs closer than reach metres. A coarse pass finds the places; a fine one the nearest points.
@@ -171,6 +215,7 @@ func build_scenery() -> void:
 	build_pit_garages(Color("#a84d43"))
 	build_corner_boards(BENDS,[0,4,5,9,13])
 	build_rails()
+	build_street_lamps()
 	# Follow the road through the tunnel so the portals and roof clear both lanes.
 	var lamp := StandardMaterial3D.new()
 	lamp.emission_enabled = true
@@ -180,6 +225,10 @@ func build_scenery() -> void:
 		var middle := road(s+5)
 		var roof := block(Vector3(2*half_width+6,1.2,11),middle+Vector3.UP*7.2,Color("#625e58"))
 		roof.look_at(road(s+15)+Vector3.UP*7.2)
+		var lining := block(Vector3(0.55,7.4,10.7),road(s+5,-half_width-2.1)+Vector3.UP*3.35,Color("#a39e92"))
+		lining.basis = roof.basis
+		var stripe := block(Vector3(0.08,0.38,10.7),lining.position+roof.basis.x*0.3-Vector3.UP*1.6,Color("#d2b881"))
+		stripe.basis = lining.basis
 		var pillar := block(Vector3(0.9,7,1.4),road(s+5,half_width+2.2)+Vector3.UP*3.4,Color("#d7c8b4"))
 		pillar.rotation.y = roof.rotation.y
 		var strip := block(Vector3(0.45,0.12,6.4),road(s+5,-3.6)+Vector3.UP*6.52,Color("#ffe3af"))
@@ -207,6 +256,14 @@ func build_scenery() -> void:
 		if in_pits(road(s,lane),10.0): continue
 		var building := landmark_block(Vector3(14,height,20),s,lane,0,facades[s%3],half_width+15.0)
 		if building!=null:
+			if s<bends[6].x and s%62==0:
+				# Awnings face the pavement and follow the orientation of each apartment.
+				var cloth := Color("#aa554c") if s%124==0 else Color("#46736c")
+				for bay in [-1,0,1]:
+					var canopy := block(Vector3(2.3,0.2,4.9),building.to_global(Vector3(-side*7.85,3.3-height/2,bay*6.0)),cloth)
+					canopy.basis = building.basis*Basis(Vector3.BACK,side*0.15)
+			if s>=bends[2].y and s<=bends[3].y:
+				build_roof_pavilions(building,height)
 			for floor_index in range(1,int(height/4)):
 				var balcony := block(Vector3(14.8,0.35,20.6),building.position+Vector3.UP*(floor_index*4-height/2),Color("#eae2d6"))
 				balcony.rotation.y = building.rotation.y
@@ -225,34 +282,37 @@ func build_scenery() -> void:
 	# The harbour's water moves in small flat-faced waves.
 	var water := MeshInstance3D.new()
 	var surface := PlaneMesh.new()
-	surface.size = Vector2(40,75)
+	surface.size = BASIN_HALF*2.0
 	surface.subdivide_width = 12
 	surface.subdivide_depth = 24
 	surface.material = water_material(Color("#467f92"))
 	water.mesh = surface
 	water.name = "Harbour"
-	water.position = road(harbour,-46)-Vector3.UP*0.35
-	water.rotation.y = atan2(-direction(harbour).x,-direction(harbour).z)
+	water.transform = basin
 	add_child(water)
+	build_quay()
 	# Yachts moored in two rows, of a few sizes.
 	var sizes := [1.0,0.8,1.25,0.9,1.0,1.4,0.75,1.1,0.85]
+	var hull_mesh := yacht_hull()
 	for i in range(sizes.size()):
 		var size: float = sizes[i]
 		var row := i%2
 		var at := water.to_global(Vector3(-5.0 if row==0 else 9.0,0.35,-27+floori(i/2.0)*13.0+row*5.0))
-		var hull := block(Vector3(4,1.3,11)*size,at,Color("#ece6d9"))
-		hull.rotation.y = water.rotation.y
+		scenery.add(hull_mesh,Transform3D(basin.basis.scaled(Vector3.ONE*size),at),
+			material(Color("#ece6d9")),GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
 		var cabin := block(Vector3(3,1.7,5)*size,at+Vector3.UP*1.1*size,Color("#aebfc2"))
 		cabin.rotation.y = water.rotation.y
 		var mast := block(Vector3(0.16,8*size,0.16),at+Vector3.UP*4.4*size,Color("#52585a"))
 		mast.rotation.y = water.rotation.y
 		var upper := block(Vector3(2.8,0.65,4.4)*size,cabin.position+Vector3.UP*1.10*size,Color("#385f70"))
 		upper.rotation.y = cabin.rotation.y
+		var deck := block(Vector3(3.0,0.14,2.0)*size,at+basin.basis*Vector3(0,0.66,3.7)*size,Color("#b29168"))
+		deck.basis = basin.basis
 		var pennant := block(Vector3(1.15,0.42,0.05),mast.position+Vector3.UP*3.66*size+water.basis.x*0.52,Color("#c04c43"))
 		pennant.rotation.y = mast.rotation.y
 	crowd_spots.append(road(bends[3].x,-23))
 	for offset: float in [-22.0,0.0,22.0]:
-		grandstand(harbour+offset,16,18,3,Color("#a44b45"))
+		grandstand(harbour+offset,16,18,3,Color("#a44b45"),false,true)
 	crowd_spots.append(road(harbour,20))
 	# The town fills the hillside beyond the first row of buildings, and palms grow in its gaps.
 	Town.new(self,1929).build()
@@ -260,6 +320,68 @@ func build_scenery() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1929
 	build_forest(rng,160)
+
+func yacht_hull() -> ArrayMesh:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var outline := PackedVector2Array([Vector2(0,-6),Vector2(1.65,-3.4),Vector2(2,0),
+		Vector2(1.8,5.2),Vector2(-1.8,5.2),Vector2(-2,0),Vector2(-1.65,-3.4)])
+	for i in range(outline.size()):
+		var a := outline[i]
+		var b := outline[(i+1)%outline.size()]
+		var top := Vector3(a.x,0.62,a.y)
+		var next := Vector3(b.x,0.62,b.y)
+		add_quad(surface,top,next,Vector3(a.x*0.62,-0.75,a.y*0.85),Vector3(b.x*0.62,-0.75,b.y*0.85))
+		for vertex: Vector3 in [Vector3.UP*0.62,top,next]:
+			surface.set_normal(Vector3.UP)
+			surface.add_vertex(vertex)
+	return surface.commit()
+
+# Lamps follow the pavement up Beau Rivage and around Casino Square. A tight
+# switchback can put a different street or the pit lane behind the first rail.
+func build_street_lamps() -> void:
+	var iron := Color("#405151")
+	var glass := night_material(Color("#f1e5c9"),Color("#ffd891"))
+	for s in range(int(bends[0].y)+16,int(bends[4].x),29):
+		var lane := -(half_width+5.3)
+		var foot := verge_floor(s,lane)
+		if not clear_of_road(foot,half_width+2.7) or in_pits(foot,2.5): continue
+		block(Vector3(0.34,0.55,0.34),foot+Vector3.UP*0.27,iron)
+		block(Vector3(0.16,5.1,0.16),foot+Vector3.UP*2.55,iron)
+		var head := block(Vector3(0.52,0.64,0.52),foot+Vector3.UP*5.28,Color("#f1e5c9"))
+		head.material_override = glass
+		block(Vector3(0.72,0.12,0.72),foot+Vector3.UP*5.65,iron)
+
+func build_roof_pavilions(building: Node3D, height: float) -> void:
+	for z: float in [-6.5,6.5]:
+		var crown := block(Vector3(6.2,2.6,6.2),building.to_global(Vector3(0,height*0.5+1.2,z)),Color("#e6d1a9"))
+		crown.basis = building.basis
+		var dome := SphereMesh.new()
+		dome.radius = 3.45
+		dome.height = 4.8
+		dome.radial_segments = 12
+		dome.rings = 5
+		dome.material = material(Color("#547b71"))
+		var cap := MeshInstance3D.new()
+		cap.mesh = dome
+		cap.position = crown.position+Vector3.UP*1.55
+		add_child(cap)
+
+# The stone quay masks the water plane's rim. Floating pontoons run between the moorings.
+func quay_piece(size: Vector3, local: Vector3, tint: Color) -> void:
+	var piece := block(size,basin*local,tint)
+	piece.basis = basin.basis
+
+func build_quay() -> void:
+	var stone := Color("#b9aa93")
+	for side: float in [-1.0,1.0]:
+		quay_piece(Vector3(2.8,2.65,77.8),Vector3(side*20,-0.65,0),stone)
+		quay_piece(Vector3(40,2.65,2.8),Vector3(0,-0.65,side*37.5),stone)
+		for z in range(-30,31,10):
+			quay_piece(Vector3(0.38,0.72,0.38),Vector3(side*20,1.0,z),Color("#41494a"))
+	quay_piece(Vector3(1.6,0.5,68),Vector3(1,0.15,-3),Color("#977a5b"))
+	for z in [-21,-8,5,18]:
+		quay_piece(Vector3(5.5,0.36,0.95),Vector3(-1.8,0.12,z),Color("#b49471"))
 
 # The streets are lined with steel rails instead of tyre walls.
 func build_barriers() -> void:

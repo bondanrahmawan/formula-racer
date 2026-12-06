@@ -40,7 +40,7 @@ func check_terrain(track: HillTrack, distances: Array) -> void:
 		for distance: int in distances:
 			var s := track.LINE+distance
 			var width := track.embankment_reach_at(s,side)
-			var drop := track.road(s).y-track.forest_floor(track.road(s,width*side)).y
+			var drop := track.road(s,track.VERGE*side).y-track.forest_floor(track.road(s,width*side)).y
 			print(distance," m, side ",side,", drop ",snappedf(drop,0.01)," m")
 			if absf(drop)>0.25*(width-track.VERGE): failures += 1
 	print("Minimum ground clearance ",min_clearance,", maximum grade ",steepest,", longest steep run ",longest)

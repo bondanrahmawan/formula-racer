@@ -7,6 +7,7 @@ uniform bool wet;
 // in place of the patches.
 uniform bool mown;
 uniform bool gravel;
+uniform bool dune_sand;
 // Cloud shadows drifting over the ground: how much they darken it, and their drift in m/s.
 uniform float cloud_shadow = 0.0;
 uniform vec2 cloud_drift = vec2(3.0, 1.0);
@@ -64,6 +65,11 @@ void fragment() {
 		vec2 cover_uv = ground_metres * 0.05;
 		float cover = stepped(mottling(cover_uv) * 0.7 + mottling(cover_uv * 2.7) * 0.3, 4.0);
 		tint = mix(vec3(0.88, 0.91, 0.86), vec3(1.05, 1.03, 0.97), cover);
+		if (dune_sand) {
+			vec2 drift = vec2(ground_metres.x + ground_metres.y * 0.55, ground_metres.y);
+			float sand = mottling(drift * vec2(0.045, 0.018)) + 0.15 * mottling(cover_uv * 1.7);
+			tint = mix(tint, vec3(1.32, 1.21, 1.25), smoothstep(0.47, 0.76, sand));
+		}
 		vec2 grain_uv = ground_metres * vec2(2.8, 3.3);
 		float footprint = max(fwidth(grain_uv.x), fwidth(grain_uv.y));
 		grain = (mottling(grain_uv) - 0.5) * (1.0 - smoothstep(0.28, 1.0, footprint)) * 0.5;

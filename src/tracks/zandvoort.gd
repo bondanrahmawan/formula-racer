@@ -79,9 +79,58 @@ func build_layout() -> void:
 	sprint_finish = bends[2].y+50
 
 func _init() -> void:
+	rolling_terrain = true
+	grid_spacing = 10.0
+	terrain_margin = 7.0
+	embankment_width = 38.0
+	embankment_most = 42.0
+	service_vehicles = true
 	# Dune grass and sand.
-	grass_color = Color("#a3a46e")
-	verge_color = Color("#c2b58a")
+	grass_color = Color("#989864")
+	verge_color = Color("#b4aa80")
+
+func build_rolling_heights() -> void:
+	super.build_rolling_heights()
+	ground_material(grass_color).set_shader_parameter("dune_sand",true)
+	# Support the high side of each bowl. A nearby lower street still needs
+	# clearance under its road mesh, even when its neighbour is fully banked.
+	var nearest := PackedFloat32Array()
+	nearest.resize(hill_heights.size())
+	nearest.fill(85.0)
+	var ceiling := PackedFloat32Array()
+	ceiling.resize(hill_heights.size())
+	ceiling.fill(INF)
+	var supported := hill_heights.duplicate()
+	var radius := ceili(85.0/grid_spacing)
+	for i in range(0,centres.size()-1,6):
+		var centre := Vector2(centres[i].x,centres[i].z)
+		var cell := Vector2i(((centre-hill_origin)/grid_spacing).floor())
+		var right := Vector2(cos(headings[i]),sin(headings[i]))
+		var slope := tan(banks[i])
+		var left_clearance := bank_start(i*STEP,-1.0)+grid_spacing
+		var right_clearance := bank_start(i*STEP,1.0)+grid_spacing
+		for z in range(maxi(0,cell.y-radius),mini(hill_rows,cell.y+radius+2)):
+			for x in range(maxi(0,cell.x-radius),mini(hill_columns,cell.x+radius+2)):
+				var delta := hill_origin+Vector2(x,z)*grid_spacing-centre
+				var distance := delta.length()
+				if distance>85.0: continue
+				var k := z*hill_columns+x
+				nearest[k] = minf(nearest[k],distance)
+				var lane := delta.dot(right)
+				var edge := centres[i].y+absf(slope)*bank_reach+clampf(lane,-bank_reach,bank_reach)*slope
+				var clearance := left_clearance if lane<0.0 else right_clearance
+				ceiling[k] = minf(ceiling[k],edge-1.0+maxf(0.0,distance-clearance)*0.34)
+				if lane*slope>0.0:
+					var support := lerpf(edge-0.9-distance*0.035,hill_heights[k],smoothstep(44.0,82.0,distance))
+					supported[k] = maxf(supported[k],support)
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var p := hill_vertex(x,z)
+			var k := z*hill_columns+x
+			# Elongated, broken crests leave hollows between the sandy ridges.
+			var wave := sin(p.x/31.0+p.z/53.0+0.65*sin(p.z/46.0))
+			var dune := smoothstep(0.05,0.98,wave)*(4.5+2.0*cos(p.z/67.0))
+			hill_heights[k] = minf(supported[k]+dune*smoothstep(25,68,nearest[k]),ceiling[k])
 
 func has_outside_runoff(s: float) -> bool:
 	# Gravel and sand on the outside of Tarzan, Hans Ernst and the Masters bends.
@@ -107,7 +156,7 @@ func build_scenery() -> void:
 		# The outside of a banked bend is its high side. Hugenholtz turns nearly half a circle, so
 		# comparing its entry and exit directions would not tell the side.
 		var outside := signf(bank_at(middle))
-		grandstand(middle,outside*30,24,4,Color("#dc782a"))
+		grandstand(middle,outside*30,24,4,Color("#dc782a"),false,true)
 		if bend_index==2:
 			for k in range(5):
 				# Hugenholtz lies behind the pit straight: no pole or banner in the pits.
@@ -116,11 +165,98 @@ func build_scenery() -> void:
 				if pole!=null:
 					var banner := block(Vector3(2.8,1.36,0.10),pole.to_global(Vector3(1.35,3.1,0)),Color("#ec812f"))
 					banner.basis = pole.basis
-		crowd_spots.append(road(middle,outside*34)+Vector3.UP*3.0)
+		crowd_spots.append(verge_floor(middle,outside*34)+Vector3.UP*3.0)
+	for index: int in [0,9]:
+		var side := outside_of(bends[index])
+		for offset: float in [-65.0,-36.0]:
+			var s := bends[index].x+offset
+			var front := verge_floor(s,side*31.0)
+			if in_pits(front,18.0) or not clear_of_road(front,25.0): continue
+			grandstand(s,side*31,24,5,Color("#da762d"),false,true)
+			crowd_spots.append(front+Vector3.UP*3.0)
+	build_dune_paths()
+	for index: int in [3,5,9]:
+		var side := outside_of(bends[index])
+		var s := bends[index].x-26.0
+		var lane := side*46.0
+		var foot := verge_floor(s,lane)
+		if clear_of_road(foot,37.0) and not in_pits(foot,9.0):
+			build_viewing_shelter(s,lane)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1948
-	tree_mix = {"conifer":0.7,"broadleaf":0.3}
+	tree_mix = {"bush":0.52,"conifer":0.31,"broadleaf":0.17}
 	build_forest(rng,300)
+
+# Open-front timber shelters overlook the inland dune paths. Sink each post
+# to the local ground while the floor and canopy stay level.
+func build_viewing_shelter(s: float, lane: float) -> void:
+	var outward := across(s)*signf(lane)
+	var frame := Basis(outward,Vector3.UP,outward.cross(Vector3.UP))
+	var centre := verge_floor(s,lane)
+	var feet: Array[Vector3] = []
+	var floor_y := centre.y
+	for x: float in [-2.2,2.2]:
+		for z: float in [-4.0,4.0]:
+			var base := forest_floor(centre+frame*Vector3(x,0,z))
+			feet.append(base)
+			floor_y = maxf(floor_y,base.y)
+	centre.y = floor_y+0.35
+	var timber := Color("#846745")
+	for base in feet:
+		var h := centre.y+3.3-base.y
+		var post := block(Vector3(0.23,h+0.2,0.23),base+Vector3.UP*(h*0.5-0.1),timber)
+		post.basis = frame
+	var floor_deck := block(Vector3(5.3,0.32,9.6),centre,timber)
+	floor_deck.basis = frame
+	var roof := block(Vector3(6.0,0.28,10.5),centre+Vector3.UP*3.25,Color("#c26535"))
+	roof.basis = frame*Basis(Vector3.BACK,-0.09)
+	var bench := block(Vector3(0.9,0.5,7.5),centre+outward+Vector3.UP*0.35,Color("#af9274"))
+	bench.basis = frame
+
+# Timber sand fences and clumps of marram trace short sections of the dunes.
+func build_dune_paths() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1949
+	var grass := SurfaceTool.new()
+	grass.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for blade in range(8):
+		var angle := blade*TAU/8
+		var out := Vector3(cos(angle),0,sin(angle))
+		var across_blade := Vector3(-out.z,0,out.x)*0.12
+		var root := out*rng.randf_range(0.08,0.3)
+		for vertex: Vector3 in [root-across_blade,root+across_blade,root+out*0.38+Vector3.UP*rng.randf_range(0.75,1.2)]:
+			grass.set_normal(Vector3.UP)
+			grass.add_vertex(vertex)
+	var tuft := grass.commit()
+	var paint := material(Color.WHITE)
+	for index: int in [3,4,5,7,8,10]:
+		var side := outside_of(bends[index])
+		var previous := Vector3.ZERO
+		for k in range(22):
+			var s := bends[index].x-48.0+k*3.2
+			var lane := side*(33.0+2.0*sin(k*0.15))
+			var foot := verge_floor(s,lane)
+			if not clear_of_road(foot,27.0) or in_pits(foot,7.0):
+				previous = Vector3.ZERO
+				continue
+			var post := Vector3(0.16,1.35,0.17)
+			scenery.add_box(post,Transform3D(Basis.IDENTITY,foot+Vector3.UP*0.60),paint,
+				GeometryInstance3D.SHADOW_CASTING_SETTING_ON,true,Color("#887357"))
+			if previous!=Vector3.ZERO:
+				var basis := Basis.looking_at(foot-previous)
+				for height: float in [0.45,0.95]:
+					var pose := Transform3D(basis,(foot+previous)*0.5+Vector3.UP*height)
+					scenery.add_box(Vector3(0.1,0.12,foot.distance_to(previous)),pose,paint,
+						GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,Color("#a48b68"))
+			previous = foot
+			for clump in range(6):
+				var station := s+rng.randf_range(-2.0,2.0)
+				var base := verge_floor(station,lane+side*rng.randf_range(1.0,5.0))
+				if not clear_of_road(base,24.0) or in_pits(base,4.0): continue
+				var scale_factor := rng.randf_range(0.7,1.6)
+				var pose := Transform3D(Basis(Vector3.UP,rng.randf_range(0,TAU)).scaled(Vector3.ONE*scale_factor),base)
+				scenery.add(tuft,pose,paint,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
+					Color("#a7a062").lerp(Color("#cfbb83"),rng.randf()),0.0,175.0,true)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:
