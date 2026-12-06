@@ -1,0 +1,32 @@
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+PASS found Monaco test section
+PASS Monaco lap limit at 6.50 m with curb false
+PASS Monaco lap limit at 6.50 m with curb false
+PASS Monaco wheels straddling road edge with curb false
+PASS found Monaco test section
+PASS Monaco lap limit at 7.55 m with curb true
+PASS Monaco lap limit at 7.55 m with curb true
+PASS Monaco wheels straddling road edge with curb true
+PASS moving leader gives tow up a 10 percent grade across 4 m of elevation
+PASS nearby moving leader gives dirty air
+PASS stationary leader gives neither tow nor dirty air
+PASS car on a different section gives no tow
+PASS stick reaches full lock at response 0.5 in direction -1.0
+PASS stick reaches full lock at response 0.5 in direction 1.0
+PASS partial stick retains steering travel
+PASS stick reaches full lock at response 1.5 in direction -1.0
+PASS stick reaches full lock at response 1.5 in direction 1.0
+PASS partial stick retains steering travel
+PASS stick dead zone suppresses drift and preserves light throttle and brake
+PASS steering hint uses remapped controls
+PASS aids account for surface 2
+PASS aids account for surface 3
+PASS aids account for worn tires
+PASS aids account for standing water and aquaplaning off the dry line
+PASS guide colors and speed trace use the player's gearing and wings
+PASS time trial graph samples the custom setup speed trace
+PASS rain lowers corner speeds during a dry-start race
+PASS pit tire change uses current standing water
+PASS drying restores the dry guide and preserves the rival setup
+FAILURES 0

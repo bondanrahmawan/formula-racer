@@ -110,7 +110,7 @@ func mark(rect: Rect2) -> void:
 
 # Ground level lane metres beside station s, past the embankment as well.
 func ground(s: float, lane: float) -> Vector3:
-	if absf(lane)<=track.embankment_width: return track.verge_floor(s,lane)
+	if absf(lane)<=track.embankment_reach_at(s,signf(lane)): return track.verge_floor(s,lane)
 	return track.forest_floor(track.road(s,lane))
 
 # A frame at the ground lane metres beside station s: +X away from the road, +Y up, +Z along it.
@@ -405,8 +405,42 @@ func lay_service_road(run: Array[float], lane: float, side: float, used: Diction
 		since_lamp += SERVICE_PIECE
 		if since_lamp<LAMP_SPACING: continue
 		since_lamp = 0.0
-		# A lamp post on the far side, its arm reaching back over the road.
+		# A lamp post on the far side, its arm reaching back over the road; left out on Low graphics.
 		var post := frame(middle,lane+side*(SERVICE_WIDTH*0.5+0.8))
-		put(post,Vector3(0,4.0,0),Vector3(0.16,8.0,0.16),steel,true)
-		put(post,Vector3(-1.0,7.95,0),Vector3(2.1,0.1,0.1),steel)
-		track.scenery.add_box(Vector3(0.9,0.16,0.45),post*Transform3D(Basis.IDENTITY,Vector3(-1.9,7.85,0)),head,shadows)
+		put(post,Vector3(0,4.0,0),Vector3(0.16,8.0,0.16),steel,true,true)
+		put(post,Vector3(-1.0,7.95,0),Vector3(2.1,0.1,0.1),steel,false,true)
+		track.scenery.add_box(Vector3(0.9,0.16,0.45),post*Transform3D(Basis.IDENTITY,Vector3(-1.9,7.85,0)),head,shadows,false,Color.WHITE,true)
+	if track.service_vehicles:
+		park_service_van(run,lane,side)
+
+# One maintenance van per access road. Use the local slope for the wheel
+# contact plane and leave the driveable strip and lamp posts clear.
+func park_service_van(run: Array[float], lane: float, side: float) -> void:
+	var offset := lane+side*5.5
+	for i in range(3,run.size()-2,5):
+		var s := run[i]
+		var place := frame(s,offset)
+		var half := Vector2(1.5,3.2)
+		if not allowed(s,offset,place,half): continue
+		var along := (ground(s+2.0,offset)-ground(s-2.0,offset)).normalized()*side
+		var across := (ground(s,offset+side)-ground(s,offset-side)).normalized()
+		var up := along.cross(across).normalized()
+		if up.y<0.0:
+			along = -along
+			up = -up
+		if up.y<0.985: continue
+		place.basis = Basis(across,up,across.cross(up))
+		claim(place,half)
+		var white := Color("#eeeade")
+		var orange := Color("#ea762c")
+		var dark := Color("#293642")
+		put(place,Vector3(0,0.84,0),Vector3(2.0,0.93,4.9),white,true)
+		put(place,Vector3(0,1.72,0.85),Vector3(2.0,1.04,3.2),white)
+		put(place,Vector3(0,1.65,-1.35),Vector3(1.92,0.78,1.3),dark)
+		put(place,Vector3(0,2.07,-1.35),Vector3(2.0,0.12,1.4),white)
+		put(place,Vector3(0,2.22,-1.35),Vector3(1.25,0.2,0.3),orange)
+		put(place,Vector3(0,1.02,0),Vector3(2.04,0.24,4.95),orange)
+		for x: float in [-0.94,0.94]:
+			for z: float in [-1.55,1.55]:
+				put(place,Vector3(x,0.32,z),Vector3(0.25,0.68,0.72),Color("#252629"))
+		return

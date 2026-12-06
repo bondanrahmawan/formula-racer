@@ -1,26 +1,40 @@
 extends Node
 
-# The last WINDOW seconds of a session, replayed from the pause menu through trackside TV
-# cameras. Every car's pose and lap station is kept RATE times a second while the session runs.
-# A replay moves the cars themselves while the game is paused, then puts each back exactly as
-# it was, so the race carries on unchanged. A camera stands every CAMERA_SPACING metres beside
-# the road, on alternate sides; the replay follows the player's car from the camera it is coming
-# up to, zooming to keep it a steady size, and moves on once the car has passed.
+# Replays of a session. Every car's pose and lap station is kept RATE times a second while the
+# session runs: the last WINDOW seconds, and, when the player's car hits something hard, the
+# CRASH_BEFORE seconds before the hit and CRASH_AFTER after it, kept until the next such hit or
+# the next session. A replay moves the cars themselves while the game is paused, then puts each
+# back exactly as it was, so the race carries on unchanged.
+#
+# It follows the player's car through one of three views, changed with Left and Right: TV
+# cameras beside the road, every CAMERA_SPACING metres on alternate sides, each watching the car
+# come up to it, zooming to keep it a steady size, until the car is PASSED metres past; a chase
+# view; and an onboard view. Holding Down plays it at SLOW speed; Enter or Escape ends it.
 
 signal finished
 const RATE := 30.0
 const WINDOW := 30.0
+const CRASH_BEFORE := 8.0
+const CRASH_AFTER := 4.0
+const SLOW := 0.25
 const CAMERA_SPACING := 170.0
 const CAMERA_HEIGHT := 6.5
-# Cut to the next camera once the car is this far past the current one.
 const PASSED := 50.0
-# The followed car fills about this many metres of the picture across.
+# In the TV view the followed car fills about this many metres of the picture across.
 const FRAMING := 14.0
+const VIEWS := ["TV CAMERA","CHASE","ONBOARD"]
 
 var frames: Array[Dictionary] = []
+var crash: Array[Dictionary] = []
 var since := 0.0
+# Seconds of recording left once hold() is called; the replay then keeps those last seconds.
+var recording_left := INF
+# Seconds left to record after a hit before the crash is kept; below zero when none is pending.
+var crash_left := -1.0
 var playing := false
+var reel: Array[Dictionary] = []
 var clock := 0.0
+var view := 0
 var cars: Array = []
 var track
 var camera := Camera3D.new()
@@ -29,6 +43,7 @@ var live: Array[Transform3D] = []
 var live_shown: Array[bool] = []
 var current_camera := -1
 var label := Label.new()
+var help := Label.new()
 var layer := CanvasLayer.new()
 
 func _ready() -> void:
@@ -40,23 +55,48 @@ func _ready() -> void:
 	layer.layer = 20
 	layer.visible = false
 	add_child(layer)
-	label.text = "REPLAY"
+	for item: Label in [label,help]:
+		item.add_theme_color_override("font_color",Color("#f2c230") if item==label else Color("#f4efe2"))
+		item.add_theme_color_override("font_outline_color",Color("#10181c"))
+		item.add_theme_constant_override("outline_size",8 if item==label else 6)
+		layer.add_child(item)
 	label.position = Vector2(36,28)
 	label.add_theme_font_size_override("font_size",34)
-	label.add_theme_color_override("font_color",Color("#f2c230"))
-	label.add_theme_color_override("font_outline_color",Color("#10181c"))
-	label.add_theme_constant_override("outline_size",8)
-	layer.add_child(label)
+	help.position = Vector2(38,74)
+	help.add_theme_font_size_override("font_size",17)
+	help.text = "Left / Right  camera     Hold Down  slow motion     Enter / Escape  end"
 
 func clear() -> void:
 	frames.clear()
+	crash.clear()
 	since = 0.0
+	recording_left = INF
+	crash_left = -1.0
+
+# Stops recording seconds from now, so the replay ends a little after, say, the finish.
+func hold(seconds: float) -> void:
+	recording_left = minf(recording_left,seconds)
 
 func has_frames() -> bool:
 	return frames.size()>=RATE*2.0
 
+func has_crash() -> bool:
+	return not crash.is_empty()
+
+# The player's car has hit something hard: keep the seconds around it once CRASH_AFTER have passed.
+func mark_crash() -> void:
+	if crash_left<0.0: crash_left = CRASH_AFTER
+
 # Called every physics tick of a running session with its cars.
 func record(running_cars: Array, dt: float) -> void:
+	if crash_left>=0.0:
+		crash_left -= dt
+		if crash_left<0.0 or recording_left<=0.0:
+			crash_left = -1.0
+			var count := roundi((CRASH_BEFORE+CRASH_AFTER)*RATE)
+			crash = frames.slice(maxi(0,frames.size()-count))
+	if recording_left<=0.0: return
+	recording_left -= dt
 	since += dt
 	if since<1.0/RATE: return
 	since -= 1.0/RATE
@@ -70,9 +110,11 @@ func record(running_cars: Array, dt: float) -> void:
 	frames.append({"poses":poses,"stations":stations,"shown":shown})
 	if frames.size()>WINDOW*RATE: frames.pop_front()
 
-# Replays the kept seconds on track with these cars, with the game paused.
-func play(on_track, with_cars: Array) -> void:
-	if not has_frames(): return
+# Replays the last seconds, or the kept crash when which is "crash", on track with these cars,
+# with the game paused.
+func play(on_track, with_cars: Array, which := "last") -> void:
+	reel = crash if which=="crash" else frames
+	if reel.size()<2: return
 	track = on_track
 	cars = with_cars
 	live.clear()
@@ -101,11 +143,13 @@ func stop() -> void:
 
 func _process(dt: float) -> void:
 	if not playing: return
-	clock += dt
-	if clock*RATE>=frames.size()-1:
+	var slow := Input.is_action_pressed("ui_down")
+	clock += dt*(SLOW if slow else 1.0)
+	if clock*RATE>=reel.size()-1:
 		stop()
 		return
-	label.modulate.a = 0.55+0.45*cos(clock*TAU*0.8)
+	label.text = "REPLAY   ·   %s%s" % [VIEWS[view],"   ·   SLOW" if slow else ""]
+	label.modulate.a = 0.6+0.4*cos(clock*TAU*0.8)
 	show_frame(clock)
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -113,21 +157,39 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_accept") or event.is_action_pressed("ui_cancel") or (event is InputEventJoypadButton and event.pressed and event.button_index==JOY_BUTTON_START):
 		get_viewport().set_input_as_handled()
 		stop()
+	elif event.is_action_pressed("ui_left") or event.is_action_pressed("ui_right"):
+		get_viewport().set_input_as_handled()
+		step_view(1 if event.is_action_pressed("ui_right") else -1)
 
-# Puts every car where it was t seconds into the kept window, blending between kept frames.
+func step_view(direction: int) -> void:
+	view = posmod(view+direction,VIEWS.size())
+	current_camera = -1
+	if playing: show_frame(clock)
+
+# Puts every car where it was t seconds into the reel, blending between kept frames.
 func show_frame(t: float) -> void:
-	var k := mini(floori(t*RATE),frames.size()-2)
+	var k := mini(floori(t*RATE),reel.size()-2)
 	var share := clampf(t*RATE-k,0.0,1.0)
-	var a: Dictionary = frames[k]
-	var b: Dictionary = frames[k+1]
+	var a: Dictionary = reel[k]
+	var b: Dictionary = reel[k+1]
 	for i in range(mini(cars.size(),a.poses.size())):
 		var from: Transform3D = a.poses[i]
 		var to: Transform3D = b.poses[i]
 		cars[i].global_transform = from.interpolate_with(to,share)
 		cars[i].visible = a.shown[i]
 		cars[i].reset_physics_interpolation()
-	var s: float = lerpf(a.stations[0],b.stations[0],share)
-	aim(cars[0].global_position,s)
+	var pose: Transform3D = cars[0].global_transform
+	match VIEWS[view]:
+		"CHASE":
+			camera.fov = 70.0
+			camera.position = pose*Vector3(0,2.1,-6.8)
+			camera.look_at(pose*Vector3(0,0.9,4.0),pose.basis.y)
+		"ONBOARD":
+			camera.fov = 78.0
+			camera.position = pose*Vector3(0,1.1,0.35)
+			camera.look_at(pose*Vector3(0,1.0,20.0),pose.basis.y)
+		_:
+			aim(pose.origin,lerpf(a.stations[0],b.stations[0],share))
 
 # The camera the car at station s is coming up to, beside the road on alternate sides.
 func camera_index(s: float) -> int:

@@ -65,6 +65,11 @@ func build_layout() -> void:
 	sprint_finish = bends[1].y+50
 
 func _init() -> void:
+	rolling_terrain = true
+	service_vehicles = true
+	grid_spacing = 12.0
+	embankment_width = 30.0
+	embankment_most = 34.0
 	grass_color = Color("#939b66")
 	verge_color = Color("#8f9862")
 
@@ -140,12 +145,40 @@ func build_scenery() -> void:
 	var corner := bends[2]
 	var middle := (corner.x+corner.y)*0.5
 	var outside := 1.0 if Vector2(direction(corner.x).x,direction(corner.x).z).cross(Vector2(direction(corner.y).x,direction(corner.y).z))<0 else -1.0
-	grandstand(middle,outside*30,24,4,Color("#9d453e"))
+	grandstand(middle,outside*30,24,4,Color("#9d453e"),false,true)
 	crowd_spots.append(road(middle,outside*34)+Vector3.UP*3.0)
 	build_landmarks()
+	build_countryside()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1953
-	build_forest(rng,640)
+	tree_mix = {"broadleaf":0.65,"poplar":0.18,"conifer":0.17}
+	build_forest(rng,760)
+
+func build_countryside() -> void:
+	var village := Town.new(self,1954)
+	village.floors = Vector2i(1,2)
+	village.tall_share = 0.0
+	village.pitched_share = 1.0
+	var tosa := bends[2].x
+	var side := outside_of(bends[2])
+	var alta := bends[5].x
+	for site: Vector2 in [Vector2(tosa-125,side*68),Vector2(tosa-97,side*78),
+			Vector2(tosa-70,side*64),Vector2(alta-86,74),Vector2(alta-60,85),
+			Vector2(alta+117,-84),Vector2(alta+143,-78)]:
+		var p := road(site.x,site.y)
+		village.plot(Vector2(p.x,p.z),10.0,14.0,atan2(-direction(site.x).x,-direction(site.x).z))
+	# Short hedges trace field boundaries. Narrow poplars give the farm approaches
+	# a distinct silhouette without closing off the views from the crests.
+	planted_rows = [
+		["bush",tosa+110,-24,48,1.6,1.55],["broadleaf",tosa+126,-38,14,7,10],
+		["bush",bends[4].x-105,24,52,1.6,1.65],["broadleaf",bends[4].x-98,39,17,7,11],
+		["poplar",alta-158,48,15,7,13],["bush",alta-161,44,62,1.7,1.8],
+		["poplar",alta+85,-52,12,7,11],["bush",alta+92,-47,46,1.6,1.6]]
+	var rivazza := bends[6]
+	var outside := outside_of(rivazza)
+	for s: float in [rivazza.y+12.0,rivazza.y+39.0]:
+		grandstand(s,outside*23,21,4,Color("#a64a36"),false,true)
+		crowd_spots.append(verge_floor(s,outside*26)+Vector3.UP*3)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:

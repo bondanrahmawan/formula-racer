@@ -1,0 +1,22 @@
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+Rival skill Medium
+== imola  lap 4910.0 m  built in 4933 ms  planned lap 1:51.703
+Tightest centreline radius 11.1 m at station 3452.0
+PASS imola inside road and curb edges do not fold
+  Apex  lap 2:05.594  laps started 2  recoveries 0  station 5165.8
+  Mercedes  lap 2:07.716  laps started 2  recoveries 0  station 5057.6
+  Red Bull Racing  lap 2:09.509  laps started 2  recoveries 0  station 4973.7
+  Ferrari  lap 2:01.682  laps started 2  recoveries 0  station 5432.3
+  Williams  lap 2:04.084  laps started 2  recoveries 0  station 5307.3
+  Racing Bulls  lap 1:58.270  laps started 2  recoveries 0  station 5644.3
+  top speed 240.0 km/h  top gear 6  widest lane 7.6 m (Apex at station 80)  player height -1.7 to 31.6 m
+  car-to-car contacts 0  in the first 12 s 0  place changes 4
+PASS imola every car completes a full lap within 420 s
+PASS imola rivals leave room: at most six car-to-car touches in a lap
+PASS imola no car needs a recovery
+PASS imola every car stays on the road or curb
+PASS imola cars reach fifth gear or higher
+PASS imola player climbs from Tosa to Piratella and back
+Place changes over all circuits: 4
+PASS cars change places at least once a lap on average

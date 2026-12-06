@@ -2,7 +2,8 @@ extends "res://src/tracks/mapped_track.gd"
 
 # A mapped circuit whose road follows a measured height profile, laid on coarse hillside
 # ground that always stays below the road.
-const GRID := 32.0
+var grid_spacing := 32.0
+var rolling_terrain := false
 const VERGE := 13.0
 var embankment_width := 26.0
 # How steeply the ground rises away from the road beyond 78 m, in metres per metre.
@@ -66,35 +67,44 @@ func apply_profile(profile: Array, lap_metres: float) -> void:
 func build_ground() -> void:
 	var extent := Vector2(ground_size.x,ground_size.z)
 	hill_origin = Vector2(ground_centre.x,ground_centre.z)-extent/2
-	hill_columns = ceili(extent.x/GRID)+1
-	hill_rows = ceili(extent.y/GRID)+1
+	hill_columns = ceili(extent.x/grid_spacing)+1
+	hill_rows = ceili(extent.y/grid_spacing)+1
 	hill_heights.resize(hill_columns*hill_rows)
-	# Keep the coarse hillside below the road in every grid cell that it crosses.
-	for z in range(hill_rows):
-		for x in range(hill_columns):
-			var at := hill_origin+Vector2(x,z)*GRID
-			var height := INF
-			var weighted := 0.0
-			var weights := 0.0
-			for i in range(0,centres.size()-1,16):
-				var p := centres[i]
-				var distance := at.distance_to(Vector2(p.x,p.z))
-				height = minf(height,p.y+minf(maxf(0,distance-78)*hillside_grade,hillside_rise))
-				var weight := 1.0/maxf(distance*distance,400.0)
-				weighted += p.y*weight
-				weights += weight
-			if level_ground: height = minf(height,weighted/weights)
-			hill_heights[z*hill_columns+x] = height-1.5
+	if rolling_terrain:
+		build_rolling_heights()
+	else:
+		# Keep the coarse hillside below the road in every grid cell that it crosses.
+		for z in range(hill_rows):
+			for x in range(hill_columns):
+				var at := hill_origin+Vector2(x,z)*grid_spacing
+				var height := INF
+				var weighted := 0.0
+				var weights := 0.0
+				for i in range(0,centres.size()-1,16):
+					var p := centres[i]
+					var distance := at.distance_to(Vector2(p.x,p.z))
+					height = minf(height,p.y+minf(maxf(0,distance-78)*hillside_grade,hillside_rise))
+					var weight := 1.0/maxf(distance*distance,400.0)
+					weighted += p.y*weight
+					weights += weight
+				if level_ground: height = minf(height,weighted/weights)
+				hill_heights[z*hill_columns+x] = height-1.5
 	var terrain := SurfaceTool.new()
 	terrain.begin(Mesh.PRIMITIVE_TRIANGLES)
 	terrain.set_material(ground_material(grass_color))
 	for z in range(hill_rows-1):
 		for x in range(hill_columns-1):
 			add_quad(terrain,hill_vertex(x,z),hill_vertex(x+1,z),hill_vertex(x,z+1),hill_vertex(x+1,z+1))
+	if rolling_terrain: terrain.generate_normals()
 	add_ground_mesh(terrain)
 	build_skirt()
+	build_embankment_reaches()
 
 	var shoulder := SurfaceTool.new()
+	var slopes := SurfaceTool.new()
+	if rolling_terrain:
+		slopes.begin(Mesh.PRIMITIVE_TRIANGLES)
+		slopes.set_material(ground_material(grass_color))
 	shoulder.begin(Mesh.PRIMITIVE_TRIANGLES)
 	shoulder.set_material(ground_material(verge_color,true))
 	var faces := PackedVector3Array()
@@ -116,13 +126,24 @@ func build_ground() -> void:
 			var right := road(s,lanes[k+1])
 			var next_left := road(s+STEP,lanes[k])
 			var next_right := road(s+STEP,lanes[k+1])
+			if rolling_terrain and k==0:
+				left = road(s,-bank_start(s,-1))
+				next_left = road(s+STEP,-bank_start(s+STEP,-1))
+			if rolling_terrain and k==lanes.size()-2:
+				right = road(s,bank_start(s,1))
+				next_right = road(s+STEP,bank_start(s+STEP,1))
 			faces.append_array(PackedVector3Array([left,next_left,right,right,next_left,next_right]))
 		for side in [-1,1]:
 			var inner := road(s,side*half_width)+Vector3.DOWN*0.015
 			var end_inner := road(s+STEP,side*half_width)+Vector3.DOWN*0.015
 			var reach: float = left_verge if side<0 else right_verge
 			var verge := road(s,side*reach)
-			var end_verge := road(s+STEP,side*reach)
+			var end_reach := reach
+			if rolling_terrain:
+				reach = bank_start(s,side)
+				end_reach = bank_start(s+STEP,side)
+				verge = road(s,side*reach)
+			var end_verge := road(s+STEP,side*end_reach)
 			if not banks.is_empty():
 				var kink := road(s,side*bank_reach)+Vector3.DOWN*0.015
 				var end_kink := road(s+STEP,side*bank_reach)+Vector3.DOWN*0.015
@@ -130,11 +151,24 @@ func build_ground() -> void:
 				inner = kink
 				end_inner = end_kink
 			add_quad(shoulder,inner,verge,end_inner,end_verge,s)
-			var outer := forest_floor(road(s,side*embankment_width))
-			var end_outer := forest_floor(road(s+STEP,side*embankment_width))
+			if rolling_terrain:
+				var width := embankment_reach_at(s,side)
+				var next_width := embankment_reach_at(s+STEP,side)
+				for strip in range(1,BANK_STRIPS+1):
+					var fraction := float(strip)/BANK_STRIPS
+					var a := bank_point(s,side,reach,width,fraction)
+					var b := bank_point(s+STEP,side,end_reach,next_width,fraction)
+					add_quad(slopes,verge,a,end_verge,b)
+					faces.append_array(PackedVector3Array([verge,end_verge,a,a,end_verge,b]))
+					verge = a
+					end_verge = b
+				continue
+			var outer := forest_floor(road(s,side*embankment_reach_at(s,side)))
+			var end_outer := forest_floor(road(s+STEP,side*embankment_reach_at(s+STEP,side)))
 			add_quad(shoulder,verge,outer,end_verge,end_outer,s)
 			faces.append_array(PackedVector3Array([verge,end_verge,outer,outer,end_verge,end_outer]))
 	add_ground_mesh(shoulder)
+	if rolling_terrain: add_ground_mesh(slopes)
 	var shape := ConcavePolygonShape3D.new()
 	shape.backface_collision = true
 	shape.set_faces(faces)
@@ -260,19 +294,128 @@ func build_concrete_walls(wall_lane: float, fence_height := 0.0) -> void:
 	make_barrier(walls,true)
 	if fence_height>0.0: build_catch_fence(fence_runs,fence_height)
 
+# Sample the broad landscape every three cells. Inverse fourth power weights
+# let a nearby crest dominate without pinning the whole hill to the lowest road.
+func build_rolling_heights() -> void:
+	const STRIDE := 3
+	var columns := ceili(float(hill_columns)/STRIDE)+1
+	var rows := ceili(float(hill_rows)/STRIDE)+1
+	var field := PackedFloat32Array()
+	for z in range(rows):
+		for x in range(columns):
+			var at := hill_origin+Vector2(x,z)*grid_spacing*STRIDE
+			var total := 0.0
+			var weights := 0.0
+			for i in range(0,centres.size()-1,8):
+				var p := centres[i]
+				var w := 1.0/(at.distance_squared_to(Vector2(p.x,p.z))+1600.0)
+				total += p.y*w*w
+				weights += w*w
+			field.append(total/weights)
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var u := float(x)/STRIDE
+			var v := float(z)/STRIDE
+			var k := floori(v)*columns+floori(u)
+			var a := lerpf(field[k],field[k+1],u-floorf(u))
+			var b := lerpf(field[k+columns],field[k+columns+1],u-floorf(u))
+			var at := hill_origin+Vector2(x,z)*grid_spacing
+			var relief := 2.8*sin(at.x/72.0)*cos(at.y/58.0)+1.6*sin((at.x+at.y)/43.0)
+			hill_heights[z*hill_columns+x] = lerpf(a,b,v-floorf(v))+relief
+	# Limit only nearby vertices. Include a cell diagonal so the entire triangle
+	# under the verge clears the pavement, including the pit-side extension.
+	var radius := ceili(132.0/grid_spacing)
+	for i in range(0,centres.size()-1,4):
+		var p := centres[i]
+		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
+		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
+		var clearance := verge+grid_spacing*sqrt(2.0)
+		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
+			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
+				var distance := cell.distance_to(Vector2(x,z))*grid_spacing
+				var limit := p.y+maxf(0.0,distance-clearance)*0.24-0.35
+				var index := z*hill_columns+x
+				hill_heights[index] = minf(hill_heights[index],limit)
+
+const BANK_STRIPS := 4
+
+# Use the same cross section on both sides of a mesh join at pit entry and exit.
+func bank_start(s: float, side: float) -> float:
+	if side!=pit_side: return VERGE
+	var d := pit_approach(s)
+	return lerpf(PIT_EDGE+2.0,VERGE,smoothstep(0.0,32.0,maxf(-d,d-pit_length())))
+
+func bank_point(s: float, side: float, start: float, width: float, fraction: float) -> Vector3:
+	var point := road(s,side*lerpf(start,width,fraction))
+	var base := forest_floor(road(s,side*width))
+	var blend := lerpf(fraction,smoothstep(0.0,1.0,fraction),0.3)
+	point.y = lerpf(point.y,base.y,blend)
+	return point
+
 # Level verge out to VERGE metres, then the embankment down to the hillside.
 func verge_floor(s: float, lane: float) -> Vector3:
 	if absf(lane)<=VERGE: return road(s,lane)
 	var side := signf(lane)
+	var reach := embankment_reach_at(s,side)
+	if rolling_terrain:
+		var start := bank_start(s,side)
+		if absf(lane)<=start: return road(s,lane)
+		if absf(lane)>=reach: return forest_floor(road(s,lane))
+		var strip := (absf(lane)-start)/(reach-start)*BANK_STRIPS
+		var k := floorf(strip)
+		return bank_point(s,side,start,reach,k/BANK_STRIPS).lerp(
+			bank_point(s,side,start,reach,(k+1.0)/BANK_STRIPS),strip-k)
 	var top := road(s,side*VERGE)
-	var bottom := forest_floor(road(s,side*embankment_width))
-	return top.lerp(bottom,clampf((absf(lane)-VERGE)/(embankment_width-VERGE),0.0,1.0))
+	var bottom := forest_floor(road(s,side*reach))
+	return top.lerp(bottom,clampf((absf(lane)-VERGE)/(reach-VERGE),0.0,1.0))
+
+# The embankment slopes from the verge no steeper than EMBANKMENT_SLOPE (rise over run): where
+# the road stands high above the hillside, as where it climbs away from a dip, it reaches further
+# out than embankment_width, up to embankment_most metres from the centreline, so it is not a
+# steep ridge. Each centreline point's reach on the left and right, eased along the lap.
+const EMBANKMENT_SLOPE := 0.6
+var embankment_most := 60.0
+var embankment_reaches: Array[PackedFloat32Array] = []
+
+func build_embankment_reaches() -> void:
+	embankment_reaches.clear()
+	for side: float in [-1.0,1.0]:
+		var reach := PackedFloat32Array()
+		for i in range(centres.size()):
+			var s := i*STEP
+			var top := road(s,side*VERGE).y
+			var width := embankment_width
+			for attempt in range(3):
+				var drop := top-forest_floor(road(s,side*width)).y
+				width = clampf(VERGE+drop/EMBANKMENT_SLOPE,embankment_width,embankment_most)
+			reach.append(width)
+		# The widest reach nearby, then eased, so the embankment's foot runs smoothly.
+		var count := reach.size()
+		for spread: int in [8,4,4]:
+			var source := reach.duplicate()
+			for i in range(count):
+				var value := 0.0
+				if spread==8:
+					for j in range(-spread,spread+1): value = maxf(value,source[posmod(i+j,count)])
+				else:
+					for j in range(-spread,spread+1): value += source[posmod(i+j,count)]
+					value /= spread*2+1
+				reach[i] = value
+		embankment_reaches.append(reach)
+
+# How far from the centreline the embankment reaches at station s on a side (-1 left, 1 right).
+func embankment_reach_at(s: float, side: float) -> float:
+	if embankment_reaches.is_empty(): return embankment_width
+	var reach := embankment_reaches[0 if side<0 else 1]
+	var t := fposmod(s,length_m)/STEP
+	var i := mini(int(t),reach.size()-2)
+	return lerpf(reach[i],reach[i+1],t-i)
 
 func hill_vertex(x: int,z: int) -> Vector3:
-	return Vector3(hill_origin.x+x*GRID,hill_heights[z*hill_columns+x],hill_origin.y+z*GRID)
+	return Vector3(hill_origin.x+x*grid_spacing,hill_heights[z*hill_columns+x],hill_origin.y+z*grid_spacing)
 
 func forest_floor(location: Vector3) -> Vector3:
-	var uv := (Vector2(location.x,location.z)-hill_origin)/GRID
+	var uv := (Vector2(location.x,location.z)-hill_origin)/grid_spacing
 	var x := clampi(floori(uv.x),0,hill_columns-2)
 	var z := clampi(floori(uv.y),0,hill_rows-2)
 	var dx := clampf(uv.x-x,0,1)

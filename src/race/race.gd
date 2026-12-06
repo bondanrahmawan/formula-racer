@@ -310,6 +310,8 @@ func _ready() -> void:
 	add_child(ghost)
 	add_child(replay)
 	replay.finished.connect(replay_finished)
+	menu.replay_ready = replay.has_frames
+	menu.crash_ready = replay.has_crash
 	sounds = {"engine":Sound.engine_sample(true),"engine_low":Sound.engine_sample(true,true),"engine_off":Sound.engine_sample(false),"exhaust":Sound.exhaust_sample(),"turbo":Sound.turbo_sample(),"curb":Sound.curb_sample(),"shift":Sound.shift_sample(),"pop":Sound.pop_sample(),"tires":Sound.tire_sample(),"impact":Sound.impact_sample()}
 	configure_grid()
 	add_child(camera)
@@ -1049,7 +1051,8 @@ func end_school(completed: bool, reason := "") -> void:
 func contact_burst(body: Node, closing: float, car: Car) -> void:
 	if not session_active or closing<4.0: return
 	if not (body is Car or Car.is_barrier(body)): return
-	var key := "%d %d" % [mini(car.get_instance_id(),body.get_instance_id()),maxi(car.get_instance_id(),body.get_instance_id())]
+	if car==cars[0] and closing>=HEAVY_HIT: replay.mark_crash()
+	var key :="%d %d" % [mini(car.get_instance_id(),body.get_instance_id()),maxi(car.get_instance_id(),body.get_instance_id())]
 	if spark_pairs.has(key) and elapsed-float(spark_pairs[key])<0.3: return
 	spark_pairs[key] = elapsed
 	var at := car.contact_point(body)+Vector3.UP*0.2
@@ -1432,7 +1435,6 @@ func open_pause() -> void:
 	if session_active and not menu.visible:
 		radio.dismiss()
 		stop_rumble()
-		menu.can_replay = replay.has_frames()
 		get_tree().paused = true
 		menu.show_page("pause")
 
@@ -1527,11 +1529,15 @@ func menu_command(action: String) -> void:
 			get_tree().paused = false
 			if action=="recover": recover(0)
 		"end_trial": finish_session()
-		"replay":
+		"replay","replay_crash":
+			replay_page = menu.page
+			replay_hud = hud.visible
+			replay_paused = get_tree().paused
+			get_tree().paused = true
 			menu.visible = false
 			hud.visible = false
 			ghost.visible = false
-			replay.play(track,cars)
+			replay.play(track,cars,"crash" if action=="replay_crash" else "last")
 		"home": open_home()
 		"quit": get_tree().quit()
 
@@ -2388,6 +2394,8 @@ func _physics_process(dt: float) -> void:
 			if clocks[i].finished_at>=0 or not clocks[i].retired.is_empty(): results[i] = order.find(i)+1
 	if not finished and results.has(0):
 		finished = true
+		# The replay keeps the run to the line and a few seconds past it.
+		replay.hold(4.0)
 		frozen_result = results[0]
 		finish_session()
 		if mode in ["race","sprint"]:
@@ -2773,7 +2781,14 @@ func refresh_hud() -> void:
 	if not damage.is_empty(): condition += ("     " if not condition.is_empty() else "")+damage
 	hud.show_race(pos_label,lap_label,Profile.clock_time(timing),record,banner,player.speed,player.gear,player.rpm,condition)
 
-# Back to the pause menu once a replay ends, the cars put back where they were.
+# Back to the page a replay was watched from once it ends, the cars put back where they were;
+# the race runs on again if it was running.
+# A hit on the player's car at least this hard, in metres a second, is kept to watch again.
+const HEAVY_HIT := 12.0
+var replay_page := "pause"
+var replay_hud := true
+var replay_paused := true
 func replay_finished() -> void:
-	hud.visible = true
-	menu.show_page("pause")
+	hud.visible = replay_hud
+	menu.show_page(replay_page)
+	get_tree().paused = replay_paused

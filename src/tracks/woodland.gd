@@ -71,6 +71,8 @@ func plant(count: int, mix: Dictionary) -> void:
 	rows = floori(track.ground_size.z/SPACING)
 	mark_occupied()
 	map_road()
+	for row: Array in track.planted_rows:
+		plant_row(row)
 	var clumps := FastNoiseLite.new()
 	clumps.seed = rng.randi()
 	clumps.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
@@ -120,6 +122,26 @@ func plant(count: int, mix: Dictionary) -> void:
 			track.scenery.add(models[kind],pose,material,shadows,tint,0.0,NEAR_REACH,extra,CELL)
 			var far: Color = species.foliage*tint
 			track.scenery.add(stand_in,pose,material,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,far,NEAR_REACH,0.0,extra,CELL)
+
+func plant_row(row: Array) -> void:
+	var species: String = row[0]
+	var hedge := species=="bush"
+	for i in range(row[3]):
+		var s: float = row[1]+i*row[4]
+		var lane: float = row[2]
+		var base: Vector3 = track.verge_floor(s,lane)
+		var at := Vector2(base.x,base.z)
+		var cell := Vector2i(((at-origin)/SPACING).floor())
+		if cell.x<0 or cell.x>=columns or cell.y<0 or cell.y>=rows: continue
+		var index := cell.y*columns+cell.x
+		if occupied[index]==1 or not track.clear_of_road(base,22.0) or track.in_pits(base,6.0): continue
+		occupied[index] = 2
+		var h: float = row[5]*(1.0+0.08*sin(i*4.7))
+		var w := h*(1.65 if hedge else (0.48 if species=="broadleaf" else 0.16))
+		var pose := Transform3D(Basis.from_scale(Vector3(w,h,w)),base-Vector3.UP*0.22)
+		var tint := Color("#96ad87") if not hedge else Color("#c8ca97")
+		track.scenery.add(models[species],pose,material,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
+			tint,0.0,BUSH_REACH if hedge else 0.0,hedge,CELL)
 
 func pick(mix: Dictionary, weights: float) -> String:
 	var roll := rng.randf()*weights
@@ -198,6 +220,8 @@ func road_allows(at: Vector2) -> bool:
 	var heading: float = track.headings[closest]
 	var offset := at-Vector2(centres[closest].x,centres[closest].z)
 	var side := signf(offset.dot(Vector2(cos(heading),sin(heading))))
+	# No tree on a wide embankment where the road stands high above the hillside.
+	if near_points.has(index) and offset.length()<track.embankment_reach_at(closest*track.STEP,side)+2.0: return false
 	return not track.tree_excluded(closest*track.STEP,side)
 
 # A tree turned about its upright axis: rings of the profile (radius, height as shares of the

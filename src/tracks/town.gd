@@ -166,10 +166,12 @@ func skyline(from_bearing: float, to_bearing: float, near: float, far: float, co
 		var glass := rng.randf()<0.55
 		var colour: Color = (GLASS if glass else STONE)[rng.randi_range(0,3)]
 		var top := level+height
-		track.scenery.add_box(Vector3(width,top-base,depth),Transform3D(turn,Vector3(at.x,(base+top)*0.5,at.y)),towers,shadows,false,colour,false,SKYLINE_CELL)
+		# Low graphics leaves out every other tower of the shorter half, and every plant room.
+		var extra := placed%2==0 and height<(lowest+highest)*0.5
+		track.scenery.add_box(Vector3(width,top-base,depth),Transform3D(turn,Vector3(at.x,(base+top)*0.5,at.y)),towers,shadows,false,colour,extra,SKYLINE_CELL)
 		# A narrower crown on some, and a plant room on the roof of the rest.
 		if rng.randf()<0.35:
 			var crown := height*rng.randf_range(0.12,0.25)
-			track.scenery.add_box(Vector3(width*0.6,crown,depth*0.6),Transform3D(turn,Vector3(at.x,top+crown*0.5,at.y)),towers,shadows,false,colour.darkened(0.08),false,SKYLINE_CELL)
+			track.scenery.add_box(Vector3(width*0.6,crown,depth*0.6),Transform3D(turn,Vector3(at.x,top+crown*0.5,at.y)),towers,shadows,false,colour.darkened(0.08),extra,SKYLINE_CELL)
 		else:
-			track.scenery.add_box(Vector3(width*0.4,4.0,depth*0.4),Transform3D(turn,Vector3(at.x,top+2.0,at.y)),walls,shadows,false,Color("#6d7378"),false,SKYLINE_CELL)
+			track.scenery.add_box(Vector3(width*0.4,4.0,depth*0.4),Transform3D(turn,Vector3(at.x,top+2.0,at.y)),walls,shadows,false,Color("#6d7378"),true,SKYLINE_CELL)

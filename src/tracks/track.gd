@@ -804,12 +804,15 @@ func batch_scenery() -> void:
 const Trackside := preload("res://src/tracks/trackside.gd")
 const Town := preload("res://src/tracks/town.gd")
 var trackside_furniture := true
+var service_vehicles := false
 # Woodland (woodland.gd): the circuit's old tree count sets how much ground is wooded, and the
 # species mix by weight.
 const Woodland := preload("res://src/tracks/woodland.gd")
 var forest_count := 0
 var forest_rng: RandomNumberGenerator
 var tree_mix := {"conifer":0.45,"broadleaf":0.45,"poplar":0.1}
+# Planted rows [species, start station, lateral offset, count, spacing, height].
+var planted_rows := []
 
 # A box whose foot is less than this many metres above the ground stands on it.
 const FOOTING := 0.5
@@ -1393,8 +1396,8 @@ func sign_at(s: float, lane: float, caption: String, width: float, height: float
 # Each circuit places its own gantry, boards, stands and trees.
 const Grandstand := preload("res://src/tracks/grandstand.gd")
 
-func grandstand(s: float,lane: float,length_m: float,rows: int,accent: Color,covered := false) -> void:
-	var front := road(s,lane)
+func grandstand(s: float,lane: float,length_m: float,rows: int,accent: Color,covered := false,follow_ground := false) -> void:
+	var front := verge_floor(s,lane) if follow_ground else road(s,lane)
 	var outward := across(s)*signf(lane)
 	var along := outward.cross(Vector3.UP)
 	for x: float in [-1.2,rows*0.72,rows*1.45]:
@@ -1406,6 +1409,10 @@ func grandstand(s: float,lane: float,length_m: float,rows: int,accent: Color,cov
 	stand.transform = Transform3D(Basis(outward,Vector3.UP,along),front)
 	add_child(stand,true)
 	stand.populate(length_m,rows,accent,covered,roundi(s*10.0+lane*31.0))
+	if follow_ground:
+		var foundation := block(Vector3(rows*1.45,3.0,length_m),
+			front+outward*((rows-1)*0.725)-Vector3.UP*1.5,Color("#8e897c"))
+		foundation.basis = stand.basis
 
 func build_scenery() -> void:
 	pass

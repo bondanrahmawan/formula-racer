@@ -93,6 +93,8 @@ func build_layout() -> void:
 		Vector2(1047,42),Vector2(1210,28),Vector2(1420,28),Vector2(1540,17),
 		Vector2(1663,6),Vector2(1931,2),Vector2(2843,2),Vector2(LAP_METRES,3)],LAP_METRES)
 	embankment_width = 14.0
+	# The streets cut into the steep hillside: the embankment keeps its width.
+	embankment_most = embankment_width
 	# The town lines the streets in place of trackside furniture.
 	trackside_furniture = false
 	pit_from = -155

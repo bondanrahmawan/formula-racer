@@ -76,8 +76,9 @@ var strip: HBoxContainer
 var help := Label.new()
 # Set by the race: a championship round is in progress, and the circuit of the next round.
 var championship := false
-# Whether the pause menu offers a replay of the last seconds.
-var can_replay := false
+# Whether there is a replay of the last seconds to offer, on the pause and results pages.
+var replay_ready := func() -> bool: return false
+var crash_ready := func() -> bool: return false
 var season_next := ""
 var history_return := "home"
 var history_index := 0
@@ -456,7 +457,8 @@ func build(which: String, restore_scroll := -1) -> void:
 		"pause":
 			return_page = "pause"
 			command("Resume","resume")
-			if can_replay: command("Replay last 30 seconds","replay")
+			if replay_ready.call(): command("Replay last 30 seconds","replay")
+			if crash_ready.call(): command("Replay the last crash","replay_crash")
 			if mode!="school": command("Return car to track","recover")
 			if not (championship and mode=="race"): command("Restart session","restart")
 			if mode=="trial": command("Finish Time Trial","end_trial")
@@ -704,6 +706,8 @@ func build_results() -> void:
 		if not profile.championship_history.is_empty(): button("Championship history",open_history,"history")
 	else:
 		command("Race again" if mode!="trial" else "Drive again","restart")
+	if mode!="school" and replay_ready.call(): command("Watch replay","replay","","The last 30 seconds again from beside the track.")
+	if mode!="school" and crash_ready.call(): command("Replay the last crash","replay_crash")
 	if not (championship and mode=="race" and awaiting!=""): command("Main menu","home")
 
 func play_ui(kind: String) -> void:

@@ -3,7 +3,9 @@ extends SceneTree
 # Replays on Monza. A race is driven for a few seconds, then paused: the pause menu offers a replay
 # of the last seconds, which moves the cars back to where they were, watches the player's car
 # from beside the road, and on Escape puts every car back exactly as it was, returns to the pause
-# menu and lets the race carry on. A new session forgets the old replay. Nothing here saves.
+# menu and lets the race carry on. Left and Right change to chase and onboard views, holding Down
+# plays slowly, and a heavy hit is kept to watch again from the pause menu. A new session forgets
+# the old replay. Nothing here saves.
 const Race := preload("res://src/race/race.gd")
 const Profile := preload("res://src/data/driver_profile.gd")
 var race: Race
@@ -25,6 +27,23 @@ func axes(command: Vector3) -> void:
 		event.axis = pair[0]
 		event.axis_value = pair[1]
 		Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+func drive(seconds: float) -> void:
+	for tick in range(roundi(seconds*60)):
+		axes(race.rival_input(race.cars[0]))
+		await physics_frame
+	axes(Vector3.ZERO)
+
+func tap(action: String) -> void:
+	var event := InputEventAction.new()
+	event.action = action
+	event.pressed = true
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+	event = event.duplicate()
+	event.pressed = false
+	Input.parse_input_event(event)
 	Input.flush_buffered_events()
 
 func menu_rows() -> Array[String]:
@@ -77,6 +96,27 @@ func run() -> void:
 	var camera := race.replay.camera
 	var toward := (race.cars[0].global_position-camera.global_position)
 	check(toward.normalized().dot(-camera.global_transform.basis.z)>0.98 and toward.length()<400.0,"the replay camera watches the player's car from beside the road (%.0f m)" % toward.length())
+	tap("ui_right")
+	await process_frame
+	var car_basis: Basis = race.cars[0].global_transform.basis
+	var behind: Vector3 = camera.global_position-race.cars[0].global_position
+	check(race.replay.VIEWS[race.replay.view]=="CHASE" and behind.length()<10.0 and behind.dot(car_basis.z)<-4.0,"Right changes to a chase view behind the car (%.1f m)" % behind.length())
+	tap("ui_right")
+	await process_frame
+	var onboard: Vector3 = camera.global_position-race.cars[0].global_position
+	check(race.replay.VIEWS[race.replay.view]=="ONBOARD" and onboard.length()<1.6 and (-camera.global_transform.basis.z).dot(race.cars[0].global_transform.basis.z)>0.95,"and again to an onboard view looking ahead (%.1f m)" % onboard.length())
+	tap("ui_left")
+	tap("ui_left")
+	await process_frame
+	check(race.replay.view==0,"Left goes back to the TV cameras")
+	var before := race.replay.clock
+	var started := Time.get_ticks_usec()
+	Input.action_press("ui_down")
+	for frame in range(20): await process_frame
+	var rate := (race.replay.clock-before)/maxf((Time.get_ticks_usec()-started)/1e6,0.001)
+	Input.action_release("ui_down")
+	print("slow motion rate %.2f" % rate)
+	check(rate<0.4 and rate>0.0,"holding Down plays the replay slowly")
 	var cancel := InputEventAction.new()
 	cancel.action = "ui_cancel"
 	cancel.pressed = true
@@ -96,7 +136,28 @@ func run() -> void:
 		await physics_frame
 	axes(Vector3.ZERO)
 	check(race.cars[0].s>s+10.0,"the race carries on after the replay")
+	race.contact_burst(race.cars[1],6.0,race.cars[0])
+	await drive(5)
+	check(not race.replay.has_crash(),"a light knock is not kept as a crash")
+	race.contact_burst(race.cars[1],15.0,race.cars[0])
+	var hit_station: float = race.cars[0].s
+	await drive(2)
+	check(not race.replay.has_crash(),"a heavy hit waits for the seconds after it")
+	await drive(3)
+	check(race.replay.has_crash(),"then keeps the seconds around it")
+	var kept_frames: Array[Dictionary] = race.replay.crash
+	var kept_stations := [kept_frames[0].stations[0],kept_frames[-1].stations[0]]
+	print("crash kept %d frames, %.0f to %.0f m, hit at %.0f m" % [kept_frames.size(),kept_stations[0],kept_stations[1],hit_station])
+	check(kept_frames.size()>=race.replay.RATE*10.0 and kept_stations[0]<hit_station and kept_stations[1]>hit_station,"the kept crash runs from before the hit to after it")
+	race.open_pause()
+	check(menu_rows().has("Replay the last crash"),"the pause menu offers the crash")
+	press_menu("Replay the last crash")
+	check(race.replay.playing and race.replay.reel==race.replay.crash,"and plays it")
+	tap("ui_cancel")
+	await process_frame
+	check(not race.replay.playing and race.menu.page=="pause","Escape ends it back at the pause menu")
+	press_menu("Resume")
 	race.start_session("race")
-	check(not race.replay.has_frames(),"a new session forgets the last one's replay")
+	check(not race.replay.has_frames() and not race.replay.has_crash(),"a new session forgets the last one's replay and crash")
 	print("Replay checks finished with %d failures" % failures)
 	quit(1 if failures>0 else 0)
