@@ -4,6 +4,9 @@ extends "res://src/tracks/mapped_track.gd"
 # ground that always stays below the road.
 var grid_spacing := 32.0
 var rolling_terrain := false
+# Horizontal margin beyond the verge before the hillside can rise. A negative
+# value reserves a full cell diagonal, including on coarse grids.
+var terrain_margin := -1.0
 const VERGE := 13.0
 var embankment_width := 26.0
 # How steeply the ground rises away from the road beyond 78 m, in metres per metre.
@@ -322,14 +325,13 @@ func build_rolling_heights() -> void:
 			var at := hill_origin+Vector2(x,z)*grid_spacing
 			var relief := 2.8*sin(at.x/72.0)*cos(at.y/58.0)+1.6*sin((at.x+at.y)/43.0)
 			hill_heights[z*hill_columns+x] = lerpf(a,b,v-floorf(v))+relief
-	# Limit only nearby vertices. Include a cell diagonal so the entire triangle
-	# under the verge clears the pavement, including the pit-side extension.
+	# Limit only nearby vertices, including the pit-side extension.
 	var radius := ceili(132.0/grid_spacing)
 	for i in range(0,centres.size()-1,4):
 		var p := centres[i]
 		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
 		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
-		var clearance := verge+grid_spacing*sqrt(2.0)
+		var clearance := verge+(grid_spacing*sqrt(2.0) if terrain_margin<0 else terrain_margin)
 		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
 			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
 				var distance := cell.distance_to(Vector2(x,z))*grid_spacing
@@ -350,6 +352,10 @@ func bank_point(s: float, side: float, start: float, width: float, fraction: flo
 	var base := forest_floor(road(s,side*width))
 	var blend := lerpf(fraction,smoothstep(0.0,1.0,fraction),0.3)
 	point.y = lerpf(point.y,base.y,blend)
+	# Where the hillside rises close to the track, keep the collision strips
+	# and the foundations of trackside objects on the visible surface.
+	if terrain_margin>=0.0 and fraction>0.0 and fraction<1.0:
+		point.y = maxf(point.y,forest_floor(point).y+0.015)
 	return point
 
 # Level verge out to VERGE metres, then the embankment down to the hillside.

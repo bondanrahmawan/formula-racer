@@ -30,6 +30,7 @@ const MOST_COVER := 0.45
 # Each species: tallest and shortest height in metres, crown width as a share of height, and
 # the near model's colours.
 const SPECIES := {
+	"stone_pine": {"low":6.0,"high":11.0,"width":0.74,"foliage":Color("#526635")},
 	"conifer": {"low":6.0,"high":14.0,"width":0.42,"foliage":Color("#3e6654")},
 	"broadleaf": {"low":5.0,"high":11.0,"width":0.48,"foliage":Color("#587747")},
 	"poplar": {"low":12.0,"high":20.0,"width":0.24,"foliage":Color("#5f7c40")},
@@ -137,7 +138,9 @@ func plant_row(row: Array) -> void:
 		if occupied[index]==1 or not track.clear_of_road(base,22.0) or track.in_pits(base,6.0): continue
 		occupied[index] = 2
 		var h: float = row[5]*(1.0+0.08*sin(i*4.7))
-		var w := h*(1.65 if hedge else (0.48 if species=="broadleaf" else 0.16))
+		var w := h*float(SPECIES[species].width)
+		if hedge: w = h*1.65
+		if species=="poplar": w = h*0.16
 		var pose := Transform3D(Basis.from_scale(Vector3(w,h,w)),base-Vector3.UP*0.22)
 		var tint := Color("#96ad87") if not hedge else Color("#c8ca97")
 		track.scenery.add(models[species],pose,material,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
@@ -251,6 +254,9 @@ func model(name: String) -> ArrayMesh:
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var foliage: Color = SPECIES[name].foliage
 	match name:
+		"stone_pine":
+			lathe(surface,[Vector2(0.045,0.0),Vector2(0.035,0.54),Vector2(0.22,0.67),
+				Vector2(0.49,0.7),Vector2(0.56,0.82),Vector2(0.41,0.95),Vector2(0.01,1.0)],8,2,TRUNK,foliage)
 		"conifer":
 			lathe(surface,[Vector2(0.055,0.0),Vector2(0.045,0.25),Vector2(0.52,0.27),
 				Vector2(0.30,0.53),Vector2(0.40,0.50),Vector2(0.01,1.0)],7,1,TRUNK,foliage)

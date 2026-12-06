@@ -2,17 +2,21 @@ extends SceneTree
 
 # Run with Godot --headless --script tests/imola_terrain.gd.
 const Imola := preload("res://src/tracks/imola.gd")
+const HillTrack := preload("res://src/tracks/hill_track.gd")
 
 func _initialize() -> void:
 	run.call_deferred()
 
 func run() -> void:
-	var track := Imola.new()
+	check_terrain(Imola.new(),[2250,2800,3400,3900])
+
+func check_terrain(track: HillTrack, distances: Array) -> void:
 	root.add_child(track)
 	var failures := 0
 	var min_clearance := INF
 	var steepest := 0.0
 	var longest := 0.0
+	var overlap := 0.0
 	for side: float in [-1.0,1.0]:
 		var steep_run := 0.0
 		for i in range(track.centres.size()-1):
@@ -27,12 +31,13 @@ func run() -> void:
 			for k in range(1,track.BANK_STRIPS+1):
 				var lane := lerpf(start,width,float(k)/track.BANK_STRIPS)
 				var point := track.verge_floor(s,lane*side)
+				overlap = maxf(overlap,track.forest_floor(point).y-point.y)
 				grade = maxf(grade,absf(point.y-prev.y)*track.BANK_STRIPS/(width-start))
 				prev = point
 			steepest = maxf(steepest,grade)
 			steep_run = steep_run+track.STEP if grade>0.3 else 0.0
 			longest = maxf(longest,steep_run)
-		for distance: int in [2250,2800,3400,3900]:
+		for distance: int in distances:
 			var s := track.LINE+distance
 			var width := track.embankment_reach_at(s,side)
 			var drop := track.road(s).y-track.forest_floor(track.road(s,width*side)).y
@@ -40,5 +45,8 @@ func run() -> void:
 			if absf(drop)>0.25*(width-track.VERGE): failures += 1
 	print("Minimum ground clearance ",min_clearance,", maximum grade ",steepest,", longest steep run ",longest)
 	if min_clearance<=0.0 or longest>=50.0: failures += 1
+	if track.terrain_margin>=0.0 and overlap>0.01:
+		push_error("Terrain above bank collision by %s m" % overlap)
+		failures += 1
 	print("FAILURES ",failures)
 	quit(1 if failures else 0)

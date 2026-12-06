@@ -104,9 +104,16 @@ func build_layout() -> void:
 	sprint_finish = bends[3].y+50
 
 func _init() -> void:
+	rolling_terrain = true
+	service_vehicles = true
+	# Turns 2 and 5 are only 70 m apart, at different elevations.
+	grid_spacing = 9.0
+	terrain_margin = 5.0
+	embankment_width = 32.0
+	embankment_most = 36.0
 	# Dry Mediterranean grass.
-	grass_color = Color("#a39d63")
-	verge_color = Color("#9ea25f")
+	grass_color = Color("#a29665")
+	verge_color = Color("#929758")
 
 # Gravel outside Turns 1, 3, 4, 5, 9 and 10.
 func has_outside_runoff(s: float) -> bool:
@@ -132,13 +139,67 @@ func build_scenery() -> void:
 		var corner: Vector2 = bends[bend_index]
 		var middle := (corner.x+corner.y)*0.5
 		var outside := outside_of(corner)
-		grandstand(middle,outside*32,30,5,Color("#b3302c"))
-		crowd_spots.append(road(middle,outside*36)+Vector3.UP*3.0)
+		grandstand(middle,outside*32,30,5,Color("#b3302c"),false,true)
+		crowd_spots.append(verge_floor(middle,outside*36)+Vector3.UP*3.0)
+	build_hillsides()
 	# Stone pine and holm oak on the slopes around the circuit.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1991
-	tree_mix = {"conifer":0.5,"broadleaf":0.35,"palm":0.15}
-	build_forest(rng,380)
+	tree_mix = {"stone_pine":0.58,"broadleaf":0.36,"palm":0.06}
+	build_forest(rng,545)
+
+func build_hillsides() -> void:
+	# Separate banks of seats follow the approach to the braking zones.
+	for index: int in [0,3,9,11]:
+		var bend := bends[index]
+		var side := outside_of(bend)
+		for offset: float in [-72.0,-41.0]:
+			var s := bend.x+offset
+			var lane := side*34.0
+			if not clear_of_road(road(s,lane),29.0) or in_pits(road(s,lane),12.0): continue
+			grandstand(s,lane,26,5,Color("#d6a338"),index==9,true)
+			crowd_spots.append(verge_floor(s,lane)+Vector3.UP*3.0)
+	# Flat-roofed hospitality suites beyond the stands, with the ridge at Turn 9 left open.
+	var suites := Town.new(self,1992)
+	suites.wall_colours = [Color("#e9e3d4"),Color("#d4c6ae"),Color("#f0eee2")]
+	suites.floors = Vector2i(2,3)
+	suites.pitched_share = 0.0
+	suites.tall_share = 0.0
+	for index: int in [0,3,9]:
+		var bend := bends[index]
+		for offset: float in [-91.0,-49.0,-7.0]:
+			var s := bend.x+offset
+			var p := road(s,outside_of(bend)*78.0)
+			if not in_pits(p,20.0):
+				suites.plot(Vector2(p.x,p.z),14.0,22.0,atan2(-direction(s).x,-direction(s).z))
+	for index: int in [2,5,8,11]:
+		var bend := bends[index]
+		var side := outside_of(bend)
+		var s := lerpf(bend.x,bend.y,0.45)
+		planted_rows.append(["stone_pine",s,side*42,8,8.5,9.0])
+		planted_rows.append(["bush",s+8,side*27,21,1.55,1.35])
+	build_outcrops()
+
+# Low limestone shelves on the exposed banks, beyond the runoff and access roads.
+func build_outcrops() -> void:
+	var stone := SphereMesh.new()
+	stone.radial_segments = 6
+	stone.rings = 2
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 923
+	for index: int in [2,8,12]:
+		var bend := bends[index]
+		var side := outside_of(bend)
+		for k in range(18):
+			var s := bend.x+floorf(k/6.0)*24.0+rng.randf_range(0.0,13.0)
+			var lane := side*rng.randf_range(35.0,39.0)
+			var p := verge_floor(s,lane)
+			if not clear_of_road(p,33.0) or in_pits(p,10.0): continue
+			var size := Vector3(rng.randf_range(3,6),rng.randf_range(1,3),rng.randf_range(2,4))
+			var turn := Basis(Vector3.UP,rng.randf_range(0,PI))*Basis(Vector3.RIGHT,rng.randf_range(-0.25,0.25))
+			var tint := Color("#ae906b").lerp(Color("#dac49d"),rng.randf())
+			scenery.add(stone,Transform3D(turn*Basis.from_scale(size),p),material(Color.WHITE),
+				GeometryInstance3D.SHADOW_CASTING_SETTING_ON,tint,0.0,340.0,true)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:
