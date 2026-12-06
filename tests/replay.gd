@@ -9,6 +9,8 @@ extends SceneTree
 # the old replay. Nothing here saves.
 const Race := preload("res://src/race/race.gd")
 const Profile := preload("res://src/data/driver_profile.gd")
+const Car := preload("res://src/car/car.gd")
+const Tyres := preload("res://src/car/tyres.gd")
 var race: Race
 var failures := 0
 
@@ -123,10 +125,30 @@ func run() -> void:
 	var kept: Array[Transform3D] = []
 	for car in race.cars: kept.append(car.global_transform)
 	var first: Transform3D = race.replay.frames[0].poses[0]
+	# The car is now wingless, on other tyres and with glowing brakes; the replay shows it as it was.
+	var player: Car = race.cars[0]
+	var was_compound: int = player.compound
+	player.front_wing = 1.0
+	player.show_wings()
+	player.compound = (was_compound+1)%Tyres.COLOURS.size()
+	player.sidewall.albedo_color = Tyres.COLOURS[player.compound]
+	player.discs.emission_energy_multiplier = 3.0
 	press_menu("Replay")
 	check(race.replay.playing and race.replay.camera.current and not race.menu.visible and not race.hud.visible,"the replay plays through its own camera with the menu and dashboard hidden")
 	check(race.replay.puppets[0].global_position.distance_to(first.origin)<0.5,"the replay starts where the player's car was at the start of the kept seconds")
-	while race.replay.playing and race.replay.clock<3.0: await process_frame
+	var body = race.replay.puppets[0]
+	check(body.front_wing.visible and not player.front_wing_part.visible,"the replay shows the front wing the car still had then, not the damage since")
+	check(body.sidewall.albedo_color==Tyres.COLOURS[was_compound] and body.discs.emission_energy_multiplier<1.0,"and the tyres and cool brakes it had then")
+	var turns: Array[float] = []
+	var steers: Array[float] = []
+	var shown_glow := 0.0
+	while race.replay.playing and race.replay.clock<3.0:
+		await process_frame
+		turns.append(body.spinners[0].rotation.x)
+		steers.append(body.wheels[0].rotation.y)
+		shown_glow = maxf(shown_glow,body.discs.emission_energy_multiplier)
+	check(turns.max()-turns.min()>1.0 and steers.max()-steers.min()>0.01,"the wheels turn and steer as they did")
+	check(player.discs.emission_energy_multiplier==3.0 and shown_glow<3.0,"the car's own brakes are not touched by the replay")
 	print("replay clock %.2f s, player moved %.1f m" % [race.replay.clock,race.replay.puppets[0].global_position.distance_to(first.origin)])
 	check(race.replay.playing and race.replay.puppets[0].global_position.distance_to(first.origin)>5.0,"the cars move through the replay")
 	check(live_cars_hidden(),"the replay moves copies of the cars; the cars themselves stay put, out of its camera's sight")
@@ -165,6 +187,10 @@ func run() -> void:
 	for i in range(race.cars.size()):
 		if not race.cars[i].global_transform.is_equal_approx(kept[i]): restored = false
 	check(restored,"every car is still exactly where it was")
+	player.front_wing = 0.0
+	player.show_wings()
+	player.compound = was_compound
+	player.sidewall.albedo_color = Tyres.COLOURS[was_compound]
 	check(race.replay.puppets.is_empty() and race.cars[0].shell.layers==1,"the copies go and the cars are drawn for the race camera again")
 	check(race.menu.visible and race.menu.page=="pause" and race.camera.current and race.hud.visible,"the pause menu, race camera and dashboard come back")
 	var s: float = race.cars[0].s

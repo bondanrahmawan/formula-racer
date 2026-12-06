@@ -1,6 +1,7 @@
 extends Node
 
-# Replays of a session. Every car's pose and lap station is kept RATE times a second while the
+# Replays of a session. Every car's pose, lap station and look (wing damage, wheels, brake glow
+# and light, tyre compound) is kept RATE times a second while the
 # session runs: the last WINDOW seconds, and, when the player's car hits something hard, the
 # CRASH_BEFORE seconds before the hit and CRASH_AFTER after it, kept until the next such hit or
 # the next session. A replay moves copies of the cars' bodies and never touches the cars
@@ -113,11 +114,13 @@ func record(running_cars: Array, dt: float) -> void:
 	var poses: Array[Transform3D] = []
 	var stations := PackedFloat32Array()
 	var shown: Array[bool] = []
+	var looks: Array[PackedFloat32Array] = []
 	for car in running_cars:
 		poses.append(car.global_transform)
 		stations.append(car.s)
 		shown.append(car.visible)
-	frames.append({"poses":poses,"stations":stations,"shown":shown})
+		looks.append(car.look())
+	frames.append({"poses":poses,"stations":stations,"shown":shown,"looks":looks})
 	if frames.size()>WINDOW*RATE: frames.pop_front()
 
 # Replays the last seconds, or the kept crash when which is "crash", on track with copies of
@@ -127,7 +130,11 @@ func play(on_track, with_cars: Array, which := "last", also_hidden: Array = []) 
 	if reel.size()<2: return
 	track = on_track
 	cars = with_cars
-	for car in cars: puppets.append(puppet_of(car))
+	for car in cars:
+		var body: Node3D = car.replay_body()
+		body.visible = false
+		add_child(body)
+		puppets.append(body)
 	for item in cars+also_hidden: hide_live(item)
 	listener.make_current()
 	before_camera = get_viewport().get_camera_3d()
@@ -177,18 +184,6 @@ func step_view(direction: int) -> void:
 	current_camera = -1
 	if playing: show_frame(clock)
 
-# A copy of the car's bodywork, wheels and shadow as they are now, without its physics,
-# sounds or name tag.
-func puppet_of(car: Node3D) -> Node3D:
-	var puppet := Node3D.new()
-	puppet.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
-	puppet.visible = false
-	for part in car.get_children():
-		if (part is VisualInstance3D and not part is Label3D) or part.get_class()=="Node3D":
-			puppet.add_child(part.duplicate())
-	add_child(puppet)
-	return puppet
-
 # Moves everything drawn under item to LIVE_LAYER until the replay stops.
 func hide_live(item: Node) -> void:
 	if item is VisualInstance3D:
@@ -208,6 +203,7 @@ func show_frame(t: float) -> void:
 		var to: Transform3D = b.poses[i]
 		puppets[i].global_transform = from.interpolate_with(to,share)
 		puppets[i].visible = a.shown[i]
+		puppets[i].pose(a.looks[i],b.looks[i],share)
 	var pose: Transform3D = puppets[0].global_transform
 	match VIEWS[view]:
 		"CHASE":

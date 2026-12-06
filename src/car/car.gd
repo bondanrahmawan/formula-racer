@@ -682,14 +682,7 @@ func retire(reason: String) -> void:
 	if retired.is_empty(): retired = reason
 
 func update_wishbones(i: int) -> void:
-	var hub := wheel_nodes[i].position
-	for arm in range(2):
-		var inner := Vector3(signf(hub.x)*0.22,0.46,hub.z-0.42+arm*0.65)
-		var outer := hub+Vector3(-signf(hub.x)*0.13,0.06,0)
-		var axis := outer-inner
-		var link := wishbones[i*2+arm]
-		link.position = (inner+outer)*0.5
-		link.basis = Basis.looking_at(axis.normalized(),Vector3.UP).scaled_local(Vector3(1,1,axis.length()))
+	for arm in range(2): wishbones[i*2+arm].transform = ReplayBody.wishbone(wheel_nodes[i].position,arm)
 
 func part(size: Vector3, at: Vector3, mat: StandardMaterial3D) -> MeshInstance3D:
 	var shape := BoxMesh.new()
@@ -952,9 +945,90 @@ func show_wings() -> void:
 	if front_wing_part.visible and front_wing>=WING_LOST: part_lost.emit(front_wing_part.global_position)
 	if rear_wing_part.visible and rear_wing>=WING_LOST: part_lost.emit(rear_wing_part.global_position)
 	front_wing_part.visible = front_wing<WING_LOST
-	front_wing_part.rotation = Vector3(0.06*front_wing,0,0.14*front_wing)
+	front_wing_part.rotation = ReplayBody.wing_sag(true,front_wing)
 	rear_wing_part.visible = rear_wing<WING_LOST
-	rear_wing_part.rotation = Vector3(-0.08*rear_wing,0,-0.12*rear_wing)
+	rear_wing_part.rotation = ReplayBody.wing_sag(false,rear_wing)
+
+# How the car looks at this moment, for a replay to show again: wing damage, brake glow, brake
+# light, tyre compound, then each wheel's drop, steer and turn. ReplayBody.pose() reads it.
+func look() -> PackedFloat32Array:
+	var state := PackedFloat32Array([front_wing,rear_wing,discs.emission_energy_multiplier,1.0 if rear_lamp.material_override==lamp_on else 0.0,compound])
+	for i in range(4):
+		state.append(wheel_nodes[i].position.y)
+		state.append(wheel_nodes[i].rotation.y)
+		state.append(spin_nodes[i].rotation.x)
+	return state
+
+# A copy of the car as a replay draws it: bodywork, wheels and shadow without physics, sounds or
+# name tag. Its brake discs, tyre markings and brake light are its own, so it can show how the
+# car looked at a recorded moment while the car itself races on.
+func replay_body() -> ReplayBody:
+	var body := ReplayBody.new()
+	body.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	body.discs = discs.duplicate()
+	body.sidewall = sidewall.duplicate()
+	body.lamp_on = lamp_on
+	body.lamp_off = lamp_off
+	body.wheels.resize(4)
+	body.spinners.resize(4)
+	body.links.resize(wishbones.size())
+	for part in get_children():
+		if not ((part is VisualInstance3D and not part is Label3D) or part.get_class()=="Node3D"): continue
+		var copy: Node3D = part.duplicate()
+		body.add_child(copy)
+		if part==front_wing_part: body.front_wing = copy
+		elif part==rear_wing_part: body.rear_wing = copy
+		elif part==rear_lamp: body.lamp = copy
+		elif part is MeshInstance3D and wishbones.has(part): body.links[wishbones.find(part)] = copy
+		elif wheel_nodes.has(part):
+			var i := wheel_nodes.find(part)
+			body.wheels[i] = copy
+			body.spinners[i] = copy.get_child(0)
+			# The spinner holds the tyre, the hub with its disc, and the compound stripe.
+			body.spinners[i].get_child(1).material_override = body.discs
+			body.spinners[i].get_child(2).material_override = body.sidewall
+	return body
+
+class ReplayBody extends Node3D:
+	var front_wing: Node3D
+	var rear_wing: Node3D
+	var lamp: MeshInstance3D
+	var lamp_on: Material
+	var lamp_off: Material
+	var wheels: Array[Node3D] = []
+	var spinners: Array[Node3D] = []
+	var links: Array[Node3D] = []
+	var discs: StandardMaterial3D
+	var sidewall: StandardMaterial3D
+
+	# Shows the car as look() recorded it, blending two moments by share.
+	func pose(a: PackedFloat32Array, b: PackedFloat32Array, share: float) -> void:
+		var front := lerpf(a[0],b[0],share)
+		var rear := lerpf(a[1],b[1],share)
+		front_wing.visible = a[0]<WING_LOST
+		front_wing.rotation = wing_sag(true,front)
+		rear_wing.visible = a[1]<WING_LOST
+		rear_wing.rotation = wing_sag(false,rear)
+		discs.emission_energy_multiplier = lerpf(a[2],b[2],share)
+		lamp.material_override = lamp_on if a[3]>0.5 else lamp_off
+		sidewall.albedo_color = Tyres.COLOURS[int(a[4])]
+		for i in range(4):
+			var k := 5+i*3
+			wheels[i].position.y = lerpf(a[k],b[k],share)
+			if i<2:
+				wheels[i].rotation.y = lerpf(a[k+1],b[k+1],share)
+				for arm in range(2): links[i*2+arm].transform = wishbone(wheels[i].position,arm)
+			spinners[i].rotation.x = lerp_angle(a[k+2],b[k+2],share)
+
+	# Shared with the car itself, so the copy bends the same way.
+	static func wing_sag(front: bool, damage: float) -> Vector3:
+		return Vector3(0.06*damage,0,0.14*damage) if front else Vector3(-0.08*damage,0,-0.12*damage)
+
+	static func wishbone(hub: Vector3, arm: int) -> Transform3D:
+		var inner := Vector3(signf(hub.x)*0.22,0.46,hub.z-0.42+arm*0.65)
+		var outer := hub+Vector3(-signf(hub.x)*0.13,0.06,0)
+		var axis := outer-inner
+		return Transform3D(Basis.looking_at(axis.normalized(),Vector3.UP).scaled_local(Vector3(1,1,axis.length())),(inner+outer)*0.5)
 
 func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 	sense_hits()
