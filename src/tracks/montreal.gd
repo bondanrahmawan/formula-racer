@@ -187,10 +187,53 @@ func _init() -> void:
 	# Mown parkland.
 	grass_color = Color("#6f9150")
 	verge_color = Color("#79985a")
-	# Level ground around the circuit, not a hillside.
+	# Level ground around the circuit, not a hillside: the island lies just below the road
+	# (build_rolling_heights), not a step below it, and shelves under the river at its shore.
 	hillside_grade = 0.0
+	rolling_terrain = true
+	grid_spacing = 12.0
+	embankment_width = 28.0
+	embankment_most = 34.0
 	# Grass and asphalt escape roads.
 	runoff_paved = true
+
+# The island is level, just below the road. Under the river and the lakes the ground drops to a
+# bed below the water, through a shallow shelf at the shore so the water meets the bank.
+const GROUND_BELOW := 0.35
+const WATER_BELOW := 1.1
+const SHELF := -1.45
+const RIVER_BED := -3.2
+func build_rolling_heights() -> void:
+	var level := road(LINE).y
+	var wet := PackedByteArray()
+	wet.resize(hill_heights.size())
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var at := hill_origin+Vector2(x,z)*grid_spacing
+			wet[z*hill_columns+x] = 0 if on_land(Vector3(at.x,0,at.y)) else 1
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var k := z*hill_columns+x
+			if wet[k]==0:
+				hill_heights[k] = level-GROUND_BELOW
+				continue
+			var shore := false
+			for step: Vector2i in [Vector2i(1,0),Vector2i(-1,0),Vector2i(0,1),Vector2i(0,-1)]:
+				var nx := x+step.x
+				var nz := z+step.y
+				if nx>=0 and nx<hill_columns and nz>=0 and nz<hill_rows and wet[nz*hill_columns+nx]==0: shore = true
+			hill_heights[k] = level+(SHELF if shore else RIVER_BED)
+	# Within its verge and a little beyond, the ground keeps clear below every part of the road.
+	var clearance := VERGE+grid_spacing*sqrt(2.0)
+	var radius := ceili((clearance+30.0)/grid_spacing)
+	for i in range(0,centres.size()-1,3):
+		var p := centres[i]
+		var cell := Vector2i(((Vector2(p.x,p.z)-hill_origin)/grid_spacing).floor())
+		for z in range(maxi(0,cell.y-radius),mini(hill_rows,cell.y+radius+2)):
+			for x in range(maxi(0,cell.x-radius),mini(hill_columns,cell.x+radius+2)):
+				var distance := (hill_origin+Vector2(x,z)*grid_spacing).distance_to(Vector2(p.x,p.z))
+				var k := z*hill_columns+x
+				hill_heights[k] = minf(hill_heights[k],p.y-GROUND_BELOW+maxf(0.0,distance-clearance)*0.3)
 
 # Escape roads beyond Turns 1 and 2, Turn 8, the hairpin and the last chicane.
 func has_outside_runoff(s: float) -> bool:
@@ -225,6 +268,8 @@ func build_scenery() -> void:
 	build_corner_boards(BENDS,BRAKING)
 	build_concrete_walls(WALL,FENCE_HEIGHT)
 	build_water()
+	build_basin()
+	build_sailboats()
 	# Pit garages on the left of the start straight and the main grandstand on the right.
 	build_pit_garages(Color("#c8322b"))
 	for section in range(6):
@@ -251,9 +296,9 @@ func build_scenery() -> void:
 	rng.seed = 1978
 	build_forest(rng,700)
 
-# The St. Lawrence around the islands, and the lakes on them, a little above the level ground.
+# The St. Lawrence around the islands, and the lakes on them, a little below the level ground.
 func build_water() -> void:
-	var level := forest_floor(road(LINE)).y+0.3
+	var level := road(LINE).y-WATER_BELOW
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	surface.set_material(material(Color("#3d6f84")))
@@ -356,6 +401,105 @@ func build_wall_of_champions() -> void:
 	var toward_road := -outward
 	label.transform = Transform3D(Basis(Vector3.UP.cross(toward_road),Vector3.UP,toward_road),face)
 	add_child(label)
+
+# The Olympic Basin beside the back straight: lines of lane buoys down its length, crews out on
+# the water, and the finish tower and a boathouse on its far bank.
+const BASIN := 0
+func build_basin() -> void:
+	var basin: PackedVector2Array = lake_outlines[BASIN]
+	var level := road(LINE).y-WATER_BELOW
+	var look := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var flat := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var from: float = bends[9].y+300.0
+	var to: float = length_m+200.0
+	var s := from
+	var count := 0
+	while s<to:
+		var at := fposmod(s,length_m)
+		for lane in range(0,7):
+			var p := road(at,-(48.0+lane*13.0))
+			if not Geometry2D.is_point_in_polygon(Vector2(p.x,p.z),basin): continue
+			if not inside_by(basin,Vector2(p.x,p.z),6.0): continue
+			scenery.add_box(Vector3(0.35,0.3,0.35),Transform3D(Basis.IDENTITY,Vector3(p.x,level+0.12,p.z)),look,flat,false,
+				Color("#e8732c") if count%4==0 else Color("#f2f0ea"),true)
+		count += 1
+		s += 12.5
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1976
+	for crew in range(5):
+		var at := fposmod(lerpf(from+100.0,to-150.0,(crew+0.5)/5.0)+rng.randf_range(-40.0,40.0),length_m)
+		var p := road(at,-(54.0+crew*13.0))
+		if not inside_by(lake_outlines[BASIN],Vector2(p.x,p.z),10.0): continue
+		var ahead := direction(at)
+		var turn := Basis.looking_at(Vector3(ahead.x,0,ahead.z).normalized(),Vector3.UP)
+		var hull := Vector3(p.x,level+0.2,p.z)
+		scenery.add_box(Vector3(0.6,0.35,17.0),Transform3D(turn,hull),look,shade,false,Color("#f4f1e8"),true)
+		for seat in range(8):
+			var rower := hull+turn.z*(-6.3+seat*1.8)+Vector3.UP*0.45
+			scenery.add_box(Vector3(0.45,0.7,0.35),Transform3D(turn,rower),look,shade,false,Color("#c8322b"),true)
+			scenery.add_box(Vector3(7.0,0.06,0.12),Transform3D(turn,rower+Vector3.UP*0.05),look,flat,false,Color("#d8d4c8"),true)
+	# The far bank: the first land beyond the water, across from the middle of the back straight.
+	var middle: float = (bends[11].y+bends[12].x)*0.5
+	var crossed := false
+	for lane in range(30,400,4):
+		var p := road(middle,-float(lane))
+		var water := Geometry2D.is_point_in_polygon(Vector2(p.x,p.z),basin)
+		if water: crossed = true
+		elif crossed:
+			var bank := road(middle,-float(lane+16))
+			if not on_land(bank) or not clear_of_road(bank,40.0): break
+			var foot := forest_floor(bank)
+			var ahead := direction(middle)
+			var turn := Basis.looking_at(Vector3(ahead.x,0,ahead.z).normalized(),Vector3.UP)
+			scenery.add_box(Vector3(6.0,16.0,6.0),Transform3D(turn,foot+Vector3.UP*8.0),look,shade,true,Color("#e8e4da"))
+			scenery.add_box(Vector3(7.4,3.2,7.4),Transform3D(turn,foot+Vector3.UP*17.6),look,shade,false,Color("#2f5f9a"))
+			var house := road(middle+70.0,-float(lane+18))
+			if on_land(house) and clear_of_road(house,40.0):
+				var base := forest_floor(house)
+				scenery.add_box(Vector3(14.0,7.0,36.0),Transform3D(turn,base+Vector3.UP*3.5),look,shade,true,Color("#b5583d"))
+				scenery.add_box(Vector3(15.0,0.6,37.0),Transform3D(turn,base+Vector3.UP*7.3),look,shade,false,Color("#e6e1d4"))
+			break
+
+# Whether a point lies at least margin metres inside an outline.
+func inside_by(outline: PackedVector2Array, at: Vector2, margin: float) -> bool:
+	if not Geometry2D.is_point_in_polygon(at,outline): return false
+	for k in range(outline.size()):
+		var edge := Geometry2D.get_closest_point_to_segment(at,outline[k],outline[(k+1)%outline.size()])
+		if at.distance_to(edge)<margin: return false
+	return true
+
+# Sailing boats out on the St. Lawrence, away from the shore and the circuit.
+func build_sailboats() -> void:
+	var level := road(LINE).y-WATER_BELOW
+	var look := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1967
+	var origin := Vector2(ground_centre.x,ground_centre.z)-Vector2(ground_size.x,ground_size.z)*0.5
+	var placed := 0
+	var tries := 0
+	while placed<36 and tries<4000:
+		tries += 1
+		var at := origin+Vector2(rng.randf()*ground_size.x,rng.randf()*ground_size.z)
+		var spot := Vector3(at.x,level,at.y)
+		if on_land(spot) or lake_outlines.any(func(o: PackedVector2Array) -> bool: return Geometry2D.is_point_in_polygon(at,o)): continue
+		if not clear_of_road(spot,90.0): continue
+		var near_shore := false
+		for step: Vector2 in [Vector2(25,0),Vector2(-25,0),Vector2(0,25),Vector2(0,-25)]:
+			if on_land(spot+Vector3(step.x,0,step.y)): near_shore = true
+		if near_shore: continue
+		placed += 1
+		var turn := Basis(Vector3.UP,rng.randf_range(0,TAU))
+		var length := rng.randf_range(6.0,10.0)
+		scenery.add_box(Vector3(length*0.3,0.9,length),Transform3D(turn,spot+Vector3.UP*0.2),look,shade,false,
+			Color("#f4f2ec") if rng.randf()<0.8 else Color("#2f5f9a"))
+		var mast := length*1.25
+		scenery.add_box(Vector3(0.15,mast,0.15),Transform3D(turn,spot+turn*Vector3(0,0,-length*0.08)+Vector3.UP*(0.6+mast*0.5)),look,shade,false,Color("#cfd3d4"))
+		# The mainsail, a little off the centreline, sheeted out at an angle.
+		var sail := turn*Basis(Vector3.UP,rng.randf_range(-0.5,0.5))
+		scenery.add_box(Vector3(0.05,mast*0.8,length*0.45),Transform3D(sail,spot+turn*Vector3(0,0,length*0.14)+Vector3.UP*(0.9+mast*0.42)),look,shade,false,
+			Color("#fbf8f0") if rng.randf()<0.75 else Color("#e2a04a"),true)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:

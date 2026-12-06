@@ -81,10 +81,19 @@ func build_layout() -> void:
 	apply_profile(PROFILE,LAP_METRES)
 
 func _init() -> void:
-	# Mown parkland on level ground.
+	# Mown parkland that rises and falls with the road, with gentle wooded rises in the royal park
+	# away from it, rather than a plain far below it.
+	rolling_terrain = true
+	grid_spacing = 12.0
+	terrain_clearance_grade = 0.3
+	fill_grade = 0.2
+	embankment_width = 30.0
+	embankment_most = 44.0
+	upland_rise = 7.0
+	upland_reach = Vector2(60.0,240.0)
+	upland_seed = 1922
 	grass_color = Color("#939b66")
 	verge_color = Color("#8f9862")
-	level_ground = true
 
 func has_outside_runoff(s: float) -> bool:
 	# Left-side runoff at the first chicane, the Lesmos and the last right-hander.
@@ -92,8 +101,8 @@ func has_outside_runoff(s: float) -> bool:
 		if s>=bends[i].x-10 and s<bends[i].y+12: return true
 	return false
 
-func tree_excluded(s: float,_side: float) -> bool:
-	return s<LINE+245 or s>length_m-310
+func tree_excluded(s: float,side: float) -> bool:
+	return s<LINE+245 or s>length_m-310 or in_landmark_zone(s,side)
 
 func build_scenery() -> void:
 	build_start_bridge("M O N Z A")
@@ -109,10 +118,158 @@ func build_scenery() -> void:
 		for row in range(4):
 			var band := block(Vector3(3.5,0.35,1.9),pylon.position+Vector3.UP*(2.0+row),Color("#ead8a3"))
 			band.rotation.y = pylon.rotation.y
+	build_tifosi_stands()
+	build_old_banking()
+	build_banking_bridge()
+	# Plane trees line the long run from Ascari to the Parabolica, as the park's avenues do.
+	var avenue_from: float = bends[6].y+70.0
+	var avenue_count := int((bends[7].x-150.0-avenue_from)/14.0)
+	for side: float in [-1.0,1.0]:
+		planted_rows.append(["broadleaf",avenue_from,side*34.0,avenue_count,14.0,15.0])
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1922
 	tree_mix = {"broadleaf":0.6,"conifer":0.2,"poplar":0.2}
 	build_forest(rng,720)
+
+const TIFOSI := Color("#c8102e")
+
+# Covered stands for the tifosi: beside the braking zone for the first chicane, on the outside of
+# Ascari and beyond the run-off of the Parabolica, all standing on the ground.
+func build_tifosi_stands() -> void:
+	for section in range(3):
+		grandstand(bends[0].x-150.0+section*29.0,-30.0,27.5,6,TIFOSI,true,true)
+	crowd_spots.append(road(bends[0].x-120.0,-36.0)+Vector3.UP*3.0)
+	var ascari: Vector2 = bends[6]
+	for section in range(2):
+		grandstand((ascari.x+ascari.y)*0.5-30.0+section*29.0,outside_of(ascari)*40.0,27.5,5,TIFOSI,true,true)
+	var parabolica: Vector2 = bends[7]
+	var outside := outside_of(parabolica)
+	for section in range(4):
+		grandstand(parabolica.y-60.0+section*29.0,outside*58.0,27.5,6,TIFOSI,true,true)
+	crowd_spots.append(road(parabolica.y,outside*64.0)+Vector3.UP*3.0)
+
+const CONCRETE := Color("#b9b2a3")
+const WEATHERED := Color("#8e887b")
+
+# The old banked oval: its steep concrete curve runs beside Curva Grande on the outside, a wall of
+# weathered slab rising from the grass, with a parapet along its crest and its back on stilts.
+func build_old_banking() -> void:
+	var sweep: Vector2 = bends[1]
+	var side := outside_of(sweep)
+	var concrete := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	const FOOT := 64.0
+	const RUN := 11.0
+	const RISE := 7.5
+	const STEP_M := 8.0
+	var s: float = sweep.x-120.0
+	var first := INF
+	var last := -INF
+	while s<sweep.y+60.0:
+		var inner_a := forest_floor(road(s,side*FOOT))
+		var inner_b := forest_floor(road(s+STEP_M,side*FOOT))
+		var outer_a := forest_floor(road(s,side*(FOOT+RUN)))
+		var outer_b := forest_floor(road(s+STEP_M,side*(FOOT+RUN)))
+		s += STEP_M
+		if not clear_of_road(inner_a,FOOT-6.0) or not clear_of_road(outer_b,FOOT-6.0): continue
+		first = minf(first,s-STEP_M)
+		last = maxf(last,s)
+		var low := (inner_a+inner_b)*0.5
+		var high := (outer_a+outer_b)*0.5+Vector3.UP*RISE
+		var along := (inner_b-inner_a).normalized()
+		var slope := (high-low).normalized()
+		var face := slope.cross(along).normalized()
+		if face.y<0.0: face = -face
+		# Each slab is a little longer than its step so the curve shows no gaps.
+		var length := inner_a.distance_to(inner_b)*1.12
+		var tone := 0.92+0.08*sin(s*0.37)
+		scenery.add_box(Vector3(low.distance_to(high),0.7,length),
+			Transform3D(Basis(slope,face,slope.cross(face)).orthonormalized(),(low+high)*0.5),
+			concrete,shade,false,CONCRETE*Color(tone,tone,tone))
+		var crest := high+Vector3.UP*0.65
+		var outward := (outer_a-inner_a)
+		outward = Vector3(outward.x,0,outward.z).normalized()
+		var flat := Basis(outward,Vector3.UP,outward.cross(Vector3.UP))
+		scenery.add_box(Vector3(0.5,1.3,length),Transform3D(flat,crest+outward*0.2),concrete,shade,false,WEATHERED)
+		# Stilts under the back of the slab, every other step.
+		if int(s/STEP_M)%2==0:
+			for k in range(1,4):
+				var post := low.lerp(high,k/4.0)+outward*0.3
+				var ground := forest_floor(post)
+				var height := post.y-ground.y
+				if height>0.6:
+					scenery.add_box(Vector3(0.6,height,0.6),Transform3D(Basis.IDENTITY,ground+Vector3.UP*height*0.5),concrete,shade,true,WEATHERED)
+	if first<last: landmark_zones.append(Vector3(first-20.0,last+20.0,side))
+
+# The oval's banking crosses over the Serraglio straight on a concrete bridge: the road dips
+# under its deck. To one side the oval runs straight and comes down to the grass; to the other it
+# sweeps away into its curve, tilting up onto the banking on piers.
+func build_banking_bridge() -> void:
+	var at: float = bends[4].y+198.0
+	var middle := road(at)
+	var ahead := direction(at)
+	ahead = Vector3(ahead.x,0,ahead.z).normalized()
+	# The oval crosses at about sixty degrees to the road.
+	var line := ahead.rotated(Vector3.UP,deg_to_rad(62.0))
+	var concrete := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	const DECK := 15.0
+	const CLEAR := 7.2
+	const LEVEL_RUN := 34.0
+	const DESCENT := 0.055
+	const STEP_M := 10.0
+	var top := middle.y+CLEAR+1.2
+	for direction_sign: float in [-1.0,1.0]:
+		var curving_side := direction_sign>0.0
+		var heading := line*direction_sign
+		var a := middle
+		var t := 0.0
+		while t<260.0:
+			var turning := curving_side and t>=LEVEL_RUN
+			var next_heading := heading.rotated(Vector3.UP,deg_to_rad(0.45)*STEP_M) if turning else heading
+			var b := a+next_heading*STEP_M
+			if t>30.0 and not clear_of_road(b,half_width+14.0): break
+			# The curve stays up on the banking for longer before it comes down.
+			var hold := LEVEL_RUN+(110.0 if curving_side else 0.0)
+			var ground_a := forest_floor(a).y
+			var ground_b := forest_floor(b).y
+			var top_a := maxf(top-maxf(0.0,t-hold)*DESCENT,ground_a+0.4)
+			var top_b := maxf(top-maxf(0.0,t+STEP_M-hold)*DESCENT,ground_b+0.4)
+			var roll := minf(deg_to_rad(26.0),maxf(0.0,t-LEVEL_RUN)*deg_to_rad(0.5)) if curving_side else 0.0
+			var p := Vector3(a.x,top_a-0.6,a.z)
+			var q := Vector3(b.x,top_b-0.6,b.z)
+			var run := (q-p).normalized()
+			# Bank the deck up toward the outside of the curve, which is to the right of the run.
+			var basis := Basis(run,-roll)*Basis.looking_at(run,Vector3.UP)
+			var length := p.distance_to(q)+(0.9 if turning else 0.4)
+			scenery.add_box(Vector3(DECK,1.2,length),Transform3D(basis,(p+q)*0.5),concrete,shade,false,CONCRETE)
+			for edge: float in [-1.0,1.0]:
+				var offset := basis.x*edge*(DECK*0.5-0.25)
+				var wall := 1.1 if edge<0.0 or roll<0.05 else 1.6
+				scenery.add_box(Vector3(0.45,wall,length),Transform3D(basis,(p+q)*0.5+offset+basis.y*(0.6+wall*0.5)),concrete,shade,false,WEATHERED)
+			# A pair of piers under each step where the deck stands clear of the ground, kept off the road.
+			if top_a-ground_a>2.2:
+				for edge: float in [-1.0,1.0]:
+					var under := p+basis.x*edge*(DECK*0.5-1.6)-basis.y*0.6
+					var foot := forest_floor(under)
+					if not clear_of_road(foot,half_width+5.0): continue
+					var height := under.y-foot.y
+					if height<0.8: continue
+					scenery.add_box(Vector3(1.4,height,1.4),Transform3D(Basis.looking_at(Vector3(run.x,0,run.z).normalized(),Vector3.UP),foot+Vector3.UP*height*0.5),concrete,shade,true,WEATHERED)
+			if top_a-ground_a<=0.45 and t>hold: break
+			a = b
+			heading = next_heading
+			t += STEP_M
+	# A red band along each face of the deck over the road.
+	var span := Basis.looking_at(line,Vector3.UP)
+	for edge: float in [-1.0,1.0]:
+		var centre := middle+Vector3.UP*(CLEAR+0.6)+span.x*edge*(DECK*0.5+0.07)
+		scenery.add_box(Vector3(0.12,0.55,30.0),Transform3D(span,centre),concrete,
+			GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,TIFOSI)
+	# Trees keep clear of the bridge, and the shared footbridge (trackside.gd) goes to another
+	# straight rather than standing just before it.
+	landmark_zones.append(Vector3(at-60.0,at+60.0,-1.0))
+	landmark_zones.append(Vector3(at-220.0,at+60.0,1.0))
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:

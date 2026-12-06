@@ -111,10 +111,19 @@ func build_layout() -> void:
 	sprint_finish = bends[4].y+50
 
 func _init() -> void:
-	# Grass on the level ground of the old airfield.
+	# Grass on the old airfield that rises and falls with the road, with low farmland swells away
+	# from it, rather than a plain far below it.
+	rolling_terrain = true
+	grid_spacing = 12.0
+	terrain_clearance_grade = 0.3
+	fill_grade = 0.2
+	embankment_width = 30.0
+	embankment_most = 44.0
+	upland_rise = 5.0
+	upland_reach = Vector2(60.0,240.0)
+	upland_seed = 1948
 	grass_color = Color("#939b66")
 	verge_color = Color("#8f9862")
-	level_ground = true
 
 func has_outside_runoff(s: float) -> bool:
 	# Runoff on the outside of the heavy braking zones.
@@ -171,12 +180,184 @@ func build_scenery() -> void:
 	var corner := bends[6]
 	var middle := (corner.x+corner.y)*0.5
 	var outside := 1.0 if Vector2(direction(corner.x).x,direction(corner.x).z).cross(Vector2(direction(corner.y).x,direction(corner.y).z))<0 else -1.0
-	grandstand(middle,outside*30,24,4,Color("#465b88"))
+	grandstand(middle,outside*30,24,4,Color("#465b88"),false,true)
 	crowd_spots.append(road(middle,outside*34)+Vector3.UP*3.0)
+	build_corner_stands()
 	build_landmarks()
+	build_farmland()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1948
 	build_forest(rng,700)
+
+const STAND_BLUE := Color("#465b88")
+
+# Grounded stands where the crowds gather: on the outside of Copse, inside the Maggotts and
+# Becketts sweeps, and beyond the run-off at Club.
+func build_corner_stands() -> void:
+	var copse: Vector2 = bends[8]
+	for section in range(2):
+		grandstand(copse.x-90.0+section*29.0,outside_of(copse)*38.0,27.5,5,STAND_BLUE,true,true)
+	crowd_spots.append(road(copse.x-75.0,outside_of(copse)*44.0)+Vector3.UP*3.0)
+	var becketts: Vector2 = bends[10]
+	var inside := -outside_of(becketts)
+	for section in range(3):
+		grandstand(becketts.x+90.0+section*29.0,inside*40.0,27.5,6,STAND_BLUE,true,true)
+	crowd_spots.append(road(becketts.x+120.0,inside*46.0)+Vector3.UP*3.0)
+	var club: Vector2 = bends[14]
+	for section in range(3):
+		grandstand((club.x+club.y)*0.5-45.0+section*29.0,outside_of(club)*62.0,27.5,5,Color("#f1f1ec"),true,true)
+
+# The farmland round the old airfield: hedged fields of wheat, rapeseed and cut hay with round
+# bales, and the fans' campsites of tents and caravans. [share of the lap, side, lane, kind]
+const PLOTS := [[0.12,-1.0,80.0,"wheat"],[0.25,1.0,80.0,"rape"],[0.45,1.0,80.0,"hay"],
+	[0.55,1.0,80.0,"camp"],[0.75,1.0,80.0,"camp"],[0.81,1.0,120.0,"wheat"],
+	[0.88,1.0,80.0,"rape"],[0.93,-1.0,80.0,"hay"]]
+# Along the road, then across it.
+const PLOT_SIZE := Vector2(140.0,90.0)
+const CROPS := {"wheat":[Color("#c9a447"),Color("#b38e3a")],"rape":[Color("#d6c23c"),Color("#c4ae31")],
+	"hay":[Color("#b9a66a"),Color("#a39058")]}
+const HEDGE := Color("#4b6b34")
+const CANVAS := [Color("#2e6aa8"),Color("#d24a3a"),Color("#3d8a5a"),Color("#f2a33a"),Color("#f1ece1"),Color("#6a4c93")]
+var plot_spots: Array[Transform3D] = []
+
+func build_farmland() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1950
+	var surfaces := {}
+	for kind: String in CROPS:
+		var pair: Array[SurfaceTool] = []
+		for k in 2:
+			var surface := SurfaceTool.new()
+			surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+			pair.append(surface)
+		surfaces[kind] = pair
+	var look := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	for spec: Array in PLOTS:
+		var s: float = length_m*float(spec[0])
+		var side: float = spec[1]
+		var lane: float = spec[2]
+		var kind: String = spec[3]
+		var ahead := direction(s)
+		var along := Vector3(ahead.x,0,ahead.z).normalized()
+		var across_plot := Vector3(-along.z,0,along.x)
+		var centre := road(s,side*lane)
+		# Further out where the plot would come too near another part of the road.
+		var placed := false
+		for push: float in [0.0,20.0,40.0,70.0,100.0]:
+			centre = road(s,side*(lane+push))
+			if plot_clear(Transform3D(Basis(across_plot,Vector3.UP,along),centre)):
+				placed = true
+				break
+		if not placed: continue
+		var spot := Transform3D(Basis(across_plot,Vector3.UP,along),forest_floor(centre))
+		plot_spots.append(spot)
+		if CROPS.has(kind):
+			# Drilled rows in two tones, laid over the ground in ten-metre pieces.
+			var pair: Array = surfaces[kind]
+			var strips := int(PLOT_SIZE.y/4.0)
+			for strip in range(strips):
+				var a := -PLOT_SIZE.y*0.5+strip*4.0
+				var surface: SurfaceTool = pair[strip%2]
+				for step in range(int(PLOT_SIZE.x/10.0)):
+					var b := -PLOT_SIZE.x*0.5+step*10.0
+					var corners: Array[Vector3] = []
+					for p: Vector2 in [Vector2(a,b),Vector2(a,b+10.0),Vector2(a+4.0,b),Vector2(a+4.0,b+10.0)]:
+						corners.append(forest_floor(centre+across_plot*p.x+along*p.y)+Vector3.UP*0.22)
+					add_quad(surface,corners[0],corners[1],corners[2],corners[3])
+		if kind=="hay": lay_bales(spot,rng)
+		if kind=="camp": lay_campsite(spot,rng)
+		# A hedge all round, broken by a gate on the side away from the road.
+		var half := PLOT_SIZE*0.5
+		for edge in range(4):
+			var horizontal := edge<2
+			var count := int((PLOT_SIZE.x if horizontal else PLOT_SIZE.y)/10.0)
+			for k in range(count):
+				if edge==1 and k==count/2: continue
+				var offset := -(PLOT_SIZE.x if horizontal else PLOT_SIZE.y)*0.5+(k+0.5)*10.0
+				var local := Vector3(half.y*(1.0 if edge==1 else -1.0),0,offset) if horizontal else Vector3(offset,0,half.x*(1.0 if edge==3 else -1.0))
+				var foot := forest_floor(spot*local)
+				var height := rng.randf_range(1.9,2.6)
+				var turn := spot.basis if horizontal else spot.basis*Basis(Vector3.UP,PI*0.5)
+				var tone := rng.randf_range(0.85,1.08)
+				scenery.add_box(Vector3(1.8,height,10.4),Transform3D(turn,foot+Vector3.UP*(height*0.5-0.15)),look,shade,true,HEDGE*Color(tone,tone,tone))
+	for kind: String in surfaces:
+		for k in 2:
+			var surface: SurfaceTool = surfaces[kind][k]
+			surface.set_material(material(CROPS[kind][k]))
+			var item := MeshInstance3D.new()
+			item.name = "Crop%s%d" % [kind.capitalize(),k]
+			item.mesh = surface.commit()
+			item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(item)
+
+# Round bales of straw left lying across a cut field.
+func lay_bales(spot: Transform3D, rng: RandomNumberGenerator) -> void:
+	var bale := CylinderMesh.new()
+	bale.top_radius = 0.8
+	bale.bottom_radius = 0.8
+	bale.height = 1.3
+	bale.radial_segments = 10
+	bale.rings = 1
+	var straw := material(Color.WHITE)
+	for k in range(26):
+		var local := Vector3(rng.randf_range(-38.0,38.0),0,rng.randf_range(-62.0,62.0))
+		var foot := forest_floor(spot*local)
+		var roll := spot.basis*Basis(Vector3.UP,rng.randf_range(0,TAU))*Basis(Vector3.RIGHT,PI*0.5)
+		var tone := rng.randf_range(0.9,1.05)
+		scenery.add(bale,Transform3D(roll,foot+Vector3.UP*0.78),straw,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
+			Color("#d9bb67")*Color(tone,tone,tone),0.0,-1.0,true)
+
+# A fans' campsite: rows of ridge tents, caravans with a car beside each and flags on poles,
+# either side of a grass track down the middle.
+func lay_campsite(spot: Transform3D, rng: RandomNumberGenerator) -> void:
+	var look := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var a := -38.0
+	while a<=38.0:
+		if absf(a)<5.0:
+			a += 9.0
+			continue
+		var b := -62.0
+		while b<=62.0:
+			var local := Vector3(a+rng.randf_range(-1.2,1.2),0,b+rng.randf_range(-1.2,1.2))
+			var foot := forest_floor(spot*local)
+			var turn := spot.basis*Basis(Vector3.UP,rng.randf_range(-0.25,0.25)+(PI*0.5 if rng.randf()<0.3 else 0.0))
+			var roll := rng.randf()
+			if roll<0.28:
+				var body := Color("#f1ede2") if rng.randf()<0.7 else Color("#e3dccb")
+				scenery.add_box(Vector3(2.4,2.4,6.2),Transform3D(turn,foot+Vector3.UP*1.45),look,shade,true,body)
+				scenery.add_box(Vector3(2.45,0.3,6.25),Transform3D(turn,foot+Vector3.UP*1.2),look,shade,false,CANVAS[rng.randi_range(0,CANVAS.size()-1)])
+				var car: Color = [Color("#3b3b3f"),Color("#9aa3ab"),Color("#2f5d9c"),Color("#a8322a")][rng.randi_range(0,3)]
+				scenery.add_box(Vector3(1.8,1.4,4.3),Transform3D(turn,foot+turn*Vector3(2.6,0,-0.8)+Vector3.UP*0.7),look,shade,true,car)
+			elif roll<0.85:
+				# A ridge tent: a square-section box turned on its edge, half sunk in the grass.
+				var tent := turn*Basis(Vector3.BACK,PI*0.25)
+				var size := rng.randf_range(1.5,2.0)
+				scenery.add_box(Vector3(size,size,rng.randf_range(2.4,3.4)),Transform3D(tent,foot+Vector3.UP*0.12),look,shade,false,
+					CANVAS[rng.randi_range(0,CANVAS.size()-1)],true)
+			if rng.randf()<0.06:
+				scenery.add_box(Vector3(0.08,6.5,0.08),Transform3D(Basis.IDENTITY,foot+turn*Vector3(-1.8,0,0)+Vector3.UP*3.25),look,
+					GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,Color("#cfd3d4"),true)
+				scenery.add_box(Vector3(0.05,1.0,1.6),Transform3D(turn,foot+turn*Vector3(-1.8,0,0.8)+Vector3.UP*5.9),look,
+					GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,CANVAS[rng.randi_range(0,CANVAS.size()-1)],true)
+			b += rng.randf_range(7.0,9.5)
+		a += 9.0
+
+# Whether every part of a plot, hedge included, keeps PLOT_CLEARANCE metres from the road.
+const PLOT_CLEARANCE := 30.0
+func plot_clear(spot: Transform3D) -> bool:
+	for a in range(-3,4):
+		for b in range(-5,6):
+			var local := Vector3(PLOT_SIZE.y*0.5*a/3.0,0,PLOT_SIZE.x*0.5*b/5.0)
+			if not clear_of_road(spot*local,PLOT_CLEARANCE): return false
+	return true
+
+func tree_allowed(location: Vector3) -> bool:
+	for spot: Transform3D in plot_spots:
+		var local := spot.affine_inverse()*location
+		if absf(local.x)<PLOT_SIZE.y*0.5+6.0 and absf(local.z)<PLOT_SIZE.x*0.5+6.0: return false
+	return true
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:
