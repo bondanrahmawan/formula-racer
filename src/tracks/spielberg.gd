@@ -81,6 +81,18 @@ func build_layout() -> void:
 	sprint_finish = bends[2].y+50
 
 func _init() -> void:
+	# The circuit climbs a Styrian hillside: rolling meadow that rises with the road to Turn 3 and
+	# on into wooded slopes above it, rather than a plain far below.
+	rolling_terrain = true
+	grid_spacing = 12.0
+	terrain_clearance_grade = 0.3
+	fill_grade = 0.2
+	embankment_width = 30.0
+	embankment_most = 50.0
+	upland_rise = 26.0
+	upland_reach = Vector2(55.0,240.0)
+	upland_grade = 0.32
+	upland_seed = 1969
 	# Styrian meadow.
 	grass_color = Color("#76904c")
 	verge_color = Color("#7f9655")
@@ -105,17 +117,64 @@ func build_scenery() -> void:
 	for section in range(5):
 		grandstand(LINE-80+section*29,-18,27.5,6,Color("#b0423a"),true)
 	crowd_spots.append(road(LINE-10,-26)+Vector3.UP*3.0)
-	# Stands on the hillside outside Turn 1, Turn 3 and Turn 4.
+	# Stands on the hillside outside Turn 1, Turn 3 and Turn 4, standing on the slope.
 	for bend_index in [0, 2, 3]:
 		var corner: Vector2 = bends[bend_index]
 		var middle := (corner.x+corner.y)*0.5
 		var outside := outside_of(corner)
-		grandstand(middle,outside*32,30,5,Color("#b0423a"))
-		crowd_spots.append(road(middle,outside*36)+Vector3.UP*3.0)
-	# Spruce and pine on the Styrian slopes around the circuit.
+		grandstand(middle,outside*32,30,5,Color("#b0423a"),false,true)
+		crowd_spots.append(verge_floor(middle,outside*36)+Vector3.UP*3.0)
+	build_farmsteads()
+	# Spruce woods on the Styrian slopes around the circuit, with beech and larch among them.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1969
-	build_forest(rng,520)
+	tree_mix = {"conifer":0.65,"broadleaf":0.3,"poplar":0.05}
+	build_forest(rng,640)
+
+# Styrian farmsteads in the meadows round the circuit: a white farmhouse with a dark roof beside
+# a timber barn, and round bales of hay wrapped in white plastic in the field beyond. The bales are
+# left out with Low graphics.
+const FARMS := [[0.12,1.0,150.0],[0.24,-1.0,190.0],[0.43,1.0,170.0],[0.55,-1.0,150.0],[0.68,1.0,210.0],
+	[0.8,-1.0,170.0],[0.9,1.0,150.0]]
+func build_farmsteads() -> void:
+	var houses := Town.new(self,1970)
+	houses.wall_colours = [Color("#f1ede3"),Color("#ece4d2"),Color("#f4efe6")]
+	houses.roof_colour = Color("#4d3a33")
+	houses.pitched_share = 1.0
+	houses.floors = Vector2i(2,2)
+	houses.tall_share = 0.0
+	var barns := Town.new(self,1971)
+	barns.wall_colours = [Color("#6e4b32"),Color("#5d4130"),Color("#7a5638")]
+	barns.roof_colour = Color("#5a5f63")
+	barns.pitched_share = 1.0
+	barns.floors = Vector2i(2,3)
+	barns.tall_share = 0.0
+	var bale := CylinderMesh.new()
+	bale.top_radius = 0.75
+	bale.bottom_radius = 0.75
+	bale.height = 1.25
+	bale.radial_segments = 10
+	bale.rings = 1
+	var wrap := material(Color.WHITE)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1972
+	for farm: Array in FARMS:
+		var s: float = length_m*float(farm[0])
+		var side: float = farm[1]
+		var lane: float = farm[2]
+		var yaw := atan2(-direction(s).x,-direction(s).z)+rng.randf_range(-0.3,0.3)
+		var house := road(s,side*lane)
+		var barn := road(s+26.0,side*(lane+8.0))
+		houses.plot(Vector2(house.x,house.z),12.0,15.0,yaw)
+		barns.plot(Vector2(barn.x,barn.z),14.0,24.0,yaw+PI*0.5)
+		# The farm's meadow: no woods on this side of the road round it.
+		landmark_zones.append(Vector3(s-110.0,s+110.0,side))
+		for k in range(14):
+			var spot := forest_floor(road(s-40.0+rng.randf_range(-30.0,30.0),side*(lane+40.0+rng.randf_range(0.0,45.0))))
+			if not clear_of_road(spot,34.0): continue
+			var roll := Basis(Vector3.UP,rng.randf_range(0.0,TAU))*Basis(Vector3.BACK,PI*0.5)
+			var tint := Color("#eef0ec") if rng.randf()<0.7 else Color("#d9c37c")
+			scenery.add(bale,Transform3D(roll,spot+Vector3.UP*0.72),wrap,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,tint,0.0,-1.0,true)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:

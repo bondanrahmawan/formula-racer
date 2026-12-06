@@ -98,6 +98,17 @@ func build_layout() -> void:
 	sprint_finish = bends[2].y+50
 
 func _init() -> void:
+	# The circuit lies in a valley: rolling ground that follows the road down from the start and up
+	# the far side, with the valley sides rising beyond it, rather than a plain far below.
+	rolling_terrain = true
+	grid_spacing = 12.0
+	terrain_clearance_grade = 0.3
+	fill_grade = 0.2
+	embankment_width = 30.0
+	embankment_most = 48.0
+	upland_rise = 20.0
+	upland_reach = Vector2(60.0,240.0)
+	upland_seed = 1986
 	# Dry summer grass on the valley sides.
 	grass_color = Color("#8f9a5c")
 	verge_color = Color("#94a062")
@@ -121,17 +132,100 @@ func build_scenery() -> void:
 	for section in range(6):
 		grandstand(LINE-110+section*29,-18,27.5,6,Color("#b8463c"),true)
 	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
-	# Spectators fill the valley sides: stands outside Turn 1, Turn 2, Turn 4 and Turn 6.
+	# Spectators fill the valley sides: stands outside Turn 1, Turn 2, Turn 4 and Turn 6, standing
+	# on the slope.
 	for bend_index in [0, 1, 3, 5]:
 		var corner: Vector2 = bends[bend_index]
 		var middle := (corner.x+corner.y)*0.5
 		var outside := outside_of(corner)
-		grandstand(middle,outside*32,30,5,Color("#3c7a4a"))
-		crowd_spots.append(road(middle,outside*36)+Vector3.UP*3.0)
+		grandstand(middle,outside*32,30,5,Color("#3c7a4a"),false,true)
+		crowd_spots.append(verge_floor(middle,outside*36)+Vector3.UP*3.0)
+	build_fields()
+	build_village()
 	# Oak and acacia woods on the hills around the valley.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1986
 	build_forest(rng,520)
+
+# Sunflower fields and vineyards on the valley sides, away from the corners: a field is a sheet of
+# yellow rows between strips of green leaves laid over the ground, and a vineyard rows of low
+# vines. Woods keep off both.
+const FIELDS := [[0.18,1.0,150.0],[0.4,-1.0,170.0],[0.62,1.0,160.0],[0.84,-1.0,150.0]]
+const FIELD_SIZE := Vector2(130.0,80.0)
+var field_spots: Array[Transform3D] = []
+func build_fields() -> void:
+	var rows := SurfaceTool.new()
+	rows.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var leaves := SurfaceTool.new()
+	leaves.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for k in range(FIELDS.size()):
+		var spec: Array = FIELDS[k]
+		var s: float = length_m*float(spec[0])
+		var side: float = spec[1]
+		var lane: float = spec[2]
+		var centre := road(s,side*lane)
+		# Further out where the field would come too near another part of the road.
+		for push: float in [0.0,40.0,80.0,120.0]:
+			centre = road(s,side*(lane+push))
+			if clear_of_road(centre,FIELD_SIZE.length()*0.5+15.0):
+				lane += push
+				break
+		if not clear_of_road(centre,FIELD_SIZE.length()*0.5+15.0): continue
+		var ahead := direction(s)
+		var along := Vector3(ahead.x,0,ahead.z).normalized()
+		var across_field := Vector3(-along.z,0,along.x)
+		field_spots.append(Transform3D(Basis(across_field,Vector3.UP,along),centre))
+		if k%2==1:
+			# A vineyard: rows of low vines across the slope.
+			for row in range(14):
+				planted_rows.append(["bush",s-60.0+row*0.4,side*(lane-36.0+row*5.4),40,3.0,1.2])
+			continue
+		var strips := int(FIELD_SIZE.y/3.0)
+		for strip in range(strips):
+			var a := -FIELD_SIZE.y*0.5+strip*3.0
+			var surface := rows if strip%2==0 else leaves
+			var steps := int(FIELD_SIZE.x/10.0)
+			for step in range(steps):
+				var b := -FIELD_SIZE.x*0.5+step*10.0
+				var corners: Array[Vector3] = []
+				for p: Vector2 in [Vector2(a,b),Vector2(a,b+10.0),Vector2(a+3.0,b),Vector2(a+3.0,b+10.0)]:
+					corners.append(forest_floor(centre+across_field*p.x+along*p.y)+Vector3.UP*(0.35 if surface==rows else 0.2))
+				add_quad(surface,corners[0],corners[1],corners[2],corners[3])
+	for part: Array in [[rows,Color("#e3b52a"),"SunflowerRows"],[leaves,Color("#4f6b2e"),"SunflowerLeaves"]]:
+		var surface: SurfaceTool = part[0]
+		surface.set_material(material(part[1]))
+		var item := MeshInstance3D.new()
+		item.name = part[2]
+		item.mesh = surface.commit()
+		item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(item)
+
+func tree_allowed(location: Vector3) -> bool:
+	for spot: Transform3D in field_spots:
+		var local := spot.affine_inverse()*location
+		if absf(local.x)<FIELD_SIZE.y*0.5+6.0 and absf(local.z)<FIELD_SIZE.x*0.5+6.0: return false
+	return true
+
+# Mogyoród's houses on the valley side beyond Turn 4: white and ochre walls under steep
+# terracotta roofs.
+func build_village() -> void:
+	var village := Town.new(self,1987)
+	village.wall_colours = [Color("#f2ede2"),Color("#e7d4a6"),Color("#efe2c4"),Color("#dcc796")]
+	village.pitched_share = 1.0
+	village.floors = Vector2i(1,2)
+	village.tall_share = 0.0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1988
+	var side := outside_of(bends[3])
+	var s: float = bends[3].x-120.0
+	while s<bends[4].y+80.0:
+		var lane := 110.0
+		while lane<230.0:
+			var p := road(s,side*(lane+rng.randf_range(-3.0,3.0)))
+			village.plot(Vector2(p.x,p.z),rng.randf_range(9.0,12.0),rng.randf_range(12.0,16.0),atan2(-direction(s).x,-direction(s).z)+rng.randf_range(-0.2,0.2))
+			lane += rng.randf_range(18.0,24.0)
+		s += rng.randf_range(18.0,24.0)
+	landmark_zones.append(Vector3(bends[3].x-140.0,bends[4].y+100.0,side))
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:

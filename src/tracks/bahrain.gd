@@ -72,6 +72,17 @@ func build_layout() -> void:
 	sprint_finish = bends[3].y+50
 
 func _init() -> void:
+	# Desert that rises and falls with the road, with low stony rises away from it, rather than a
+	# plain far below it.
+	rolling_terrain = true
+	grid_spacing = 12.0
+	terrain_clearance_grade = 0.3
+	fill_grade = 0.2
+	embankment_width = 30.0
+	embankment_most = 44.0
+	upland_rise = 9.0
+	upland_reach = Vector2(60.0,240.0)
+	upland_seed = 2004
 	# Desert sand and stone.
 	grass_color = Color("#c8ad7f")
 	verge_color = Color("#bba27a")
@@ -110,18 +121,94 @@ func build_scenery() -> void:
 	for section in range(4):
 		grandstand(LINE-60+section*29,-18,27.5,5,Color("#aa7542"),true)
 	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
-	# A stand on the outside of Turn 1.
+	# A stand on the outside of Turn 1, standing on the ground.
 	var corner := bends[0]
 	var middle := (corner.x+corner.y)*0.5
 	var outside := outside_of(corner)
-	grandstand(middle,outside*32,26,4,Color("#aa7542"))
-	crowd_spots.append(road(middle,outside*36)+Vector3.UP*3.0)
+	grandstand(middle,outside*32,26,4,Color("#aa7542"),false,true)
+	crowd_spots.append(verge_floor(middle,outside*36)+Vector3.UP*3.0)
 	build_landmarks()
+	build_outcrops()
+	build_pumpjacks()
 	# Low desert scrub, sparse and well back from the road.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2004
 	tree_mix = {"palm":1.0}
 	build_forest(rng,90)
+
+# Outcrops of banded sandstone stand out of the desert well back from the road: a few blocks of
+# rock each, sunk into the sand, with darker bands of strata. The smallest go with Low graphics.
+var outcrops: Array[Vector3] = []
+var pumpjacks: Array[Vector3] = []
+func build_outcrops() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2005
+	var rock := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var placed := 0
+	for k in range(40):
+		if placed==16: break
+		var s := rng.randf_range(LINE+300.0,length_m-200.0)
+		var side := -1.0 if rng.randf()<0.5 else 1.0
+		var centre := forest_floor(road(s,side*rng.randf_range(130.0,300.0)))
+		if not clear_of_road(centre,90.0): continue
+		placed += 1
+		outcrops.append(centre)
+		for piece in range(rng.randi_range(2,4)):
+			# A butte: a broad base and one or two narrower tiers set back on top of it.
+			var at := centre+Vector3(rng.randf_range(-20.0,20.0),0,rng.randf_range(-20.0,20.0))
+			var turn := Basis(Vector3.UP,rng.randf_range(0.0,TAU))
+			var colour := Color("#b8925f").lerp(Color("#9c7247"),rng.randf())
+			var foot := forest_floor(at).y-1.5
+			var size := Vector3(rng.randf_range(14.0,28.0),rng.randf_range(5.0,10.0),rng.randf_range(12.0,24.0))
+			for tier in range(rng.randi_range(1,3)):
+				var shift := turn*Vector3(rng.randf_range(-0.15,0.15)*size.x,0,rng.randf_range(-0.15,0.15)*size.z)
+				var middle := Vector3(at.x,foot+size.y*0.5,at.z)+shift
+				scenery.add_box(size,Transform3D(turn,middle),rock,shade,tier==0,colour,size.x<8.0)
+				# Bands of darker strata across the faces.
+				for band in range(int(size.y/3.0)):
+					scenery.add_box(Vector3(size.x+0.2,0.45,size.z+0.2),Transform3D(turn,Vector3(middle.x,foot+2.2+band*3.0,middle.z)),rock,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,colour.darkened(0.22),true)
+				foot += size.y
+				size = Vector3(size.x*rng.randf_range(0.5,0.75),rng.randf_range(3.0,7.0),size.z*rng.randf_range(0.5,0.75))
+				colour = colour.lightened(0.05)
+
+# Pumpjacks of the oil field beside Sakhir, nodding in the desert beyond the back of the circuit: a
+# skid, an A-frame, a walking beam with its horse head over the well and a crank at the other end,
+# and a red lamp on the frame that glows at night.
+func build_pumpjacks() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2006
+	var steel := material(Color.WHITE)
+	var lamp := night_material(Color("#b3261e"),Color("#ff3b2f"))
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var flat := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var placed := 0
+	for k in range(60):
+		if placed==12: break
+		var s := rng.randf_range(LINE+400.0,length_m-300.0)
+		var side := -1.0 if rng.randf()<0.5 else 1.0
+		var foot := forest_floor(road(s,side*rng.randf_range(90.0,260.0)))
+		if not clear_of_road(foot,70.0): continue
+		var crowded := false
+		for rock: Vector3 in outcrops: crowded = crowded or Vector2(rock.x-foot.x,rock.z-foot.z).length()<60.0
+		if crowded: continue
+		placed += 1
+		pumpjacks.append(foot)
+		var turn := Basis(Vector3.UP,rng.randf_range(0.0,TAU))
+		var grey := Color("#5b6064")
+		var yellow := Color("#d6a331")
+		scenery.add_box(Vector3(2.2,0.6,9.0),Transform3D(turn,foot+Vector3.UP*0.3),steel,shade,true,grey)
+		for leg: float in [-1.0,1.0]:
+			var post := Transform3D(turn*Basis(Vector3.BACK,leg*0.18),foot+Vector3.UP*2.9+turn*Vector3(leg*0.55,0,0))
+			scenery.add_box(Vector3(0.35,5.4,0.35),post,steel,shade,false,grey)
+		var nod := rng.randf_range(-0.15,0.15)
+		var pivot := foot+Vector3.UP*5.6
+		scenery.add_box(Vector3(0.55,0.7,9.5),Transform3D(turn*Basis(Vector3.RIGHT,nod),pivot),steel,shade,false,yellow)
+		var head := pivot+turn*Basis(Vector3.RIGHT,nod)*Vector3(0,0,-4.9)
+		scenery.add_box(Vector3(0.7,2.6,1.1),Transform3D(turn*Basis(Vector3.RIGHT,nod),head+Vector3.DOWN*0.6),steel,shade,false,yellow)
+		var crank := foot+Vector3.UP*1.6+turn*Vector3(0,0,3.6)
+		scenery.add_box(Vector3(1.6,2.4,1.6),Transform3D(turn,crank),steel,shade,false,grey,true)
+		scenery.add_box(Vector3(0.5,0.5,0.5),Transform3D(turn,foot+Vector3.UP*6.3),lamp,flat,false,Color.WHITE)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:

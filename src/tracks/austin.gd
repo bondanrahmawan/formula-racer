@@ -113,6 +113,18 @@ func build_layout() -> void:
 	sprint_finish = bends[5].y+50
 
 func _init() -> void:
+	# Rolling prairie that rises with the road to the hill at Turn 1 and eases into low hills
+	# away from it, rather than a plain below the road.
+	rolling_terrain = true
+	service_vehicles = true
+	grid_spacing = 12.0
+	terrain_clearance_grade = 0.3
+	fill_grade = 0.2
+	embankment_width = 30.0
+	embankment_most = 44.0
+	upland_rise = 9.0
+	upland_reach = Vector2(60.0,240.0)
+	upland_seed = 2012
 	# Dry Texas grass.
 	grass_color = Color("#8f9560")
 	verge_color = Color("#959a63")
@@ -129,12 +141,14 @@ func tree_excluded(s: float,side: float) -> bool:
 
 # The observation tower stands in the infield beside Turns 16 to 18: a slim core, a deck near
 # the top and a red canopy of steel tubes falling from its crown to the ground.
+var tower_at := Vector3.INF
 func build_tower() -> void:
 	var middle := (bends[16].x+bends[16].y)*0.5
 	var inside := -outside_of(bends[16])
 	for lane: float in [90.0,120.0,150.0,70.0]:
 		var core := landmark_block(Vector3(6,77,6),middle,inside*lane,0.0,Color("#c9ccca"),40.0)
 		if core==null: continue
+		tower_at = core.position
 		var crown := core.position+Vector3.UP*38.5
 		var deck := block(Vector3(15,4.5,15),crown-Vector3.UP*4.0,Color("#eef0ee"))
 		deck.rotation.y = core.rotation.y
@@ -156,19 +170,123 @@ func build_scenery() -> void:
 	for section in range(5):
 		grandstand(LINE-90+section*29,18,27.5,6,Color("#a33b32"),true)
 	crowd_spots.append(road(LINE-15,26)+Vector3.UP*3.0)
-	# Stands on the hill outside Turn 1 and around the stadium section.
+	# Stands on the hill outside Turn 1 and around the stadium section, standing on the ground
+	# rather than at the road's height.
 	for bend_index in [0, 11, 14]:
 		var corner: Vector2 = bends[bend_index]
 		var middle := (corner.x+corner.y)*0.5
 		var outside := outside_of(corner)
-		grandstand(middle,outside*32,32,6,Color("#2c4f8f"))
-		crowd_spots.append(road(middle,outside*36)+Vector3.UP*3.0)
+		grandstand(middle,outside*32,32,6,Color("#2c4f8f"),false,true)
+		crowd_spots.append(verge_floor(middle,outside*36)+Vector3.UP*3.0)
 	build_tower()
-	# Scattered live oak and cedar on the prairie.
+	build_hillside_crowd()
+	build_amphitheatre()
+	# Clumps of live oak and Ashe juniper on the prairie.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2012
-	tree_mix = {"broadleaf":0.75,"conifer":0.15,"poplar":0.1}
-	build_forest(rng,180)
+	tree_mix = {"broadleaf":0.62,"conifer":0.33,"poplar":0.05}
+	build_forest(rng,250)
+
+const SHIRTS := [Color("#d24a3a"),Color("#f0eee6"),Color("#2f5d9c"),Color("#f2a33a"),Color("#3b3b3f"),
+	Color("#5aa06a"),Color("#e7d36b"),Color("#9c4f8e")]
+const BLANKETS := [Color("#c43c33"),Color("#2e6aa8"),Color("#e8b23c"),Color("#f1ece1"),Color("#3d8a5a")]
+
+# General admission on the hill beyond Turn 1: fans on blankets in groups across the slope, under
+# a few pop-up shades, looking down on the hairpin. People and blankets are left out with Low
+# graphics, the shades stay.
+func build_hillside_crowd() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1999
+	var canvas := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var flat := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var hairpin: Vector2 = bends[0]
+	var middle := (hairpin.x+hairpin.y)*0.5
+	var outside := outside_of(hairpin)
+	for row in range(11):
+		for k in range(30):
+			var s := middle-120.0+k*5.6+rng.randf_range(-1.8,1.8)
+			var lane := outside*(54.0+row*5.6+rng.randf_range(-1.8,1.8))
+			var foot := forest_floor(road(s,lane))
+			if not clear_of_road(foot,46.0) or rng.randf()<0.2: continue
+			var turn := Basis(Vector3.UP,atan2(-direction(s).x,-direction(s).z)+rng.randf_range(-0.4,0.4))
+			var blanket: Color = BLANKETS[rng.randi_range(0,BLANKETS.size()-1)]
+			scenery.add_box(Vector3(2.0,0.06,2.6),Transform3D(turn,foot+Vector3.UP*0.04),canvas,flat,false,blanket,true)
+			for person in range(rng.randi_range(2,4)):
+				var standing := rng.randf()<0.25
+				var height := 1.7 if standing else 0.95
+				var spot := foot+turn*Vector3(rng.randf_range(-0.7,0.7),0,rng.randf_range(-0.9,0.9))
+				var shirt: Color = SHIRTS[rng.randi_range(0,SHIRTS.size()-1)]
+				scenery.add_box(Vector3(0.5,height,0.34),Transform3D(turn,spot+Vector3.UP*height*0.5),canvas,shade,true,shirt,true)
+			if rng.randf()<0.12:
+				# A pop-up shade: a square canopy on four legs.
+				var top: Color = [Color.WHITE,Color("#2c4f8f"),Color("#c8321f")][rng.randi_range(0,2)]
+				scenery.add_box(Vector3(3.2,0.12,3.2),Transform3D(turn,foot+Vector3.UP*2.7+turn*Vector3(0,0,-2.4)),canvas,shade,false,top)
+				for corner: Vector2 in [Vector2(-1.5,-1.5),Vector2(1.5,-1.5),Vector2(-1.5,1.5),Vector2(1.5,1.5)]:
+					var leg := foot+turn*Vector3(corner.x,0,corner.y-2.4)
+					scenery.add_box(Vector3(0.07,2.7,0.07),Transform3D(Basis.IDENTITY,leg+Vector3.UP*1.35),canvas,flat,false,Color("#bfc3c4"))
+	landmark_zones.append(Vector3(middle-130.0,middle+60.0,outside))
+
+# The amphitheatre in the infield near the tower: a white sail of a canopy over the stage and a
+# bowl of terraced seats rising away from it, its back to the nearest road.
+func build_amphitheatre() -> void:
+	var sweep: Vector2 = bends[16]
+	var middle := (sweep.x+sweep.y)*0.5
+	var inside := -outside_of(bends[16])
+	for offset: float in [-190.0,190.0,-260.0,260.0,-130.0]:
+		for lane: float in [150.0,190.0,120.0,230.0]:
+			var s := middle+offset
+			var centre := forest_floor(road(s,inside*lane))
+			if not clear_of_road(centre,72.0): continue
+			if tower_at!=Vector3.INF and Vector2(tower_at.x-centre.x,tower_at.z-centre.z).length()<95.0: continue
+			lay_amphitheatre(s,centre,inside)
+			landmark_zones.append(Vector3(s-90.0,s+90.0,inside))
+			return
+
+var amphitheatre_at := Vector3.INF
+func lay_amphitheatre(s: float, centre: Vector3, inside: float) -> void:
+	amphitheatre_at = centre
+	var canvas := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var flat := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# The bowl opens toward the road: the stage's back is to it.
+	var away := across(s)*inside
+	away = Vector3(away.x,0,away.z).normalized()
+	var facing := Basis.looking_at(-away,Vector3.UP)
+	var floor := centre.y
+	# Stage, back wall and a canopy tilted up toward the seats on four masts.
+	scenery.add_box(Vector3(24,1.6,12),Transform3D(facing,centre+Vector3.UP*0.8),canvas,shade,true,Color("#4a4c50"))
+	scenery.add_box(Vector3(26,9,0.8),Transform3D(facing,centre+Vector3.UP*4.5-away*6.4),canvas,shade,true,Color("#2b2d31"))
+	scenery.add_box(Vector3(34,0.5,24),Transform3D(facing*Basis(Vector3.RIGHT,-0.16),centre+Vector3.UP*15.0+away*3.0),canvas,shade,false,Color("#f4f4f1"))
+	for corner: Vector2 in [Vector2(-15,-8),Vector2(15,-8),Vector2(-15,13),Vector2(15,13)]:
+		var mast := centre+facing.x*corner.x+away*corner.y
+		var height := 13.6+corner.y*0.16
+		scenery.add_box(Vector3(0.6,height,0.6),Transform3D(Basis.IDENTITY,mast+Vector3.UP*height*0.5),canvas,shade,true,Color("#d9dcdc"))
+	# Grassed terraces in arcs round the stage, each one stepping up from the last and resting on
+	# the ground, with a coloured lip of seats, and a grass bank behind the last.
+	var turf := grass_color.lightened(0.08)
+	for row in range(11):
+		var radius := 24.0+row*3.2
+		var segments := ceili(radius*2.4/4.0)
+		for k in range(segments+1):
+			var angle := lerpf(-1.2,1.2,float(k)/segments)
+			var outward := away.rotated(Vector3.UP,angle)
+			var spot := centre+outward*radius
+			var ground := forest_floor(spot).y
+			var top := maxf(floor+0.6+minf(row,9)*0.55,ground+0.4)
+			var turn := Basis.looking_at(-outward,Vector3.UP)
+			var width := radius*2.4/segments
+			if row==10:
+				# The bank falls from the top terrace to the ground at about 1 in 2.5.
+				var rise := maxf(top-ground,0.5)
+				var tilt := atan2(rise,rise*2.5)
+				var run := rise*2.5
+				var middle_bank := Vector3(spot.x,top-rise*0.5,spot.z)+outward*(run*0.5-1.6)
+				scenery.add_box(Vector3(width+0.6,0.8,sqrt(rise*rise+run*run)),Transform3D(turn*Basis(Vector3.RIGHT,tilt),middle_bank),canvas,shade,false,turf)
+				continue
+			var depth := top-ground+1.0
+			scenery.add_box(Vector3(width+0.3,depth,3.2),Transform3D(turn,Vector3(spot.x,top-depth*0.5,spot.z)),canvas,shade,true,turf)
+			scenery.add_box(Vector3(width,0.45,0.8),Transform3D(turn,Vector3(spot.x,top+0.22,spot.z)-outward*0.6),canvas,flat,false,Color("#a33b32") if row%3!=1 else Color("#2c4f8f"),true)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:

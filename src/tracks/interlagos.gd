@@ -89,6 +89,17 @@ func build_layout() -> void:
 	sprint_finish = bends[1].y+50
 
 func _init() -> void:
+	# The circuit lies in a bowl between low hills on the edge of São Paulo: rolling ground that
+	# follows the road down to the lake and back up to the pits, rather than a plain under it.
+	rolling_terrain = true
+	grid_spacing = 12.0
+	terrain_clearance_grade = 0.3
+	fill_grade = 0.2
+	embankment_width = 30.0
+	embankment_most = 46.0
+	upland_rise = 12.0
+	upland_reach = Vector2(60.0,230.0)
+	upland_seed = 1940
 	grass_color = Color("#939b66")
 	verge_color = Color("#8f9862")
 
@@ -127,17 +138,112 @@ func build_scenery() -> void:
 	for section in range(4):
 		grandstand(LINE-60+section*29,18,27.5,5,Color("#488369"),true)
 	crowd_spots.append(road(LINE-15,26)+Vector3.UP*3.0)
-	# A second stand on the outside of the Senna S.
+	# A second stand on the outside of the Senna S, standing on the ground.
 	var corner := bends[0]
 	var middle := (corner.x+corner.y)*0.5
 	var outside := 1.0 if Vector2(direction(corner.x).x,direction(corner.x).z).cross(Vector2(direction(corner.y).x,direction(corner.y).z))<0 else -1.0
-	grandstand(middle,outside*30,24,4,Color("#488369"))
-	crowd_spots.append(road(middle,outside*34)+Vector3.UP*3.0)
+	grandstand(middle,outside*30,24,4,Color("#488369"),false,true)
+	crowd_spots.append(verge_floor(middle,outside*34)+Vector3.UP*3.0)
+	# Stands along the climb to the line, on the slope outside the pits.
+	for s: float in [length_m-470.0,length_m-440.0,length_m-410.0,length_m-380.0]:
+		grandstand(s,30,28,6,Color("#e0b23a"),false,true)
+	crowd_spots.append(verge_floor(length_m-425.0,34)+Vector3.UP*3.0)
 	build_landmarks()
+	build_lake()
+	build_neighbourhoods()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1940
 	tree_mix = {"broadleaf":0.7,"palm":0.2,"conifer":0.1}
 	build_forest(rng,560)
+
+# A lake in the infield inside Descida do Lago, which the corner is named for: the ground is
+# carved into a shallow basin under a level sheet of water, with a gentle shore round it.
+const LAKE := Vector2(70.0,42.0)
+var lake_centre := Vector3.INF
+var lake_heading := 0.0
+var lake_level := 0.0
+func build_rolling_heights() -> void:
+	super.build_rolling_heights()
+	var lago: Vector2 = bends[2]
+	var inside := -outside_of(lago)
+	for offset: float in [0.0,-60.0,60.0,-120.0,120.0]:
+		for lane: float in [120.0,150.0,180.0]:
+			var s := (lago.x+lago.y)*0.5+offset
+			var at := road(s,inside*lane)
+			if not clear_of_road(at,LAKE.x+45.0): continue
+			lake_centre = at
+			var ahead := direction(s)
+			lake_heading = atan2(ahead.x,ahead.z)
+			carve_lake()
+			return
+
+# Where a ground point lies in the lake's ellipse: 1 on its shore, less inside it.
+func lake_reach(at: Vector2) -> float:
+	if lake_centre==Vector3.INF: return INF
+	var local := (at-Vector2(lake_centre.x,lake_centre.z)).rotated(lake_heading)
+	return Vector2(local.y/LAKE.x,local.x/LAKE.y).length()
+
+func carve_lake() -> void:
+	var rim := INF
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var r := lake_reach(hill_origin+Vector2(x,z)*grid_spacing)
+			if r>=1.0 and r<1.3: rim = minf(rim,hill_heights[z*hill_columns+x])
+	if rim==INF:
+		lake_centre = Vector3.INF
+		return
+	lake_level = rim-0.4
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var r := lake_reach(hill_origin+Vector2(x,z)*grid_spacing)
+			var k := z*hill_columns+x
+			if r<1.0: hill_heights[k] = minf(hill_heights[k],lake_level-0.3-2.5*(1.0-r*r))
+			elif r<1.6: hill_heights[k] = minf(hill_heights[k],lerpf(lake_level+0.2,hill_heights[k],smoothstep(1.0,1.6,r)))
+
+func build_lake() -> void:
+	if lake_centre==Vector3.INF: return
+	var water := SurfaceTool.new()
+	water.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var middle := Vector3(lake_centre.x,lake_level,lake_centre.z)
+	var ring: Array[Vector3] = []
+	for k in range(33):
+		var angle := TAU*k/32.0
+		var local := Vector2(cos(angle)*LAKE.y,sin(angle)*LAKE.x).rotated(-lake_heading)
+		ring.append(middle+Vector3(local.x,0,local.y))
+	for k in range(0,32,2):
+		add_quad(water,middle,ring[k],ring[k+2],ring[k+1])
+	water.set_material(water_material(Color("#466f70")))
+	var item := MeshInstance3D.new()
+	item.name = "Lake"
+	item.mesh = water.commit()
+	add_child(item)
+
+func tree_allowed(location: Vector3) -> bool:
+	return lake_reach(Vector2(location.x,location.z))>1.25
+
+# Hillside neighbourhoods of São Paulo pressed up to the circuit's edge: small houses of two
+# and three storeys, packed close in bright paint and bare brick with flat roofs, climbing the
+# slopes beyond Curva do Sol and outside Ferradura and Laranjinha.
+const HOUSE_COLOURS := [Color("#e07a5f"),Color("#f2cc8f"),Color("#81b29a"),Color("#3d85c6"),Color("#e9e4d8"),
+	Color("#b5654a"),Color("#a85544"),Color("#f4a259"),Color("#d16ba5"),Color("#c9c2b2")]
+func build_neighbourhoods() -> void:
+	var houses := Town.new(self,1941)
+	houses.wall_colours = HOUSE_COLOURS
+	houses.pitched_share = 0.0
+	houses.floors = Vector2i(1,3)
+	houses.tall_share = 0.0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1942
+	for patch: Array in [[bends[1].y-40.0,bends[2].x-160.0,outside_of(bends[1])],
+			[bends[3].x-60.0,bends[4].y+40.0,outside_of(bends[3])]]:
+		var s: float = patch[0]
+		while s<patch[1]:
+			var lane := 62.0
+			while lane<210.0:
+				var p := road(s,float(patch[2])*(lane+rng.randf_range(-2.0,2.0)))
+				houses.plot(Vector2(p.x,p.z),rng.randf_range(7.0,11.0),rng.randf_range(8.0,12.0),atan2(-direction(s).x,-direction(s).z)+rng.randf_range(-0.15,0.15))
+				lane += rng.randf_range(11.0,14.0)
+			s += rng.randf_range(11.0,14.0)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:

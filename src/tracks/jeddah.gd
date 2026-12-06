@@ -96,10 +96,79 @@ func _init() -> void:
 	# Bare sand beside the shore.
 	grass_color = Color("#cbb488")
 	verge_color = Color("#bca57c")
-	# Level ground around the circuit, not a hillside.
+	# Level ground around the circuit, not a hillside: the reclaimed shore lies just below the
+	# road (build_rolling_heights), not a step below it.
 	hillside_grade = 0.0
+	rolling_terrain = true
+	grid_spacing = 10.0
+	embankment_width = 28.0
+	embankment_most = 34.0
 	# The escape roads are asphalt.
 	runoff_paved = true
+
+# The reclaimed shore is level and lies just below the road. Outside the banked Turn 13 a mound
+# of fill rises to the raised edge and eases back to the level within about 80 m; beyond the
+# corniche's promenade the shore shelves under the sea.
+const GROUND_BELOW := 0.35
+const SEABED := -3.0
+func build_rolling_heights() -> void:
+	hill_heights.fill(-GROUND_BELOW)
+	var sea := sea_outline()
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			if Geometry2D.is_point_in_polygon(hill_origin+Vector2(x,z)*grid_spacing,sea):
+				hill_heights[z*hill_columns+x] = SEABED
+	var radius := ceili(90.0/grid_spacing)
+	var clearance := VERGE+grid_spacing*sqrt(2.0)
+	var from_i := floori((bends[12].x-120.0)/STEP)
+	var to_i := ceili((bends[12].y+120.0)/STEP)
+	for i in range(from_i,to_i,2):
+		var s := i*STEP
+		var slope := bank_at(s)
+		if absf(slope)<0.001: continue
+		var centre := Vector2(centres[i].x,centres[i].z)
+		var right := Vector2(across(s).x,across(s).z)
+		var cell := Vector2i(((centre-hill_origin)/grid_spacing).floor())
+		for z in range(maxi(0,cell.y-radius),mini(hill_rows,cell.y+radius+2)):
+			for x in range(maxi(0,cell.x-radius),mini(hill_columns,cell.x+radius+2)):
+				var delta := hill_origin+Vector2(x,z)*grid_spacing-centre
+				var distance := delta.length()
+				var lane := delta.dot(right)
+				if distance>90.0 or lane*slope<=0.0: continue
+				var edge := road(s,clampf(lane,-bank_reach,bank_reach)).y
+				var support := lerpf(edge-GROUND_BELOW-maxf(0.0,distance-clearance)*0.03,-GROUND_BELOW,smoothstep(45.0,85.0,distance))
+				var k := z*hill_columns+x
+				hill_heights[k] = maxf(hill_heights[k],support)
+	# No other part of the road may be undercut: within its verge the ground stays below it.
+	for i in range(0,centres.size()-1,3):
+		var s := i*STEP
+		var centre := Vector2(centres[i].x,centres[i].z)
+		var right := Vector2(across(s).x,across(s).z)
+		var cell := Vector2i(((centre-hill_origin)/grid_spacing).floor())
+		var reach := ceili((clearance+30.0)/grid_spacing)
+		for z in range(maxi(0,cell.y-reach),mini(hill_rows,cell.y+reach+2)):
+			for x in range(maxi(0,cell.x-reach),mini(hill_columns,cell.x+reach+2)):
+				var delta := hill_origin+Vector2(x,z)*grid_spacing-centre
+				var lane := delta.dot(right)
+				var edge := road(s,clampf(lane,-bank_reach,bank_reach)).y
+				var k := z*hill_columns+x
+				hill_heights[k] = minf(hill_heights[k],edge-GROUND_BELOW+maxf(0.0,delta.length()-clearance)*0.34)
+
+# The sea's edge along the corniche, SHORE metres right of the return leg, closed far out at sea.
+func sea_outline() -> PackedVector2Array:
+	var shore := PackedVector2Array()
+	var far := PackedVector2Array()
+	var s := bends[23].y+40.0
+	var to_s := bends[26].x-40.0
+	while s<=to_s:
+		var near := road(s,SHORE)
+		var out := road(s,SHORE+900.0)
+		shore.append(Vector2(near.x,near.z))
+		far.append(Vector2(out.x,out.z))
+		s += 20.0
+	far.reverse()
+	shore.append_array(far)
+	return shore
 
 # Paved escape roads beyond the heavy braking zones of Turn 1, Turn 4, Turn 22 and Turn 27;
 # their real extent was not checked.
@@ -124,16 +193,184 @@ func build_scenery() -> void:
 	for section in range(5):
 		grandstand(LINE-90+section*29,18,27.5,6,Color("#2b8a5c"),true)
 	crowd_spots.append(road(LINE-15,26)+Vector3.UP*3.0)
-	# A stand outside the banked Turn 13.
+	# Stands on the mound outside the banked Turn 13, looking down across the banking.
 	var banked: Vector2 = bends[12]
 	var middle := (banked.x+banked.y)*0.5
 	var outside := signf(bank_at(middle))
-	grandstand(middle,outside*30,30,5,Color("#2b8a5c"))
-	crowd_spots.append(road(middle,outside*34)+Vector3.UP*3.0)
+	for offset: float in [-62.0,0.0,62.0]:
+		grandstand(middle+offset,outside*30,30,5,Color("#2b8a5c"),false,true)
+	crowd_spots.append(verge_floor(middle,outside*34)+Vector3.UP*3.0)
 	build_sea()
+	build_corniche()
+	build_fountain()
+	build_palm_avenues()
+	build_infield_groves()
 	build_towers()
 	build_hospitality()
 	build_city()
+	# Only the planted palms: tree_excluded keeps the rest of the ground bare.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2021
+	tree_mix = {"palm":1.0}
+	build_forest(rng,1)
+
+# The corniche between the sea and the return leg: a lawn under two rows of palms behind the
+# circuit's wall, a promenade of pale paving along the sea, lit by lamps, and a quay face where it
+# meets the water. The lawn and paving are one mesh each so the palms may stand on them.
+const PROMENADE := Vector2(24.0,SHORE+3.0)
+const LAWN_EDGE := 50.0
+func corniche_span() -> Vector2:
+	return Vector2(bends[23].y+40.0,bends[26].x-40.0)
+
+func build_corniche() -> void:
+	var span := corniche_span()
+	var lawn := SurfaceTool.new()
+	lawn.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var paving := SurfaceTool.new()
+	paving.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var quay := SurfaceTool.new()
+	quay.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var s := span.x
+	while s<span.y:
+		var end := minf(s+10.0,span.y)
+		var deck := road(s).y-GROUND_BELOW+0.06
+		var deck_end := road(end).y-GROUND_BELOW+0.06
+		var green := deck_corners(s,end,PROMENADE.x,LAWN_EDGE,deck,deck_end)
+		add_quad(lawn,green[0],green[1],green[2],green[3])
+		var pale := deck_corners(s,end,LAWN_EDGE,PROMENADE.y,deck,deck_end)
+		add_quad(paving,pale[0],pale[1],pale[2],pale[3])
+		var low_a := pale[2]+Vector3.DOWN*(deck-SEABED+0.2)
+		var low_b := pale[3]+Vector3.DOWN*(deck_end-SEABED+0.2)
+		add_quad(quay,pale[2],pale[3],low_a,low_b)
+		s = end
+	for part: Array in [[lawn,Color("#5f7f3f"),"CornicheLawn"],[paving,Color("#d8ccb4"),"Promenade"],[quay,Color("#b9ab92"),"Quay"]]:
+		var surface: SurfaceTool = part[0]
+		surface.generate_normals()
+		surface.set_material(material(part[1]))
+		var item := MeshInstance3D.new()
+		item.name = part[2]
+		item.mesh = surface.commit()
+		add_child(item)
+	# Two staggered rows of palms on the lawn.
+	var count := floori((span.y-span.x)/24.0)
+	planted_rows.append(["palm",span.x+6.0,37.0,count,24.0,10.5])
+	planted_rows.append(["palm",span.x+18.0,46.0,count,24.0,9.0])
+	# The service road behind the wall crosses the lawn on its way, with its own lamps.
+	# Lamps along the promenade, with a rail at the quay's edge.
+	var canvas := material(Color.WHITE)
+	var lamp := night_material(Color("#fff2cf"),Color("#ffd98a"))
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var flat := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	s = span.x+10.0
+	while s<span.y:
+		var foot := road(s,LAWN_EDGE+4.0)
+		foot.y = road(s).y-GROUND_BELOW+0.06
+		var turn := Basis(Vector3.UP,atan2(-direction(s).x,-direction(s).z))
+		scenery.add_box(Vector3(0.22,6.5,0.22),Transform3D(turn,foot+Vector3.UP*3.25),canvas,shade,true,Color("#3f474b"))
+		scenery.add_box(Vector3(0.7,0.35,0.7),Transform3D(turn,foot+Vector3.UP*6.6),lamp,flat,false,Color.WHITE)
+		s += 36.0
+	s = span.x
+	while s<span.y:
+		var end := minf(s+10.0,span.y)
+		var a := road(s,PROMENADE.y-0.6)
+		var b := road(end,PROMENADE.y-0.6)
+		var middle := (a+b)*0.5
+		middle.y = road(s).y-GROUND_BELOW+0.06+0.95
+		var turn := Basis.looking_at(Vector3(b.x-a.x,0,b.z-a.z).normalized(),Vector3.UP)
+		scenery.add_box(Vector3(0.1,0.1,a.distance_to(b)+0.1),Transform3D(turn,middle),canvas,flat,false,Color("#e9e6de"),true)
+		s = end
+
+# The corners of a level strip of the corniche from lane a to lane b, between stations s and end.
+func deck_corners(s: float, end: float, a: float, b: float, deck: float, deck_end: float) -> Array[Vector3]:
+	var corners: Array[Vector3] = [road(s,a),road(end,a),road(s,b),road(end,b)]
+	for k in range(4): corners[k].y = deck if k%2==0 else deck_end
+	return corners
+
+var fountain_at := Vector3.INF
+# King Fahd's Fountain: a jet of water rising out of the sea off the corniche and falling back in a
+# broad plume, lit at night.
+func build_fountain() -> void:
+	var span := corniche_span()
+	var s := lerpf(span.x,span.y,0.55)
+	var base := road(s,SHORE+560.0)
+	base.y = road(s).y-1.2
+	fountain_at = base
+	var spray := night_material(Color("#eef2f2"),Color("#b9d6ea"))
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	const HEIGHT := 150.0
+	for k in range(10):
+		var width := 2.2+k*0.35
+		var piece := Transform3D(Basis(Vector3.UP,k*0.4),base+Vector3.UP*(k+0.5)*HEIGHT/10.0)
+		scenery.add_box(Vector3(width,HEIGHT/10.0+0.5,width),piece,spray,shade,false,Color.WHITE)
+	var crown := base+Vector3.UP*HEIGHT
+	# The plume falls on every side: each fall bends outward and down in four strokes, an outer
+	# veil and a shorter inner one, with a bulb of spray at the crown.
+	for k in range(3):
+		scenery.add_box(Vector3(9,14,9),Transform3D(Basis(Vector3.UP,k*0.5),crown+Vector3.UP*(2.0-k*5.0)),spray,shade,false,Color.WHITE)
+	for k in range(33):
+		var inner := k>=22
+		var angle := TAU*k/22.0 if not inner else TAU*(k-22+0.5)/11.0
+		var outward := Vector3(cos(angle),0,sin(angle))
+		var scale := 0.55 if inner else 1.0
+		var from := crown
+		for stroke: Vector2 in [Vector2(9.0,4.0),Vector2(12.0,-30.0),Vector2(10.0,-62.0),Vector2(6.0,-58.0)]:
+			var to := from+outward*stroke.x*scale+Vector3.UP*stroke.y*(1.0 if not inner else 0.45)
+			var turn := Basis.looking_at((to-from).normalized(),Vector3.UP if absf((to-from).normalized().y)<0.95 else Vector3.RIGHT)
+			scenery.add_box(Vector3(3.0,3.0,from.distance_to(to)+1.2),Transform3D(turn,(from+to)*0.5),spray,shade,false,Color.WHITE)
+			from = to
+	# Foam where it lands.
+	for k in range(4):
+		scenery.add_box(Vector3(46,1.2,46),Transform3D(Basis(Vector3.UP,k*PI/8.0),base+Vector3.UP*0.3),spray,shade,false,Color.WHITE)
+
+# Groves of palms on round lawns in the infield, between the outward leg and the corniche, where
+# the reclaimed ground is otherwise bare sand. The lawns are one mesh so the palms may stand on them.
+func build_infield_groves() -> void:
+	var lawn := SurfaceTool.new()
+	lawn.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var groves := 0
+	for s: float in [1250.0,1600.0,2700.0,950.0,3050.0,1950.0,3400.0]:
+		for lane: float in [-80.0,-110.0,-140.0]:
+			var centre := forest_floor(road(s,lane))
+			if not clear_of_road(centre,52.0) or not tree_allowed(centre): continue
+			centre.y += 0.06
+			var ring: Array[Vector3] = []
+			for k in range(8):
+				var angle := TAU*k/8.0+0.2
+				ring.append(centre+Vector3(cos(angle),0,sin(angle))*(28.0+3.0*sin(k*2.1+s)))
+			for k in range(0,8,2):
+				add_quad(lawn,centre,ring[k],ring[(k+2)%8],ring[k+1])
+			for row in range(-2,3):
+				planted_rows.append(["palm",s-22.0+absi(row)*6.0,lane+row*9.0,5-absi(row),11.0,8.0+row*0.8])
+			groves += 1
+			break
+		if groves==5: break
+	if groves==0: return
+	lawn.set_material(material(Color("#5f7f3f")))
+	var item := MeshInstance3D.new()
+	item.name = "InfieldLawns"
+	item.mesh = lawn.commit()
+	add_child(item)
+
+# Palms line the circuit behind its walls, one every 26 m on each side. They keep off the inside
+# of every bend, so the view through it stays open, off the braking zones of the slow corners, and
+# away from the start and the corniche, which has palms of its own. Buildings and stands keep
+# their ground: no palm is planted where one stands.
+const PALM_SPACING := 26.0
+func build_palm_avenues() -> void:
+	var corniche := Vector2(bends[23].y-40.0,bends[26].x)
+	var s := LINE+220.0
+	while s<length_m-260.0:
+		if s<corniche.x or s>corniche.y:
+			for side: float in [-1.0,1.0]:
+				if palm_allowed(s,side): planted_rows.append(["palm",s+(side+1.0)*6.0,side*36.0,1,PALM_SPACING,9.0+2.0*sin(s*0.37)])
+		s += PALM_SPACING
+
+func palm_allowed(s: float, side: float) -> bool:
+	for i in range(bends.size()):
+		var bend: Vector2 = bends[i]
+		if BRAKING.has(i) and s>bend.x-170.0 and s<bend.y+30.0: return false
+		if s>bend.x-30.0 and s<bend.y+30.0 and side!=outside_of(bend): return false
+	return true
 
 # Low white and sand-coloured blocks of the city fill the ground inland of the circuit, and
 # towers rise beyond it to the east and north-east.
