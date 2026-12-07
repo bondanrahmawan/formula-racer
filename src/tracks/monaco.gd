@@ -151,31 +151,6 @@ func tree_allowed(location: Vector3) -> bool:
 	var local := basin.affine_inverse()*location
 	return absf(local.x)>BASIN_HALF.x+4.0 or absf(local.z)>BASIN_HALF.y+4.0
 
-# Stations, as [index, nearest index], where another part of the lap more than 120 m away along
-# it runs closer than reach metres. A coarse pass finds the places; a fine one the nearest points.
-func side_by_side(count: int, reach: float) -> Array[Vector2i]:
-	var near := {}
-	for i in range(0,count,4):
-		for j in range(0,count,4):
-			var gap := absi(i-j)
-			if mini(gap,count-gap)<64: continue
-			if Vector2(centres[i].x-centres[j].x,centres[i].z-centres[j].z).length()<reach+10.0:
-				for k in range(i-4,i+5): near[posmod(k,count)] = j
-	var pairs: Array[Vector2i] = []
-	for i: int in near:
-		var best := reach
-		var at := -1
-		for k in range(near[i]-24,near[i]+25):
-			var j := posmod(k,count)
-			var gap := absi(i-j)
-			if mini(gap,count-gap)<60: continue
-			var d := Vector2(centres[i].x-centres[j].x,centres[i].z-centres[j].z).length()
-			if d<best:
-				best = d
-				at = j
-		if at>=0: pairs.append(Vector2i(i,at))
-	return pairs
-
 func adjust_centreline(count: int) -> void:
 	var gap := 2.0*(half_width+1.05)+HAIRPIN_CLEARANCE
 	var push := PackedVector3Array()

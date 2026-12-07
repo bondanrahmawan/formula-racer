@@ -1,0 +1,450 @@
+extends "res://src/tracks/mapped_city.gd"
+
+# Marina Bay Street Circuit: projected longitude/latitude in metres, rotated to put the start/finish straight along -Z.
+# https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/sg-2008.geojson
+# The map stores the trace clockwise; the race runs it the other way, so the points are reversed.
+# The first point is the start line, which lies 137 m beyond the timing line (the race is 137 m
+# short of 62 laps), located from Formula 1 timing position data. The layout is the one used since
+# 2023, with the straight along Raffles Avenue in place of the old section under the grandstand.
+const LAP_METRES := 4927.0
+const POINTS := [
+	Vector2(0.0,0.0), Vector2(-0.0,-123.2), Vector2(6.7,-243.2), Vector2(5.0,-257.8),
+	Vector2(-0.0,-267.5), Vector2(-11.7,-274.1), Vector2(-36.1,-275.1), Vector2(-54.5,-283.1),
+	Vector2(-75.8,-297.5), Vector2(-84.5,-307.2), Vector2(-89.0,-315.6), Vector2(-93.7,-323.9),
+	Vector2(-102.6,-337.6), Vector2(-111.8,-341.5), Vector2(-122.5,-341.9), Vector2(-136.9,-331.0),
+	Vector2(-148.9,-311.2), Vector2(-161.6,-258.5), Vector2(-164.9,-234.4), Vector2(-164.4,-215.2),
+	Vector2(-160.8,-199.1), Vector2(-154.9,-179.4), Vector2(-135.6,-88.2), Vector2(-132.7,-33.0),
+	Vector2(-135.4,7.0), Vector2(-140.1,23.3), Vector2(-152.2,39.5), Vector2(-168.6,48.0),
+	Vector2(-188.0,54.0), Vector2(-202.4,54.8), Vector2(-560.1,-16.3), Vector2(-588.4,-25.8),
+	Vector2(-627.9,-47.5), Vector2(-863.2,-230.9), Vector2(-871.3,-237.3), Vector2(-885.7,-246.2),
+	Vector2(-894.6,-244.3), Vector2(-905.3,-232.4), Vector2(-964.6,-157.7), Vector2(-1010.3,-92.3),
+	Vector2(-1018.2,-81.3), Vector2(-1025.1,-80.5), Vector2(-1032.7,-85.9), Vector2(-1110.7,-194.1),
+	Vector2(-1130.7,-212.6), Vector2(-1146.7,-225.8), Vector2(-1167.1,-224.6), Vector2(-1173.7,-220.6),
+	Vector2(-1190.0,-209.2), Vector2(-1209.4,-183.1), Vector2(-1318.0,-38.9), Vector2(-1402.3,72.7),
+	Vector2(-1423.0,99.0), Vector2(-1424.4,114.2), Vector2(-1424.0,131.7), Vector2(-1419.8,144.8),
+	Vector2(-1405.2,161.6), Vector2(-1385.9,179.6), Vector2(-1370.1,193.1), Vector2(-1350.7,202.9),
+	Vector2(-1340.2,208.2), Vector2(-1338.2,216.1), Vector2(-1345.8,227.2), Vector2(-1349.6,237.1),
+	Vector2(-1352.7,250.4), Vector2(-1348.2,280.3), Vector2(-1341.4,293.3), Vector2(-1329.7,308.3),
+	Vector2(-1310.8,331.4), Vector2(-1271.9,372.4), Vector2(-1263.9,382.8), Vector2(-1257.9,402.6),
+	Vector2(-1248.6,420.7), Vector2(-1239.1,436.9), Vector2(-1234.7,439.4), Vector2(-1224.7,441.0),
+	Vector2(-1216.3,440.3), Vector2(-1208.8,436.3), Vector2(-1204.5,432.2), Vector2(-1201.0,427.2),
+	Vector2(-1116.6,181.6), Vector2(-1075.2,59.4), Vector2(-1059.8,19.3), Vector2(-1034.0,-33.6),
+	Vector2(-1026.9,-38.9), Vector2(-1016.4,-43.9), Vector2(-1003.3,-44.5), Vector2(-993.3,-41.4),
+	Vector2(-986.9,-34.7), Vector2(-949.0,8.0), Vector2(-860.6,110.2), Vector2(-837.6,125.9),
+	Vector2(-814.5,135.7), Vector2(-780.8,144.5), Vector2(-499.4,198.8), Vector2(-399.6,218.5),
+	Vector2(-379.9,221.7), Vector2(-361.0,225.6), Vector2(-358.3,231.8), Vector2(-360.4,242.8),
+	Vector2(-361.9,261.5), Vector2(-357.4,281.2), Vector2(-350.1,291.8), Vector2(-340.1,299.9),
+	Vector2(-323.4,306.8), Vector2(-188.9,340.2), Vector2(-101.1,357.3), Vector2(-82.0,361.0),
+	Vector2(-73.5,361.1), Vector2(-66.5,358.9), Vector2(-59.0,351.0), Vector2(-16.6,302.5),
+	Vector2(-7.4,291.5), Vector2(-2.7,278.1), Vector2(-1.6,249.8), Vector2(0.0,30.3)
+]
+# The circuit stands on level reclaimed land and city streets around Marina Bay. NASA SRTM measures
+# the towers and trees here rather than the ground, so the road is kept level, HEIGHT metres above
+# the sea; the real road rises and falls about a metre or two.
+const HEIGHT := 5.0
+# Each bend runs between two map point indices around the corner's apex from Formula 1 timing
+# data.
+const BENDS := [
+	[2,5,"TURN 1"], [6,9,"TURN 2"], [11,15,"TURN 3"], [18,20,"TURN 4"],
+	[26,28,"TURN 5"], [30,32,"TURN 6"], [34,37,"TURN 7"], [40,42,"TURN 8"],
+	[45,47,"TURN 9"], [52,54,"TURN 10"], [60,64,"TURN 11"], [65,68,"TURN 12"],
+	[72,77,"TURN 13"], [85,88,"TURN 14"], [90,92,"TURN 15"], [96,99,"TURN 16"],
+	[101,104,"TURN 17"], [106,110,"TURN 18"], [111,114,"TURN 19"]
+]
+const BRAKING := [0, 2, 6, 13, 15]
+# The map makes most of some right-angled turns at one or two points, and draws other corners
+# tighter than the line driven in the race. Each entry is a map point index and the spread, in
+# metres, over which the centreline is eased around it (mapped_track.gd ease_points).
+const EASED := [[4,18.0], [13,15.0], [35,22.0], [40,22.0], [45,15.0], [53,15.0], [60,15.0], [97,12.0], [102,18.0], [108,25.0], [112,25.0]]
+# Concrete walls line the streets this far from the centreline, with catch fences this tall.
+const WALL := 12.0
+const FENCE_HEIGHT := 3.5
+const Buildings := preload("res://src/tracks/singapore_buildings.gd")
+# Wall colours of the buildings, which Buildings.FOOTPRINTS index: white, cream, pale grey and sand
+# render; the white of the colonial buildings around the Padang; blue, green, silver and dark
+# glass; the pale grey of Marina Bay Sands; and the bronze of the Esplanade's sunshades.
+const FACADES := [Color("#ecebe6"),Color("#e6dcc6"),Color("#c9cbcc"),Color("#d8c9a8"),Color("#f2efe6"),
+	Color("#6f8fa8"),Color("#7e9e96"),Color("#a9b4bb"),Color("#4c5862"),Color("#c4c8c8"),Color("#9c8a6a")]
+# Marina Bay and the Singapore River, in plan metres: OpenStreetMap's outlines of Marina Reservoir
+# and the river, clipped to a box around the circuit, as flat x, z pairs.
+const WATER := [
+	[-693,712,-747,742,-756,752,-773,775,-781,792,-792,831,-848,893,-899,925,-926,952,-940,958,-952,957,-956,962,-952,965,-970,986,-968,989,-957,982,-947,984,-943,994,-946,1008,-958,1022,-982,1040,-1025,1089,-1030,1103,-1043,1119,-1053,1127,-1059,1126,-1061,1120,-1060,1135,-1065,1135,-1065,1141,-1135,1141,-1214,1073,-1177,1029,-1195,1014,-1201,937,-1278,941,-1296,925,-1334,969,-1382,929,-1375,922,-1369,922,-1361,912,-1357,915,-1357,921,-1353,923,-1349,888,-1282,901,-1271,842,-1295,838,-1301,868,-1328,863,-1321,828,-1270,838,-1260,789,-1297,782,-1289,745,-1258,751,-1260,757,-1249,759,-1240,712,-1288,701,-1288,688,-1281,689,-1279,677,-1274,678,-1271,658,-1275,657,-1274,653,-1263,655,-1259,639,-1270,637,-1268,628,-1264,628,-1262,620,-1227,621,-1151,474,-1150,478,-1147,479,-1126,449,-1134,441,-1133,409,-1122,407,-1109,423,-1100,416,-1115,398,-1179,412,-1112,193,-1095,200,-1051,203,-972,217,-967,225,-970,229,-963,236,-942,246,-920,243,-914,240,-916,236,-907,229,-798,250,-783,264,-767,310,-740,363,-706,391,-654,401,-498,415,-481,312,-477,309,-81,385,-37,389,21,361,55,314,69,249,72,-304,66,-394,82,-451,64,-467,67,-471,86,-456,95,-495,62,-501,62,-518,84,-616,134,-716,154,-744,201,-795,267,-845,372,-906,397,-917,431,-944,442,-930,447,-934,436,-948,470,-978,502,-981,507,-977,513,-979,544,-1019,543,-1028,533,-1035,532,-1042,707,-1042,707,-589,704,-589,470,-619,474,-648,460,-664,444,-675,424,-683,406,-685,388,-684,369,-679,347,-666,330,-650,302,-587,286,-536,276,-490,270,-392,284,-195,304,-52,340,120,377,251,419,382,473,516,530,642,603,785,685,920,707,952,707,1141,440,1141,311,1010,289,1003,259,971,202,926,13,784,-52,748,-226,679,-260,654,-343,614,-419,586,-515,541,-511,533,-548,514,-550,518,-587,502,-617,502,-645,511,-667,529,-683,555,-686,568,-687,599,-672,634,-671,650,-680,682,-689,697],
+	[-2124,-6,-2120,-6,-2118,-9,-2061,-24,-1998,-60,-1953,-62,-1875,-49,-1831,-36,-1759,-0,-1738,17,-1741,21,-1705,52,-1701,47,-1642,97,-1633,113,-1633,125,-1605,170,-1569,238,-1573,240,-1522,320,-1488,384,-1475,402,-1456,410,-1440,413,-1422,409,-1384,392,-1306,322,-1293,308,-1291,295,-1240,225,-1226,224,-1221,208,-1214,208,-1214,203,-1208,199,-1208,191,-1197,191,-1197,185,-1194,184,-1194,181,-1154,180,-1112,193,-1179,412,-1234,358,-1230,345,-1215,324,-1219,319,-1244,339,-1268,340,-1268,348,-1272,354,-1268,363,-1324,402,-1356,436,-1354,440,-1376,453,-1373,461,-1434,489,-1435,486,-1468,499,-1494,499,-1495,502,-1583,475,-1616,460,-1663,390,-1676,354,-1685,315,-1683,259,-1671,211,-1680,122,-1721,81,-1803,29,-1851,6,-1859,2,-1866,6,-1912,-10,-1931,-11,-1955,-6,-2028,18,-2117,39,-2124,43]
+]
+# The Singapore Flyer, in the same plan metres as POINTS.
+const FLYER_AT := Vector2(-139.3,272.1)
+# The ground reaches across the bay to this point, in plan metres, to take in Marina Bay Sands.
+const BAY_FAR_SIDE := Vector2(-540.0,1060.0)
+# The colours in FACADES of Marina Bay Sands and of the Esplanade's two domes, which are built as
+# domes rather than as walls.
+const SANDS := 9
+const ESPLANADE := 10
+
+func build_layout() -> void:
+	# True north on the game plane, from the map's own longitude and latitude.
+	north = Vector2(0.137,-0.991)
+	land_tint = Color("#5f7351")
+	city_tint = Color("#7d8791")
+	# Typical air temperature at the race, late on a September evening, in °C.
+	usual_temp_c = 29.0
+	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
+	setup_wing = 9
+	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	var ground := AABB(ground_centre-ground_size*0.5,ground_size).expand(plan_point(BAY_FAR_SIDE))
+	ground_centre = ground.get_center()
+	ground_size = ground.size
+	# The pit lane runs on the left of the start straight, beside the Singapore Flyer. As
+	# OpenStreetMap shows it, it leaves the road about 510 m before the line and rejoins after
+	# Turn 2, about 830 m in all. The game's lane rejoins before Turn 1, a left-hander whose
+	# inside is too tight for it.
+	pit_from = -507.0
+	pit_to = 200.0
+	pit_box_from = -140.0
+	pit_side = -1.0
+	apply_profile([Vector2(0,HEIGHT),Vector2(LAP_METRES*0.5,HEIGHT),Vector2(LAP_METRES,HEIGHT)],LAP_METRES)
+	# The Grand Prix runs at night under floodlights.
+	night_race = true
+	# The sprint ends after Turn 5.
+	sprint_finish = bends[4].y+50
+	for flat_points: Array in WATER:
+		var ring := PackedVector2Array()
+		for k in range(0,flat_points.size(),2): ring.append(Vector2(flat_points[k],flat_points[k+1])*plan_scale)
+		water_rings.append(ring)
+	find_bridges()
+
+func _init() -> void:
+	# Lawns and paving between the city's blocks.
+	grass_color = Color("#6f8a52")
+	verge_color = Color("#7a9159")
+	hillside_grade = 0.0
+	rolling_terrain = true
+	grid_spacing = 12.0
+	embankment_width = 28.0
+	embankment_most = 34.0
+	# The escape roads are asphalt.
+	runoff_paved = true
+
+func adjust_centreline(count: int) -> void:
+	ease_points(count,POINTS,EASED)
+
+var water_rings: Array[PackedVector2Array] = []
+
+func in_water(at: Vector2) -> bool:
+	for ring in water_rings:
+		if Geometry2D.is_point_in_polygon(at,ring): return true
+	return false
+
+# Distance in metres from a ground point to the nearest water's edge.
+func shore_distance(at: Vector2) -> float:
+	var best := INF
+	for ring in water_rings:
+		for k in range(ring.size()):
+			best = minf(best,at.distance_to(Geometry2D.get_closest_point_to_segment(at,ring[k],ring[(k+1)%ring.size()])))
+	return best
+
+# The city lies level just below the road. At the water the ground slopes down through the
+# water's level at the mapped edge, as along the promenades, to a bed below it. The water lies
+# WATER_BELOW metres below the road; its real level was not checked.
+const GROUND_BELOW := 0.35
+const WATER_BELOW := 3.0
+const SHORE_GRADE := 0.3
+const WATER_BED := -3.0
+# The water runs on this far past the edge of the ground, where the land beyond rises from it.
+const WATER_REACH := 320.0
+# Heights are measured from the start line's road, which the level road keeps all round the lap.
+func water_level() -> float:
+	return centres[0].y-WATER_BELOW
+
+func build_rolling_heights() -> void:
+	var level := water_level()
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var at := hill_origin+Vector2(x,z)*grid_spacing
+			var land := centres[0].y-GROUND_BELOW
+			var distance := shore_distance(at)
+			var shore := -distance if in_water(at) else distance
+			hill_heights[z*hill_columns+x] = minf(land,level+maxf(shore*SHORE_GRADE,WATER_BED))
+
+# Where the road crosses the water, at the mouth of the Singapore River and on the Esplanade
+# Bridge, it runs on a concrete deck out to its walls, DECK_DEPTH metres deep, on piers about
+# PIER_SPACING metres apart. bridges holds the stretches of the lap, as stations [from, to], where
+# the ground beyond both walls lies under the water.
+var bridges: Array[Vector2] = []
+const DECK_EDGE := WALL+0.8
+const DECK_DEPTH := 1.4
+const PIER_SPACING := 30.0
+func find_bridges() -> void:
+	var from := -1.0
+	for i in range(centres.size()):
+		var s := i*STEP
+		var over := in_water(flat(road(s,-(DECK_EDGE+3.0)))) and in_water(flat(road(s,DECK_EDGE+3.0)))
+		if over and from<0.0: from = s
+		elif not over and from>=0.0:
+			if s-from>=12.0: bridges.append(Vector2(from-8.0,s+8.0))
+			from = -1.0
+
+func on_bridge(s: float) -> bool:
+	var at := fposmod(s,length_m)
+	for span in bridges:
+		if at>=span.x and at<=span.y: return true
+	return false
+
+# The bridges build their own deck and sides.
+func shoulder_skipped(s: float) -> bool:
+	return on_bridge(s)
+
+func build_ground() -> void:
+	super.build_ground()
+	if bridges.is_empty(): return
+	var faces := PackedVector3Array()
+	var deck := SurfaceTool.new()
+	deck.begin(Mesh.PRIMITIVE_TRIANGLES)
+	deck.set_material(material(Color("#9a9b95")))
+	var sides := SurfaceTool.new()
+	sides.begin(Mesh.PRIMITIVE_TRIANGLES)
+	sides.set_material(material(Color("#d3cfc4")))
+	var concrete := material(Color("#c6c2b8"))
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	for span in bridges:
+		var s := span.x
+		var since_pier := PIER_SPACING*0.5
+		while s<span.y:
+			var end := minf(s+STEP,span.y)
+			# The deck carries the cars across its whole width.
+			faces.append_array(PackedVector3Array([road(s,-DECK_EDGE),road(end,-DECK_EDGE),road(s,DECK_EDGE),
+				road(s,DECK_EDGE),road(end,-DECK_EDGE),road(end,DECK_EDGE)]))
+			for side: float in [-1.0,1.0]:
+				var inner := road(s,side*half_width)+Vector3.DOWN*0.015
+				var end_inner := road(end,side*half_width)+Vector3.DOWN*0.015
+				var edge := road(s,side*DECK_EDGE)
+				var end_edge := road(end,side*DECK_EDGE)
+				add_quad(deck,inner,edge,end_inner,end_edge)
+				add_quad(sides,edge,edge+Vector3.DOWN*DECK_DEPTH,end_edge,end_edge+Vector3.DOWN*DECK_DEPTH)
+			# The deck's underside.
+			add_quad(sides,road(s,-DECK_EDGE)+Vector3.DOWN*DECK_DEPTH,road(s,DECK_EDGE)+Vector3.DOWN*DECK_DEPTH,
+				road(end,-DECK_EDGE)+Vector3.DOWN*DECK_DEPTH,road(end,DECK_EDGE)+Vector3.DOWN*DECK_DEPTH)
+			since_pier += end-s
+			if since_pier>=PIER_SPACING and span.y-s>PIER_SPACING*0.5:
+				since_pier = 0.0
+				var ahead := direction(s)
+				var turn := Basis.looking_at(Vector3(ahead.x,0,ahead.z).normalized(),Vector3.UP)
+				for lane: float in [-DECK_EDGE*0.6,DECK_EDGE*0.6]:
+					var top := road(s,lane)+Vector3.DOWN*DECK_DEPTH
+					var foot := forest_floor(top)
+					scenery.add_box(Vector3(2.6,top.y-foot.y+0.5,2.6),Transform3D(turn,(top+foot)*0.5),concrete,shade)
+			s = end
+	add_ground_mesh(deck)
+	sides.generate_normals()
+	var item := MeshInstance3D.new()
+	item.name = "BridgeSides"
+	item.mesh = sides.commit()
+	add_child(item)
+	var shape := ConcavePolygonShape3D.new()
+	shape.backface_collision = true
+	shape.set_faces(faces)
+	var collider := CollisionShape3D.new()
+	collider.shape = shape
+	var body := StaticBody3D.new()
+	body.add_child(collider)
+	add_child(body)
+
+# Paved escape roads beyond the heavy braking zones of Turns 1, 7, 14 and 16; their real extent
+# was not checked.
+func has_outside_runoff(s: float) -> bool:
+	for i in [0, 6, 13, 15]:
+		if s>=bends[i].x-12 and s<bends[i].y+10: return true
+	return false
+
+func tree_excluded(s: float,side: float) -> bool:
+	return s<LINE+230 or s>length_m-260 or in_landmark_zone(s,side)
+
+func tree_allowed(location: Vector3) -> bool:
+	var at := Vector2(location.x,location.z)
+	return not in_water(at) and shore_distance(at)>4.0 and not in_building(at,4.0)
+
+func on_dry_ground(location: Vector3) -> bool:
+	return not in_water(flat(location))
+
+func mast_allowed(base: Vector3) -> bool:
+	return super.mast_allowed(base) and not in_water(flat(base))
+
+func town_allowed(location: Vector3) -> bool:
+	var at := Vector2(location.x,location.z)
+	return not in_water(at) and shore_distance(at)>30.0 and not in_building(at,8.0)
+
+# Concrete walls stand where the tyre walls would on a permanent circuit.
+func build_barriers() -> void:
+	pass
+
+func build_scenery() -> void:
+	build_start_bridge("S I N G A P O R E")
+	build_corner_boards(BENDS,BRAKING)
+	build_concrete_walls(WALL,FENCE_HEIGHT)
+	build_water()
+	build_buildings(Buildings.FOOTPRINTS.filter(func(item: Array) -> bool: return item[2]!=ESPLANADE),FACADES)
+	build_esplanade()
+	build_flyer()
+	taken_ground.append_array(building_rects)
+	# Pit garages on the left of the start straight and the main grandstand on the right.
+	build_pit_garages(Color("#e10600"))
+	for section in range(6):
+		var s := LINE-120+section*29
+		if not in_building(flat(road(s,30)),2.0) and not in_water(flat(road(s,30))): grandstand(s,18,27.5,6,Color("#e10600"),true)
+	crowd_spots.append(road(LINE-15,26)+Vector3.UP*3.0)
+	# Stands outside Turns 1, 7, 14 and 16 where the buildings and the water leave room.
+	for bend_index in [0, 6, 13, 15]:
+		var corner: Vector2 = bends[bend_index]
+		var middle := (corner.x+corner.y)*0.5
+		var outside := outside_of(corner)
+		var spot := road(middle,outside*34)
+		if in_building(flat(spot),20.0) or in_water(flat(spot)) or shore_distance(flat(spot))<20.0 or in_pits(spot,12.0) or not clear_of_road(spot,28.0): continue
+		grandstand(middle,outside*32,30,5,Color("#f5f5f5"))
+		crowd_spots.append(road(middle,outside*36)+Vector3.UP*3.0)
+	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
+	# Low blocks fill the few gaps the map leaves, and the towers of the city stand beyond.
+	var city := Town.new(self,2008)
+	city.wall_colours = [Color("#ecebe6"),Color("#e6dcc6"),Color("#c9cbcc"),Color("#d8c9a8")]
+	city.pitched_share = 0.1
+	city.empty_share = 0.6
+	city.floors = Vector2i(3,10)
+	city.tall_share = 0.08
+	city.tall_floors = Vector2i(20,40)
+	city.build()
+	city.skyline(200.0,100.0,200.0,1800.0,60,30.0,150.0)
+	# Rain trees, palms and the gardens round the bay.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2008
+	tree_mix = {"broadleaf":0.6,"palm":0.4}
+	build_forest(rng,700)
+
+# Marina Bay and the river, a little below the road, in squares cut to the mapped water's edge
+# so their small waves have vertices to move.
+func build_water() -> void:
+	var level := water_level()
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var ground := Rect2(Vector2(ground_centre.x,ground_centre.z)-Vector2(ground_size.x,ground_size.z)*0.5,Vector2(ground_size.x,ground_size.z))
+	const CELL := 16.0
+	for ring in water_rings:
+		var box := Rect2(ring[0],Vector2.ZERO)
+		for point in ring: box = box.expand(point)
+		box = box.intersection(ground.grow(WATER_REACH))
+		for row in range(ceili(box.size.y/CELL)):
+			for column in range(ceili(box.size.x/CELL)):
+				var corner := box.position+Vector2(column,row)*CELL
+				var square := PackedVector2Array([corner,corner+Vector2(CELL,0),corner+Vector2(CELL,CELL),corner+Vector2(0,CELL)])
+				for piece in Geometry2D.intersect_polygons(square,ring):
+					if Geometry2D.is_polygon_clockwise(piece): continue
+					for index in Geometry2D.triangulate_polygon(piece):
+						surface.set_normal(Vector3.UP)
+						surface.add_vertex(Vector3(piece[index].x,level,piece[index].y))
+	var water := MeshInstance3D.new()
+	water.name = "MarinaBay"
+	water.mesh = surface.commit()
+	water.material_override = water_material(Color("#2f6474"))
+	add_child(water)
+
+# The Esplanade's concert hall and theatre: two domes over their mapped outlines, each as long
+# and wide as its outline and as tall as the map gives it, clad in pale aluminium sunshades that
+# glow faintly at night.
+func build_esplanade() -> void:
+	var cladding := night_material(Color("#a9a597"),Color("#c9a878"))
+	for item: Array in Buildings.FOOTPRINTS:
+		if item[2]!=ESPLANADE: continue
+		var flat_points: Array = item[3]
+		var outline := PackedVector2Array()
+		for k in range(0,flat_points.size(),2): outline.append(Vector2(flat_points[k],flat_points[k+1])*plan_scale)
+		var centre := Vector2.ZERO
+		for point in outline: centre += point
+		centre /= outline.size()
+		# The outline's long axis, from the spread of its points.
+		var xx := 0.0
+		var zz := 0.0
+		var xz := 0.0
+		for point in outline:
+			var d := point-centre
+			xx += d.x*d.x
+			zz += d.y*d.y
+			xz += d.x*d.y
+		var angle := 0.5*atan2(2.0*xz,xx-zz)
+		var along := Vector2.from_angle(angle)
+		var across := along.orthogonal()
+		var length := 0.0
+		var width := 0.0
+		for point in outline:
+			length = maxf(length,absf((point-centre).dot(along)))
+			width = maxf(width,absf((point-centre).dot(across)))
+		var foot := forest_floor(Vector3(centre.x,0,centre.y))
+		var dome := MeshInstance3D.new()
+		dome.name = "EsplanadeDome"
+		var shell := SphereMesh.new()
+		shell.radius = 1.0
+		# A hemisphere is the top half of a sphere this tall: one unit high.
+		shell.height = 2.0
+		shell.is_hemisphere = true
+		shell.radial_segments = 32
+		shell.rings = 10
+		dome.mesh = shell
+		dome.material_override = cladding
+		dome.transform = Transform3D(Basis(Vector3.UP,-angle)*Basis.from_scale(Vector3(length,item[0],width)),foot+Vector3.DOWN*0.6)
+		add_child(dome)
+		building_outlines.append(outline)
+		var bounds := Rect2(outline[0],Vector2.ZERO)
+		for point in outline: bounds = bounds.expand(point)
+		building_rects.append(bounds)
+
+# The Singapore Flyer: a wheel 150 m across whose top stands 165 m above the ground, on two pairs
+# of legs, with 28 capsules round its rim. Its rim is lit at night.
+const FLYER_RADIUS := 75.0
+const FLYER_HUB := 87.0
+func build_flyer() -> void:
+	var at := plan_point(FLYER_AT)
+	var foot := forest_floor(at)
+	# The wheel turns in a plane facing across the bay, toward the middle of the circuit.
+	var across := Vector3(ground_centre.x-at.x,0,ground_centre.z-at.z).normalized()
+	var axle := Vector3(-across.z,0,across.x)
+	var turn := Basis.looking_at(axle,Vector3.UP)
+	var hub := foot+Vector3.UP*FLYER_HUB
+	var steel := night_material(Color("#d7dde0"),Color("#e8f4ff"))
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var rim := MeshInstance3D.new()
+	rim.name = "FlyerRim"
+	var torus := TorusMesh.new()
+	torus.inner_radius = FLYER_RADIUS-1.6
+	torus.outer_radius = FLYER_RADIUS+1.6
+	torus.rings = 72
+	torus.ring_segments = 8
+	rim.mesh = torus
+	rim.material_override = steel
+	# A torus lies flat: stand it up in the wheel's plane.
+	rim.transform = Transform3D(turn*Basis(Vector3.RIGHT,PI*0.5),hub)
+	add_child(rim)
+	var grey := material(Color("#c3c9cc"))
+	# Spokes from the hub to the rim, and the capsules.
+	for k in range(28):
+		var angle := TAU*k/28.0
+		var out := turn*Vector3(cos(angle),sin(angle),0)
+		var spoke := Basis.looking_at(out,turn.z if absf(out.dot(turn.z))<0.9 else Vector3.UP)
+		scenery.add_box(Vector3(0.4,0.4,FLYER_RADIUS),Transform3D(spoke,hub+out*FLYER_RADIUS*0.5),grey,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+		scenery.add_box(Vector3(4.0,4.0,7.0),Transform3D(turn,hub+out*(FLYER_RADIUS+2.5)),grey,shade)
+	scenery.add_box(Vector3(6,6,10),Transform3D(turn,hub),grey,shade)
+	# Two pairs of legs from the ground to the hub, splayed along the wheel's plane.
+	for side: float in [-1.0,1.0]:
+		for lean: float in [-1.0,1.0]:
+			var base := foot+turn*Vector3(lean*30.0,0,side*9.0)
+			var top := hub+turn*Vector3(0,0,side*4.0)
+			var middle := (base+top)*0.5
+			var leg := Basis.looking_at((top-base).normalized(),turn.z)
+			scenery.add_box(Vector3(2.4,2.4,base.distance_to(top)),Transform3D(leg,middle),grey,shade)
+	# The terminal building under the wheel.
+	var terminal := block(Vector3(70,12,40),foot+Vector3.UP*5.4,Color("#d9dcd8"))
+	terminal.basis = turn
+	var bounds := Rect2(Vector2(at.x,at.z)-Vector2(45,45),Vector2(90,90))
+	building_outlines.append(PackedVector2Array([bounds.position,bounds.position+Vector2(90,0),bounds.end,bounds.position+Vector2(0,90)]))
+	building_rects.append(bounds)
+
+# Distant scenery in the sky (track.gd backdrop()).
+func backdrop() -> Array:
+	# The city's towers and housing estates on every side, lowest to the south-east, toward the
+	# Singapore Strait, which buildings and the gardens round the bay hide from the circuit.
+	return [[100,200,"city",0.8,0.4],[200,330,"city",2.6,0.65],[330,100,"city",1.8,0.55]]

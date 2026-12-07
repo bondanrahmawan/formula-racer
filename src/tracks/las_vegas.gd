@@ -1,4 +1,4 @@
-extends "res://src/tracks/hill_track.gd"
+extends "res://src/tracks/mapped_city.gd"
 
 # Las Vegas Strip Circuit: projected longitude/latitude in metres, rotated to put the start/finish straight along -Z.
 # https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/us-2023.geojson
@@ -72,7 +72,6 @@ const BRAKING := [0, 4, 6, 8, 11, 13]
 const WALL := 12.0
 const FENCE_HEIGHT := 3.5
 const Buildings := preload("res://src/tracks/las_vegas_buildings.gd")
-const FACADE_SHADER := preload("res://src/tracks/facade.gdshader")
 const SPHERE_SHADER := preload("res://src/tracks/sphere_display.gdshader")
 # Wall colours of the buildings, which Buildings.FOOTPRINTS index: cream, sand, white and grey
 # stucco; the gold glass of Wynn, Encore, the Mirage and Trump; the blue glass of the
@@ -188,7 +187,7 @@ func build_scenery() -> void:
 	build_start_bridge("L A S   V E G A S")
 	build_corner_boards(BENDS,BRAKING)
 	build_concrete_walls(WALL,FENCE_HEIGHT)
-	build_buildings()
+	build_buildings(Buildings.FOOTPRINTS,FACADES)
 	build_sphere()
 	build_eiffel_tower()
 	build_balloon()
@@ -228,158 +227,15 @@ func build_scenery() -> void:
 	tree_mix = {"palm":0.85,"broadleaf":0.15}
 	build_forest(rng,350)
 
-static func flat(location: Vector3) -> Vector2:
-	return Vector2(location.x,location.z)
-
-# The buildings, as world outlines clear of the road, and their bounding boxes.
-var building_outlines: Array[PackedVector2Array] = []
-var building_rects: Array[Rect2] = []
-var facade_material: ShaderMaterial
 var sphere_material: ShaderMaterial
-
-func in_building(at: Vector2, margin: float) -> bool:
-	for k in range(building_rects.size()):
-		if not building_rects[k].grow(margin).has_point(at): continue
-		var outline := building_outlines[k]
-		if Geometry2D.is_point_in_polygon(at,outline): return true
-		if margin<=0.0: continue
-		for j in range(outline.size()):
-			if at.distance_to(Geometry2D.get_closest_point_to_segment(at,outline[j],outline[(j+1)%outline.size()]))<margin: return true
-	return false
-
-# The road keeps this far clear of every building, beyond the walls where they stand back at the
-# escape roads, and the pit straight further, past its garages.
-const BUILDING_GAP := BARRIER+3.0
-const PIT_BUILDING_GAP := PIT_EDGE+PIT_GARAGE_DEPTH+2.0
-
-# The resorts and other buildings from OpenStreetMap, each its own outline raised to its height,
-# with the road's band cut out of any that the map puts too near it. They are one mesh for each
-# square of ground, drawn with the facade shader.
-const BUILDING_CELL := 320.0
-func build_buildings() -> void:
-	facade_material = ShaderMaterial.new()
-	facade_material.shader = FACADE_SHADER
-	facade_material.set_shader_parameter("night",night)
-	facade_material.set_shader_parameter("wet",wet)
-	var surfaces := {}
-	var half := Vector2(ground_size.x,ground_size.z)*0.5-Vector2(20,20)
-	var middle := Vector2(ground_centre.x,ground_centre.z)
-	var number := 0
-	for item: Array in Buildings.FOOTPRINTS:
-		number += 1
-		var flat_points: Array = item[3]
-		var outline := PackedVector2Array()
-		for k in range(0,flat_points.size(),2): outline.append(Vector2(flat_points[k],flat_points[k+1])*plan_scale)
-		var centre := Vector2.ZERO
-		for point in outline: centre += point
-		centre /= outline.size()
-		if absf(centre.x-middle.x)>half.x or absf(centre.y-middle.y)>half.y: continue
-		for piece in clear_of_road_pieces(outline):
-			add_building(surfaces,piece,item[0],item[1],FACADES[item[2]],number)
-	for key: Vector2i in surfaces:
-		var surface: SurfaceTool = surfaces[key]
-		var mesh := MeshInstance3D.new()
-		mesh.name = "Buildings%d_%d" % [key.x,key.y]
-		mesh.mesh = surface.commit()
-		mesh.material_override = facade_material
-		add_child(mesh)
-
-# The parts of outline that lie clear of the road: BUILDING_GAP from it, and PIT_BUILDING_GAP
-# from the pit straight.
-func clear_of_road_pieces(outline: PackedVector2Array) -> Array[PackedVector2Array]:
-	var bounds := Rect2(outline[0],Vector2.ZERO)
-	for point in outline: bounds = bounds.expand(point)
-	var pieces: Array[PackedVector2Array] = [outline]
-	var reach := bounds.grow(PIT_BUILDING_GAP+STEP*2.0)
-	var run := PackedVector2Array()
-	var run_gap := 0.0
-	for i in range(0,centres.size(),2):
-		var at := Vector2(centres[i].x,centres[i].z)
-		var gap := PIT_BUILDING_GAP if pit_progress(i*STEP)<=pit_length() else BUILDING_GAP
-		if not reach.has_point(at) or (not run.is_empty() and gap!=run_gap):
-			pieces = cut_band(pieces,run,run_gap)
-			run = PackedVector2Array()
-		if reach.has_point(at):
-			run.append(at)
-			run_gap = gap
-	return cut_band(pieces,run,run_gap)
-
-func cut_band(pieces: Array[PackedVector2Array], run: PackedVector2Array, gap: float) -> Array[PackedVector2Array]:
-	if run.is_empty() or pieces.is_empty(): return pieces
-	if run.size()==1: run.append(run[0]+Vector2(0.01,0))
-	var bands := Geometry2D.offset_polyline(run,gap,Geometry2D.JOIN_ROUND,Geometry2D.END_ROUND)
-	for band in bands:
-		var kept: Array[PackedVector2Array] = []
-		for piece in pieces:
-			kept.append_array(Geometry2D.clip_polygons(piece,band))
-		pieces = kept
-	return pieces
-
-# One building: walls from just below the ground's lowest point under it (or from its underside,
-# for a part held up off the ground) to its height above the ground's highest point, and a flat
-# roof.
-func add_building(surfaces: Dictionary, outline: PackedVector2Array, height: float, underside: float, colour: Color, number: int) -> void:
-	var area := 0.0
-	for k in range(outline.size()): area += outline[k].cross(outline[(k+1)%outline.size()])
-	if absf(area)*0.5<40.0: return
-	if area<0.0: outline.reverse()
-	var low := INF
-	var high := -INF
-	for point in outline:
-		var y := forest_floor(Vector3(point.x,0,point.y)).y
-		low = minf(low,y)
-		high = maxf(high,y)
-	var foot := low-0.6 if underside<=0.0 else high+underside
-	var top := high+height
-	var centre := outline[0]
-	var key := Vector2i(floori(centre.x/BUILDING_CELL),floori(centre.y/BUILDING_CELL))
-	if not surfaces.has(key):
-		var fresh := SurfaceTool.new()
-		fresh.begin(Mesh.PRIMITIVE_TRIANGLES)
-		surfaces[key] = fresh
-	var surface: SurfaceTool = surfaces[key]
-	var seed_value := float(number)*0.618
-	var along := 0.0
-	for k in range(outline.size()):
-		var a := outline[k]
-		var b := outline[(k+1)%outline.size()]
-		var edge := b-a
-		var normal := Vector3(edge.y,0,-edge.x).normalized()
-		var corners := [Vector3(a.x,top,a.y),Vector3(b.x,top,b.y),Vector3(b.x,foot,b.y),Vector3(a.x,foot,a.y)]
-		var uvs := [Vector2(along,top-low),Vector2(along+edge.length(),top-low),Vector2(along+edge.length(),foot-low),Vector2(along,foot-low)]
-		# Clockwise as seen from outside, which faces the wall outward.
-		for index in [0,2,1,0,3,2]:
-			surface.set_color(colour)
-			surface.set_normal(normal)
-			surface.set_uv(uvs[index])
-			surface.set_uv2(Vector2(seed_value,0))
-			surface.add_vertex(corners[index])
-		along += edge.length()
-	var roof := colour.darkened(0.3)
-	var triangles := Geometry2D.triangulate_polygon(outline)
-	for t in range(0,triangles.size(),3):
-		var p: Array[Vector2] = [outline[triangles[t]],outline[triangles[t+1]],outline[triangles[t+2]]]
-		if (p[1]-p[0]).cross(p[2]-p[0])<0.0: p = [p[0],p[2],p[1]]
-		for point in p:
-			surface.set_color(roof)
-			surface.set_normal(Vector3.UP)
-			surface.set_uv(Vector2(0,-10))
-			surface.set_uv2(Vector2(seed_value,0))
-			surface.add_vertex(Vector3(point.x,top,point.y))
-	building_outlines.append(outline)
-	var bounds := Rect2(outline[0],Vector2.ZERO)
-	for point in outline: bounds = bounds.expand(point)
-	building_rects.append(bounds)
 
 func set_night(value: bool) -> void:
 	super.set_night(value)
-	for m: ShaderMaterial in [facade_material,sphere_material]:
-		if m!=null: m.set_shader_parameter("night",value)
+	if sphere_material!=null: sphere_material.set_shader_parameter("night",value)
 
 func set_wet(value: bool) -> void:
 	super.set_wet(value)
-	for m: ShaderMaterial in [facade_material,sphere_material]:
-		if m!=null: m.set_shader_parameter("wet",value)
+	if sphere_material!=null: sphere_material.set_shader_parameter("wet",value)
 
 # The Sphere: a ball of LED panels 157 m across, set into the ground so that it stands 112 m
 # tall, its display faint by day and bright at night (sphere_display.gdshader).

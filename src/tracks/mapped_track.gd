@@ -109,6 +109,55 @@ func relax_tight_bends(count: int) -> void:
 func adjust_centreline(_count: int) -> void:
 	pass
 
+# Eases the open centreline (count stations) around map points where the trace makes most of a
+# turn at a single point. Each item is [index into points, spread in metres]: the centreline is
+# averaged over a Gaussian of that spread around the station nearest the point, fully at the
+# point and fading out toward the straights either side.
+func ease_points(count: int, points: Array, items: Array) -> void:
+	for item: Array in items:
+		var target := plan_point(points[item[0]])
+		var nearest := 0
+		for i in range(count):
+			if Vector2(centres[i].x-target.x,centres[i].z-target.z).length()<Vector2(centres[nearest].x-target.x,centres[nearest].z-target.z).length(): nearest = i
+		var spread: float = item[1]/STEP
+		var reach := ceili(spread*3.0)
+		var source := centres.duplicate()
+		for offset in range(-reach*2,reach*2+1):
+			var i := posmod(nearest+offset,count)
+			var total := Vector3.ZERO
+			var weights := 0.0
+			for k in range(-reach,reach+1):
+				var w := exp(-k*k/(2.0*spread*spread))
+				total += source[posmod(i+k,count)]*w
+				weights += w
+			var blend := 1.0-smoothstep(float(reach),float(reach*2),float(absi(offset)))
+			centres[i] = source[i].lerp(total/weights,blend)
+
+# Stations, as [index, nearest index], where another part of the lap more than 120 m away along
+# it runs closer than reach metres. A coarse pass finds the places; a fine one the nearest points.
+func side_by_side(count: int, reach: float) -> Array[Vector2i]:
+	var near := {}
+	for i in range(0,count,4):
+		for j in range(0,count,4):
+			var gap := absi(i-j)
+			if mini(gap,count-gap)<64: continue
+			if Vector2(centres[i].x-centres[j].x,centres[i].z-centres[j].z).length()<reach+10.0:
+				for k in range(i-4,i+5): near[posmod(k,count)] = j
+	var pairs: Array[Vector2i] = []
+	for i: int in near:
+		var best := reach
+		var at := -1
+		for k in range(near[i]-24,near[i]+25):
+			var j := posmod(k,count)
+			var gap := absi(i-j)
+			if mini(gap,count-gap)<60: continue
+			var d := Vector2(centres[i].x-centres[j].x,centres[i].z-centres[j].z).length()
+			if d<best:
+				best = d
+				at = j
+		if at>=0: pairs.append(Vector2i(i,at))
+	return pairs
+
 # A point given in the same plan metres as the circuit's POINTS, on the game's level plane.
 func plan_point(point: Vector2) -> Vector3:
 	return Vector3(point.x,0,point.y)*plan_scale

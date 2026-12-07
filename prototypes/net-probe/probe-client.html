@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Formula Racer · Connection test</title>
+<style>
+	:root { color-scheme: light dark; --bg:#10282e; --panel:#173a42; --ink:#f4efe2; --muted:#a9bfc0; --accent:#f2c230; --bad:#ff7a6b; --good:#7fd69a; }
+	* { box-sizing: border-box; }
+	body { margin:0; font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+	main { max-width:760px; margin:0 auto; padding:28px 20px 48px; }
+	h1 { font-size:24px; margin:0 0 4px; }
+	p.lead { color:var(--muted); margin:0 0 22px; }
+	.panel { background:var(--panel); border-radius:10px; padding:16px 18px; margin-bottom:16px; }
+	label { display:block; font-size:13px; color:var(--muted); margin:0 0 4px; }
+	input, select { width:100%; padding:9px 10px; border-radius:6px; border:1px solid #2f5961; background:#0d2126; color:var(--ink); font:inherit; }
+	.row { display:grid; grid-template-columns:2fr 1fr; gap:12px; margin-top:12px; }
+	button { margin-top:14px; padding:10px 18px; border:0; border-radius:6px; background:var(--accent); color:#10181c; font:600 15px system-ui, sans-serif; cursor:pointer; }
+	button:disabled { opacity:.5; cursor:default; }
+	button.quiet { background:transparent; color:var(--ink); border:1px solid #2f5961; margin-left:8px; }
+	#status { font-weight:600; margin-bottom:10px; }
+	table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+	th, td { text-align:right; padding:5px 8px; border-bottom:1px solid #24494f; }
+	th:first-child, td:first-child { text-align:left; color:var(--muted); font-weight:400; }
+	th { font-size:12px; color:var(--muted); font-weight:600; }
+	.verdict { font-size:16px; margin-top:12px; }
+	.good { color:var(--good); } .bad { color:var(--bad); }
+	pre { white-space:pre-wrap; word-break:break-all; font-size:12px; color:var(--muted); background:#0d2126; padding:10px; border-radius:6px; max-height:220px; overflow:auto; }
+	.note { color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body>
+<main>
+	<h1>Formula Racer connection test</h1>
+	<p class="lead">Measures how race traffic travels between your PC and the host's game server. It sends about 3 KB/s and receives about 27 KB/s for the length of the test. Keep this tab in front while it runs.</p>
+
+	<div class="panel">
+		<label for="url">Host address (from the host)</label>
+		<input id="url" placeholder="https://something.trycloudflare.com" autocomplete="off" spellcheck="false">
+		<div class="row">
+			<div><label for="name">Your name (shown to the host)</label><input id="name" maxlength="40" placeholder="Player"></div>
+			<div><label for="length">Length</label>
+				<select id="length"><option value="30">30 s</option><option value="60" selected>60 s</option><option value="180">3 min</option></select></div>
+		</div>
+		<button id="start">Start test</button><button id="stop" class="quiet" disabled>Stop</button>
+	</div>
+
+	<div class="panel">
+		<div id="status">Not started</div>
+		<table>
+			<thead><tr><th></th><th>median</th><th>95%</th><th>99%</th><th>worst</th></tr></thead>
+			<tbody>
+				<tr><td>Round trip (ms)</td><td id="rt50">–</td><td id="rt95">–</td><td id="rt99">–</td><td id="rtmax">–</td></tr>
+				<tr><td>Snapshot arrives late (ms)</td><td id="la50">–</td><td id="la95">–</td><td id="la99">–</td><td id="lamax">–</td></tr>
+				<tr><td>Gap between snapshots (ms)</td><td id="ga50">–</td><td id="ga95">–</td><td id="ga99">–</td><td id="gamax">–</td></tr>
+			</tbody>
+		</table>
+		<div class="verdict" id="verdict"></div>
+	</div>
+
+	<div class="panel" id="resultPanel" hidden>
+		<label>Result (already sent to the host; copy it if they ask)</label>
+		<pre id="result"></pre>
+		<button id="copy" class="quiet" style="margin-left:0">Copy result</button>
+	</div>
+	<p class="note">Nothing is installed and nothing is stored. The test only talks to the address above.</p>
+</main>
+<script>
+// Same protocol as probe.gd: kind (u8), sequence (u32), sender's clock in microseconds (f64), little-endian.
+const STATE = 1, ECHO = 2, SNAPSHOT = 3, HEADER = 13, STATE_BYTES = 96, RATE = 30;
+const $ = id => document.getElementById(id);
+let socket = null, timer = null, refresh = null, opened = 0, sequence = 0, seconds = 60, hiddenAt = 0, hiddenMs = 0, ended = false;
+let trips = [], delays = [], gaps = [], lastSnap = -1, lastNumber = -1, missing = 0;
+const body = new Uint8Array(STATE_BYTES);
+for (let i = 0; i < body.length; i++) body[i] = (i * 73 + 41) & 255;
+
+// Some browsers refuse storage for a page opened from a file; the name is then simply not remembered.
+function remember(value) { try { localStorage.setItem('probe-name', value); } catch (e) {} }
+function remembered() { try { return localStorage.getItem('probe-name') || ''; } catch (e) { return ''; } }
+$('name').value = remembered();
+const fromLink = new URLSearchParams(location.search).get('host');
+if (fromLink) $('url').value = fromLink;
+
+function nowUs() { return performance.now() * 1000; }
+function stats(values) {
+	if (!values.length) return null;
+	const s = [...values].sort((a, b) => a - b);
+	const at = p => s[Math.min(s.length - 1, Math.floor(p * s.length))];
+	return { n: s.length, min: +s[0].toFixed(1), p50: +at(0.5).toFixed(1), p95: +at(0.95).toFixed(1), p99: +at(0.99).toFixed(1), max: +s[s.length - 1].toFixed(1) };
+}
+function lateness() {
+	if (!delays.length) return null;
+	const fastest = Math.min(...delays);
+	return stats(delays.map(d => (d - fastest) / 1000));
+}
+function show(prefix, st) {
+	for (const k of ['50', '95', '99', 'max']) $(prefix + k).textContent = st ? Math.round(st[k === 'max' ? 'max' : 'p' + k]) : '–';
+}
+function summary(cutShort) {
+	const late = lateness();
+	return {
+		tester: $('name').value || 'browser', url: socket ? socket.url : '', agent: navigator.userAgent,
+		seconds: +((performance.now() - opened) / 1000).toFixed(1), rate_hz: RATE, disconnected_early: cutShort,
+		tab_hidden_ms: Math.round(hiddenMs),
+		round_trip_ms: stats(trips), snapshot_gap_ms: stats(gaps), snapshot_late_ms: late,
+		stalls_over_100ms: gaps.filter(g => g > 100).length, stalls_over_250ms: gaps.filter(g => g > 250).length,
+		snapshots_received: delays.length, snapshots_missing: missing,
+		suggested_render_delay_ms: late ? Math.ceil(1000 / RATE + late.p99) : null,
+	};
+}
+function update() {
+	const elapsed = (performance.now() - opened) / 1000;
+	$('status').textContent = `Running · ${Math.min(elapsed, seconds).toFixed(0)} of ${seconds} s` + (document.hidden ? ' · tab hidden, results less reliable' : '');
+	show('rt', stats(trips)); show('la', lateness()); show('ga', stats(gaps));
+}
+function verdict(result) {
+	const late = result.snapshot_late_ms, rt = result.round_trip_ms;
+	if (!late || !rt) return '<span class="bad">No data came back.</span>';
+	const ok = rt.p95 <= 120 && late.p99 <= 150 && result.stalls_over_250ms <= 1;
+	return (ok ? '<span class="good">Good enough for racing.</span>' : '<span class="bad">Rough for racing.</span>') +
+		` Remote cars would be drawn about ${result.suggested_render_delay_ms} ms in the past.`;
+}
+function finish(cutShort, reason) {
+	if (ended) return;
+	ended = true;
+	clearInterval(timer); clearInterval(refresh);
+	update();
+	const result = summary(cutShort);
+	$('status').textContent = cutShort ? `Stopped: ${reason}` : 'Finished';
+	$('verdict').innerHTML = verdict(result);
+	$('result').textContent = JSON.stringify(result, null, 2);
+	$('resultPanel').hidden = false;
+	if (socket && socket.readyState === WebSocket.OPEN) {
+		socket.send(JSON.stringify({ summary: result }));
+		setTimeout(() => socket.close(1000, 'done'), 1500);
+	}
+	$('start').disabled = false; $('stop').disabled = true;
+}
+function start() {
+	let url = $('url').value.trim();
+	if (!url) { $('status').textContent = 'Enter the host address first.'; return; }
+	if (!/^[a-z]+:\/\//i.test(url)) url = 'https://' + url;
+	url = url.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
+	remember($('name').value);
+	seconds = +$('length').value;
+	trips = []; delays = []; gaps = []; lastSnap = -1; lastNumber = -1; missing = 0; sequence = 0; hiddenMs = 0; ended = false; opened = 0;
+	$('verdict').textContent = ''; $('resultPanel').hidden = true;
+	$('status').textContent = 'Connecting…';
+	$('start').disabled = true; $('stop').disabled = false;
+	const began = performance.now();
+	try { socket = new WebSocket(url); } catch (e) { finish(true, 'bad address'); return; }
+	socket.binaryType = 'arraybuffer';
+	socket.onopen = () => {
+		opened = performance.now();
+		$('status').textContent = `Connected in ${Math.round(opened - began)} ms`;
+		socket.send(JSON.stringify({ hello: $('name').value || 'browser', agent: navigator.userAgent }));
+		timer = setInterval(() => {
+			const packet = new Uint8Array(body);
+			const view = new DataView(packet.buffer);
+			view.setUint8(0, STATE); view.setUint32(1, sequence++, true); view.setFloat64(5, nowUs(), true);
+			socket.send(packet);
+			if ((performance.now() - opened) / 1000 >= seconds) finish(false);
+		}, 1000 / RATE);
+		refresh = setInterval(update, 500);
+	};
+	socket.onmessage = event => {
+		if (typeof event.data === 'string' || event.data.byteLength < HEADER) return;
+		const now = nowUs();
+		const view = new DataView(event.data);
+		const kind = view.getUint8(0), number = view.getUint32(1, true), time = view.getFloat64(5, true);
+		if (kind === ECHO) trips.push((now - time) / 1000);
+		else if (kind === SNAPSHOT) {
+			if (lastNumber >= 0 && number > lastNumber + 1) missing += number - lastNumber - 1;
+			lastNumber = number;
+			delays.push(now - time);
+			if (lastSnap >= 0) gaps.push((now - lastSnap) / 1000);
+			lastSnap = now;
+		}
+	};
+	socket.onerror = () => { if (!opened) finish(true, 'could not connect'); };
+	socket.onclose = event => { if (!ended) finish(true, opened ? `connection closed (code ${event.code})` : 'could not connect'); };
+}
+document.addEventListener('visibilitychange', () => {
+	if (document.hidden) hiddenAt = performance.now(); else if (hiddenAt) { hiddenMs += performance.now() - hiddenAt; hiddenAt = 0; }
+});
+$('start').onclick = start;
+$('stop').onclick = () => finish(true, 'stopped by you');
+$('copy').onclick = () => navigator.clipboard.writeText($('result').textContent);
+</script>
+</body>
+</html>

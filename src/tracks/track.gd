@@ -1262,6 +1262,10 @@ func make_barrier(item: MeshInstance3D, trimesh := false) -> void:
 func verge_floor(s: float, lane: float) -> Vector3:
 	return road(s,lane)
 
+# Whether trackside pieces (trackside.gd) may stand at a point: not in water a circuit draws.
+func on_dry_ground(_location: Vector3) -> bool:
+	return true
+
 # Whether a tyre wall may stand at station s on a side (-1 left, 1 right).
 func barrier_allowed(s: float, side: float) -> bool:
 	return not (side*pit_side>0 and pit_approach(s)>=-8.0 and pit_approach(s)<pit_length()+8.0)
@@ -1511,6 +1515,10 @@ func update_wet_lights(view: Vector3) -> void:
 const MAST_SPACING := 46.0
 const MAST_LANE := 23.0
 const MAST_HEIGHT := 13.0
+# Whether a floodlight mast may stand at base, on ground the circuit has not built on.
+func mast_allowed(_base: Vector3) -> bool:
+	return true
+
 func build_floodlights() -> void:
 	floodlights = Node3D.new()
 	floodlights.name = "Floodlights"
@@ -1530,7 +1538,7 @@ func build_floodlights() -> void:
 		var side := -1.0 if k%2==0 else 1.0
 		var base := forest_floor(road(s,side*MAST_LANE))
 		# Where the road doubles back, a mast must not stand on another stretch of it.
-		if not clear_of_road(base,half_width+7.0): continue
+		if not clear_of_road(base,half_width+7.0) or not mast_allowed(base): continue
 		var ahead := direction(s)
 		var facing := Basis.looking_at(Vector3(ahead.x,0,ahead.z).normalized(),Vector3.UP)
 		var toward_road := facing.x*-side

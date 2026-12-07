@@ -126,25 +126,7 @@ const ISLANDS := [
 const EASED := [[39,20.0], [49,10.0], [116,8.0]]
 
 func adjust_centreline(count: int) -> void:
-	for item: Array in EASED:
-		var target := plan_point(POINTS[item[0]])
-		var nearest := 0
-		for i in range(count):
-			if Vector2(centres[i].x-target.x,centres[i].z-target.z).length()<Vector2(centres[nearest].x-target.x,centres[nearest].z-target.z).length(): nearest = i
-		var spread: float = item[1]/STEP
-		var reach := ceili(spread*3.0)
-		var source := centres.duplicate()
-		for offset in range(-reach*2,reach*2+1):
-			var i := posmod(nearest+offset,count)
-			var total := Vector3.ZERO
-			var weights := 0.0
-			for k in range(-reach,reach+1):
-				var w := exp(-k*k/(2.0*spread*spread))
-				total += source[posmod(i+k,count)]*w
-				weights += w
-			# Full easing at the bend, fading out toward the straights either side.
-			var blend := 1.0-smoothstep(float(reach),float(reach*2),float(absi(offset)))
-			centres[i] = source[i].lerp(total/weights,blend)
+	ease_points(count,POINTS,EASED)
 
 var lake_outline := PackedVector2Array()
 var island_outlines: Array[PackedVector2Array] = []

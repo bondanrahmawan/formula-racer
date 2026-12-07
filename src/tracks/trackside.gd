@@ -126,7 +126,7 @@ func allowed(s: float, lane: float, place: Transform3D, half: Vector2) -> bool:
 	if not track.barrier_allowed(s,side) or track.in_landmark_zone(s,side): return false
 	if track.tunnel_cover(s)>0.0: return false
 	if not track.clear_of_road(place.origin,absf(lane)-1.5): return false
-	if track.in_pits(place.origin,8.0): return false
+	if track.in_pits(place.origin,8.0) or not track.on_dry_ground(place.origin): return false
 	return room_for(place.origin,half,place.basis)
 
 func claim(place: Transform3D, half: Vector2) -> void:
