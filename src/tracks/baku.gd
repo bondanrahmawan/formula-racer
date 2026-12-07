@@ -294,7 +294,7 @@ func in_old_city(at: Vector2) -> bool:
 
 func tree_allowed(location: Vector3) -> bool:
 	var at := Vector2(location.x,location.z)
-	return on_land(location) and not in_old_city(at) and not in_taken_ground(at)
+	return on_land(location) and not in_old_city(at) and not in_taken_ground(at) and not Dressing.in_crowd(crowd_ground,at)
 
 # Which part of the city a town block may stand in: the Old City inside its walls, or the rest of
 # the city, kept back from the shore, where the boulevard's park runs along the bay.
@@ -362,11 +362,76 @@ func build_scenery() -> void:
 	city.build()
 	city.skyline(20.0,80.0,200.0,1500.0,30,30.0,120.0)
 	city.skyline(250.0,20.0,300.0,2500.0,45,15.0,60.0)
+	build_dressing()
 	# Plane trees, pines and a few palms along the boulevard and the streets.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2016
 	tree_mix = {"broadleaf":0.55,"conifer":0.35,"palm":0.1}
 	build_forest(rng,500)
+
+# The race weekend behind the walls, where the streets would otherwise stand empty: stands
+# outside the bends and in pairs down the straights, fans on the open ground outside the slower
+# bends and along the walls into every bend, and tents, team buildings and car parks along the
+# boulevard's park and on the open ground inside the lap. None of it goes into the Old City or
+# the sea.
+const Dressing := preload("res://src/tracks/dressing.gd")
+const STAND_BLUE := Color("#00a3e0")
+const STAND_GREEN := Color("#3f9c35")
+var crowd_ground: Array = []
+func build_dressing() -> void:
+	gather_boxes(self)
+	var dressing := Dressing.new(self)
+	dressing.mark_taken()
+	var k := 0
+	for i in range(bends.size()):
+		var bend: Vector2 = bends[i]
+		var side := outside_of(bend)
+		var s := bend.x-60.0
+		while s<bend.y+20.0:
+			if stand_fits(dressing,s,side):
+				grandstand(s,side*30.0,27,5 if k%3!=1 else 6,STAND_BLUE if k%2==0 else STAND_GREEN,k%3==1,true)
+				dressing.claim(dressing.frame(s,side*34.5),Vector2(5.0,14.0))
+				k += 1
+			s += 30.0
+	# A pair of stands about every 400 m down the long straights, on whichever side has room.
+	for i in range(bends.size()):
+		var from: float = bends[i].y+80.0
+		var to: float = bends[i+1].x-120.0 if i+1<bends.size() else length_m-400.0
+		var s := from
+		while s<to:
+			for side: float in [-1.0,1.0]:
+				if stand_fits(dressing,s,side) and stand_fits(dressing,s+30.0,side):
+					for step in range(2):
+						grandstand(s+step*30.0,side*30.0,27,5,STAND_BLUE if k%2==0 else STAND_GREEN,step==0,true)
+						dressing.claim(dressing.frame(s+step*30.0,side*34.5),Vector2(5.0,14.0))
+						k += 1
+					break
+			s += 400.0
+	gather_boxes(self)
+	dressing = Dressing.new(self)
+	dressing.mark_taken()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2017
+	# Fans on the open ground outside the slower bends, on the first 200 m of each at most.
+	for i in range(bends.size()):
+		if BRAKING.has(i): continue
+		var bend: Vector2 = bends[i]
+		var slope := dressing.hillside_crowd(bend.x-60.0,minf(bend.y+20.0,bend.x+140.0),outside_of(bend),rng,tree_allowed)
+		if not slope.is_empty(): crowd_ground.append(slope)
+	# Crowds along both walls on the way into every bend.
+	for i in range(bends.size()):
+		var from := bends[i].x-150.0
+		if i>0: from = maxf(bends[i-1].y+20.0,from)
+		if bends[i].x-from<=50.0: continue
+		for side: float in [-1.0,1.0]:
+			dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
+	dressing.villages(rng,tree_allowed,Color("#e0d3b5"),Color("#7d5a4a"))
+	dressing.fill_infield(2018,tree_allowed,Color("#e0d3b5"),Color("#7d5a4a"))
+
+# Whether a stand with its front lane 30 m out at station s on a side has room and level ground.
+func stand_fits(dressing: Dressing, s: float, side: float) -> bool:
+	var place := dressing.frame(s,side*34.5)
+	return tree_allowed(place.origin) and dressing.allowed(s,side*34.5,place,Vector2(5.0,14.0)) and dressing.level_enough(s,side*30.0,12.0)
 
 # A wall 1.1 m high, with its catch fence, midway between the two legs that run side by side,
 # where the walls along each leg would stand on the other.

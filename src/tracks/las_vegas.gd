@@ -97,11 +97,12 @@ func build_layout() -> void:
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
 	setup_wing = 1
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
-	# The pit lane leaves the road at Turn 17 and rejoins after Turn 1, on the left of the start
-	# straight, in front of the Grand Prix Plaza, as OpenStreetMap shows it: it is about 12 m from
-	# the centreline along the straight.
+	# The pit lane leaves the road at Turn 17 and runs on the left of the start straight, in front
+	# of the Grand Prix Plaza, as OpenStreetMap shows it: it is about 12 m from the centreline along
+	# the straight. The real lane rejoins after Turn 1, but a lane beside the road cannot follow
+	# Turn 1's 26 m radius, so it rejoins just before the bend.
 	pit_from = -265.0
-	pit_to = 242.0
+	pit_to = 150.0
 	pit_box_from = -130.0
 	pit_side = -1.0
 	apply_profile(PROFILE,LAP_METRES)
@@ -174,7 +175,8 @@ func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+230 or s>length_m-260 or in_landmark_zone(s,side)
 
 func tree_allowed(location: Vector3) -> bool:
-	return not in_building(Vector2(location.x,location.z),4.0)
+	var at := Vector2(location.x,location.z)
+	return not in_building(at,4.0) and not Dressing.in_crowd(crowd_ground,at)
 
 func town_allowed(location: Vector3) -> bool:
 	return not in_building(Vector2(location.x,location.z),8.0)
@@ -221,11 +223,78 @@ func build_scenery() -> void:
 	city.build()
 	city.skyline(330.0,30.0,2500.0,4500.0,40,30.0,130.0)
 	city.skyline(30.0,330.0,200.0,1500.0,40,10.0,40.0)
+	build_dressing()
 	# Palms beside the streets and around the resorts.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2023
 	tree_mix = {"palm":0.85,"broadleaf":0.15}
 	build_forest(rng,350)
+
+# The race weekend on the open lots between the resorts: stands outside the bends and in pairs
+# down the straights, fans on open ground outside the slower bends and along the walls into every
+# bend, and tents, team buildings and car parks beside the lap and inside it. None of it stands
+# on a resort's ground.
+const Dressing := preload("res://src/tracks/dressing.gd")
+const STAND_RED := Color("#c8102e")
+const STAND_GOLD := Color("#d4a017")
+var crowd_ground: Array = []
+func build_dressing() -> void:
+	gather_boxes(self)
+	var dressing := Dressing.new(self)
+	dressing.mark_taken()
+	var k := 0
+	for i in range(bends.size()):
+		var bend: Vector2 = bends[i]
+		var side := outside_of(bend)
+		var s := bend.x-60.0
+		while s<bend.y+20.0:
+			if stand_fits(dressing,s,side):
+				grandstand(s,side*30.0,27,5 if k%3!=1 else 6,STAND_RED if k%2==0 else STAND_GOLD,k%3==1,true)
+				dressing.claim(dressing.frame(s,side*34.5),Vector2(5.0,14.0))
+				k += 1
+			s += 30.0
+	# A pair of stands about every 400 m down the straights, on whichever side has room.
+	for i in range(bends.size()):
+		var to: float = bends[i+1].x-120.0 if i+1<bends.size() else length_m-400.0
+		var s: float = bends[i].y+80.0
+		while s<to:
+			for side: float in [-1.0,1.0]:
+				if stand_fits(dressing,s,side) and stand_fits(dressing,s+30.0,side):
+					for step in range(2):
+						grandstand(s+step*30.0,side*30.0,27,5,STAND_RED if k%2==0 else STAND_GOLD,step==0,true)
+						dressing.claim(dressing.frame(s+step*30.0,side*34.5),Vector2(5.0,14.0))
+						k += 1
+					break
+			s += 400.0
+	gather_boxes(self)
+	dressing = Dressing.new(self)
+	dressing.mark_taken()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2024
+	# Fans on the open lots outside the slower bends, on the first 200 m of each at most.
+	for i in range(bends.size()):
+		if BRAKING.has(i): continue
+		var bend: Vector2 = bends[i]
+		var slope := dressing.hillside_crowd(bend.x-60.0,minf(bend.y+20.0,bend.x+140.0),outside_of(bend),rng,lot_open)
+		if not slope.is_empty(): crowd_ground.append(slope)
+	# Crowds along both walls on the way into every bend.
+	for i in range(bends.size()):
+		var from := bends[i].x-150.0
+		if i>0: from = maxf(bends[i-1].y+20.0,from)
+		if bends[i].x-from<=50.0: continue
+		for side: float in [-1.0,1.0]:
+			dressing.crowd_line(from,bends[i].x-10.0,side,rng,lot_open)
+	dressing.villages(rng,lot_open,Color("#e2d6c0"),STAND_RED)
+	dressing.fill_infield(2025,lot_open,Color("#e2d6c0"),STAND_RED)
+
+# Whether a stand with its front lane 30 m out at station s on a side has room and level ground.
+func stand_fits(dressing: Dressing, s: float, side: float) -> bool:
+	var place := dressing.frame(s,side*34.5)
+	return lot_open(place.origin) and dressing.allowed(s,side*34.5,place,Vector2(5.0,14.0)) and dressing.level_enough(s,side*30.0,12.0)
+
+# Whether a piece of the dressing may stand at this ground point: clear of every resort.
+func lot_open(location: Vector3) -> bool:
+	return not in_building(flat(location),6.0)
 
 var sphere_material: ShaderMaterial
 

@@ -2807,7 +2807,13 @@ func update_results() -> void:
 		var status := "On course"
 		if t>=0: status = Profile.clock_time(t) if place==0 else "+"+("%.3f" % (t-winner))
 		elif not clocks[i].retired.is_empty(): status = "DNF · "+RETIRE_REASONS[clocks[i].retired]
-		elif clocks[0].out_of_race() and elapsed-clocks[0].left_at()>=60: status = "Did not finish"
+		elif racing and clocks[0].out_of_race() and elapsed-clocks[0].left_at()>=60 and not online.shared_race():
+			# The results are final with this car still running: it did not retire, so it is
+			# classified where it ran, laps down on a finished winner, else by the lap it was on.
+			if winner>=0:
+				var down := maxi(1,clocks[order[0]].lap_times.size()-clocks[i].lap_times.size())
+				status = "+%d %s" % [down,"lap" if down==1 else "laps"]
+			else: status = "Lap %d of %d" % [clampi(clocks[i].lap,1,race_laps),race_laps]
 		var notes := PackedStringArray()
 		if clocks[i].penalty>0: notes.append("incl. +%d s" % roundi(clocks[i].penalty))
 		if clocks[i].stops>0: notes.append("%d %s" % [clocks[i].stops,"stop" if clocks[i].stops==1 else "stops"])

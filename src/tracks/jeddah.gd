@@ -208,6 +208,7 @@ func build_scenery() -> void:
 	build_towers()
 	build_hospitality()
 	build_city()
+	build_dressing()
 	# Only the planted palms: tree_excluded keeps the rest of the ground bare.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2021
@@ -324,6 +325,7 @@ func build_fountain() -> void:
 
 # Groves of palms on round lawns in the infield, between the outward leg and the corniche, where
 # the reclaimed ground is otherwise bare sand. The lawns are one mesh so the palms may stand on them.
+var grove_centres: Array[Vector2] = []
 func build_infield_groves() -> void:
 	var lawn := SurfaceTool.new()
 	lawn.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -341,6 +343,7 @@ func build_infield_groves() -> void:
 				add_quad(lawn,centre,ring[k],ring[(k+2)%8],ring[k+1])
 			for row in range(-2,3):
 				planted_rows.append(["palm",s-22.0+absi(row)*6.0,lane+row*9.0,5-absi(row),11.0,8.0+row*0.8])
+			grove_centres.append(Vector2(centre.x,centre.z))
 			groves += 1
 			break
 		if groves==5: break
@@ -350,6 +353,105 @@ func build_infield_groves() -> void:
 	item.name = "InfieldLawns"
 	item.mesh = lawn.commit()
 	add_child(item)
+
+# The race weekend on the bare reclaimed sand: stands outside the bends where there is room, fans
+# on the sand outside the slower bends and along the walls into every bend, and tents, team
+# buildings and car parks beside the lap and across the open infield. Fans may stand on the
+# corniche's lawn, but nothing is built on it, on the groves' lawns or in the sea.
+const Dressing := preload("res://src/tracks/dressing.gd")
+const STAND_GREEN := Color("#2b8a5c")
+const STAND_WHITE := Color("#e9e6de")
+var crowd_ground: Array = []
+func build_dressing() -> void:
+	gather_boxes(self)
+	var dressing := Dressing.new(self)
+	dressing.mark_taken()
+	var k := 0
+	for i in range(bends.size()):
+		if i==12: continue
+		var bend: Vector2 = bends[i]
+		var side := outside_of(bend)
+		var s := bend.x-60.0
+		while s<bend.y+20.0:
+			var place := dressing.frame(s,side*34.5)
+			if build_open(place.origin) and dressing.allowed(s,side*34.5,place,Vector2(5.0,14.0)) and dressing.level_enough(s,side*30.0,12.0):
+				grandstand(s,side*30.0,27,5 if k%3!=1 else 6,STAND_GREEN if k%2==0 else STAND_WHITE,k%3==1,true)
+				dressing.claim(place,Vector2(5.0,14.0))
+				k += 1
+			s += 30.0
+	gather_boxes(self)
+	dressing = Dressing.new(self)
+	dressing.mark_taken()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2022
+	# Fans on the sand outside the slower bends, on the first 200 m of each at most.
+	for i in range(bends.size()):
+		if BRAKING.has(i) or i==12: continue
+		var bend: Vector2 = bends[i]
+		var slope := dressing.hillside_crowd(bend.x-60.0,minf(bend.y+20.0,bend.x+140.0),outside_of(bend),rng,crowd_open)
+		if not slope.is_empty(): crowd_ground.append(slope)
+	# Crowds along both walls on the way into every bend.
+	for i in range(bends.size()):
+		var from := bends[i].x-150.0
+		if i>0: from = maxf(bends[i-1].y+20.0,from)
+		if bends[i].x-from<=50.0: continue
+		for side: float in [-1.0,1.0]:
+			dressing.crowd_line(from,bends[i].x-10.0,side,rng,crowd_open)
+	dressing.villages(rng,build_open,Color("#e6e0d2"),Color("#2b8a5c"))
+	# Two more rows farther out, where the sand runs on toward the city and the sea.
+	var s := LINE+300.0
+	var built := 0
+	while s<length_m-250.0:
+		for lane: float in [-95.0,95.0,-140.0,140.0]:
+			var place := dressing.frame(s,lane)
+			if not build_open(place.origin) or not dressing.allowed(s,lane,place,Vector2(13.0,13.0)): continue
+			dressing.claim(place,Vector2(13.0,13.0))
+			match built%3:
+				0: dressing.parking(place,rng)
+				1: dressing.hospitality(place)
+				2: dressing.low_building(place,rng,Color("#e6e0d2"),Color("#2b8a5c"))
+			built += 1
+		s += 110.0
+	dressing.fill_infield(2023,build_open,Color("#e6e0d2"),Color("#2b8a5c"))
+
+# Whether fans may stand at this ground point: out of the sea and off the groves' lawns.
+func crowd_open(location: Vector3) -> bool:
+	var at := Vector2(location.x,location.z)
+	if Geometry2D.is_point_in_polygon(at,sea_ground()): return false
+	for centre in grove_centres:
+		if at.distance_to(centre)<36.0: return false
+	return true
+
+# Whether a stand, tent, building or car park may stand at this ground point: where fans may,
+# and off the corniche.
+func build_open(location: Vector3) -> bool:
+	return crowd_open(location) and not Geometry2D.is_point_in_polygon(Vector2(location.x,location.z),corniche_ground())
+
+# The sea, as its outline, and the corniche with the sea beyond it, from just behind the return
+# leg's wall.
+var sea_cache := PackedVector2Array()
+func sea_ground() -> PackedVector2Array:
+	if sea_cache.is_empty(): sea_cache = sea_outline()
+	return sea_cache
+
+var corniche_cache := PackedVector2Array()
+func corniche_ground() -> PackedVector2Array:
+	if not corniche_cache.is_empty(): return corniche_cache
+	var span := corniche_span()
+	var far := PackedVector2Array()
+	var s := span.x-20.0
+	while s<=span.y+20.0:
+		var near := road(s,WALL+1.0)
+		var out := road(s,SHORE+900.0)
+		corniche_cache.append(Vector2(near.x,near.z))
+		far.append(Vector2(out.x,out.z))
+		s += 20.0
+	far.reverse()
+	corniche_cache.append_array(far)
+	return corniche_cache
+
+func tree_allowed(location: Vector3) -> bool:
+	return not Dressing.in_crowd(crowd_ground,Vector2(location.x,location.z))
 
 # Palms line the circuit behind its walls, one every 26 m on each side. They keep off the inside
 # of every bend, so the view through it stays open, off the braking zones of the slow corners, and

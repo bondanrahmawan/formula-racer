@@ -853,7 +853,7 @@ func draw_report(content: String) -> void:
 			var all_numbers := c>0
 			for r in range(1 if header else 0,rows.size()):
 				var cell := rows[r][c] if c<rows[r].size() else ""
-				if cell!="" and not (cell[0] in "0123456789+-—" or cell in ["On course","Did not finish","No time"]): all_numbers = false
+				if cell!="" and not (cell[0] in "0123456789+-—" or cell in ["On course","No time"] or cell.begins_with("DNF") or cell.begins_with("Lap ")): all_numbers = false
 			numeric.append(all_numbers)
 		var grid := GridContainer.new()
 		grid.columns = columns
