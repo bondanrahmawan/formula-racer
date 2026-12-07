@@ -22,6 +22,7 @@ const CAR_BYTES := 80
 const REPORT_EVERY := 5.0
 const CONNECT_TIMEOUT := 15.0
 const STALL_MS := [100.0, 250.0]
+const SLEEP_US := 4000
 
 var role := ""
 var rate := 30.0
@@ -55,9 +56,12 @@ var missing := 0
 var finished := false
 
 func _initialize() -> void:
-	# Headless Godot sleeps about 7 ms between frames by default, which would hide short delays.
-	# With no window to draw, Godot sleeps for this long each frame whatever the other settings.
-	OS.low_processor_usage_mode_sleep_usec = 500
+	# With no window to draw, Godot sleeps this long every frame whatever the other settings:
+	# 6.9 ms by default, which would hide short delays. On Windows Godot spins rather than sleeps
+	# for about the last millisecond of each wait, so shorter waits cost more processor time.
+	# PROBE_SLEEP_US overrides it.
+	var sleep_us := OS.get_environment("PROBE_SLEEP_US")
+	OS.low_processor_usage_mode_sleep_usec = int(sleep_us) if sleep_us.is_valid_int() else SLEEP_US
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7
 	noise.resize(4096)

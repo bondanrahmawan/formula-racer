@@ -138,8 +138,10 @@ func build_scenery() -> void:
 	build_corner_boards(BENDS,[0, 1, 2, 3, 5, 6])
 	# Pit garages on one side of the start straight and a grandstand on the other.
 	build_pit_garages(Color("#b8463c"))
-	for section in range(4):
-		grandstand(LINE-60+section*29,-18,27.5,5,Color("#9d453e"),true)
+	# The main grandstand runs most of the way down the start straight, from before the pit
+	# entrance to beyond the start bridge.
+	for section in range(-3,9):
+		grandstand(LINE-60+section*29,-18,27.5,5 if section%3==1 else 4,Color("#9d453e") if section%2==0 else Color("#e0b23a"),true)
 	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
 	# A second stand on the outside of Tosa.
 	var corner := bends[2]
@@ -149,6 +151,7 @@ func build_scenery() -> void:
 	crowd_spots.append(road(middle,outside*34)+Vector3.UP*3.0)
 	build_landmarks()
 	build_countryside()
+	build_dressing()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1953
 	tree_mix = {"broadleaf":0.65,"poplar":0.18,"conifer":0.17}
@@ -179,6 +182,111 @@ func build_countryside() -> void:
 	for s: float in [rivazza.y+12.0,rivazza.y+39.0]:
 		grandstand(s,outside*23,21,4,Color("#a64a36"),false,true)
 		crowd_spots.append(verge_floor(s,outside*26)+Vector3.UP*3)
+
+# Race-weekend dressing (dressing.gd), not from the map: stands at Tamburello, Villeneuve and
+# Variante Alta, spectators on the grass slopes at Piratella, Acque Minerali and Rivazza, walls
+# with boards down the straights, crowds on the way into the braking corners, and villages of
+# tents, low buildings and parked cars on the level ground inside and round the lap.
+const Dressing := preload("res://src/tracks/dressing.gd")
+const STAND_RED := Color("#9d453e")
+const STAND_YELLOW := Color("#e0b23a")
+func build_dressing() -> void:
+	for i: int in [0,1,5]:
+		var bend: Vector2 = bends[i]
+		var side := outside_of(bend)
+		var s := bend.x-60.0
+		var k := 0
+		while s<bend.y+10.0:
+			if not in_landmark_zone(s,side) and level_enough(s,side*30.0,12.0):
+				grandstand(s,side*30.0,27,6 if k%3==1 else 5,STAND_RED if k%2==0 else STAND_YELLOW,k%3==1,true)
+			s += 33.0
+			k += 1
+		crowd_spots.append(verge_floor((bend.x+bend.y)*0.5,side*34.0)+Vector3.UP*3.0)
+	gather_boxes(self)
+	var dressing := Dressing.new(self)
+	dressing.mark_taken()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1955
+	for i: int in [3,4,6]:
+		hillside_crowd(dressing,bends[i].x-70.0,bends[i].y+20.0,outside_of(bends[i]),rng)
+	dressing.wall_straights()
+	# Crowds along both sides on the way into each braking corner.
+	for i: int in [0,1,2,5,6]:
+		var from := bends[i].x-150.0
+		if i>0: from = maxf(bends[i-1].y+20.0,from)
+		for side: float in [-1.0,1.0]:
+			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
+	dressing.villages(rng,tree_allowed,Color("#efe4d2"),STAND_RED)
+	dressing.fill_infield(1956,tree_allowed,Color("#efe4d2"),STAND_RED)
+
+# Whether the ground lane metres beside station s rises or falls less than 2 m over depth metres
+# outward from there, so a stand's foundation meets it.
+func level_enough(s: float, lane: float, depth: float) -> bool:
+	var near := verge_floor(s,lane)
+	var far := forest_floor(road(s,lane+signf(lane)*depth))
+	return absf(far.y-near.y)<2.0
+
+# Spectators standing and sitting on the grass slope on one side from one station to another,
+# from just behind the barrier to about 25 m back, with flags among them. Each 8 m block of the
+# slope they stand on is kept free of trees (tree_allowed). Each slope's blocks are filed with
+# the box round them all, so most trees need only one test.
+var crowd_ground: Array = []
+func hillside_crowd(dressing: Dressing, from: float, to: float, side: float, rng: RandomNumberGenerator) -> void:
+	const BLOCK := 8.0
+	var near := BARRIER+6.0
+	var deep := BARRIER+28.0
+	var blocks: Array[Rect2] = []
+	var bounds := Rect2()
+	var s := from
+	while s<to:
+		var patch := Rect2()
+		var used := false
+		# Room is checked once for each cell of the block, ROW metres deep: checking every
+		# spectator is slow.
+		const ROW := 4.0
+		var row := near
+		while row<deep:
+			var middle := side*(row+ROW*0.5)
+			var cell := dressing.frame(s+BLOCK*0.5,middle)
+			var clear := dressing.allowed(s+BLOCK*0.5,middle,cell,Vector2(ROW*0.5,BLOCK*0.5))
+			row += ROW
+			if not clear: continue
+			# The cell's ground as a plane through three of its corners: finding the ground
+			# under every spectator is slow.
+			var corner := dressing.ground(s,side*(row-ROW))
+			var along := dressing.ground(s+BLOCK,side*(row-ROW))-corner
+			var outward := dressing.ground(s,side*row)-corner
+			for k in range(10):
+				if rng.randf()>0.6: continue
+				var u := ((k%5)*1.6+rng.randf_range(0.2,1.4))/BLOCK
+				var v := ((2.0 if k>=5 else 0.0)+rng.randf_range(0.3,1.7))/ROW
+				var spot := Transform3D(cell.basis,corner+along*u+outward*v)
+				var look := Basis(Vector3.UP,PI*0.5+rng.randf_range(-0.5,0.5))
+				scenery.add(dressing.person,Transform3D(spot.basis*look.scaled(Vector3(1,rng.randf_range(0.9,1.1),1)),spot.origin),dressing.people,
+					GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,Trackside.SHIRTS[rng.randi_range(0,Trackside.SHIRTS.size()-1)],0.0,-1.0,true)
+				var point := Vector2(spot.origin.x,spot.origin.z)
+				patch = patch.expand(point) if used else Rect2(point,Vector2.ZERO)
+				used = true
+				if rng.randf()<0.012:
+					dressing.put(spot,Vector3(0,2.0,0),Vector3(0.08,4.0,0.08),Color("#8a9194"),true,true)
+					scenery.add_box(Vector3(1.4,0.9,0.03),spot*Transform3D(Basis.IDENTITY,Vector3(0.74,3.5,0)),dressing.flags,
+						GeometryInstance3D.SHADOW_CASTING_SETTING_ON,false,Trackside.SHIRTS[rng.randi_range(2,Trackside.SHIRTS.size()-1)],true)
+		if used:
+			patch = patch.grow(1.5)
+			bounds = bounds.merge(patch) if not blocks.is_empty() else patch
+			blocks.append(patch)
+			dressing.mark(patch)
+		s += BLOCK
+	if not blocks.is_empty(): crowd_ground.append([bounds,blocks])
+	crowd_spots.append(dressing.ground((from+to)*0.5,side*(near+12.0))+Vector3.UP*2.0)
+
+func tree_allowed(location: Vector3) -> bool:
+	var at := Vector2(location.x,location.z)
+	for slope: Array in crowd_ground:
+		if not slope[0].has_point(at): continue
+		for patch: Rect2 in slope[1]:
+			if patch.has_point(at): return false
+	return true
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:

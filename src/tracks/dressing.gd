@@ -1,0 +1,165 @@
+extends "res://src/tracks/trackside.gd"
+
+# Extra pieces a circuit may add to fill open ground, beyond the furniture every circuit gets
+# from trackside.gd: walls with boards, car parks, hospitality tents, low buildings and groves.
+# A circuit builds its own, calls mark_taken() so that nothing lands on what already stands, then
+# places what suits it.
+
+const Woodland := preload("res://src/tracks/woodland.gd")
+
+# A concrete wall with a catch fence and boards behind the barrier, on one side from one station
+# to another.
+func wall_run(from: float, to: float, side: float) -> void:
+	var lane: float = side*(track.BARRIER+1.4)
+	var runs := []
+	var s := from
+	var piece := 0
+	while s<to:
+		var a: Vector3 = track.verge_floor(s,lane)
+		var b: Vector3 = track.verge_floor(s+4.0,lane)
+		if track.barrier_allowed(s,side) and track.clear_of_road((a+b)*0.5,track.BARRIER-1.0):
+			var along := (b-a).normalized()
+			var basis := Basis(Vector3.UP.cross(along).normalized(),Vector3.UP,along)
+			var middle := (a+b)*0.5
+			track.scenery.add_box(Vector3(0.4,1.8,a.distance_to(b)+0.1),Transform3D(basis,middle+Vector3.UP*0.7),paint,
+				GeometryInstance3D.SHADOW_CASTING_SETTING_ON,true,Color("#d9d6cf"))
+			var scheme: Array = BOARDS[(piece/6)%BOARDS.size()]
+			for face: float in [-0.23,0.23]:
+				track.scenery.add_box(Vector3(0.05,0.8,3.8),Transform3D(basis,middle+Vector3.UP*0.95+basis.x*face),paint,
+					GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,scheme[0])
+			runs.append([a+Vector3.UP*1.6,b+Vector3.UP*1.6,-track.across(s)*side])
+		s += 4.0
+		piece += 1
+	track.build_catch_fence(runs,2.6)
+
+# Walls with boards down every straight, the gaps between bends long enough to hold one, taking
+# the two sides in turn. Returns each as [from, to, side].
+func wall_straights() -> Array:
+	var built := []
+	var side := 1.0
+	for i in range(track.bends.size()-1):
+		var from: float = track.bends[i].y+30.0
+		var to: float = track.bends[i+1].x-90.0
+		if to-from<180.0: continue
+		wall_run(from,to,side)
+		built.append([from,to,side])
+		side = -side
+	return built
+
+# Villages beside the lap, every so often on either side: tents, a low building, tents, then a
+# car park. open says whether a point may be used.
+func villages(random: RandomNumberGenerator, open: Callable, wall: Color, roof: Color) -> void:
+	var s: float = track.LINE+260.0
+	var built := 0
+	while s<track.length_m-200.0:
+		for lane: float in [-52.0,52.0]:
+			var place := frame(s,lane)
+			if not allowed(s,lane,place,Vector2(13,13)) or not open.call(place.origin): continue
+			if absf(track.forest_floor(place*Vector3(12,0,12)).y-place.origin.y)>2.0: continue
+			claim(place,Vector2(13,13))
+			match built%4:
+				0, 2: hospitality(place)
+				1: low_building(place,random,wall,roof)
+				3: parking(place,random)
+			built += 1
+		s += 130.0
+
+# Spectators standing behind the barrier from one station to another, with flags among them.
+func crowd_line(from: float, to: float, side: float, random: RandomNumberGenerator, open: Callable) -> void:
+	var s := from
+	var since_flag := 0.0
+	# Room is checked once for each CROWD_BLOCK metres: checking every spectator is slow.
+	const CROWD_BLOCK := 6.0
+	var block_end := from
+	var clear := false
+	while s<to:
+		if s>=block_end:
+			block_end = s+CROWD_BLOCK
+			var middle: float = side*(track.BARRIER+8.5)
+			var place := frame(s+CROWD_BLOCK*0.5,middle)
+			clear = allowed(s+CROWD_BLOCK*0.5,middle,place,Vector2(3.8,CROWD_BLOCK*0.5)) and open.call(place.origin)
+		var depth: float = track.BARRIER+5.0
+		while clear and depth<track.BARRIER+12.0:
+			var at := s+random.randf_range(-0.4,0.4)
+			var spot := frame(at,side*(depth+random.randf_range(-0.4,0.4)))
+			if random.randf()<0.5:
+				var look := Basis(Vector3.UP,PI*0.5+random.randf_range(-0.4,0.4))
+				track.scenery.add(person,Transform3D(spot.basis*look.scaled(Vector3(1,random.randf_range(0.9,1.08),1)),spot.origin),people,
+					GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,SHIRTS[random.randi_range(0,SHIRTS.size()-1)],0.0,-1.0,true)
+			depth += 1.6
+		since_flag += 1.2
+		if since_flag>=14.0:
+			since_flag = 0.0
+			var pole := frame(s,side*(track.BARRIER+13.0))
+			if allowed(s,side*(track.BARRIER+13.0),pole,Vector2(0.3,0.3)) and open.call(pole.origin):
+				put(pole,Vector3(0,2.0,0),Vector3(0.08,4.0,0.08),Color("#8a9194"),true,true)
+				track.scenery.add_box(Vector3(1.4,0.9,0.03),pole*Transform3D(Basis.IDENTITY,Vector3(0.74,3.5,0)),flags,
+					GeometryInstance3D.SHADOW_CASTING_SETTING_ON,false,SHIRTS[random.randi_range(2,SHIRTS.size()-1)],true)
+		s += 1.2
+
+# The open ground inside the lap: car parks, hospitality tents and low buildings in turn, spread
+# over whatever is level and well away from the road. open says whether a point may be used.
+func fill_infield(seed_value: int, open: Callable, wall := Color("#e4e0d4"), roof := Color("#2f7a5a")) -> void:
+	var outline := PackedVector2Array()
+	for i in range(0,track.centres.size()-1,4):
+		outline.append(Vector2(track.centres[i].x,track.centres[i].z))
+	var area := Rect2(outline[0],Vector2.ZERO)
+	for point in outline: area = area.expand(point)
+	var random := RandomNumberGenerator.new()
+	random.seed = seed_value
+	var built := 0
+	for row in range(int(area.size.y/46.0)+1):
+		for column in range(int(area.size.x/46.0)+1):
+			var at := area.position+Vector2(column,row)*46.0+Vector2(random.randf_range(-9.0,9.0),random.randf_range(-9.0,9.0))
+			if random.randf()<0.3 or not Geometry2D.is_point_in_polygon(at,outline): continue
+			var here := Vector3(at.x,0,at.y)
+			if not track.clear_of_road(here,track.half_width+34.0) or track.in_pits(here,30.0) or not open.call(here): continue
+			var floor_at: Vector3 = track.forest_floor(here)
+			if absf(track.forest_floor(here+Vector3(12,0,0)).y-floor_at.y)>1.6 or absf(track.forest_floor(here+Vector3(0,0,12)).y-floor_at.y)>1.6: continue
+			var place := Transform3D(Basis(Vector3.UP,random.randi_range(0,3)*PI*0.5+0.3),floor_at)
+			if not room_for(place.origin,Vector2(13,13),place.basis): continue
+			claim(place,Vector2(13,13))
+			match built%3:
+				0: parking(place,random)
+				1: hospitality(place)
+				2: low_building(place,random,wall,roof)
+			built += 1
+
+# A car park of up to fifteen cars, about 26 m square.
+func parking(place: Transform3D, random: RandomNumberGenerator) -> void:
+	for row in range(3):
+		for column in range(5):
+			if random.randf()<0.2: continue
+			var at: Vector3 = place*Vector3(-8.0+row*7.6,0,-9.0+column*4.4)
+			var spot := Transform3D(place.basis*Basis(Vector3.UP,PI*0.5),track.forest_floor(Vector3(at.x,0,at.z)))
+			put(spot,Vector3(0,0.55,0),Vector3(1.8,0.75,4.3),CAR_COLOURS[random.randi_range(0,CAR_COLOURS.size()-1)],true,true)
+			put(spot,Vector3(0,1.15,-0.2),Vector3(1.6,0.5,2.2),Color("#3a4a55"),false,true)
+
+# Three hospitality tents.
+func hospitality(place: Transform3D) -> void:
+	var offsets := [Vector3(-6,0,-6),Vector3(6,0,-6),Vector3(0,0,6)]
+	for k in range(offsets.size()):
+		var at: Vector3 = place*offsets[k]
+		build_tent(Transform3D(place.basis,track.forest_floor(Vector3(at.x,0,at.z))),[Color("#c8423a"),Color("#f2c230"),Color("#2f5f8a")][k])
+
+# A flat-roofed building with a band of windows down each long side.
+func low_building(place: Transform3D, random: RandomNumberGenerator, wall: Color, roof: Color) -> void:
+	var size := Vector3(random.randf_range(10.0,15.0),random.randf_range(4.0,6.5),random.randf_range(16.0,22.0))
+	# Sunk a little, so that no corner floats over uneven ground.
+	put(place,Vector3(0,size.y*0.5-1.0,0),Vector3(size.x,size.y+2.0,size.z),wall,true)
+	put(place,Vector3(0,size.y+0.25,0),Vector3(size.x+0.6,0.5,size.z+0.6),Color("#7b858c") if random.randf()<0.5 else roof)
+	for face: float in [-1.0,1.0]:
+		put(place,Vector3(face*(size.x*0.5+0.03),size.y*0.55,0),Vector3(0.06,1.2,size.z*0.85),Color("#4f636c"))
+
+# A grove of palms with low bushes between them, radius metres about a point.
+var woodland: Woodland
+func palm_grove(centre: Vector3, radius: float, count: int, random: RandomNumberGenerator) -> void:
+	if woodland==null: woodland = Woodland.new(track,random,track.tree_material)
+	for i in range(count):
+		var at := centre+Vector3(random.randf_range(-radius,radius),0,random.randf_range(-radius,radius))
+		if not track.clear_of_road(at,track.BARRIER+4.0) or track.in_pits(at,8.0) or not room_for(at,Vector2(1.5,1.5),Basis.IDENTITY): continue
+		var kind := "palm" if i%3<2 else "bush"
+		var height := random.randf_range(7.0,11.0) if kind=="palm" else random.randf_range(1.0,2.0)
+		var width: float = height*Woodland.SPECIES[kind].width
+		track.scenery.add(woodland.models[kind],Transform3D(Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3(width,height,width)),
+			track.forest_floor(at)+Vector3.DOWN*0.25),track.tree_material,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,Color.WHITE,0.0,500.0,kind=="bush")

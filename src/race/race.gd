@@ -1,7 +1,7 @@
 extends Node3D
 
 const Track := preload("res://src/tracks/track.gd")
-const COURSE_SCRIPTS := {"monza":preload("res://src/tracks/monza.gd"), "spa":preload("res://src/tracks/spa.gd"), "suzuka":preload("res://src/tracks/suzuka.gd"), "imola":preload("res://src/tracks/imola.gd"), "interlagos":preload("res://src/tracks/interlagos.gd"), "silverstone":preload("res://src/tracks/silverstone.gd"), "monaco":preload("res://src/tracks/monaco.gd"), "zandvoort":preload("res://src/tracks/zandvoort.gd"), "mexico":preload("res://src/tracks/mexico.gd"), "bahrain":preload("res://src/tracks/bahrain.gd"), "jeddah":preload("res://src/tracks/jeddah.gd"), "spielberg":preload("res://src/tracks/spielberg.gd"), "austin":preload("res://src/tracks/austin.gd"), "hungaroring":preload("res://src/tracks/hungaroring.gd"), "barcelona":preload("res://src/tracks/barcelona.gd"), "montreal":preload("res://src/tracks/montreal.gd"), "melbourne":preload("res://src/tracks/melbourne.gd"), "las_vegas":preload("res://src/tracks/las_vegas.gd"), "baku":preload("res://src/tracks/baku.gd"), "singapore":preload("res://src/tracks/singapore.gd"), "abu_dhabi":preload("res://src/tracks/abu_dhabi.gd")}
+const COURSE_SCRIPTS := {"monza":preload("res://src/tracks/monza.gd"), "spa":preload("res://src/tracks/spa.gd"), "suzuka":preload("res://src/tracks/suzuka.gd"), "imola":preload("res://src/tracks/imola.gd"), "interlagos":preload("res://src/tracks/interlagos.gd"), "silverstone":preload("res://src/tracks/silverstone.gd"), "monaco":preload("res://src/tracks/monaco.gd"), "zandvoort":preload("res://src/tracks/zandvoort.gd"), "mexico":preload("res://src/tracks/mexico.gd"), "bahrain":preload("res://src/tracks/bahrain.gd"), "jeddah":preload("res://src/tracks/jeddah.gd"), "spielberg":preload("res://src/tracks/spielberg.gd"), "austin":preload("res://src/tracks/austin.gd"), "hungaroring":preload("res://src/tracks/hungaroring.gd"), "barcelona":preload("res://src/tracks/barcelona.gd"), "montreal":preload("res://src/tracks/montreal.gd"), "melbourne":preload("res://src/tracks/melbourne.gd"), "las_vegas":preload("res://src/tracks/las_vegas.gd"), "baku":preload("res://src/tracks/baku.gd"), "singapore":preload("res://src/tracks/singapore.gd"), "abu_dhabi":preload("res://src/tracks/abu_dhabi.gd"), "shanghai":preload("res://src/tracks/shanghai.gd")}
 const Car := preload("res://src/car/car.gd")
 const Sound := preload("res://src/car/motor_sound.gd")
 const Display := preload("res://src/race/race_display.gd")
@@ -176,6 +176,20 @@ const GhostCar := preload("res://src/race/ghost_car.gd")
 var ghost := GhostCar.new()
 const Replay := preload("res://src/race/replay.gd")
 var replay := Replay.new()
+# Who drives each car: the player at this computer (always car 0), the rival AI, or a player at
+# another computer whose car follows the states received for it, drawn REMOTE_DELAY seconds in
+# the past (remote_driver.gd). A car changes hands with hand_to_remote() and hand_to_ai().
+enum Driver { LOCAL, AI, REMOTE }
+const RemoteDriver := preload("res://src/race/remote_driver.gd")
+const REMOTE_DELAY := 0.1
+var drivers := PackedInt32Array()
+var remotes: Array[RemoteDriver] = []
+# Online: the lobby this computer hosts or has joined (online.gd); a joined player's race as the
+# host set it (start_online_race()); and the names of cars driven by players, by car.
+const Online := preload("res://src/race/online.gd")
+var online := Online.new()
+var online_setup := {}
+var shown_names := {}
 var guide_key := ""
 var guide_water_step := -1
 # The player's own speed plan, for the racing-line guide and the driving-school targets.
@@ -348,6 +362,12 @@ func _ready() -> void:
 	menu.setup_changed.connect(refresh_guide)
 	menu.usual_setup = func() -> Dictionary: return track.default_setup()
 	menu.setup_report = setup_report
+	online.race = self
+	add_child(online)
+	menu.extra_pages = {"online":online.build_online,"online_join":online.build_join}
+	menu.extra_titles = {"online":"Online","online_join":"Join a lobby"}
+	menu.home_rows = online.home_row
+	menu.live = online.shared_race
 	Input.joy_connection_changed.connect(controller_changed)
 	apply_options()
 	set_weather(false)
@@ -361,6 +381,7 @@ func _ready() -> void:
 
 func configure_grid() -> void:
 	var teams: Array = profile.season_teams if championship else Teams.entrants(profile.options.team,profile.options.grid_size)
+	if online_setup.has("teams"): teams = online_setup.teams
 	if team_ids == teams: return
 	team_ids = teams.duplicate()
 	while car_pool.size()<teams.size():
@@ -425,6 +446,13 @@ func configure_grid() -> void:
 	defended.resize(cars.size())
 	for list in [mistake_kind,mistake_apex,mistake_extra,mistake_timer,next_roll,mistakes]: list.resize(cars.size())
 	qualifying_done.resize(cars.size())
+	# A new field starts with the rival AI in every car but the player's.
+	drivers.resize(cars.size())
+	remotes.resize(cars.size())
+	for i in range(cars.size()):
+		drivers[i] = Driver.LOCAL if i==0 else Driver.AI
+		remotes[i] = null
+	for car in car_pool: car.freeze_mode = RigidBody3D.FREEZE_MODE_STATIC
 	if is_instance_valid(track): plan_rivals()
 
 func load_circuit() -> void:
@@ -610,6 +638,7 @@ func apply_options() -> void:
 		cars[0].aids = {"steering":profile.options.steering_aid,"traction":profile.options.traction_aid,"abs":profile.options.abs,"stability":profile.options.stability_aid}
 
 func open_home() -> void:
+	online.session_ended()
 	radio.dismiss()
 	reset_trackside()
 	var retired := score_left_round()
@@ -737,7 +766,8 @@ func start_session(kind: String) -> void:
 	reset_trackside()
 	configure_grid()
 	mode = kind
-	race_laps = int(profile.options.laps)
+	race_laps = int(online_setup.get("laps",profile.options.laps))
+	online.before_grid()
 	menu.mode = mode
 	menu.visible = false
 	menu.notice = ""
@@ -750,10 +780,12 @@ func start_session(kind: String) -> void:
 	start_ambience()
 	reset_grid()
 	mark_running_round()
+	online.after_grid()
 
 func reset_grid() -> void:
 	radio.reset()
 	countdown_total = 3.0+(start_rng.randf_range(0.2,1.2) if mode=="race" or mode=="sprint" else 0.0)
+	countdown_total = float(online_setup.get("countdown",countdown_total))
 	countdown = countdown_total
 	grid_intro = GRID_SHOT if session_active and mode in ["race","sprint"] else 0.0
 	reset_weather()
@@ -823,14 +855,13 @@ func reset_grid() -> void:
 		var car := cars[i]
 		var enabled := not solo or i==0
 		car.visible = enabled
-		car.freeze = not enabled
+		# A car driven at another computer stays frozen; it is moved to the states received for it.
+		car.freeze = not enabled or drivers[i]==Driver.REMOTE
 		car.collision_layer = 2 if enabled else 0
 		car.collision_mask = 3 if enabled else 0
 		car.stop_audio()
 		# Larger fields extend back from the original front rows.
-		var slot := i
-		if mode=="race" and grid_order.size()==cars.size():
-			slot = cars.size()-1-grid_order.find(i)
+		var slot := grid_slot(i)
 		slot -= 2*ceili((cars.size()-6)/2.0)
 		var station := Track.grid_station(slot)
 		var offset := -2.4 if posmod(slot,2)==0 else 2.4
@@ -844,6 +875,10 @@ func reset_grid() -> void:
 			station = challenges[school_index].start
 			offset = track.line_at(station)
 		car.place(track.road(station,offset),track.direction(station),station,offset,track.surface_up(station))
+		if drivers[i]==Driver.REMOTE:
+			# It waits on its grid slot until states arrive for the new session.
+			remotes[i] = RemoteDriver.new()
+			remotes[i].push(car.snapshot(race_clock()))
 		var times := PackedFloat32Array()
 		times.resize(maxi(floori(station/GAP_BIN)+1,1))
 		times.fill(0.0)
@@ -884,6 +919,17 @@ func reset_grid() -> void:
 	camera_direction = track.direction(cars[0].s)
 	update_camera(1.0,true)
 	refresh_hud()
+
+# The session's clock for car states: elapsed once the lights are out, and before that negative,
+# counting up through the grid shot and the lights, so that the clocks of two computers can be
+# matched before the start.
+func race_clock() -> float:
+	return elapsed-countdown-grid_intro
+
+# A car's place on the grid, counted from the front: its number, or after qualifying its place.
+func grid_slot(i: int) -> int:
+	if mode=="race" and grid_order.size()==cars.size(): return cars.size()-1-grid_order.find(i)
+	return i
 
 # All five lights are out: the reaction clock starts, and a rolling school start gets its speed.
 func lights_out() -> void:
@@ -1019,6 +1065,7 @@ func best_trace() -> PackedFloat32Array:
 	return session_trace
 
 func driver_name(i: int) -> String:
+	if shown_names.has(i): return shown_names[i]
 	return profile.shown_name() if i==0 else str(Teams.NAMES[team_ids[i]])
 
 # Driving school: three challenges built from the circuit's own corners and the player's plan.
@@ -1358,12 +1405,14 @@ func reset_weather() -> void:
 	rain_change_at = -1.0
 	if mode=="race" and int(profile.options.weather)==3 and start_rng.randf()<CHANGE_CHANCE:
 		rain_change_at = race_laps*track.estimate_lap()*start_rng.randf_range(CHANGE_FROM,CHANGE_TO)
+	rain_change_at = float(online_setup.get("rain_change",rain_change_at))
 
 # Time of day: Circuit (night only where the real race runs at night), Day or Night.
 func refresh_night() -> void:
 	var choice := int(profile.options.time_of_day)
 	var circuit_night := is_instance_valid(track) and track.night_race
 	night = choice==2 or (choice==0 and circuit_night)
+	night = bool(online_setup.get("night",night))
 	menu.night_circuit = circuit_night
 	if is_instance_valid(track): track.set_night(night)
 	apply_sky()
@@ -1481,7 +1530,8 @@ func open_pause() -> void:
 	if session_active and not menu.visible:
 		radio.dismiss()
 		stop_rumble()
-		get_tree().paused = true
+		# An online race runs on behind the menu, and the player's car brakes.
+		get_tree().paused = not online.shared_race()
 		menu.show_page("pause")
 
 func controller_changed(_device: int,connected: bool) -> void:
@@ -1548,7 +1598,8 @@ func menu_command(action: String) -> void:
 				notify_driver("Box this lap · "+Tyres.NAMES[next_compound[0]])
 		"race":
 			if grid_order.is_empty(): roll_weather()
-			start_session("qualify" if profile.options.qualifying and grid_order.is_empty() else "race")
+			# A hosted lobby goes straight to the race: players waiting take part in no qualifying.
+			start_session("qualify" if profile.options.qualifying and grid_order.is_empty() and not online.is_host() else "race")
 		"start_race":
 			if mode=="qualify" and not qualifying_final: finish_qualifying()
 			start_session("race")
@@ -1559,7 +1610,7 @@ func menu_command(action: String) -> void:
 			menu.visible = false
 			finish_qualifying()
 		"restart":
-			if not (championship and mode=="race"): start_session(mode)
+			if not (championship and mode=="race") and not online.in_race: start_session(mode)
 		"championship":
 			# A season started with another field or team: offer a new one with the options.
 			if not session_active and profile.season_differs(): menu.open("new_season")
@@ -1589,7 +1640,8 @@ func menu_command(action: String) -> void:
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion or event is InputEventMouseButton: show_cursor()
-	if session_active and not menu.visible and grid_intro>0 and (event.is_action_pressed("ui_accept") or event.is_action_pressed("key_gas") or event.is_action_pressed("pad_gas")):
+	# Online, every computer shows the grid for the same time before the lights.
+	if session_active and not menu.visible and grid_intro>0 and not online.shared_race() and (event.is_action_pressed("ui_accept") or event.is_action_pressed("key_gas") or event.is_action_pressed("pad_gas")):
 		grid_intro = 0
 		update_camera(0,true)
 		refresh_hud()
@@ -1601,7 +1653,7 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if event.is_action_pressed("key_restart") or event.is_action_pressed("pad_restart"):
-		if not (championship and mode=="race"): start_session(mode)
+		if not (championship and mode=="race") and not online.in_race: start_session(mode)
 	elif event.is_action_pressed("key_recover") or event.is_action_pressed("pad_recover"):
 		if countdown<=0: recover(0)
 	elif event.is_action_pressed("key_camera") or event.is_action_pressed("pad_camera"):
@@ -1651,6 +1703,7 @@ func control_hints() -> String:
 	return hints
 
 func driver(dt: float) -> Vector3:
+	if menu.visible and online.shared_race(): return Vector3(0,0,1)
 	var digital := Input.get_axis("key_left","key_right")
 	var sensitivity := float(profile.options.sensitivity)
 	input_steer = move_toward(input_steer,digital,3.7*dt*sensitivity)
@@ -1784,7 +1837,7 @@ func rival_input(car: Car, dt := 1.0/60.0) -> Vector3:
 
 # The chance a rival makes a mistake at the next braking zone.
 func mistake_chance(i: int) -> float:
-	if i<=0 or i>=cars.size(): return 0.0
+	if not is_ai(i): return 0.0
 	var car := cars[i]
 	var chance: float = MISTAKE_CHANCE[int(profile.options.rival_skill)]
 	return chance*(1.0+MISTAKE_WET*line_wetness+MISTAKE_WORN*maxf(0.0,car.average_wear()-0.4)+MISTAKE_DAMAGE*(1.0-car.damage_pace())+MISTAKE_TYRE_HEAT*(1.0-car.temperature_keep()))
@@ -1792,7 +1845,7 @@ func mistake_chance(i: int) -> float:
 # Where a rival starts braking for a corner, it may roll for a mistake there.
 func roll_mistake(i: int) -> void:
 	var car := cars[i]
-	if i==0 or not rival_mistakes or countdown>0 or mistake_kind[i]>=0 or car.s<next_roll[i] or control.state!=RaceControl.GREEN: return
+	if not is_ai(i) or not rival_mistakes or countdown>0 or mistake_kind[i]>=0 or car.s<next_roll[i] or control.state!=RaceControl.GREEN: return
 	if speed_for(i,car.s+car.speed*0.6+20.0)>=car.speed*0.85: return
 	next_roll[i] = car.s+MISTAKE_SPACING
 	var kind := forced_mistake
@@ -1859,6 +1912,12 @@ func call_pit() -> void:
 	if pit_called[0]:
 		pit_called[0] = false
 		notify_driver("Pit stop cancelled")
+		return
+	# Online the race does not stop for the tyre choice: the stop is booked on the tyre that suits
+	# the road.
+	if online.shared_race():
+		book_pit(suited_tyre(cars[0].compound if Tyres.is_slick(cars[0].compound) else Tyres.SOFT))
+		notify_driver("Box this lap · "+Tyres.NAMES[next_compound[0]])
 		return
 	radio.dismiss()
 	stop_rumble()
@@ -1979,6 +2038,106 @@ func weather_call(i: int) -> void:
 	if want!=car.compound:
 		next_compound[i] = want
 		pit_called[i] = true
+
+func is_ai(i: int) -> bool:
+	return i>=0 and i<drivers.size() and drivers[i]==Driver.AI
+
+func is_remote(i: int) -> bool:
+	return i>=0 and i<drivers.size() and drivers[i]==Driver.REMOTE
+
+# A player at another computer takes over a rival's car, from where it is now. The rival's plans
+# are dropped: that player drives, stops and recovers the car at their own computer.
+func hand_to_remote(i: int) -> void:
+	if not is_ai(i): return
+	var car := cars[i]
+	end_mistake(i)
+	pit_called[i] = false
+	pit_phase[i] = 0
+	drivers[i] = Driver.REMOTE
+	remotes[i] = RemoteDriver.new()
+	remotes[i].push(car.snapshot(race_clock()))
+	car.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
+	car.freeze = true
+
+# The rival AI takes the car back, say when its player leaves, and drives on from where the car
+# was last drawn at the speed last received for it, easing back onto its own line.
+func hand_to_ai(i: int) -> void:
+	if not is_remote(i): return
+	var car := cars[i]
+	var newest: Dictionary = remotes[i].states[-1] if not remotes[i].is_empty() else {}
+	drivers[i] = Driver.AI
+	remotes[i] = null
+	car.freeze_mode = RigidBody3D.FREEZE_MODE_STATIC
+	if car.visible and (i>=clocks.size() or not clocks[i].out_of_race()):
+		car.freeze = false
+		if not newest.is_empty():
+			car.linear_velocity = newest.velocity
+			car.angular_velocity = newest.angular
+		car.reset_physics_interpolation()
+	rival_bias[i] = car.lane-line_for(i,car.s+clampf(5+car.speed*0.37,6,30))
+	mistake_kind[i] = -1
+	next_roll[i] = car.s+MISTAKE_SPACING
+	if i<clocks.size(): clocks[i].stalled = 0
+
+# A state received for a car driven at another computer, stamped with this session's clock.
+func receive_remote(i: int, state: Dictionary) -> void:
+	if is_remote(i): remotes[i].push(state)
+
+# A car taken off the track: hidden, still and out of everyone's way.
+func withdraw_car(i: int) -> void:
+	var car := cars[i]
+	car.visible = false
+	car.freeze = true
+	car.collision_layer = 0
+	car.collision_mask = 0
+	car.stop_audio()
+
+# The name a car shows in results and over the car; empty gives it back its team's name.
+func set_shown_name(i: int, value: String) -> void:
+	if i<=0 or i>=cars.size(): return
+	if value=="": shown_names.erase(i)
+	else: shown_names[i] = value
+	name_tags[i-1].text = driver_name(i).to_upper()
+
+# A race the host of the lobby this computer joined has started: their circuit, field, grid,
+# weather and start, with this player's car as car 0 and every other car driven elsewhere.
+func start_online_race(setup: Dictionary) -> void:
+	online_setup = setup
+	shown_names = setup.names.duplicate()
+	championship = false
+	menu.championship = false
+	if setup.circuit!=profile.circuit:
+		profile.circuit = setup.circuit
+		load_circuit()
+		hud.set_course(track.centres,Profile.CIRCUITS[profile.circuit])
+	session_air_offset = setup.air
+	session_wind = setup.wind
+	set_weather(setup.wet)
+	refresh_night()
+	configure_grid()
+	grid_order = setup.grid_order.duplicate()
+	start_session("race")
+	for i in range(1,cars.size()): name_tags[i-1].text = driver_name(i).to_upper()
+
+# Back to this computer's own races: its field, options and names.
+func leave_online_setup() -> void:
+	if online_setup.is_empty(): return
+	online_setup = {}
+	shown_names.clear()
+	grid_order.clear()
+	team_ids = []
+	if not session_active: configure_grid()
+	refresh_night()
+
+# The online race this player was in has ended for them before the flag: to the lobby page.
+func online_ended(note: String) -> void:
+	open_home()
+	menu.notice = note
+	menu.show_page("online")
+
+func follow_remote(i: int, dt := 1.0/60.0) -> void:
+	var state := remotes[i].sample(remotes[i].drawn_time(race_clock(),REMOTE_DELAY,dt))
+	if not state.is_empty(): cars[i].follow(state)
 
 func lane_available(car: Car, obstacle: Car, lane: float) -> bool:
 	for other in cars:
@@ -2232,10 +2391,11 @@ func update_progress(i: int,dt: float) -> void:
 		tyre_metres[i] += car.speed*dt
 		# A rival with a broken front wing or a flat tyre stops at the end of the lap, unless
 		# it is the last lap.
-		if i>0 and car.needs_repair() and not pit_called[i] and pit_phase[i]==0 and race_laps-clocks[i].lap>=1:
+		if is_ai(i) and car.needs_repair() and not pit_called[i] and pit_phase[i]==0 and race_laps-clocks[i].lap>=1:
 			pit_called[i] = true
-		if i>0: weather_call(i)
-		update_pit(i,dt)
+		if is_ai(i): weather_call(i)
+		# A player at another computer makes their own stops there.
+		if not is_remote(i): update_pit(i,dt)
 		# A car making its stop is in the pit lane, not off the track.
 		if pit_phase[i]>0: outside = false
 	record_passes(i,previous,dt)
@@ -2263,7 +2423,7 @@ func update_progress(i: int,dt: float) -> void:
 	var in_gravel := 0
 	for w in range(4):
 		if car.wheel_grounded[w] and car.wheel_surface[w]==Car.GRAVEL: in_gravel += 1
-	var stuck := (mode=="race" or mode=="sprint") and in_gravel>=2
+	var stuck := (mode=="race" or mode=="sprint") and in_gravel>=2 and not is_remote(i)
 	if stuck and car.speed<1.0:
 		clock.beached += dt
 		if clock.beached>BEACHED_AFTER: car.retire("beached")
@@ -2272,16 +2432,17 @@ func update_progress(i: int,dt: float) -> void:
 	var beyond := planar.length_squared()>(Track.BARRIER+5.0)*(Track.BARRIER+5.0)
 	var shortcut := clock.off_time>0 and car.s-clock.last_legal>clock.off_travel+9.0
 	var fallen := car.position.y<track.verge_floor(car.s,car.lane).y-1.0 and pit_phase[i]==0
+	# A car driven at another computer is put back there, not here.
 	if (outside and (stopped or clock.off_time>8.0 or beyond)) or shortcut or fallen:
-		recover(i)
+		if not is_remote(i): recover(i)
 		return
 	if outside:
-		if i>0: clock.stalled += dt
+		if is_ai(i): clock.stalled += dt
 		return
 	# A gate missed in the runoff must be crossed on the circuit.
 	var gate := clock.next_station(Track.LINE,track.length_m)
 	if mode!="sprint" and car.s>gate+1.0 and previous>=gate:
-		recover(i)
+		if not is_remote(i): recover(i)
 		return
 	clock.off_time = 0
 	clock.off_travel = 0.0
@@ -2296,13 +2457,13 @@ func update_progress(i: int,dt: float) -> void:
 		radio.sector_crossed(clock.sector_done)
 	if new_lap:
 		if mode=="race" and i==0: radio.lap_crossed()
-		if i>0:
+		if is_ai(i):
 			var wobble: float = SKILL_WOBBLE[int(profile.options.rival_skill)]
 			lap_pace[i] = 1.0+pace_rng.randf_range(-wobble,wobble)
 		if mode=="race" and clock.lap>race_laps:
 			clock.finished_at = clock.lap_start
 		if mode=="race" and i==0: mark_running_round()
-		elif mode=="race" and i>0:
+		elif mode=="race" and is_ai(i):
 			plan_stop(i)
 		if mode=="qualify" and i==0 and clock.lap>1:
 			if clock.last_was_valid:
@@ -2335,7 +2496,7 @@ func update_progress(i: int,dt: float) -> void:
 	if i==0 and (mode=="trial" or mode=="qualify"): record_lap(previous,dt)
 	if i==0 and mode=="race" and not finished: watch_race_lap()
 	if i==0: update_ghost()
-	if i>0 and pit_phase[i]==0:
+	if is_ai(i) and pit_phase[i]==0:
 		var reversed := car.global_transform.basis.z.dot(track.direction(car.s)) < -0.35
 		if car.speed<1 or reversed: clock.stalled += dt
 		else: clock.stalled = 0
@@ -2398,7 +2559,7 @@ func _physics_process(dt: float) -> void:
 				car.collision_layer = 0
 				car.collision_mask = 0
 				car.stop_audio()
-		elif countdown<=0 and clocks[i].finished_at<0:
+		elif countdown<=0 and clocks[i].finished_at<0 and not is_remote(i):
 			if pit_phase[i]>0: command = pit_input(i)
 			else: command = driver(dt) if i==0 else rival_input(car)
 			if i==0 and reaction<0 and not throttle_at_out and command.y>0.5 and elapsed<3.0:
@@ -2414,7 +2575,9 @@ func _physics_process(dt: float) -> void:
 				car.visible = false
 				car.freeze = true
 				car.stop_audio()
-		if car.visible: car.drive(command.x,command.y,command.z,dt)
+		if car.visible:
+			if is_remote(i): follow_remote(i,dt)
+			else: car.drive(command.x,command.y,command.z,dt)
 		effects.update_car(car,camera.global_position)
 		if car.visible and DisplayServer.get_name()!="headless":
 			if car.player_audio:
@@ -2476,7 +2639,8 @@ func _physics_process(dt: float) -> void:
 		if arrivals or classification_clock>=0.5:
 			classification_clock = 0
 			update_results()
-		if results.size()==cars.size() or elapsed-clocks[0].left_at()>60:
+		# Online, a player still driving is waited for: their car is not left standing.
+		if results.size()==cars.size() or (elapsed-clocks[0].left_at()>60 and not online.shared_race()):
 			update_results()
 			if mode=="race":
 				profile.last_race = "Last race · %d %s    %s" % [race_laps,"lap" if race_laps==1 else "laps",menu.summary]

@@ -959,6 +959,47 @@ func look() -> PackedFloat32Array:
 		state.append(spin_nodes[i].rotation.x)
 	return state
 
+# The car's state at a moment of the session clock, for a car drawn on another computer: where it
+# is, how it moves, how it looks and what its engine and pedals are doing.
+func snapshot(time: float) -> Dictionary:
+	return {"time":time,"pose":global_transform,"velocity":linear_velocity,"angular":angular_velocity,
+		"look":look(),"rpm":rpm,"gear":gear,"throttle":gas,"brake":brake_pedal,"steer":wheel_angle}
+
+# Puts the car where a snapshot says, for a car driven on another computer. The car is frozen as a
+# kinematic body, so this computer's cars collide with it but do not push it. Its sounds, lights,
+# wings and wheels follow the snapshot; its own physics, damage and tyre model do not run.
+func follow(state: Dictionary) -> void:
+	global_transform = state.pose
+	linear_velocity = state.velocity
+	angular_velocity = state.angular
+	last_velocity = state.velocity
+	own_change = Vector3.ZERO
+	speed = maxf(0.0,(state.velocity as Vector3).dot(global_transform.basis.z))
+	rpm = state.rpm
+	gear = state.gear
+	gas = state.throttle
+	brake_pedal = state.brake
+	wheel_angle = state.steer
+	var shown: PackedFloat32Array = state.look
+	front_wing = shown[0]
+	rear_wing = shown[1]
+	show_wings()
+	discs.emission_energy_multiplier = shown[2]
+	rear_lamp.material_override = lamp_on if shown[3]>0.5 else lamp_off
+	if int(shown[4])!=compound:
+		compound = int(shown[4])
+		sidewall.albedo_color = Tyres.COLOURS[compound]
+	for i in range(4):
+		var k := 5+i*3
+		wheel_nodes[i].position.y = shown[k]
+		if i<2:
+			wheel_nodes[i].rotation.y = shown[k+1]
+			update_wishbones(i)
+		turned[i] = shown[k+2]
+		spin_nodes[i].rotation.x = turned[i]
+		# Rolling with the road, so the engine sound and a handover to this computer start smoothly.
+		spin[i] = speed/WHEEL_RADIUS
+
 # A copy of the car as a replay draws it: bodywork, wheels and shadow without physics, sounds or
 # name tag. Its brake discs, tyre markings and brake light are its own, so it can show how the
 # car looked at a recorded moment while the car itself races on.

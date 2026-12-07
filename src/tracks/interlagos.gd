@@ -150,7 +150,19 @@ func build_scenery() -> void:
 	crowd_spots.append(verge_floor(length_m-425.0,34)+Vector3.UP*3.0)
 	build_landmarks()
 	build_lake()
+	# Dressing that reuses the trackside pieces (trackside.gd), placed on ground still free.
+	gather_boxes(self)
+	var dressing := Dressing.new(self)
+	dressing.mark_taken()
+	build_climb(dressing)
+	build_corner_stands()
 	build_neighbourhoods()
+	# Taken again, so the crowds and the infield keep off the new stands and houses.
+	gather_boxes(self)
+	dressing = Dressing.new(self)
+	dressing.mark_taken()
+	build_bank_crowds(dressing)
+	dressing.fill_infield(1944,func(at: Vector3) -> bool: return lake_reach(Vector2(at.x,at.z))>=1.7)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1940
 	tree_mix = {"broadleaf":0.7,"palm":0.2,"conifer":0.1}
@@ -221,6 +233,110 @@ func build_lake() -> void:
 func tree_allowed(location: Vector3) -> bool:
 	return lake_reach(Vector2(location.x,location.z))>1.25
 
+# The climb from Junção to the pits: a concrete wall with a catch fence and boards on the
+# outside, a run of stands behind it and houses up the slope beyond them.
+const Dressing := preload("res://src/tracks/dressing.gd")
+const CLIMB := Vector2(3420.0,3820.0)
+func build_climb(dressing: Dressing) -> void:
+	var side := -pit_side
+	dressing.wall_run(CLIMB.x,CLIMB.y,side)
+	for k in range(11):
+		grandstand(CLIMB.x+22.0+k*35.0,side*28.0,31,8 if k%3==0 else 6,Color("#e0b23a") if k%2==0 else Color("#488369"),k%4==1,true)
+	crowd_spots.append(verge_floor(CLIMB.x+200.0,side*32.0)+Vector3.UP*3.0)
+
+# Stands on the left of the run down to the Senna S and round the outside of Curva do Sol.
+func build_corner_stands() -> void:
+	for at: float in [236.0,268.0]:
+		grandstand(at,-30.0,28,5,Color("#488369"),true,true)
+	var sol: Vector2 = bends[1]
+	var side := outside_of(sol)
+	var s := sol.x+20.0
+	var k := 0
+	while s<sol.y-10.0:
+		grandstand(s,side*28.0,26,5,Color("#e0b23a") if k%2==0 else Color("#3d6fa5"),false,true)
+		s += 36.0
+		k += 1
+	crowd_spots.append(verge_floor((sol.x+sol.y)*0.5,side*32.0)+Vector3.UP*3.0)
+
+# A bank spot only has to be behind every barrier: the road along the top of the bank is nearer
+# than trackside.gd allows for its own pieces.
+func bank_free(dressing: Dressing, place: Transform3D, half: Vector2) -> bool:
+	return clear_of_road(place.origin,BARRIER+1.5) and not in_pits(place.origin,1.0) and dressing.room_for(place.origin,half,place.basis)
+
+# The height of the ground that shows at a point beside station s. Where another part of the lap
+# runs above, its embankment covers the ground trackside.gd would stand pieces on.
+func bank_surface(at: Vector3, s: float) -> Vector3:
+	var nearest := -1
+	var best := INF
+	# Every fourth point, 8 m apart, is near enough to find the embankment.
+	for i in range(0,centres.size()-1,4):
+		if absf(wrapf(i*STEP-s,-length_m*0.5,length_m*0.5))<150.0: continue
+		var gap := Vector2(centres[i].x-at.x,centres[i].z-at.z).length_squared()
+		if gap<best:
+			best = gap
+			nearest = i
+	# Refined along the road from that point.
+	var other := nearest*STEP
+	other += clampf((at-road(other)).dot(direction(other)),-4.0,4.0)
+	var lane := (at-road(other)).dot(across(other))
+	if absf(lane)<embankment_reach_at(other,signf(lane)): at.y = maxf(at.y,verge_floor(other,lane).y)
+	return at
+
+# Crowds on the high grass banks left of the infield loops, with flags and a few tents.
+func build_bank_crowds(dressing: Dressing) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1943
+	for patch: Array in [[2170.0,2290.0],[2340.0,2450.0],[2520.0,2610.0],[2650.0,2760.0]]:
+		var s: float = patch[0]
+		while s<patch[1]:
+			var depth := 22.0
+			while depth<64.0:
+				var at := s+rng.randf_range(-0.6,0.6)
+				var lane := -(depth+rng.randf_range(-0.7,0.7))
+				var spot := dressing.frame(at,lane)
+				spot.origin = bank_surface(spot.origin,at)
+				if rng.randf()<0.6 and bank_free(dressing,spot,Vector2(0.4,0.4)):
+					var look := Basis(Vector3.UP,PI*0.5+rng.randf_range(-0.5,0.5))
+					scenery.add(dressing.person,Transform3D(spot.basis*look.scaled(Vector3(1,rng.randf_range(0.9,1.1),1)),spot.origin),dressing.people,
+						GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,Trackside.SHIRTS[rng.randi_range(0,Trackside.SHIRTS.size()-1)],0.0,-1.0,true)
+				depth += 2.2
+			s += 1.6
+		for i in range(12):
+			var at := rng.randf_range(patch[0],patch[1])
+			var lane := -rng.randf_range(23.0,62.0)
+			var pole := dressing.frame(at,lane)
+			pole.origin = bank_surface(pole.origin,at)
+			if not bank_free(dressing,pole,Vector2(0.3,0.3)): continue
+			dressing.put(pole,Vector3(0,2.0,0),Vector3(0.08,4.0,0.08),Color("#8a9194"),true)
+			scenery.add_box(Vector3(1.6,1.0,0.03),pole*Transform3D(Basis.IDENTITY,Vector3(0.84,3.5,0)),dressing.flags,
+				GeometryInstance3D.SHADOW_CASTING_SETTING_ON,false,Trackside.SHIRTS[rng.randi_range(2,Trackside.SHIRTS.size()-1)])
+		# Keeps the woodland off the crowd; the slopes are planted below.
+		landmark_zones.append(Vector3(patch[0],patch[1],-1.0))
+	crowd_spots.append(dressing.ground(2400.0,-34.0)+Vector3.UP*2.0)
+	plant_banks(dressing,rng)
+
+# Bushes and small trees on the upper slopes, above most of the crowd and in the gaps in it.
+func plant_banks(dressing: Dressing, rng: RandomNumberGenerator) -> void:
+	var wood := Woodland.new(self,rng,tree_material)
+	var s := 2160.0
+	while s<2770.0:
+		var depth := 28.0
+		while depth<80.0:
+			var at := s+rng.randf_range(-1.8,1.8)
+			var spot := dressing.frame(at,-(depth+rng.randf_range(-1.8,1.8)))
+			spot.origin = bank_surface(spot.origin,at)
+			depth += 4.5
+			# Only where the ground has risen well above the road.
+			var roll := rng.randf()
+			if roll>0.42 or spot.origin.y-road(at).y<2.5 or not bank_free(dressing,spot,Vector2(0.8,0.8)): continue
+			var kind := "bush" if roll<0.3 else ("palm" if roll<0.33 else "broadleaf")
+			var height := rng.randf_range(1.2,2.4) if kind=="bush" else rng.randf_range(4.5,7.5)
+			var width: float = height*Woodland.SPECIES[kind].width
+			var light := rng.randf_range(0.8,1.0)
+			scenery.add(wood.models[kind],Transform3D(Basis(Vector3.UP,rng.randf_range(0,TAU)).scaled(Vector3(width,height,width)),spot.origin+Vector3.DOWN*0.3),
+				tree_material,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,Color(light,light,light*0.94),0.0,400.0,kind=="bush")
+		s += 5.0
+
 # Hillside neighbourhoods of São Paulo pressed up to the circuit's edge: small houses of two
 # and three storeys, packed close in bright paint and bare brick with flat roofs, climbing the
 # slopes beyond Curva do Sol and outside Ferradura and Laranjinha.
@@ -228,22 +344,39 @@ const HOUSE_COLOURS := [Color("#e07a5f"),Color("#f2cc8f"),Color("#81b29a"),Color
 	Color("#b5654a"),Color("#a85544"),Color("#f4a259"),Color("#d16ba5"),Color("#c9c2b2")]
 func build_neighbourhoods() -> void:
 	var houses := Town.new(self,1941)
+	# Houses keep off the stands already built.
+	var built := Trackside.new(self)
+	gather_boxes(self)
+	built.mark_taken()
+	for rects: Array in built.taken.values():
+		for rect: Rect2 in rects: houses.claim(rect)
 	houses.wall_colours = HOUSE_COLOURS
 	houses.pitched_share = 0.0
 	houses.floors = Vector2i(1,3)
 	houses.tall_share = 0.0
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1942
-	for patch: Array in [[bends[1].y-40.0,bends[2].x-160.0,outside_of(bends[1])],
-			[bends[3].x-60.0,bends[4].y+40.0,outside_of(bends[3])]]:
+	# [from, to, side, nearest lane]
+	for patch: Array in [[bends[1].y-40.0,bends[2].x-160.0,outside_of(bends[1]),62.0],
+			[bends[3].x-60.0,bends[4].y+40.0,outside_of(bends[3]),62.0],
+			[CLIMB.x,CLIMB.y,-pit_side,52.0]]:
 		var s: float = patch[0]
+		var column := 0
 		while s<patch[1]:
-			var lane := 62.0
+			var lane: float = patch[3]+rng.randf_range(0.0,10.0)
+			var row := 0
 			while lane<210.0:
-				var p := road(s,float(patch[2])*(lane+rng.randf_range(-2.0,2.0)))
-				houses.plot(Vector2(p.x,p.z),rng.randf_range(7.0,11.0),rng.randf_range(8.0,12.0),atan2(-direction(s).x,-direction(s).z)+rng.randf_range(-0.15,0.15))
-				lane += rng.randf_range(11.0,14.0)
-			s += rng.randf_range(11.0,14.0)
+				# Plots stray from their rows and turn this way and that, with gaps for yards.
+				var p := road(s+rng.randf_range(-4.0,4.0),float(patch[2])*(lane+rng.randf_range(-4.0,4.0)))
+				if rng.randf()>0.12:
+					houses.plot(Vector2(p.x,p.z),rng.randf_range(6.0,12.0),rng.randf_range(7.0,13.0),atan2(-direction(s).x,-direction(s).z)+rng.randf_range(-0.45,0.45))
+				lane += rng.randf_range(10.0,15.0)
+				# A street every few houses up the slope.
+				row += 1
+				if row%4==0: lane += 8.0
+			# And streets running up it.
+			column += 1
+			s += rng.randf_range(10.0,14.0)+(9.0 if column%5==0 else 0.0)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:

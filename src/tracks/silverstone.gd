@@ -185,9 +185,53 @@ func build_scenery() -> void:
 	build_corner_stands()
 	build_landmarks()
 	build_farmland()
+	build_dressing()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1948
 	build_forest(rng,700)
+
+# Race-weekend dressing: stands at the corners that had none, walls with boards down the
+# straights, crowds on the grass before the braking zones, and villages of tents, buildings and
+# parked cars. It keeps off the hedged fields.
+const Dressing := preload("res://src/tracks/dressing.gd")
+func build_dressing() -> void:
+	for i: int in [0,3,5,12,13]:
+		var bend: Vector2 = bends[i]
+		var side := outside_of(bend)
+		var s := bend.x-60.0
+		var k := 0
+		while s<bend.y+10.0:
+			if not in_landmark_zone(s,side) and tree_allowed(verge_floor(s,side*42.0)):
+				grandstand(s,side*30.0,27,7 if k%3==1 else 5,STAND_BLUE if k%2==0 else Color("#f1f1ec"),k%3==1,true)
+			s += 33.0
+			k += 1
+		crowd_spots.append(verge_floor((bend.x+bend.y)*0.5,side*34.0)+Vector3.UP*3.0)
+	gather_boxes(self)
+	var dressing := Dressing.new(self)
+	dressing.mark_taken()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1951
+	# Stands behind the walls on the longer straights.
+	for straight: Array in dressing.wall_straights():
+		var from: float = straight[0]
+		var to: float = straight[1]
+		var side: float = straight[2]
+		if to-from<300.0: continue
+		for k in range(5):
+			var at := lerpf(from,to,0.5)+(k-2)*34.0
+			if not in_landmark_zone(at,side) and tree_allowed(verge_floor(at,side*42.0)):
+				grandstand(at,side*28.0,30,6,STAND_BLUE if k%2==0 else Color("#b8423a"),k==2,true)
+		crowd_spots.append(verge_floor(lerpf(from,to,0.5),side*32.0)+Vector3.UP*3.0)
+	gather_boxes(self)
+	dressing = Dressing.new(self)
+	dressing.mark_taken()
+	# Crowds along both sides on the way into each bend.
+	for i in range(1,bends.size()):
+		for side: float in [-1.0,1.0]:
+			var from := maxf(bends[i-1].y+20.0,bends[i].x-150.0)
+			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
+	dressing.villages(rng,tree_allowed,Color("#e4e0d4"),Color("#3d4f86"))
+	dressing.fill_infield(1952,tree_allowed,Color("#e4e0d4"),Color("#3d4f86"))
 
 const STAND_BLUE := Color("#465b88")
 

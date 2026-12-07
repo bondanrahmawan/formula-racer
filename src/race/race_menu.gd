@@ -44,7 +44,7 @@ const OPTIONS := {
 }
 # The row on the parent page that a page is reached from, for Back when no page opened it.
 const PARENT_ROW := {"settings":"settings","controls":"remap","circuits":"circuit","teams":"team","setup":"setup","driver":"driver","race_options":"race_options","credits":"credits","school":"school","history":"history","standings":"standings","new_season":"championship"}
-const CREDITS := "Car models, scenery and audio created for Formula Racer. Monza, Spa, Suzuka, Imola, Interlagos, Silverstone, Monaco, Zandvoort, Mexico City, Bahrain, Jeddah, Red Bull Ring, Circuit of the Americas, Hungaroring, Barcelona-Catalunya, Montreal, Albert Park, Las Vegas, Baku, Singapore and Abu Dhabi layouts adapted from Tomislav Bacinger’s f1-circuits maps. Spa elevations follow the circuit operator’s published altitude markers. Imola elevations and the altitudes of Monza and Silverstone come from EU-DEM, produced using Copernicus data and information funded by the European Union. Zandvoort elevations come from AHN, the Dutch national height model (Rijkswaterstaat and the water boards, CC0), read through PDOK. Interlagos, Mexico City, Bahrain, Albert Park and Baku elevations and Suzuka's altitude come from NASA SRTM data. Red Bull Ring elevations come from the Austrian digital terrain model, © offene Daten Österreichs – Digitales Geländemodell (DGM) Österreich, CC BY 4.0, read through the Mapzen terrain tiles. Circuit of the Americas and Las Vegas elevations come from USGS 3DEP. Hungaroring elevations come from EU-DEM. Barcelona-Catalunya elevations come from the Spanish national terrain model MDT05, © Instituto Geográfico Nacional, CC BY 4.0. Montreal's height comes from the Canadian Digital Elevation Model (Natural Resources Canada, Open Government Licence – Canada), and its shoreline, lakes and buildings from OpenStreetMap, © OpenStreetMap contributors, ODbL. The outline of Albert Park Lake, the buildings of Las Vegas, Baku's coastline and the outlines of its Old City, Maiden Tower and Government House, the buildings and water of Singapore, and the buildings, water and pontoons around Yas Marina also come from OpenStreetMap. EU-DEM, SRTM and 3DEP were sampled through OpenTopoData."
+const CREDITS := "Car models, scenery and audio created for Formula Racer. Monza, Spa, Suzuka, Imola, Interlagos, Silverstone, Monaco, Zandvoort, Mexico City, Bahrain, Jeddah, Red Bull Ring, Circuit of the Americas, Hungaroring, Barcelona-Catalunya, Montreal, Albert Park, Las Vegas, Baku, Singapore, Abu Dhabi and Shanghai layouts adapted from Tomislav Bacinger’s f1-circuits maps. Spa elevations follow the circuit operator’s published altitude markers. Imola elevations and the altitudes of Monza and Silverstone come from EU-DEM, produced using Copernicus data and information funded by the European Union. Zandvoort elevations come from AHN, the Dutch national height model (Rijkswaterstaat and the water boards, CC0), read through PDOK. Interlagos, Mexico City, Bahrain, Albert Park and Baku elevations and Suzuka's altitude come from NASA SRTM data. Red Bull Ring elevations come from the Austrian digital terrain model, © offene Daten Österreichs – Digitales Geländemodell (DGM) Österreich, CC BY 4.0, read through the Mapzen terrain tiles. Circuit of the Americas and Las Vegas elevations come from USGS 3DEP. Hungaroring elevations come from EU-DEM. Barcelona-Catalunya elevations come from the Spanish national terrain model MDT05, © Instituto Geográfico Nacional, CC BY 4.0. Montreal's height comes from the Canadian Digital Elevation Model (Natural Resources Canada, Open Government Licence – Canada), and its shoreline, lakes and buildings from OpenStreetMap, © OpenStreetMap contributors, ODbL. The outline of Albert Park Lake, the buildings of Las Vegas, Baku's coastline and the outlines of its Old City, Maiden Tower and Government House, the buildings and water of Singapore, the buildings, water and pontoons around Yas Marina, and the buildings and lakes around the Shanghai International Circuit also come from OpenStreetMap. EU-DEM, SRTM and 3DEP were sampled through OpenTopoData."
 var profile: Profile
 var backdrop := ColorRect.new()
 var column := VBoxContainer.new()
@@ -111,9 +111,18 @@ class Logo extends Control:
 			var x := 2.0+k*9.0
 			draw_colored_polygon(PackedVector2Array([Vector2(x+12,y),Vector2(x+74,y),Vector2(x+68,y+10),Vector2(x+6,y+10)]),colours[k])
 		draw_string(font,Vector2(102,40),"FORMULA RACER",HORIZONTAL_ALIGNMENT_LEFT,-1,36,Color("#fff2d2"))
-		draw_string(font,Vector2(104,60),"TWENTY-ONE CIRCUITS  ·  ONE SEASON",HORIZONTAL_ALIGNMENT_LEFT,-1,13,Color("#ffcb64"))
+		draw_string(font,Vector2(104,60),"TWENTY-TWO CIRCUITS  ·  ONE SEASON",HORIZONTAL_ALIGNMENT_LEFT,-1,13,Color("#ffcb64"))
 
 # Set by the race: the selected circuit's usual setup, and what the driver's setup gives.
+# Pages built elsewhere (the online lobby's), by name, with their titles; rows added to the home
+# page after the ways to drive; and whether this computer is a player in someone else's lobby,
+# whose races only the host restarts.
+var extra_pages := {}
+var extra_titles := {}
+var home_rows := Callable()
+var guest := false
+# Whether the race goes on behind the menu (online): replays would take over its cars.
+var live := func() -> bool: return false
 var usual_setup := func() -> Dictionary: return CarSetup.base()
 var setup_report := func() -> String: return ""
 
@@ -445,7 +454,7 @@ func build(which: String, restore_scroll := -1) -> void:
 		column.add_child(logo)
 	else:
 		text_row("FORMULA RACER",16,GOLD)
-		heading = text_row(TITLES.get(page,"Formula Racer"),39,CREAM)
+		heading = text_row(TITLES.get(page,extra_titles.get(page,"Formula Racer")),39,CREAM)
 		heading.add_theme_font_override("font",heavy)
 	if notice!="":
 		text_row(notice,16,GOLD)
@@ -457,11 +466,11 @@ func build(which: String, restore_scroll := -1) -> void:
 		"pause":
 			return_page = "pause"
 			command("Resume","resume")
-			if replay_ready.call(): command("Replay last 30 seconds","replay")
-			if crash_ready.call(): command("Replay the last crash","replay_crash")
+			if replay_ready.call() and not live.call(): command("Replay last 30 seconds","replay")
+			if crash_ready.call() and not live.call(): command("Replay the last crash","replay_crash")
 			if mode!="school": command("Return car to track","recover")
 			if championship and rounds_scored()>0: link("Championship standings   ›","standings","standings")
-			if not (championship and mode=="race"): command("Restart session","restart")
+			if not (championship and mode=="race") and not guest: command("Restart session","restart")
 			if mode=="trial": command("Finish Time Trial","end_trial")
 			if mode=="qualify": command("Finish qualifying","end_qualifying")
 			link("Settings   ›","settings","settings")
@@ -553,6 +562,8 @@ func build(which: String, restore_scroll := -1) -> void:
 				notices.append(license_name+"\n"+str(license_texts[license_name]))
 			licenses.text = "\n\n".join(notices)
 			column.add_child(licenses)
+		_:
+			if extra_pages.has(page): extra_pages[page].call()
 	strip = null
 	# Focus: the row asked for, else the page's own choice, else its first row.
 	var focused := column.get_viewport().gui_get_focus_owner()
@@ -591,6 +602,7 @@ func build_home() -> void:
 	command(func(): return "Time Trial   ·   best "+Profile.clock_time(profile.best) if profile.best>0 else "Time Trial   ·   Solo laps","trial","trial","Solo laps on the selected circuit against your personal best, with the delta on screen.")
 	command("Opening-sector sprint","sprint","sprint","Race the same grid to the gold stripe after the opening corners.")
 	command("Driving school   ·   3 challenges","school_menu","school","Three short challenges on the selected circuit against a target time, always in the dry.")
+	if home_rows.is_valid(): home_rows.call()
 	section("WEEKEND")
 	link(func(): return "Circuit    "+str(Profile.CIRCUITS[profile.circuit])+"   ›","circuits","circuit","Quick Race, Time Trial, the sprint and the driving school use this circuit.")
 	link(race_summary,"race_options","race_options","Field, starting tyres, laps, qualifying, weather, time of day and rival skill.")
@@ -712,10 +724,12 @@ func build_results() -> void:
 	elif championship:
 		if season_next!="": command("Next round   ·   "+season_next,"championship")
 		if not profile.championship_history.is_empty(): button("Championship history",open_history,"history")
+	elif guest and mode=="race":
+		text_row("The next race starts when the host starts it.",17,GOLD)
 	else:
 		command("Race again" if mode!="trial" else "Drive again","restart")
-	if mode!="school" and replay_ready.call(): command("Watch replay","replay","","The last 30 seconds again from beside the track.")
-	if mode!="school" and crash_ready.call(): command("Replay the last crash","replay_crash")
+	if mode!="school" and replay_ready.call() and not live.call(): command("Watch replay","replay","","The last 30 seconds again from beside the track.")
+	if mode!="school" and crash_ready.call() and not live.call(): command("Replay the last crash","replay_crash")
 	if not (championship and mode=="race" and awaiting!=""): command("Main menu","home")
 
 func play_ui(kind: String) -> void:

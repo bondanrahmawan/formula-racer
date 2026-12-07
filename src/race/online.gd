@@ -1,0 +1,722 @@
+extends Node
+
+# Online racing. One computer hosts a lobby and races as usual, with the rival AI in every other
+# car. Players join it through a WebSocket, usually over a Cloudflare quick tunnel that this
+# computer opens itself. A player who joins waits until the host starts the next Quick Race and
+# then takes over a rival's car near the back of the grid; between races they keep it.
+#
+# Each computer drives its own car and sends its state 30 times a second. The host sends every
+# player the states of all the other cars: the AI's and the other players'. A car driven
+# elsewhere is drawn from those states by RemoteDriver.
+#
+# Each player's computer numbers the cars as if it hosted: its own car is 0. The host's car
+# number seat is car 0 there, and the host's cars before it move up one place.
+#
+# Messages: text frames carry JSON for the lobby, binary frames carry car states.
+#   guest -> host   hello {name, protocol}, left_race {}
+#   host -> guest   welcome {host, you}, lobby {status, players}, race {...}, ended {reason},
+#                   refused {reason}
+#   both ways       states: kind STATES, the race number (u16), a count, then for each car its
+#                   number on the sender's grid, a flags byte (bit 0: on track) and the state
+#                   (see write_state()). States from another race than the one under way are
+#                   dropped: they would upset the matching of the two clocks.
+
+const Profile := preload("res://src/data/driver_profile.gd")
+const Teams := preload("res://src/data/team_grid.gd")
+const Menu := preload("res://src/race/race_menu.gd")
+
+const PROTOCOL := 1
+const PORT := 8787
+const SEND_EVERY := 1.0/30.0
+const LOBBY_EVERY := 1.0
+# A connection that has not said hello by then is closed.
+const HELLO_WITHIN := 10.0
+const CONNECT_WITHIN := 15.0
+const MOST_PEERS := 12
+const TUNNEL_WITHIN := 40.0
+const STATES := 1
+# A state's bytes before its look values; a state carries at most MOST_LOOK of them.
+const STATE_BYTES := 80
+const MOST_LOOK := 32
+# Positions further than this from the circuit's origin, and speeds above this, are refused.
+const FURTHEST := 100000.0
+const FASTEST := 300.0
+const SETTINGS := "user://online.cfg"
+
+enum Role { OFF, HOST, GUEST }
+
+var race: Node
+var port := PORT
+var role := Role.OFF
+var clock := 0.0
+var send_clock := 0.0
+var lobby_clock := 0.0
+var dirty := false
+# The race under way: the host numbers each race it shares, and car states carry the number.
+var session := 0
+
+# Hosting: the players in the order they joined, and the tunnel.
+var server: TCPServer
+var peers: Array[Dictionary] = []
+var next_id := 1
+var tunnel_pid := -1
+var tunnel_log := ""
+var tunnel_url := ""
+var tunnel_note := ""
+var tunnel_since := 0.0
+var tunnel_checked := 0.0
+
+# Joining.
+var socket: WebSocketPeer
+var address := ""
+var opened := false
+var connect_since := 0.0
+var seat := -1
+var host_name := ""
+var lobby := {}
+var in_race := false
+var guest_note := ""
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	var saved := ConfigFile.new()
+	if saved.load(SETTINGS)==OK: address = str(saved.get_value("join","address",""))
+
+func _exit_tree() -> void:
+	if role==Role.HOST: stop_hosting()
+	elif role==Role.GUEST: leave("")
+	stop_tunnel()
+
+func _process(dt: float) -> void:
+	clock += dt
+	match role:
+		Role.HOST: poll_host(dt)
+		Role.GUEST: poll_guest(dt)
+	if dirty and is_instance_valid(race) and race.menu.visible:
+		dirty = false
+		race.menu.refresh()
+
+func is_host() -> bool:
+	return role==Role.HOST
+
+func is_guest() -> bool:
+	return role==Role.GUEST
+
+# This computer is in a race shared with others: it keeps running behind the menus.
+func shared_race() -> bool:
+	if not is_instance_valid(race) or not race.session_active: return false
+	match role:
+		Role.HOST: return race.mode=="race" and not race.championship and seated()>0
+		Role.GUEST: return in_race
+	return false
+
+func seated() -> int:
+	return peers.filter(func(peer: Dictionary) -> bool: return peer.seat>0).size()
+
+func greeted() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for peer in peers: if peer.greeted: out.append(peer)
+	return out
+
+# Host car number to this guest's, and back.
+static func to_guest(h: int, own: int) -> int:
+	if h==own: return 0
+	return h+1 if h<own else h
+
+static func to_host(c: int, own: int) -> int:
+	if c==0: return own
+	return c-1 if c<=own else c
+
+# --- Hosting ---------------------------------------------------------------------------------
+
+# Opens the lobby; with tunnel, also a Cloudflare quick tunnel to it. Returns why it could not.
+func host(tunnel := true) -> String:
+	if role!=Role.OFF: return "Already online"
+	server = TCPServer.new()
+	# Only this computer can reach the port: players come in through the tunnel.
+	if server.listen(port,"127.0.0.1")!=OK:
+		server = null
+		return "Port %d is already in use on this computer" % port
+	role = Role.HOST
+	peers.clear()
+	tunnel_url = ""
+	tunnel_note = ""
+	if tunnel: start_tunnel()
+	race.menu.guest = false
+	dirty = true
+	return ""
+
+func stop_hosting() -> void:
+	if role!=Role.HOST: return
+	for peer in peers.duplicate():
+		send_text(peer.socket,{"type":"ended","reason":"The host closed the lobby"})
+		peer.socket.close(1000,"The host closed the lobby")
+		peer.socket.poll()
+		drop(peer,"")
+	server.stop()
+	server = null
+	stop_tunnel()
+	role = Role.OFF
+	dirty = true
+
+func cloudflared_path() -> String:
+	var file := "cloudflared.exe" if OS.get_name()=="Windows" else "cloudflared"
+	for folder in [OS.get_executable_path().get_base_dir(),ProjectSettings.globalize_path("res://.tools")]:
+		var path: String = folder.path_join(file)
+		if FileAccess.file_exists(path): return path
+	return ""
+
+func start_tunnel() -> void:
+	var path := cloudflared_path()
+	if path=="":
+		tunnel_note = "cloudflared was not found next to the game, so only this computer can join, at localhost:%d." % port
+		return
+	tunnel_log = OS.get_user_data_dir().path_join("tunnel.log")
+	if FileAccess.file_exists(tunnel_log): DirAccess.remove_absolute(tunnel_log)
+	tunnel_pid = OS.create_process(path,["tunnel","--no-autoupdate","--url","http://127.0.0.1:%d" % port,"--logfile",tunnel_log])
+	tunnel_since = clock
+	tunnel_note = "Opening a tunnel…" if tunnel_pid>0 else "cloudflared would not start."
+
+func stop_tunnel() -> void:
+	if tunnel_pid>0 and OS.is_process_running(tunnel_pid): OS.kill(tunnel_pid)
+	tunnel_pid = -1
+	tunnel_url = ""
+
+# cloudflared writes the quick tunnel's address to its log once the tunnel is up.
+func watch_tunnel() -> void:
+	if tunnel_pid<=0 or tunnel_url!="" or clock-tunnel_checked<0.5: return
+	tunnel_checked = clock
+	if not OS.is_process_running(tunnel_pid):
+		tunnel_pid = -1
+		tunnel_note = "The tunnel closed. Check the internet connection, then host again."
+		dirty = true
+		return
+	var text := FileAccess.get_file_as_string(tunnel_log)
+	var found := RegEx.create_from_string("https://([a-z0-9-]+)\\.trycloudflare\\.com").search_all(text)
+	for match_ in found:
+		if match_.get_string(1)!="api":
+			tunnel_url = match_.get_string()
+			tunnel_note = ""
+			dirty = true
+			return
+	if clock-tunnel_since>TUNNEL_WITHIN:
+		stop_tunnel()
+		tunnel_note = "The tunnel did not open. Check the internet connection, then host again."
+		dirty = true
+
+func poll_host(dt: float) -> void:
+	watch_tunnel()
+	while server.is_connection_available():
+		var tcp := server.take_connection()
+		if peers.size()>=MOST_PEERS:
+			tcp.disconnect_from_host()
+			continue
+		var ws := WebSocketPeer.new()
+		if ws.accept_stream(tcp)!=OK: continue
+		peers.append({"socket":ws,"id":next_id,"name":"","seat":-1,"greeted":false,"since":clock,"open":false})
+		next_id += 1
+	for peer in peers.duplicate():
+		var ws: WebSocketPeer = peer.socket
+		ws.poll()
+		match ws.get_ready_state():
+			WebSocketPeer.STATE_OPEN:
+				if not peer.open:
+					peer.open = true
+					ws.set_no_delay(true)
+				while ws.get_available_packet_count()>0 and peers.has(peer):
+					var data := ws.get_packet()
+					if ws.was_string_packet(): host_text(peer,data.get_string_from_utf8())
+					else: host_states(peer,data)
+			WebSocketPeer.STATE_CLOSED:
+				drop(peer,"%s left" % peer.name if peer.greeted else "")
+				continue
+		if peers.has(peer) and not peer.greeted and clock-peer.since>HELLO_WITHIN:
+			ws.close(1000,"No hello")
+			drop(peer,"")
+	send_clock += dt
+	if send_clock>=SEND_EVERY:
+		send_clock = fmod(send_clock,SEND_EVERY)
+		if shared_race(): send_field()
+	lobby_clock += dt
+	if lobby_clock>=LOBBY_EVERY:
+		lobby_clock = 0.0
+		for peer in greeted():
+			if not (peer.seat>0 and shared_race()): send_lobby(peer)
+		dirty = true
+
+func host_text(peer: Dictionary, text: String) -> void:
+	if text.length()>4096: return
+	var message: Variant = JSON.parse_string(text)
+	if not message is Dictionary: return
+	match str(message.get("type","")):
+		"hello":
+			if peer.greeted: return
+			if int(message.get("protocol",0))!=PROTOCOL:
+				send_text(peer.socket,{"type":"refused","reason":"The host runs another version of the game"})
+				peer.socket.close(1000,"Another version")
+				return
+			peer.name = unique_name(Profile.clean_name(str(message.get("name",""))),peer.id)
+			peer.greeted = true
+			send_text(peer.socket,{"type":"welcome","host":host_label(),"you":peer.name})
+			send_lobby(peer)
+			if race.session_active: race.notify_driver("%s joined · waiting for the next race" % peer.name)
+			dirty = true
+		"left_race":
+			if peer.seat>0:
+				release(peer)
+				if race.session_active: race.notify_driver("%s left the race · the AI drives on" % peer.name)
+				send_lobby(peer)
+				dirty = true
+
+# The host as players see them: their driver name, or "Host" when they have not set one.
+func host_label() -> String:
+	return race.profile.driver_name if race.profile.driver_name!="" else "Host"
+
+func unique_name(wanted: String, id: int) -> String:
+	var name := wanted if wanted!="" and wanted!="You" else "Player %d" % (id+1)
+	var taken := [host_label(),"You"]
+	for peer in peers: if peer.greeted: taken.append(peer.name)
+	var stem := name.left(Profile.NAME_LENGTH-2)
+	var n := 2
+	while name in taken:
+		name = "%s %d" % [stem,n]
+		n += 1
+	return name
+
+func host_states(peer: Dictionary, data: PackedByteArray) -> void:
+	if peer.seat<=0 or not race.session_active or not race.is_remote(peer.seat): return
+	for entry in read_states(data,session):
+		# A player sends only their own car.
+		if entry.car!=0: continue
+		receive(peer.seat,entry)
+
+# A player leaves the lobby: the AI takes their car back where it is.
+func drop(peer: Dictionary, note: String) -> void:
+	release(peer)
+	peers.erase(peer)
+	if note!="" and race.session_active: race.notify_driver(note)
+	dirty = true
+
+func release(peer: Dictionary) -> void:
+	if peer.seat>0 and peer.seat<race.cars.size():
+		race.hand_to_ai(peer.seat)
+		race.set_shown_name(peer.seat,"")
+	peer.seat = -1
+
+# Called as a session starts, once the field is set and before the cars are placed. A Quick
+# Race seats every waiting player in a rival's car, the lowest-numbered first: online there is
+# no qualifying, and those start at the back of the grid beside the host's car 0. Other
+# sessions are the host's alone.
+func before_grid() -> void:
+	match role:
+		Role.HOST:
+			var shared: bool = race.mode=="race" and not race.championship
+			var n: int = race.cars.size()
+			var taken := {}
+			for peer in greeted():
+				if shared and peer.seat>0 and peer.seat<n and not taken.has(peer.seat): taken[peer.seat] = true
+				elif peer.seat>0:
+					if peer.seat<n: race.hand_to_ai(peer.seat)
+					peer.seat = -1
+			if shared:
+				for peer in greeted():
+					if peer.seat>0: continue
+					for s in range(1,n):
+						if not taken.has(s):
+							peer.seat = s
+							taken[s] = true
+							break
+			for i in range(1,n):
+				if taken.has(i): race.hand_to_remote(i)
+				else: race.hand_to_ai(i)
+			race.shown_names.clear()
+			for peer in greeted():
+				if peer.seat>0: race.set_shown_name(peer.seat,peer.name)
+			for i in range(1,n):
+				if not taken.has(i): race.set_shown_name(i,"")
+		Role.GUEST:
+			if in_race:
+				for i in range(1,race.cars.size()): race.hand_to_remote(i)
+
+# Called once the cars stand on the grid: every seated player gets the race.
+func after_grid() -> void:
+	if role!=Role.HOST: return
+	var shared: bool = race.mode=="race" and not race.championship
+	session = (session+1)%65536
+	for peer in greeted():
+		if shared and peer.seat>0: send_text(peer.socket,race_setup(peer))
+		else: send_lobby(peer)
+	dirty = true
+
+func race_setup(peer: Dictionary) -> Dictionary:
+	var names := {"0":host_label()}
+	for other in greeted():
+		if other.seat>0 and other!=peer: names[str(other.seat)] = other.name
+	var slots := []
+	for i in range(race.cars.size()): slots.append(race.grid_slot(i))
+	var wind: Vector3 = race.session_wind
+	return {"type":"race","session":session,"circuit":race.profile.circuit,"laps":race.race_laps,"teams":race.team_ids,"seat":peer.seat,
+		"names":names,"slots":slots,"wet":race.session_wet,"air":race.session_air_offset,"wind":[wind.x,wind.y,wind.z],
+		"night":race.night,"countdown":race.countdown_total,"rain_change":race.rain_change_at}
+
+# The host leaves a session: players racing in it are told; they keep their cars for the next.
+func session_ended() -> void:
+	match role:
+		Role.HOST:
+			for peer in greeted():
+				if peer.seat>0:
+					send_text(peer.socket,{"type":"ended","reason":"The host left the race"})
+					send_lobby(peer)
+		Role.GUEST:
+			if in_race:
+				in_race = false
+				send_text(socket,{"type":"left_race"})
+			race.leave_online_setup()
+
+func send_lobby(peer: Dictionary) -> void:
+	var players := [host_label()+"  ·  host"]
+	for other in greeted(): players.append(other.name+("  ·  racing" if other.seat>0 and shared_race() else ""))
+	var waiting := "You join the next Quick Race in a rival's car." if race.cars.size()>1 else "The host's field has no rival car to take."
+	send_text(peer.socket,{"type":"lobby","status":host_status(),"next":waiting,"players":players})
+
+func host_status() -> String:
+	if not race.session_active: return "The host is in the menu"
+	var place := str(Profile.CIRCUITS.get(race.profile.circuit,""))
+	match race.mode:
+		"race":
+			if race.championship: return "The host is racing a championship round at %s" % place
+			var lap: int = clampi(race.clocks[0].lap if not race.clocks.is_empty() else 1,1,race.race_laps)
+			return "Race at %s  ·  lap %d of %d" % [place,lap,race.race_laps]
+		"trial": return "The host is in Time Trial at %s" % place
+		"qualify": return "The host is qualifying at %s" % place
+		"sprint": return "The host is in an opening-sector sprint at %s" % place
+		"school": return "The host is in the driving school"
+	return "The host is driving"
+
+# Every player gets the states of all cars but their own, numbered as the host numbers them.
+func send_field() -> void:
+	var states := []
+	for i in range(race.cars.size()):
+		states.append({"car":i,"shown":race.cars[i].visible,"state":race.cars[i].snapshot(race.race_clock())})
+	for peer in greeted():
+		if peer.seat<=0: continue
+		var own: int = peer.seat
+		peer.socket.send(write_states(session,states.filter(func(entry: Dictionary) -> bool: return entry.car!=own)),WebSocketPeer.WRITE_MODE_BINARY)
+
+# --- Joining ---------------------------------------------------------------------------------
+
+# A host's address as a WebSocket URL: a tunnel's https address, or a local one.
+static func socket_url(text: String) -> String:
+	var url := text.strip_edges()
+	if url.begins_with("https://"): url = "wss://"+url.substr(8)
+	elif url.begins_with("http://"): url = "ws://"+url.substr(7)
+	elif not (url.begins_with("ws://") or url.begins_with("wss://")):
+		var place := url.get_slice("/",0)
+		var local := place.begins_with("localhost") or place.begins_with("127.")
+		if local and not place.contains(":"): url = url.replace(place,"%s:%d" % [place,PORT])
+		url = ("ws://" if local else "wss://")+url
+	# The lobby listens on 127.0.0.1 only; localhost may name the IPv6 address first.
+	if url.begins_with("ws://localhost"): url = "ws://127.0.0.1"+url.substr(14)
+	return url
+
+func join(text: String) -> String:
+	if role!=Role.OFF: return "Already online"
+	var url := socket_url(text)
+	if url.length()<8: return "Type the address the host sent you"
+	socket = WebSocketPeer.new()
+	if socket.connect_to_url(url)!=OK: return "That address cannot be used"
+	address = text.strip_edges()
+	var saved := ConfigFile.new()
+	saved.set_value("join","address",address)
+	saved.save(SETTINGS)
+	role = Role.GUEST
+	opened = false
+	connect_since = clock
+	seat = -1
+	host_name = ""
+	lobby = {}
+	in_race = false
+	guest_note = "Connecting to the host…"
+	race.menu.guest = true
+	dirty = true
+	return ""
+
+func leave(note: String) -> void:
+	if role!=Role.GUEST: return
+	socket.close(1000,"Left the lobby")
+	socket.poll()
+	role = Role.OFF
+	race.menu.guest = false
+	var was_racing := in_race
+	in_race = false
+	guest_note = note
+	race.leave_online_setup()
+	if was_racing and race.session_active and not race.finished: race.online_ended(note)
+	dirty = true
+
+func poll_guest(dt: float) -> void:
+	socket.poll()
+	match socket.get_ready_state():
+		WebSocketPeer.STATE_CONNECTING:
+			if clock-connect_since>CONNECT_WITHIN:
+				leave("Could not reach the host. Check the address and that the host is still hosting.")
+			return
+		WebSocketPeer.STATE_OPEN:
+			if not opened:
+				opened = true
+				socket.set_no_delay(true)
+				send_text(socket,{"type":"hello","protocol":PROTOCOL,"name":race.profile.driver_name})
+				guest_note = "Waiting for the host…"
+				dirty = true
+			while role==Role.GUEST and socket.get_available_packet_count()>0:
+				var data := socket.get_packet()
+				if socket.was_string_packet(): guest_text(data.get_string_from_utf8())
+				else: guest_states(data)
+		WebSocketPeer.STATE_CLOSED:
+			var reason := socket.get_close_reason()
+			if opened: leave("The connection to the host closed%s." % (": "+reason if reason!="" else ""))
+			else: leave("Could not reach the host. Check the address and that the host is still hosting.")
+			return
+	if role!=Role.GUEST: return
+	send_clock += dt
+	if send_clock>=SEND_EVERY:
+		send_clock = fmod(send_clock,SEND_EVERY)
+		if shared_race():
+			var car = race.cars[0]
+			socket.send(write_states(session,[{"car":0,"shown":car.visible,"state":car.snapshot(race.race_clock())}]),WebSocketPeer.WRITE_MODE_BINARY)
+
+func guest_text(text: String) -> void:
+	if text.length()>16384: return
+	var message: Variant = JSON.parse_string(text)
+	if not message is Dictionary: return
+	match str(message.get("type","")):
+		"welcome":
+			host_name = Profile.clean_name(str(message.get("host","")))
+			guest_note = ""
+			dirty = true
+		"lobby":
+			lobby = message
+			dirty = true
+		"refused":
+			leave(str(message.get("reason","The host refused the connection")).left(200))
+		"ended":
+			if in_race:
+				in_race = false
+				race.leave_online_setup()
+				if race.session_active and not race.finished: race.online_ended(str(message.get("reason","")).left(200))
+			dirty = true
+		"race":
+			var setup := guest_setup(message)
+			if setup.is_empty(): return
+			session = int(message.get("session",0))
+			in_race = true
+			race.start_online_race(setup)
+			dirty = true
+
+# The host's race as this computer runs it, or empty when the message does not make sense.
+func guest_setup(message: Dictionary) -> Dictionary:
+	var circuit := str(message.get("circuit",""))
+	var teams: Variant = message.get("teams")
+	var slots: Variant = message.get("slots")
+	if not Profile.CIRCUITS.has(circuit) or not teams is Array or not slots is Array: return {}
+	var n: int = teams.size()
+	if n<2 or n>Teams.NAMES.size() or slots.size()!=n: return {}
+	var own := int(message.get("seat",-1))
+	if own<1 or own>=n: return {}
+	var host_teams := []
+	for team: Variant in teams:
+		var t := int(team)
+		if t<0 or t>=Teams.NAMES.size() or t in host_teams: return {}
+		host_teams.append(t)
+	var order := []
+	var grid := []
+	grid.resize(n)
+	for c in range(n):
+		var h := to_host(c,own)
+		order.append(host_teams[h])
+		var slot := int(slots[h])
+		if slot<0 or slot>=n or grid[n-1-slot]!=null: return {}
+		grid[n-1-slot] = c
+	var names := {}
+	var sent: Variant = message.get("names",{})
+	if sent is Dictionary:
+		for key: Variant in sent:
+			var h := str(key).to_int()
+			if h>=0 and h<n and h!=own: names[to_guest(h,own)] = Profile.clean_name(str(sent[key]))
+	var wind: Variant = message.get("wind",[0,0,0])
+	var air := Vector3.ZERO
+	if wind is Array and wind.size()==3: air = Vector3(float(wind[0]),float(wind[1]),float(wind[2])).limit_length(20.0)
+	var grid_order: Array[int] = []
+	for c: Variant in grid: grid_order.append(int(c))
+	seat = own
+	return {"circuit":circuit,"teams":order,"grid_order":grid_order,"names":names,"laps":clampi(int(message.get("laps",3)),1,99),
+		"wet":bool(message.get("wet",false)),"air":clampf(float(message.get("air",0.0)),-20.0,20.0),"wind":air,
+		"night":bool(message.get("night",false)),"countdown":clampf(float(message.get("countdown",3.0)),3.0,6.0),
+		"rain_change":float(message.get("rain_change",-1.0))}
+
+func guest_states(data: PackedByteArray) -> void:
+	if not shared_race(): return
+	for entry in read_states(data,session):
+		var c := to_guest(entry.car,seat)
+		if c<=0 or c>=race.cars.size() or not race.is_remote(c): continue
+		receive(c,entry)
+
+func receive(i: int, entry: Dictionary) -> void:
+	var state: Dictionary = entry.state
+	race.remotes[i].observe(float(state.time),race.race_clock())
+	race.receive_remote(i,state)
+	if not entry.shown and race.cars[i].visible: race.withdraw_car(i)
+
+func send_text(ws: WebSocketPeer, message: Dictionary) -> void:
+	if ws.get_ready_state()==WebSocketPeer.STATE_OPEN: ws.send_text(JSON.stringify(message))
+
+# --- Car states on the wire ------------------------------------------------------------------
+
+static func write_states(race_number: int, entries: Array) -> PackedByteArray:
+	var out := StreamPeerBuffer.new()
+	out.big_endian = false
+	out.put_u8(STATES)
+	out.put_u16(race_number)
+	out.put_u8(entries.size())
+	for entry: Dictionary in entries:
+		out.put_u8(entry.car)
+		out.put_u8(1 if entry.shown else 0)
+		write_state(out,entry.state)
+	return out.data_array
+
+# Session time, position, heading, motion, engine and pedals, then the car's look (Car.look()).
+static func write_state(out: StreamPeerBuffer, state: Dictionary) -> void:
+	var pose: Transform3D = state.pose
+	var turn := pose.basis.get_rotation_quaternion()
+	out.put_double(state.time)
+	for value in [pose.origin.x,pose.origin.y,pose.origin.z,turn.x,turn.y,turn.z,turn.w]: out.put_float(value)
+	var velocity: Vector3 = state.velocity
+	var angular: Vector3 = state.angular
+	for value in [velocity.x,velocity.y,velocity.z,angular.x,angular.y,angular.z,state.rpm]: out.put_float(value)
+	out.put_8(clampi(int(state.gear),-128,127))
+	for value in [state.throttle,state.brake,state.steer]: out.put_float(value)
+	var look: PackedFloat32Array = state.look
+	out.put_u8(mini(look.size(),MOST_LOOK))
+	for k in range(mini(look.size(),MOST_LOOK)): out.put_float(look[k])
+
+# The states in a packet of this race; anything malformed ends the list there.
+static func read_states(data: PackedByteArray, race_number: int) -> Array[Dictionary]:
+	var entries: Array[Dictionary] = []
+	if data.size()<4 or data[0]!=STATES or data.decode_u16(1)!=race_number: return entries
+	var source := StreamPeerBuffer.new()
+	source.big_endian = false
+	source.data_array = data
+	source.seek(4)
+	for k in range(data[3]):
+		if source.get_available_bytes()<2+STATE_BYTES: break
+		var car := source.get_u8()
+		var shown := (source.get_u8()&1)==1
+		var state := read_state(source)
+		if state.is_empty(): break
+		entries.append({"car":car,"shown":shown,"state":state})
+	return entries
+
+static func read_state(source: StreamPeerBuffer) -> Dictionary:
+	var time := source.get_double()
+	var values := PackedFloat64Array()
+	for k in range(14): values.append(source.get_float())
+	var gear := source.get_8()
+	var pedals := PackedFloat64Array()
+	for k in range(3): pedals.append(source.get_float())
+	var count := source.get_u8()
+	if count>MOST_LOOK or source.get_available_bytes()<count*4: return {}
+	var look := PackedFloat32Array()
+	for k in range(count): look.append(source.get_float())
+	for value in values: if not is_finite(value): return {}
+	for value in pedals: if not is_finite(value): return {}
+	for value in look: if not is_finite(value): return {}
+	if not is_finite(time) or count<5+12: return {}
+	var origin := Vector3(values[0],values[1],values[2])
+	var turn := Quaternion(values[3],values[4],values[5],values[6])
+	var velocity := Vector3(values[7],values[8],values[9])
+	var angular := Vector3(values[10],values[11],values[12])
+	if origin.length()>FURTHEST or turn.length()<0.5 or velocity.length()>FASTEST or angular.length()>100.0: return {}
+	return {"time":time,"pose":Transform3D(Basis(turn.normalized()),origin),"velocity":velocity,"angular":angular,
+		"look":look,"rpm":clampf(values[13],0.0,30000.0),"gear":gear,"throttle":clampf(pedals[0],0.0,1.0),
+		"brake":clampf(pedals[1],0.0,1.0),"steer":clampf(pedals[2],-1.0,1.0)}
+
+# --- Menu pages ------------------------------------------------------------------------------
+
+func home_row() -> void:
+	race.menu.link(home_caption,"online","online",func(): return "Host a lobby for players over the internet, or join one." if role==Role.OFF else home_caption())
+
+func home_caption() -> String:
+	match role:
+		Role.HOST:
+			var count := greeted().size()
+			return "Online   ·   hosting   ·   %d %s   ›" % [count,"player" if count==1 else "players"]
+		Role.GUEST:
+			return "Online   ·   %s   ›" % ("racing" if in_race else "in %s's lobby" % host_name if host_name!="" else "connecting")
+	return "Online   ›"
+
+func build_online() -> void:
+	var menu = race.menu
+	match role:
+		Role.OFF:
+			if guest_note!="": menu.text_row(guest_note,16,Menu.GOLD)
+			menu.text_row("Race other players over the internet. The host's computer runs the race and the rival AI; each player drives their own car on their own computer.",16,Menu.CREAM)
+			menu.button("Host a lobby",func():
+				var problem := host()
+				if problem!="": guest_note = problem
+				menu.show_page("online")
+			,"online_host","Opens this computer to players through a Cloudflare tunnel. You race as usual; a player who joins waits for your next Quick Race, then takes a rival's car.")
+			menu.link("Join a lobby   ›","online_join","online_join","Join a host's lobby with the address they send you.")
+		Role.HOST:
+			menu.text_row(host_lines,17,Menu.CREAM)
+			menu.button("Copy address",func(): DisplayServer.clipboard_set(tunnel_url if tunnel_url!="" else "localhost:%d" % PORT),"online_copy","Send this address to the players who want to join.")
+			menu.command(menu.quick_race_caption,"race","online_race","Players waiting join this race in rivals' cars. Qualifying is skipped online.")
+			menu.button("Stop hosting",func():
+				stop_hosting()
+				menu.show_page("online")
+			,"online_stop","Players in the lobby are disconnected and the rival AI takes their cars.")
+		Role.GUEST:
+			menu.text_row(guest_lines,17,Menu.CREAM)
+			menu.button("Leave the lobby",func():
+				leave("")
+				menu.show_page("online")
+			,"online_leave")
+	menu.button("Back",menu.back,"back")
+
+func host_lines() -> String:
+	var lines := PackedStringArray()
+	if tunnel_url!="": lines.append("Address    "+tunnel_url)
+	elif tunnel_note!="": lines.append(tunnel_note)
+	var names := PackedStringArray()
+	for peer in greeted(): names.append(peer.name+("  ·  racing" if peer.seat>0 and shared_race() else "  ·  waiting"))
+	lines.append("Players    "+(", ".join(names) if not names.is_empty() else "none yet"))
+	lines.append(host_status())
+	return "\n".join(lines)
+
+func guest_lines() -> String:
+	if guest_note!="": return guest_note
+	var lines := PackedStringArray(["Lobby    "+(host_name if host_name!="" else address)])
+	if in_race: lines.append("Racing")
+	elif not lobby.is_empty():
+		lines.append(str(lobby.get("status","")).left(200))
+		lines.append(str(lobby.get("next","")).left(200))
+		var players: Variant = lobby.get("players",[])
+		if players is Array: lines.append("Players    "+", ".join(PackedStringArray(players.slice(0,16).map(func(p: Variant) -> String: return str(p).left(40)))))
+	return "\n".join(lines)
+
+func build_join() -> void:
+	var menu = race.menu
+	menu.text_row("Address from the host",16,Menu.GOLD)
+	var entry := LineEdit.new()
+	entry.text = address
+	entry.placeholder_text = "https://….trycloudflare.com"
+	entry.custom_minimum_size.y = 42
+	entry.add_theme_font_size_override("font_size",19)
+	menu.column.add_child(entry)
+	var connect := func() -> void:
+		var problem := join(entry.text)
+		guest_note = problem if problem!="" else guest_note
+		menu.show_page("online")
+	entry.text_submitted.connect(func(_value: String) -> void: connect.call())
+	menu.text_row("You race as %s. Change it on the Driver page." % race.profile.shown_name(),15,Menu.CREAM)
+	menu.button("Connect",connect,"online_connect")
+	menu.button("Back",menu.back,"back")

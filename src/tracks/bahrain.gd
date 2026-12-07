@@ -130,11 +130,43 @@ func build_scenery() -> void:
 	build_landmarks()
 	build_outcrops()
 	build_pumpjacks()
+	build_dressing()
 	# Low desert scrub, sparse and well back from the road.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2004
 	tree_mix = {"palm":1.0}
 	build_forest(rng,90)
+
+# Race-weekend and desert dressing: more stands at the braking corners, walls with boards down
+# the long straights, palm groves, and villages of tents, buildings and parked cars.
+const Dressing := preload("res://src/tracks/dressing.gd")
+func build_dressing() -> void:
+	for i: int in [0,3,9,13]:
+		var bend: Vector2 = bends[i]
+		var side := outside_of(bend)
+		var s := bend.x-70.0
+		var k := 0
+		while s<bend.y+10.0:
+			grandstand(s,side*30.0,27,7 if k%3==1 else 5,Color("#aa7542") if k%2==0 else Color("#b8423a"),k%3==1,true)
+			s += 33.0
+			k += 1
+		crowd_spots.append(verge_floor((bend.x+bend.y)*0.5,side*34.0)+Vector3.UP*3.0)
+	gather_boxes(self)
+	var dressing := Dressing.new(self)
+	dressing.mark_taken()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2007
+	dressing.wall_straights()
+	dressing.villages(rng,func(_at: Vector3) -> bool: return true,Color("#e6d7b8"),Color("#b8945a"))
+	# Palm groves between the villages.
+	var s := LINE+200.0
+	while s<length_m-150.0:
+		for lane: float in [-34.0,34.0]:
+			if rng.randf()<0.7:
+				var at := road(s+rng.randf_range(-20.0,20.0),signf(lane)*(absf(lane)+rng.randf_range(-4.0,22.0)))
+				dressing.palm_grove(at,13.0,rng.randi_range(8,16),rng)
+		s += 75.0
+	dressing.fill_infield(2008,func(_at: Vector3) -> bool: return true,Color("#e6d7b8"),Color("#b8945a"))
 
 # Outcrops of banded sandstone stand out of the desert well back from the road: a few blocks of
 # rock each, sunk into the sand, with darker bands of strata. The smallest go with Low graphics.
