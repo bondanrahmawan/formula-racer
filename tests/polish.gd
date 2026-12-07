@@ -192,8 +192,8 @@ func check_menu_pages() -> void:
 	race.profile.driver_name = "Ana"
 
 # The menu's layout: the ways to drive first, online play with them, then the weekend, the
-# garage and the app; choice
-# rows step both ways in place; Back returns to the row a page was opened from.
+# garage and the app; choice rows step both ways in place; Back returns to the row a page was
+# opened from.
 func check_menu_structure() -> void:
 	var menu := race.menu
 	var keys := menu.rows().map(func(item: Button) -> String: return item.get_meta("key")).filter(func(key: String) -> bool: return key!="history")
