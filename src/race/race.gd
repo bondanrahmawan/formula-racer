@@ -142,6 +142,8 @@ const SKILL_GRIP := [0.72,0.82,0.90,0.95]
 const SKILL_BRAKING := [0.66,0.76,0.84,0.90]
 const SKILL_WOBBLE := [0.025,0.015,0.008,0.004]
 var rival_bias := PackedFloat32Array()
+# Scratch for rival_input: metres from the rival being driven to each other car (gap_to), by index.
+var ai_gaps := PackedFloat64Array()
 # Following: seconds of gap kept at speed on top of the 7 m, and the braking in m/s² a rival
 # assumes when working out whether it can still stop behind the car ahead.
 const FOLLOW_TIME := 0.15
@@ -577,10 +579,13 @@ func gap_to(car: Car, other: Car) -> float:
 
 # Sideways metres between other, gap metres ahead, and car's path: the smaller of the gap
 # now and the gap to where car's own line (with its current offset) is when it gets there.
-func in_path(index: int, car: Car, other: Car, gap: float) -> bool:
-	# Heading change over each 20 m of the next 40 m; each half of a chicane counts on its own.
-	var turning := maxf(absf(track.turn_ahead(car.s,20.0)),absf(track.turn_ahead(car.s+20.0,20.0)))
+# turning is path_turning(car), passed in so it is worked out once per car and tick.
+func in_path(index: int, car: Car, other: Car, gap: float, turning: float) -> bool:
 	return path_apart(index,car,other,gap)<lerpf(FOLLOW_APART,FOLLOW_APART_BENDS,clampf(turning/0.3,0.0,1.0))
+
+# Heading change over each 20 m of the next 40 m from car; each half of a chicane counts on its own.
+func path_turning(car: Car) -> float:
+	return maxf(absf(track.turn_ahead(car.s,20.0)),absf(track.turn_ahead(car.s+20.0,20.0)))
 
 func path_apart(index: int, car: Car, other: Car, gap: float) -> float:
 	var apart := absf(other.lane-car.lane)
@@ -957,9 +962,10 @@ static func time_at(times: PackedFloat32Array, distance: float, bin: float) -> f
 	if k<0 or k+1>=times.size(): return NAN
 	return lerpf(times[k],times[k+1],distance/bin-k)
 
-# Seconds the car ahead is up the road and the car behind is down it, in race order.
-func live_gaps() -> String:
-	var order := ordered_grid()
+# Seconds the car ahead is up the road and the car behind is down it, in race order. A caller
+# that has just worked out the order passes it in, so it is not sorted twice.
+func live_gaps(order: Array[int] = []) -> String:
+	if order.is_empty(): order = ordered_grid()
 	var place := order.find(0)
 	var player := cars[0]
 	var rows := PackedStringArray()
@@ -1752,20 +1758,25 @@ func rival_input(car: Car, dt := 1.0/60.0) -> Vector3:
 	# A car overlapping alongside bounds the lanes this car may use, so both leave a car's width.
 	var lowest := -track.line_limit
 	var highest := track.line_limit
-	for other in cars:
+	# Worked out once for this car and reused by both passes over the other cars below.
+	var turning := path_turning(car)
+	ai_gaps.resize(cars.size())
+	for j in range(cars.size()):
+		var other := cars[j]
 		if other==car or not other.visible: continue
 		var gap := gap_to(car,other)
+		ai_gaps[j] = gap
 		var apart := other.lane-car.lane
 		# 3.4 m centre to centre leaves room for both cars to swing out through a chicane, and
 		# more on a wet road where they slide. The other car counts where it is now or where its
 		# sideways speed takes it in 0.4 s, whichever is closer.
 		var room_beside := 3.4/sqrt(car.weather_grip)
 		if absf(gap)<7.0 and absf(apart)<room_beside+0.2:
-			var other_left := apart<0.0 if absf(apart)>0.1 else index>cars.find(other)
+			var other_left := apart<0.0 if absf(apart)>0.1 else index>j
 			var drift := other.linear_velocity.dot(track.road(other.s,1.0)-track.road(other.s,0.0))*0.4
 			if other_left: lowest = maxf(lowest,maxf(other.lane,other.lane+drift)+room_beside)
 			else: highest = minf(highest,minf(other.lane,other.lane+drift)-room_beside)
-		if gap>0 and gap<28 and in_path(index,car,other,gap):
+		if gap>0 and gap<28 and in_path(index,car,other,gap,turning):
 			var closing := car.speed-other.speed
 			if (cars.size()<=6 or gap<nearest_ahead) and (not crowded or other.speed<5.0) and (not held_back or other.speed<RaceControl.SLOW_CAR) and (closing>0.3 or gap<10.0+FOLLOW_TIME*car.speed):
 				nearest_ahead = gap
@@ -1784,14 +1795,14 @@ func rival_input(car: Car, dt := 1.0/60.0) -> Vector3:
 	# A car ahead in this car's path, now or where this car's line will be when it gets
 	# there: hold a speed from which this car can still stop behind it if it brakes. The gap
 	# is about 7 m centre to centre plus FOLLOW_TIME at speed, more in the rain and in a crowd.
-	for other in cars:
+	for j in range(cars.size()):
+		var other := cars[j]
 		if other==car or not other.visible: continue
-		var gap := gap_to(car,other)
+		var gap := ai_gaps[j]
 		if gap<=0.0 or gap>150.0: continue
 		# Under the flags a racing car close ahead is followed in any lane, so it is not passed.
-		var j := cars.find(other)
 		var queue := held_back and gap<40.0 and other.speed>=RaceControl.SLOW_CAR and not clocks[j].out_of_race() and pit_phase[j]==0
-		if not queue and not in_path(index,car,other,gap): continue
+		if not queue and not in_path(index,car,other,gap,turning): continue
 		var decel := FOLLOW_BRAKING*car.weather_grip
 		# From a standstill (the grid rows are 8 m apart) 6 m is enough; the full gap applies by 15 m/s.
 		var room := gap-lerpf(6.0,(7.0+buffer)/car.weather_grip,clampf(car.speed/15.0,0.0,1.0))
@@ -2652,18 +2663,24 @@ func _physics_process(dt: float) -> void:
 # Slipstream and dirty air: each car takes the strongest effect of any racing car ahead of it
 # and in line with it, measured from car centre to car centre along its own heading.
 func update_air() -> void:
-	for car in cars:
+	# Each car's position is read once here rather than once for every pair of cars.
+	var positions := PackedVector3Array()
+	positions.resize(cars.size())
+	for j in range(cars.size()): positions[j] = cars[j].global_position
+	for i in range(cars.size()):
+		var car := cars[i]
 		car.tow = 0.0
 		car.wake = 0.0
 		if not car.visible or car.speed<10.0: continue
 		var forward := car.global_transform.basis.z
 		var left := car.global_transform.basis.x
-		for other in cars:
+		for j in range(cars.size()):
+			var other := cars[j]
 			if other==car or not other.visible or other.collision_layer==0: continue
-			var rel := other.global_position-car.global_position
 			# Nearby roads can cross in space while lying far apart along the lap.
 			var gap := wrapf(other.s-car.s,-track.length_m*0.5,track.length_m*0.5)
 			if gap<=0.0 or gap>Car.TOW_RANGE+5.0: continue
+			var rel := positions[j]-positions[i]
 			var flow := smoothstep(0.0,10.0,other.linear_velocity.dot(forward))
 			if flow==0.0: continue
 			var ahead := rel.dot(forward)
@@ -2870,9 +2887,12 @@ func update_tags() -> void:
 		var tag := name_tags[k]
 		var distance := car.global_position.distance_to(cars[0].global_position)
 		tag.visible = shown and car.visible and not clocks[k+1].out_of_race() and distance>3.0 and distance<45.0
+		# A changed colour rebuilds the tag's text mesh: fade only a tag that is shown, and only
+		# when its fade changes (it holds at 1 within 33 m).
+		if not tag.visible: continue
 		var fade := clampf((45.0-distance)/12.0,0.0,1.0)
-		tag.modulate.a = fade
-		tag.outline_modulate.a = fade
+		if tag.modulate.a!=fade: tag.modulate.a = fade
+		if tag.outline_modulate.a!=fade: tag.outline_modulate.a = fade
 
 func camera_shake(dt: float) -> Vector3:
 	if not profile.options.camera_shake or countdown>0: return Vector3.ZERO
@@ -2930,7 +2950,9 @@ func refresh_hud() -> void:
 	var player := cars[0]
 	var clock := clocks[0]
 	var lap_label := "LAP %d / %d" % [clampi(clock.lap,1,race_laps),race_laps]
-	var pos_label := "P%d / %d" % [ordered_grid().find(0)+1,cars.size()]
+	# The running order, sorted once for the position and the live gaps.
+	var order := ordered_grid()
+	var pos_label := "P%d / %d" % [order.find(0)+1,cars.size()]
 	if mode=="trial":
 		pos_label = "TIME TRIAL"
 		lap_label = "OUT LAP" if clock.lap==0 else "LAP %d" % clock.lap
@@ -2949,7 +2971,7 @@ func refresh_hud() -> void:
 	var timing := elapsed-clock.lap_start if mode=="trial" or mode=="qualify" else elapsed
 	hud.show_start_lights(lit_lamps(),grid_intro<=0 and (countdown>0 or elapsed<1.0))
 	track.set_start_lights(lit_lamps())
-	if mode=="race" and elapsed>4.0 and clock.finished_at<0: hud.show_gaps(live_gaps())
+	if mode=="race" and elapsed>4.0 and clock.finished_at<0: hud.show_gaps(live_gaps(order))
 	elif (mode=="trial" or mode=="qualify") and not is_nan(delta):
 		hud.show_gaps("DELTA    %s%.2f S\nTO BEST LAP" % ["+" if delta>=0 else "-",absf(delta)],hud.BEHIND_RED if delta>0.005 else hud.AHEAD_GREEN)
 	else: hud.show_gaps("")

@@ -259,6 +259,69 @@ func tree_allowed(location: Vector3) -> bool:
 	var at := Vector2(location.x,location.z)
 	return not casino_outlines.any(func(outline: PackedVector2Array) -> bool: return Geometry2D.is_point_in_polygon(at,outline))
 
+# Race-weekend dressing (dressing.gd), not from the map: stands round the outside of the braking
+# corners, crowds behind the walls on the way into them and along the straights, and villages of
+# tents, low buildings and parked cars on the island's lawns, all on land and back from the shore.
+# The concrete walls stay as they are: no board walls are added.
+const Dressing := preload("res://src/tracks/dressing.gd")
+const STAND_RED := Color("#c8322b")
+const STAND_BLUE := Color("#2f5f9a")
+func build_dressing() -> void:
+	gather_boxes(self)
+	var dressing := Dressing.new(self)
+	dressing.mark_taken()
+	for i: int in BRAKING:
+		var bend: Vector2 = bends[i]
+		var side := outside_of(bend)
+		var s := bend.x-70.0
+		var k := 0
+		while s<bend.y+20.0:
+			# Each stand's footprint: rows reaching about 9 m back from 28 m out, 27 m long.
+			var place := dressing.frame(s,side*32.5)
+			if island_open(road(s,side*40.0)) and island_open(place.origin) and dressing.allowed(s,side*32.5,place,Vector2(5.0,14.0)):
+				grandstand(s,side*28.0,27,6 if k%3==1 else 5,STAND_RED if k%2==0 else STAND_BLUE,k%3==1,true)
+				dressing.claim(place,Vector2(5.0,14.0))
+			s += 30.0
+			k += 1
+	# Taken again, so nothing lands on the new stands.
+	gather_boxes(self)
+	dressing = Dressing.new(self)
+	dressing.mark_taken()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1978
+	# Crowds along both sides on the way into each braking corner, and down the straights.
+	for i: int in BRAKING:
+		var from := bends[i].x-200.0
+		if i>0: from = maxf(bends[i-1].y+20.0,from)
+		for side: float in [-1.0,1.0]:
+			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,island_open)
+	dressing.villages(rng,island_open,Color("#ece7dc"),STAND_RED)
+	dressing.fill_infield(1979,island_open,Color("#ece7dc"),STAND_RED)
+
+# Whether a ground point is free for dressing: on the island's lawns, off the casino's ground and
+# more than SHORE_GAP metres from any shore. The shores' edges are filed once by the SHORE_CELL
+# square of ground each reaches, so a point is measured against only the few nearby.
+const SHORE_GAP := 12.0
+const SHORE_CELL := 32.0
+var shore_cells := {}
+func island_open(location: Vector3) -> bool:
+	if not tree_allowed(location): return false
+	if shore_cells.is_empty():
+		for outline: PackedVector2Array in land_outlines+lake_outlines:
+			for k in range(outline.size()):
+				var a: Vector2 = outline[k]
+				var b: Vector2 = outline[(k+1)%outline.size()]
+				var low := Vector2i(((a.min(b)-Vector2.ONE*SHORE_GAP)/SHORE_CELL).floor())
+				var high := Vector2i(((a.max(b)+Vector2.ONE*SHORE_GAP)/SHORE_CELL).floor())
+				for x in range(low.x,high.x+1):
+					for z in range(low.y,high.y+1):
+						if not shore_cells.has(Vector2i(x,z)): shore_cells[Vector2i(x,z)] = []
+						shore_cells[Vector2i(x,z)].append([a,b])
+	var at := Vector2(location.x,location.z)
+	for edge: Array in shore_cells.get(Vector2i((at/SHORE_CELL).floor()),[]):
+		if at.distance_to(Geometry2D.get_closest_point_to_segment(at,edge[0],edge[1]))<SHORE_GAP: return false
+	return true
+
 # Concrete walls stand where the tyre walls would on a permanent circuit.
 func build_barriers() -> void:
 	pass
@@ -286,6 +349,7 @@ func build_scenery() -> void:
 	build_wall_of_champions()
 	build_casino()
 	build_biosphere()
+	build_dressing()
 	# Downtown's towers across the river to the north-west, the tallest about 200 m, and the low
 	# blocks of the south shore.
 	var city := Town.new(self,1967)

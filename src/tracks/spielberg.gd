@@ -105,7 +105,10 @@ func has_outside_runoff(s: float) -> bool:
 	return false
 
 func tree_excluded(s: float,side: float) -> bool:
-	return s<LINE+220 or s>length_m-260 or in_landmark_zone(s,side)
+	return s<LINE+220 or s>length_m-260 or in_landmark_zone(s,side) or in_farm_meadow(s,side)
+
+func tree_allowed(location: Vector3) -> bool:
+	return not Dressing.in_crowd(crowd_ground,Vector2(location.x,location.z))
 
 func build_scenery() -> void:
 	build_start_bridge("S P I E L B E R G")
@@ -125,6 +128,7 @@ func build_scenery() -> void:
 		grandstand(middle,outside*32,30,5,Color("#b0423a"),false,true)
 		crowd_spots.append(verge_floor(middle,outside*36)+Vector3.UP*3.0)
 	build_farmsteads()
+	build_dressing()
 	# Spruce woods on the Styrian slopes around the circuit, with beech and larch among them.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1969
@@ -168,13 +172,63 @@ func build_farmsteads() -> void:
 		houses.plot(Vector2(house.x,house.z),12.0,15.0,yaw)
 		barns.plot(Vector2(barn.x,barn.z),14.0,24.0,yaw+PI*0.5)
 		# The farm's meadow: no woods on this side of the road round it.
-		landmark_zones.append(Vector3(s-110.0,s+110.0,side))
+		farm_meadows.append(Vector3(s-110.0,s+110.0,side))
 		for k in range(14):
 			var spot := forest_floor(road(s-40.0+rng.randf_range(-30.0,30.0),side*(lane+40.0+rng.randf_range(0.0,45.0))))
 			if not clear_of_road(spot,34.0): continue
 			var roll := Basis(Vector3.UP,rng.randf_range(0.0,TAU))*Basis(Vector3.BACK,PI*0.5)
 			var tint := Color("#eef0ec") if rng.randf()<0.7 else Color("#d9c37c")
 			scenery.add(bale,Transform3D(roll,spot+Vector3.UP*0.72),wrap,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,tint,0.0,-1.0,true)
+
+# Each farm's meadow as [from, to, side]: woods keep off it, but stands and crowds by the road
+# do not, since the farm itself stands well back.
+var farm_meadows: Array[Vector3] = []
+func in_farm_meadow(s: float, side: float) -> bool:
+	for zone in farm_meadows:
+		if signf(side)==zone.z and fposmod(s-zone.x,length_m)<=zone.y-zone.x: return true
+	return false
+
+# Race-weekend dressing (dressing.gd), not from the map: stands outside Turns 6, 7, 9 and 10,
+# fans on the grass slopes outside Turns 1, 3, 4 and 6, walls with boards down the straights,
+# crowds on the way into the braking corners, and camps of tents, low buildings and parked cars
+# on the meadows round the lap.
+const Dressing := preload("res://src/tracks/dressing.gd")
+const STAND_RED := Color("#b0423a")
+const STAND_NAVY := Color("#24406e")
+var crowd_ground: Array = []
+func build_dressing() -> void:
+	var dressing := Dressing.new(self)
+	for i: int in [5,6,8,9]:
+		var bend: Vector2 = bends[i]
+		var side := outside_of(bend)
+		var s := bend.x-50.0
+		var k := 0
+		while s<bend.y+10.0:
+			if not in_landmark_zone(s,side) and dressing.level_enough(s,side*30.0,12.0):
+				grandstand(s,side*30.0,27,6 if k%3==1 else 5,STAND_RED if k%2==0 else STAND_NAVY,k%3==1,true)
+			s += 33.0
+			k += 1
+		crowd_spots.append(verge_floor((bend.x+bend.y)*0.5,side*34.0)+Vector3.UP*3.0)
+	# Taken again, so nothing lands on the new stands.
+	gather_boxes(self)
+	dressing = Dressing.new(self)
+	dressing.mark_taken()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1973
+	for i: int in [0,2,3,5]:
+		var slope := dressing.hillside_crowd(bends[i].x-90.0,bends[i].y+30.0,outside_of(bends[i]),rng)
+		if not slope.is_empty(): crowd_ground.append(slope)
+	# The long climb to Turn 3 and the run down to Turn 4 have walls on both sides.
+	for straight: Array in dressing.wall_straights():
+		if straight[1]-straight[0]>600.0: dressing.wall_run(straight[0],straight[1],-straight[2])
+	# Crowds along both sides on the way into each braking corner.
+	for i: int in BRAKING:
+		var from := bends[i].x-150.0
+		if i>0: from = maxf(bends[i-1].y+20.0,from)
+		for side: float in [-1.0,1.0]:
+			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
+	dressing.villages(rng,tree_allowed,Color("#f1ede3"),STAND_RED)
+	dressing.fill_infield(1974,tree_allowed,Color("#f1ede3"),STAND_RED)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:

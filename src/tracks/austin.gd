@@ -181,11 +181,63 @@ func build_scenery() -> void:
 	build_tower()
 	build_hillside_crowd()
 	build_amphitheatre()
+	build_dressing()
 	# Clumps of live oak and Ashe juniper on the prairie.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2012
 	tree_mix = {"broadleaf":0.62,"conifer":0.33,"poplar":0.05}
 	build_forest(rng,250)
+
+# Race-weekend dressing (dressing.gd), not from the map: more stands round the outside of the
+# braking corners and the Esses, fans on the prairie slopes through the Esses and the stadium
+# section, walls with boards down the back straight, crowds on the way into the braking corners,
+# and villages of tents, low buildings and parked cars.
+const Dressing := preload("res://src/tracks/dressing.gd")
+const STAND_RED := Color("#a33b32")
+const STAND_BLUE := Color("#2c4f8f")
+var crowd_ground: Array = []
+func build_dressing() -> void:
+	gather_boxes(self)
+	var dressing := Dressing.new(self)
+	dressing.mark_taken()
+	for i: int in BRAKING+[1,5,7]:
+		var bend: Vector2 = bends[i]
+		var side := outside_of(bend)
+		var s := bend.x-60.0
+		var k := 0
+		while s<bend.y+20.0:
+			# Each stand's footprint: rows reaching about 9 m back from 30 m out, 27 m long.
+			var place := dressing.frame(s,side*34.5)
+			if dressing.allowed(s,side*34.5,place,Vector2(5.0,14.0)) and dressing.level_enough(s,side*30.0,12.0):
+				grandstand(s,side*30.0,27,6 if k%3==1 else 5,STAND_RED if k%2==0 else STAND_BLUE,k%3==1,true)
+				dressing.claim(place,Vector2(5.0,14.0))
+			s += 30.0
+			k += 1
+	# Taken again, so nothing lands on the new stands.
+	gather_boxes(self)
+	dressing = Dressing.new(self)
+	dressing.mark_taken()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2013
+	# On the first 200 m of each bend at most.
+	for i: int in [2,4,6,8,13,17]:
+		var bend: Vector2 = bends[i]
+		var slope := dressing.hillside_crowd(bend.x-60.0,minf(bend.y+20.0,bend.x+140.0),outside_of(bend),rng)
+		if not slope.is_empty(): crowd_ground.append(slope)
+	# The long straights have walls on both sides.
+	for straight: Array in dressing.wall_straights():
+		if straight[1]-straight[0]>600.0: dressing.wall_run(straight[0],straight[1],-straight[2])
+	# Crowds along both sides on the way into each braking corner and a few slower ones.
+	for i: int in BRAKING+[5,12,15]:
+		var from := bends[i].x-150.0
+		if i>0: from = maxf(bends[i-1].y+20.0,from)
+		for side: float in [-1.0,1.0]:
+			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
+	dressing.villages(rng,tree_allowed,Color("#ece5d6"),STAND_BLUE)
+	dressing.fill_infield(2014,tree_allowed,Color("#ece5d6"),STAND_BLUE)
+
+func tree_allowed(location: Vector3) -> bool:
+	return not Dressing.in_crowd(crowd_ground,Vector2(location.x,location.z))
 
 const SHIRTS := [Color("#d24a3a"),Color("#f0eee6"),Color("#2f5d9c"),Color("#f2a33a"),Color("#3b3b3f"),
 	Color("#5aa06a"),Color("#e7d36b"),Color("#9c4f8e")]

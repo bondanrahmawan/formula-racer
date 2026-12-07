@@ -31,8 +31,13 @@ var start_panel := ColorRect.new()
 var start_lamps: Array[Panel] = []
 var lamp_on := StyleBoxFlat.new()
 var lamp_off := StyleBoxFlat.new()
+# Lamps lit when the styles were last set; -1 before the first time. Setting a style override
+# makes the panel redraw, so it is set only when the count changes.
+var lamps_shown := -1
 # Gaps to the cars ahead and behind in a race, or the delta to the best lap when timing laps.
 var gap_label := Label.new()
+# The gap text's colour last set, null before the first time; a colour override reshapes the label.
+var gap_color: Variant = null
 var gap_panel: ColorRect
 var inputs_panel: ColorRect
 # Frame counter: frames per second, average and slowest frame time over the last 2 seconds.
@@ -263,6 +268,8 @@ func show_lights(rpm: float) -> void:
 
 func show_start_lights(count: int, shown: bool) -> void:
 	start_panel.visible = shown
+	if count==lamps_shown: return
+	lamps_shown = count
 	for k in range(start_lamps.size()):
 		start_lamps[k].add_theme_stylebox_override("panel",lamp_on if k<count else lamp_off)
 
@@ -272,7 +279,9 @@ func show_side(left: bool, right: bool) -> void:
 
 func show_gaps(text: String, color := CREAM) -> void:
 	gap_label.text = text
-	gap_label.add_theme_color_override("font_color",color)
+	if gap_color==null or gap_color!=color:
+		gap_color = color
+		gap_label.add_theme_color_override("font_color",color)
 	gap_label.visible = text!=""
 	gap_panel.visible = text!=""
 

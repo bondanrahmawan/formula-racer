@@ -285,6 +285,7 @@ func build_scenery() -> void:
 	build_roller_coaster()
 	build_hillside_stands()
 	build_tea_fields()
+	build_dressing()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1962
 	# Japanese cedar and cypress, with broadleaf woods between.
@@ -319,6 +320,52 @@ func build_hillside_stands() -> void:
 		if not clear_of_road(front,25.0): continue
 		grandstand(s,outside*30.0,24,5,Color("#ad4d48"),false,true)
 		crowd_spots.append(front+Vector3.UP*3.0)
+
+# Race-weekend dressing (dressing.gd), not from the map: stands round the outside of First and
+# Second, Spoon and the final chicane, fans on the grass banks at Dunlop, Degner and Spoon, walls
+# with boards down the straights, crowds on the way into the braking corners, and villages of
+# tents, low buildings and parked cars on the level ground inside and round the lap.
+const Dressing := preload("res://src/tracks/dressing.gd")
+const STAND_RED := Color("#ad4d48")
+const STAND_BLUE := Color("#3f6b8f")
+var crowd_ground: Array = []
+func build_dressing() -> void:
+	var dressing := Dressing.new(self)
+	for i: int in [0,6,8]:
+		var bend: Vector2 = bends[i]
+		var side := outside_of(bend)
+		var s := bend.x-50.0
+		var k := 0
+		while s<bend.y+10.0:
+			var front := verge_floor(s,side*30.0)
+			if not in_pits(front,12.0) and clear_of_road(front,26.0) and dressing.level_enough(s,side*30.0,12.0):
+				grandstand(s,side*30.0,27,6 if k%3==1 else 5,STAND_RED if k%2==0 else STAND_BLUE,k%3==1,true)
+			s += 33.0
+			k += 1
+		crowd_spots.append(verge_floor((bend.x+bend.y)*0.5,side*34.0)+Vector3.UP*3.0)
+	# Taken again, so nothing lands on the new stands.
+	gather_boxes(self)
+	dressing = Dressing.new(self)
+	dressing.mark_taken()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1963
+	for i: int in [2,3,6]:
+		var slope := dressing.hillside_crowd(bends[i].x-80.0,bends[i].y+20.0,outside_of(bends[i]),rng)
+		if not slope.is_empty(): crowd_ground.append(slope)
+	# The long straights have walls on both sides.
+	for straight: Array in dressing.wall_straights():
+		if straight[1]-straight[0]>600.0: dressing.wall_run(straight[0],straight[1],-straight[2])
+	# Crowds along both sides on the way into each braking corner.
+	for i: int in [0,3,5,6,8]:
+		var from := bends[i].x-150.0
+		if i>0: from = maxf(bends[i-1].y+20.0,from)
+		for side: float in [-1.0,1.0]:
+			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
+	dressing.villages(rng,tree_allowed,Color("#efe9dc"),STAND_RED)
+	dressing.fill_infield(1964,tree_allowed,Color("#efe9dc"),STAND_RED)
+
+func tree_allowed(location: Vector3) -> bool:
+	return not Dressing.in_crowd(crowd_ground,Vector2(location.x,location.z))
 
 # Tea grows in low, clipped rows on the slopes of Mie: two fields beside the climb from the
 # hairpin and one before Spoon, on whichever side is clear of other roads.

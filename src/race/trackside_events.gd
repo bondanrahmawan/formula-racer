@@ -81,7 +81,8 @@ func service(track,car,phase: int,time_left: float,duration: float,dt: float,gai
 	var outward: Vector3 = track.across(s)*track.pit_side
 	crew.transform = Transform3D(Basis(outward,Vector3.UP,outward.cross(Vector3.UP)),track.road(s,track.PIT_BOX*track.pit_side))
 	deployed = move_toward(deployed,1.0 if phase==2 else 0.0,dt*3)
-	signal_lamp.material_override = green if phase==3 else red
+	var lamp := green if phase==3 else red
+	if signal_lamp.material_override!=lamp: signal_lamp.material_override = lamp
 	var progress := duration-time_left if phase==2 else 0.0
 	for i in range(4):
 		var side := -1.0 if i%2==0 else 1.0

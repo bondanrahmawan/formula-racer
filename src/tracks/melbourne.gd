@@ -290,6 +290,7 @@ func build_scenery() -> void:
 		crowd_spots.append(road(middle,outside*36)+Vector3.UP*3.0)
 	# A large screen beyond the outside of Turn 1 marks the end of the main straight.
 	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
+	build_dressing()
 	# The towers of the city centre about 3 km to the north, the tallest about 300 m; the office
 	# and apartment towers along St Kilda Road beyond the park's eastern edge; and the low blocks
 	# of South Melbourne and St Kilda to the west and south.
@@ -302,6 +303,70 @@ func build_scenery() -> void:
 	rng.seed = 1953
 	tree_mix = {"broadleaf":0.8,"palm":0.08,"conifer":0.12}
 	build_forest(rng,700)
+
+# Race-weekend dressing (dressing.gd), not from the map: runs of stands round the outside of the
+# braking corners beside the single stands already there, crowds on the way into them, and fan
+# villages of tents, low buildings and parked cars on the open parkland. The concrete walls and
+# their fences already line the road, so no walls with boards are added. All of it keeps off the
+# lake and back from its shore.
+const Dressing := preload("res://src/tracks/dressing.gd")
+const STAND_BLUE := Color("#1f4e9c")
+const STAND_GOLD := Color("#e0a526")
+const SHORE_GAP := 12.0
+func build_dressing() -> void:
+	gather_boxes(self)
+	var dressing := Dressing.new(self)
+	dressing.mark_taken()
+	for i: int in BRAKING:
+		var bend: Vector2 = bends[i]
+		var side := outside_of(bend)
+		var s := bend.x-60.0
+		var k := 0
+		while s<bend.y+20.0:
+			# Each stand's footprint: rows reaching about 9 m back from 32 m out, 27 m long.
+			var place := dressing.frame(s,side*36.5)
+			if park_open(road(s,side*42.0)) and park_open(place.origin) and dressing.allowed(s,side*36.5,place,Vector2(5.0,14.0)):
+				grandstand(s,side*32.0,27,6 if k%3==1 else 5,STAND_BLUE if k%2==0 else STAND_GOLD,k%3==1,true)
+				dressing.claim(place,Vector2(5.0,14.0))
+			s += 30.0
+			k += 1
+	# Taken again, so nothing lands on the new stands.
+	gather_boxes(self)
+	dressing = Dressing.new(self)
+	dressing.mark_taken()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1996
+	# Crowds along both sides on the way into each braking corner.
+	for i: int in BRAKING:
+		var from := bends[i].x-150.0
+		if i>0: from = maxf(bends[i-1].y+20.0,from)
+		for side: float in [-1.0,1.0]:
+			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,park_open)
+	dressing.villages(rng,park_open,Color("#eef0f2"),STAND_BLUE)
+	dressing.fill_infield(1997,park_open,Color("#eef0f2"),STAND_BLUE)
+
+# Whether a ground point is parkland well back from the lake's shore and its islands' shores. The
+# shore's edges are filed once by the SHORE_CELL square of ground each reaches within SHORE_GAP
+# of, so a point is measured only against the edges near it.
+const SHORE_CELL := 32.0
+var shore_cells := {}
+func park_open(location: Vector3) -> bool:
+	var at := Vector2(location.x,location.z)
+	if in_lake(at): return false
+	if shore_cells.is_empty():
+		for outline in [lake_outline]+island_outlines:
+			for k in range(outline.size()):
+				var a: Vector2 = outline[k]
+				var b: Vector2 = outline[(k+1)%outline.size()]
+				var low := Vector2i(((a.min(b)-Vector2.ONE*SHORE_GAP)/SHORE_CELL).floor())
+				var high := Vector2i(((a.max(b)+Vector2.ONE*SHORE_GAP)/SHORE_CELL).floor())
+				for x in range(low.x,high.x+1):
+					for z in range(low.y,high.y+1):
+						if not shore_cells.has(Vector2i(x,z)): shore_cells[Vector2i(x,z)] = []
+						shore_cells[Vector2i(x,z)].append([a,b])
+	for edge: Array in shore_cells.get(Vector2i((at/SHORE_CELL).floor()),[]):
+		if at.distance_to(Geometry2D.get_closest_point_to_segment(at,edge[0],edge[1]))<SHORE_GAP: return false
+	return true
 
 # The lake, a little below the park, with its islands left as land. The surface is cut into squares
 # so each piece is a simple polygon; a square that would wholly hold an island is split again.

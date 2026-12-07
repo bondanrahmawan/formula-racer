@@ -214,6 +214,7 @@ func build_scenery() -> void:
 	build_spruce_plantation()
 	build_campsite()
 	build_hamlet()
+	build_dressing()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1925
 	tree_mix = {"conifer":0.65,"broadleaf":0.35}
@@ -335,6 +336,78 @@ func build_campsite() -> void:
 				for band in range(3):
 					var piece := Transform3D(turn,pole+Vector3.UP*(5.55-band*0.36)+turn*Vector3(0.0,0,-0.85))
 					scenery.add_box(Vector3(0.04,0.36,1.6),piece,canvas,flat,false,flag[band],true)
+
+# Race-weekend dressing (dressing.gd), not from the map: stands round the outside of La Source,
+# Les Combes, Pouhon and the Bus Stop, fans on the grass banks at Bruxelles, Pouhon, Fagnes and
+# Blanchimont, walls with boards down the straights, crowds on the way into the braking corners,
+# and villages of tents, low buildings and parked cars. The Kemmel straight keeps its spruce
+# plantations: nothing is added along it.
+const Dressing := preload("res://src/tracks/dressing.gd")
+const STAND_BLUE := Color("#436985")
+const STAND_RED := Color("#a8473b")
+var crowd_ground: Array = []
+func build_dressing() -> void:
+	var dressing := Dressing.new(self)
+	for i: int in [0,3,7,12]:
+		var bend: Vector2 = bends[i]
+		var side := outside_of(bend)
+		var s := bend.x-50.0
+		var k := 0
+		while s<bend.y+10.0:
+			var front := verge_floor(s,side*30.0)
+			if not in_pits(front,12.0) and clear_of_road(front,26.0) and dressing.level_enough(s,side*30.0,12.0):
+				grandstand(s,side*30.0,27,6 if k%3==1 else 5,STAND_BLUE if k%2==0 else STAND_RED,k%3==1,true)
+			s += 33.0
+			k += 1
+		crowd_spots.append(verge_floor((bend.x+bend.y)*0.5,side*34.0)+Vector3.UP*3.0)
+	# Taken again, so nothing lands on the new stands.
+	gather_boxes(self)
+	dressing = Dressing.new(self)
+	dressing.mark_taken()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1929
+	# On the first 200 m of each bend at most: Pouhon and Fagnes run on for 300 m and more, and
+	# filling those banks slows the build.
+	for i: int in [5,7,8,11]:
+		var slope := dressing.hillside_crowd(bends[i].x-60.0,minf(bends[i].y+20.0,bends[i].x+140.0),outside_of(bends[i]),rng)
+		if not slope.is_empty(): crowd_ground.append(slope)
+	# Walls with boards down the straights, as dressing.gd wall_straights() lays them, but not
+	# along Kemmel; the long ones on both sides.
+	var side := 1.0
+	for i in range(bends.size()-1):
+		var from: float = bends[i].y+30.0
+		var to: float = bends[i+1].x-90.0
+		if to-from<180.0 or i==2: continue
+		dressing.wall_run(from,to,side)
+		if to-from>600.0: dressing.wall_run(from,to,-side)
+		side = -side
+	# Crowds along both sides on the way into each braking corner.
+	for i: int in [0,3,5,7,8,12]:
+		var from := bends[i].x-150.0
+		if i>0: from = maxf(bends[i-1].y+20.0,from)
+		for lane_side: float in [-1.0,1.0]:
+			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,lane_side,rng,off_kemmel)
+	dressing.villages(rng,off_kemmel,Color("#e7e1d3"),STAND_RED)
+	dressing.fill_infield(1930,off_kemmel,Color("#e7e1d3"),STAND_RED)
+
+func tree_allowed(location: Vector3) -> bool:
+	return not Dressing.in_crowd(crowd_ground,Vector2(location.x,location.z))
+
+# Whether a ground point is free for dressing: off the crowd slopes, and more than 70 m from the
+# Kemmel straight, where the spruce plantations stand.
+var kemmel := PackedVector2Array()
+func off_kemmel(location: Vector3) -> bool:
+	if not tree_allowed(location): return false
+	if kemmel.is_empty():
+		var s := bends[2].y+200.0
+		while s<bends[3].x-240.0:
+			var p := road(s)
+			kemmel.append(Vector2(p.x,p.z))
+			s += 20.0
+	var at := Vector2(location.x,location.z)
+	for point in kemmel:
+		if at.distance_squared_to(point)<70.0*70.0: return false
+	return true
 
 # A hamlet of stone houses with slate roofs on the hillside beyond Stavelot.
 func build_hamlet() -> void:

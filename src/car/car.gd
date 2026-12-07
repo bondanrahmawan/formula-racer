@@ -1093,7 +1093,12 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 	last_velocity = velocity
 	gas = throttle
 	brake_pedal = pedal
-	var target := -turn_right*steer_limit()
+	# The steering aid's lock and the stability aid's grip ceiling both come from the cornering
+	# limits at this tick's speed; nothing they depend on changes in between, so they are worked
+	# out once for both.
+	var limits := Vector2.ZERO
+	if aids.steering or (aids.stability and speed>5.0): limits = axle_cornering()
+	var target := -turn_right*(maxf(limit_lock(limits),0.05) if aids.steering else steer_limit())
 	if aids.stability and absf(body_slip)>0.06:
 		# Steer toward the direction of travel once the car slides beyond about 3.4 degrees.
 		target += (body_slip-signf(body_slip)*0.06)*0.9
@@ -1107,7 +1112,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 	var corrective := PackedFloat32Array([0,0,0,0])
 	if aids.stability and speed>5.0:
 		var yaw := angular_velocity.dot(up)
-		var grip_accel := cornering_accel()
+		var grip_accel := minf(limits.x,limits.y)
 		var wanted := clampf(speed*wheel_angle/WHEELBASE,-grip_accel/speed,grip_accel/speed)
 		var excess := 0.0
 		if yaw>0: excess = yaw-maxf(wanted,0.0)
@@ -1325,9 +1330,12 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		turned[i] = fposmod(turned[i]+spin[i]*dt,TAU)
 		spin_nodes[i].rotation.x = turned[i]
 	brake_heat = clampf(brake_heat+(brake_pedal*absf(speed)*HEAT_RATE-brake_heat*COOLING)*dt,0.0,1.0)
-	discs.emission_energy_multiplier = 3.0*smoothstep(GLOW_HEAT,1.0,brake_heat)
+	# Material and lamp changes go to the renderer, so they are made only when the value changes.
+	var glow := 3.0*smoothstep(GLOW_HEAT,1.0,brake_heat)
+	if discs.emission_energy_multiplier!=glow: discs.emission_energy_multiplier = glow
 	rain_flash = fmod(rain_flash+dt,0.46)
-	rear_lamp.material_override = lamp_on if pedal>0.15 or (wetness>0.2 and rain_flash<0.29) else lamp_off
+	var lamp := lamp_on if pedal>0.15 or (wetness>0.2 and rain_flash<0.29) else lamp_off
+	if rear_lamp.material_override!=lamp: rear_lamp.material_override = lamp
 	# What this tick's forces and gravity will change the velocity by, for the next hit check.
 	own_change = (applied/mass+Vector3.DOWN*GRAVITY*gravity_scale)*dt
 

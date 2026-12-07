@@ -1085,6 +1085,9 @@ func pit_length() -> float:
 # True when a ground point lies within margin metres of the pit lane or its garages: beside the
 # pit straight, from the pit wall out to the garages' back wall.
 func in_pits(location: Vector3, margin := 0.0) -> bool:
+	# A point outside the box round the whole pit lane is not in it: checking every station of the
+	# lane takes about a millisecond, and the dressing asks this thousands of times.
+	if not pit_box_for(pit_from,pit_to).grow(margin+10.0).has_point(Vector2(location.x,location.z)): return false
 	for k in range(int(pit_length()/STEP)+1):
 		var s := LINE+pit_from+k*STEP
 		var offset := location-road(s)
@@ -1095,6 +1098,23 @@ func in_pits(location: Vector3, margin := 0.0) -> bool:
 		var lane := offset.dot(across(s))*pit_side
 		if lane>PIT_WALL-margin and lane<PIT_EDGE+PIT_GARAGE_DEPTH+margin: return true
 	return false
+
+# The box on the plan round the pit lane and its garages, from the pit wall to the garages' back
+# wall, kept for the pit lane's current ends.
+var pit_box := Rect2()
+var pit_box_ends := Vector2(INF,INF)
+func pit_box_for(from: float, to: float) -> Rect2:
+	if pit_box_ends==Vector2(from,to): return pit_box
+	pit_box_ends = Vector2(from,to)
+	var first := true
+	for k in range(int((to-from)/STEP)+1):
+		var s := LINE+from+k*STEP
+		for lane: float in [PIT_WALL,PIT_EDGE+PIT_GARAGE_DEPTH]:
+			var p := road(s)+across(s)*pit_side*lane
+			pit_box = pit_box.expand(Vector2(p.x,p.z)) if not first else Rect2(Vector2(p.x,p.z),Vector2.ZERO)
+			first = false
+	pit_box = pit_box.grow(STEP)
+	return pit_box
 
 # Metres along the pit lane from its entry; more than pit_length() outside it.
 func pit_progress(s: float) -> float:
@@ -1582,5 +1602,7 @@ func build_floodlights() -> void:
 	floodlights.add_child(halos)
 
 func set_start_lights(count: int) -> void:
+	# Called every tick: only a lamp that changes is handed to the renderer.
 	for k in range(start_lamps.size()):
-		start_lamps[k].material_override = lamp_lit if k<count else lamp_dark
+		var look := lamp_lit if k<count else lamp_dark
+		if start_lamps[k].material_override!=look: start_lamps[k].material_override = look

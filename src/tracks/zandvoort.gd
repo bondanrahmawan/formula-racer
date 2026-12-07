@@ -182,6 +182,7 @@ func build_scenery() -> void:
 		var foot := verge_floor(s,lane)
 		if clear_of_road(foot,37.0) and not in_pits(foot,9.0):
 			build_viewing_shelter(s,lane)
+	build_dressing()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1948
 	tree_mix = {"bush":0.52,"conifer":0.31,"broadleaf":0.17}
@@ -214,6 +215,57 @@ func build_viewing_shelter(s: float, lane: float) -> void:
 	bench.basis = frame
 
 # Timber sand fences and clumps of marram trace short sections of the dunes.
+# Race-weekend dressing (dressing.gd), not from the map: more stands round the outside of the
+# bends, fans standing on the dunes all round the lap, walls with boards down the main straight,
+# crowds on the way into the braking corners, and villages of tents, low buildings and parked cars
+# in the hollows behind the dunes.
+const Dressing := preload("res://src/tracks/dressing.gd")
+const STAND_ORANGE := Color("#dc782a")
+const STAND_NAVY := Color("#21416b")
+var crowd_ground: Array = []
+func build_dressing() -> void:
+	gather_boxes(self)
+	var dressing := Dressing.new(self)
+	dressing.mark_taken()
+	for i: int in [0,1,3,5,6,9]:
+		var bend: Vector2 = bends[i]
+		var side := outside_of(bend)
+		var s := bend.x-60.0
+		var k := 0
+		while s<bend.y+20.0:
+			# Each stand's footprint: rows reaching about 9 m back from 30 m out, 27 m long.
+			var place := dressing.frame(s,side*34.5)
+			if dressing.allowed(s,side*34.5,place,Vector2(5.0,14.0)) and dressing.level_enough(s,side*30.0,12.0):
+				grandstand(s,side*30.0,27,6 if k%3==1 else 5,STAND_ORANGE if k%2==0 else STAND_NAVY,k%3==1,true)
+				dressing.claim(place,Vector2(5.0,14.0))
+			s += 30.0
+			k += 1
+	# Taken again, so nothing lands on the new stands.
+	gather_boxes(self)
+	dressing = Dressing.new(self)
+	dressing.mark_taken()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1952
+	# Fans on the dunes outside most bends, on the first 200 m of each at most.
+	for i: int in [1,3,4,5,6,7,8,10]:
+		var bend: Vector2 = bends[i]
+		var slope := dressing.hillside_crowd(bend.x-60.0,minf(bend.y+20.0,bend.x+140.0),outside_of(bend),rng)
+		if not slope.is_empty(): crowd_ground.append(slope)
+	# The long straights have walls on both sides.
+	for straight: Array in dressing.wall_straights():
+		if straight[1]-straight[0]>600.0: dressing.wall_run(straight[0],straight[1],-straight[2])
+	# Crowds along both sides on the way into each braking corner.
+	for i: int in [0,1,2,3,5,6,8,9,11]:
+		var from := bends[i].x-150.0
+		if i>0: from = maxf(bends[i-1].y+20.0,from)
+		for side: float in [-1.0,1.0]:
+			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
+	dressing.villages(rng,tree_allowed,Color("#f1ece0"),STAND_ORANGE)
+	dressing.fill_infield(1953,tree_allowed,Color("#f1ece0"),STAND_ORANGE)
+
+func tree_allowed(location: Vector3) -> bool:
+	return not Dressing.in_crowd(crowd_ground,Vector2(location.x,location.z))
+
 func build_dune_paths() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1949

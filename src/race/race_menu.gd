@@ -58,6 +58,10 @@ var device_group := "keys"
 # The results: the summary line, and the report drawn below it, where lines holding tabs
 # form aligned tables.
 var details: VBoxContainer
+# The report text last drawn and the container it was drawn into, so an unchanged report
+# is not torn down and built again.
+var drawn_report := ""
+var drawn_details := 0
 var summary_row: Label
 var pane := PanelContainer.new()
 var heading: Label
@@ -819,6 +823,9 @@ func refresh_report() -> void:
 # right, and other lines are plain text.
 func draw_report(content: String) -> void:
 	if not is_instance_valid(details): return
+	if details.get_instance_id()==drawn_details and content==drawn_report: return
+	drawn_details = details.get_instance_id()
+	drawn_report = content
 	for child in details.get_children():
 		details.remove_child(child)
 		child.queue_free()

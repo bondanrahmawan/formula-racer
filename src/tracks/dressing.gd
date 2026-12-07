@@ -97,6 +97,73 @@ func crowd_line(from: float, to: float, side: float, random: RandomNumberGenerat
 					GeometryInstance3D.SHADOW_CASTING_SETTING_ON,false,SHIRTS[random.randi_range(2,SHIRTS.size()-1)],true)
 		s += 1.2
 
+# Whether the ground lane metres beside station s rises or falls less than 2 m over depth metres
+# outward from there, so a grounded stand's foundation meets it.
+func level_enough(s: float, lane: float, depth: float) -> bool:
+	var near: Vector3 = track.verge_floor(s,lane)
+	var far: Vector3 = track.forest_floor(track.road(s,lane+signf(lane)*depth))
+	return absf(far.y-near.y)<2.0
+
+# Spectators standing on a grass slope on one side from one station to another, from just behind
+# the barrier to about 25 m back, in clumps, with flags among them. Returns the ground they stand
+# on as [the box round it all, the box of each 8 m block], or [] when none found room, for the
+# circuit to keep its trees off (in_crowd()).
+func hillside_crowd(from: float, to: float, side: float, random: RandomNumberGenerator) -> Array:
+	const BLOCK := 8.0
+	# Room is checked once for each cell of a block, ROW metres deep, and the cell's ground taken
+	# as a plane through three of its corners: checking each spectator is slow.
+	const ROW := 4.0
+	var near: float = track.BARRIER+6.0
+	var deep: float = track.BARRIER+28.0
+	var blocks: Array[Rect2] = []
+	var bounds := Rect2()
+	var s := from
+	while s<to:
+		var patch := Rect2()
+		var used := false
+		var row := near
+		while row<deep:
+			var middle := side*(row+ROW*0.5)
+			var cell := frame(s+BLOCK*0.5,middle)
+			var clear := allowed(s+BLOCK*0.5,middle,cell,Vector2(ROW*0.5,BLOCK*0.5))
+			row += ROW
+			if not clear: continue
+			var corner := ground(s,side*(row-ROW))
+			var along := ground(s+BLOCK,side*(row-ROW))-corner
+			var outward := ground(s,side*row)-corner
+			for k in range(10):
+				if random.randf()>0.6: continue
+				var u := ((k%5)*1.6+random.randf_range(0.2,1.4))/BLOCK
+				var v := ((2.0 if k>=5 else 0.0)+random.randf_range(0.3,1.7))/ROW
+				var spot := Transform3D(cell.basis,corner+along*u+outward*v)
+				var look := Basis(Vector3.UP,PI*0.5+random.randf_range(-0.5,0.5))
+				track.scenery.add(person,Transform3D(spot.basis*look.scaled(Vector3(1,random.randf_range(0.9,1.1),1)),spot.origin),people,
+					GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,SHIRTS[random.randi_range(0,SHIRTS.size()-1)],0.0,-1.0,true)
+				var point := Vector2(spot.origin.x,spot.origin.z)
+				patch = patch.expand(point) if used else Rect2(point,Vector2.ZERO)
+				used = true
+				if random.randf()<0.012:
+					put(spot,Vector3(0,2.0,0),Vector3(0.08,4.0,0.08),Color("#8a9194"),true,true)
+					track.scenery.add_box(Vector3(1.4,0.9,0.03),spot*Transform3D(Basis.IDENTITY,Vector3(0.74,3.5,0)),flags,
+						GeometryInstance3D.SHADOW_CASTING_SETTING_ON,false,SHIRTS[random.randi_range(2,SHIRTS.size()-1)],true)
+		if used:
+			patch = patch.grow(1.5)
+			bounds = bounds.merge(patch) if not blocks.is_empty() else patch
+			blocks.append(patch)
+			mark(patch)
+		s += BLOCK
+	if blocks.is_empty(): return []
+	track.crowd_spots.append(ground((from+to)*0.5,side*(near+12.0))+Vector3.UP*2.0)
+	return [bounds,blocks]
+
+# Whether a ground point lies on a slope that hillside_crowd() filled, among the slopes it returned.
+static func in_crowd(slopes: Array, at: Vector2) -> bool:
+	for slope: Array in slopes:
+		if not (slope[0] as Rect2).has_point(at): continue
+		for patch: Rect2 in slope[1]:
+			if patch.has_point(at): return true
+	return false
+
 # The open ground inside the lap: car parks, hospitality tents and low buildings in turn, spread
 # over whatever is level and well away from the road. open says whether a point may be used.
 func fill_infield(seed_value: int, open: Callable, wall := Color("#e4e0d4"), roof := Color("#2f7a5a")) -> void:

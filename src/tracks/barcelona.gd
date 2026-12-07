@@ -142,6 +142,7 @@ func build_scenery() -> void:
 		grandstand(middle,outside*32,30,5,Color("#b3302c"),false,true)
 		crowd_spots.append(verge_floor(middle,outside*36)+Vector3.UP*3.0)
 	build_hillsides()
+	build_dressing()
 	# Stone pine and holm oak on the slopes around the circuit.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1991
@@ -179,6 +180,58 @@ func build_hillsides() -> void:
 		planted_rows.append(["stone_pine",s,side*42,8,8.5,9.0])
 		planted_rows.append(["bush",s+8,side*27,21,1.55,1.35])
 	build_outcrops()
+
+# Race-weekend dressing (dressing.gd), not from the map: more stands round the outside of the
+# braking corners, fans on the grass banks, walls with boards down the main straight, crowds on
+# the way into the braking corners, and villages of tents, low buildings and parked cars. The
+# banks with planted hedges and limestone shelves (Turns 3, 6, 9 and 13) get no fans: the shelves
+# are drawn as instances, which mark_taken() does not see.
+const Dressing := preload("res://src/tracks/dressing.gd")
+const STAND_GOLD := Color("#c9a13a")
+const STAND_RED := Color("#b3302c")
+var crowd_ground: Array = []
+func build_dressing() -> void:
+	gather_boxes(self)
+	var dressing := Dressing.new(self)
+	dressing.mark_taken()
+	for i: int in BRAKING:
+		var bend: Vector2 = bends[i]
+		var side := outside_of(bend)
+		var s := bend.x-60.0
+		var k := 0
+		while s<bend.y+20.0:
+			# Each stand's footprint: rows reaching about 9 m back from 30 m out, 27 m long.
+			var place := dressing.frame(s,side*34.5)
+			if dressing.allowed(s,side*34.5,place,Vector2(5.0,14.0)) and dressing.level_enough(s,side*30.0,12.0):
+				grandstand(s,side*30.0,27,6 if k%3==1 else 5,STAND_RED if k%2==0 else STAND_GOLD,k%3==1,true)
+				dressing.claim(place,Vector2(5.0,14.0))
+			s += 30.0
+			k += 1
+	# Taken again, so nothing lands on the new stands.
+	gather_boxes(self)
+	dressing = Dressing.new(self)
+	dressing.mark_taken()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1993
+	# On the first 200 m of each bend at most.
+	for i: int in [1,4,6,10,13]:
+		var bend: Vector2 = bends[i]
+		var slope := dressing.hillside_crowd(bend.x-60.0,minf(bend.y+20.0,bend.x+140.0),outside_of(bend),rng)
+		if not slope.is_empty(): crowd_ground.append(slope)
+	# The long straights have walls on both sides.
+	for straight: Array in dressing.wall_straights():
+		if straight[1]-straight[0]>600.0: dressing.wall_run(straight[0],straight[1],-straight[2])
+	# Crowds along both sides on the way into each braking corner and the last chicane.
+	for i: int in BRAKING+[12]:
+		var from := bends[i].x-150.0
+		if i>0: from = maxf(bends[i-1].y+20.0,from)
+		for side: float in [-1.0,1.0]:
+			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
+	dressing.villages(rng,tree_allowed,Color("#e9e3d4"),STAND_RED)
+	dressing.fill_infield(1994,tree_allowed,Color("#e9e3d4"),STAND_RED)
+
+func tree_allowed(location: Vector3) -> bool:
+	return not Dressing.in_crowd(crowd_ground,Vector2(location.x,location.z))
 
 # Low limestone shelves on the exposed banks, beyond the runoff and access roads.
 func build_outcrops() -> void:
