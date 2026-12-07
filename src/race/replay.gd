@@ -47,7 +47,9 @@ var hidden_layers := PackedInt32Array()
 var track
 var camera := Camera3D.new()
 var before_camera: Camera3D
-# Far above the circuit, so no car, crowd or wind is heard while the replay plays.
+# Far above the circuit, so no car, crowd or wind is heard while the replay plays. It joins the
+# tree only for a replay: Godot makes the first listener in a viewport current, and kept in the
+# tree it would take every 3D sound, the engines included, away from the live race.
 var listener := AudioListener3D.new()
 var current_camera := -1
 var label := Label.new()
@@ -62,7 +64,6 @@ func _ready() -> void:
 	camera.cull_mask &= ~LIVE_LAYER
 	add_child(camera)
 	listener.position = Vector3(0,100000,0)
-	add_child(listener)
 	layer.layer = 20
 	layer.visible = false
 	add_child(layer)
@@ -76,6 +77,9 @@ func _ready() -> void:
 	help.position = Vector2(38,74)
 	help.add_theme_font_size_override("font_size",17)
 	help.text = "Left / Right  camera     Hold Down  slow motion     Enter / Escape  end"
+
+func _notification(what: int) -> void:
+	if what==NOTIFICATION_PREDELETE and not listener.is_inside_tree(): listener.free()
 
 func clear() -> void:
 	frames.clear()
@@ -136,6 +140,7 @@ func play(on_track, with_cars: Array, which := "last", also_hidden: Array = []) 
 		add_child(body)
 		puppets.append(body)
 	for item in cars+also_hidden: hide_live(item)
+	add_child(listener)
 	listener.make_current()
 	before_camera = get_viewport().get_camera_3d()
 	camera.current = true
@@ -156,6 +161,7 @@ func stop() -> void:
 	hidden.clear()
 	hidden_layers.clear()
 	listener.clear_current()
+	remove_child(listener)
 	if is_instance_valid(before_camera): before_camera.current = true
 	finished.emit()
 

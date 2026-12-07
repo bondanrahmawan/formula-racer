@@ -78,8 +78,11 @@ for (let i = 0; i < body.length; i++) body[i] = (i * 73 + 41) & 255;
 function remember(value) { try { localStorage.setItem('probe-name', value); } catch (e) {} }
 function remembered() { try { return localStorage.getItem('probe-name') || ''; } catch (e) { return ''; } }
 $('name').value = remembered();
-const fromLink = new URLSearchParams(location.search).get('host');
-if (fromLink) $('url').value = fromLink;
+// The page can be filled in from its address: ?host=...&name=...&length=30&auto=1 starts at once.
+const query = new URLSearchParams(location.search);
+if (query.get('host')) $('url').value = query.get('host');
+if (query.get('name')) $('name').value = query.get('name');
+if (query.get('length')) $('length').value = query.get('length');
 
 function nowUs() { return performance.now() * 1000; }
 function stats(values) {
@@ -186,6 +189,7 @@ document.addEventListener('visibilitychange', () => {
 $('start').onclick = start;
 $('stop').onclick = () => finish(true, 'stopped by you');
 $('copy').onclick = () => navigator.clipboard.writeText($('result').textContent);
+if (query.get('auto') === '1' && $('url').value) start();
 </script>
 </body>
 </html>

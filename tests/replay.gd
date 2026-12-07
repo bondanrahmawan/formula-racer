@@ -113,6 +113,7 @@ func run() -> void:
 	race.start_rng.seed = 1
 	race.start_session("race")
 	while race.countdown>0: await physics_frame
+	check(root.get_viewport().get_camera_3d()==race.camera and not race.replay.listener.is_current(),"the live race is heard from the race camera, not the replay's silent listener")
 	race.open_pause()
 	check(not menu_rows().any(func(row: String) -> bool: return row.begins_with("Replay")),"no replay is offered before there is anything to show")
 	press_menu("Resume")
@@ -135,6 +136,7 @@ func run() -> void:
 	player.discs.emission_energy_multiplier = 3.0
 	press_menu("Replay")
 	check(race.replay.playing and race.replay.camera.current and not race.menu.visible and not race.hud.visible,"the replay plays through its own camera with the menu and dashboard hidden")
+	check(race.replay.listener.is_current(),"the replay is heard from its listener far above the circuit")
 	check(race.replay.puppets[0].global_position.distance_to(first.origin)<0.5,"the replay starts where the player's car was at the start of the kept seconds")
 	var body = race.replay.puppets[0]
 	check(body.front_wing.visible and not player.front_wing_part.visible,"the replay shows the front wing the car still had then, not the damage since")
@@ -183,6 +185,7 @@ func run() -> void:
 	Input.flush_buffered_events()
 	await process_frame
 	check(not race.replay.playing,"Escape ends the replay")
+	check(not race.replay.listener.is_current() and not race.replay.listener.is_inside_tree(),"its listener leaves, so the live race is heard again")
 	var restored := true
 	for i in range(race.cars.size()):
 		if not race.cars[i].global_transform.is_equal_approx(kept[i]): restored = false

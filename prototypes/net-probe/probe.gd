@@ -6,7 +6,7 @@ extends SceneTree
 # snapshot arrives compared with the fastest one, which is the delay remote cars must be drawn at.
 #
 #   server: Godot --headless --path . --script res://prototypes/net-probe/probe.gd -- server [port] [rate] [cars]
-#   client: Godot --headless --path . --script res://prototypes/net-probe/probe.gd -- client <url> [seconds] [rate] [name]
+#   client: Godot --headless --path . --script res://prototypes/net-probe/probe.gd -- client <url> [seconds] [rate] [name] [nagle]
 #
 # The server listens on 127.0.0.1 only; cloudflared forwards the tunnel to it. Each client's final
 # summary is sent to the server, which writes it with its own measurements to results/.
@@ -41,6 +41,7 @@ var socket := WebSocketPeer.new()
 var url := ""
 var seconds := 60.0
 var tester := "godot"
+var keep_nagle := false
 var started_us := 0
 var opened_us := -1
 var closing_until := -1
@@ -73,6 +74,7 @@ func _initialize() -> void:
 		seconds = float(args[2]) if args.size()>2 else 60.0
 		rate = float(args[3]) if args.size()>3 else 30.0
 		tester = args[4] if args.size()>4 else "godot"
+		keep_nagle = args.size()>5 and args[5]=="nagle"
 		start_client()
 	else:
 		print("Usage: -- server [port] [rate] [cars]   or   -- client <url> [seconds] [rate] [name]")
@@ -191,8 +193,6 @@ func start_client() -> void:
 		print("Could not start connecting to %s (error %d)" % [url,error])
 		finished = true
 		return
-	# Small packets go out at once instead of waiting to be batched (Nagle's algorithm).
-	socket.set_no_delay(true)
 	print("Connecting to %s ..." % url)
 
 func run_client(now: int) -> void:
@@ -213,7 +213,10 @@ func run_client(now: int) -> void:
 	if opened_us<0:
 		opened_us = now
 		next_send_us = now
-		print("Connected in %.0f ms" % ((now-started_us)/1000.0))
+		# Small packets go out at once instead of waiting to be batched (Nagle's algorithm). The
+		# socket only exists once connected: for wss:// the name lookup and TLS come first.
+		if not keep_nagle: socket.set_no_delay(true)
+		print("Connected in %.0f ms%s" % [(now-started_us)/1000.0,"   (Nagle on)" if keep_nagle else ""])
 		socket.send_text(JSON.stringify({"hello":tester,"agent":"Godot %s" % Engine.get_version_info().string}))
 	# The summary is given a second to reach the server: a close right behind it can arrive in the
 	# same read, and the server then drops the summary.
@@ -258,6 +261,7 @@ func summary(now: int, cut_short: bool) -> Dictionary:
 	var late := lateness(snapshot_delays)
 	return {
 		"tester":tester,
+		"nagle":keep_nagle,
 		"url":url,
 		"seconds":snappedf((now-opened_us)/1000000.0,0.1),
 		"rate_hz":rate,
