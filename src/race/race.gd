@@ -130,7 +130,8 @@ var session_wind := Vector3.ZERO
 var air_report := ""
 var env: Environment
 var air: ShaderMaterial
-var rain := CPUParticles3D.new()
+# The camera moves on up to 70 m while a drop falls, and the drops stay where they fell.
+var rain := Effects.emitter(1400,0.75,Vector3(100,30,100))
 var rain_voice := AudioStreamPlayer.new()
 # Rain is broadband hiss in the range the ear hears best, so it plays well below the engine
 # loops: the motor stays on top even idling or coasting in the nose view.
@@ -1501,17 +1502,14 @@ func apply_sky() -> void:
 
 # Falling streaks in a box around the camera, drawn as thin quads that turn to face it.
 func build_rain() -> void:
-	rain.amount = 1400
-	rain.lifetime = 0.75
-	rain.local_coords = false
-	rain.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	rain.emission_box_extents = Vector3(24,0.5,24)
-	rain.direction = Vector3(0.05,-1,0)
-	rain.spread = 3
-	rain.initial_velocity_min = 24
-	rain.initial_velocity_max = 28
-	rain.gravity = Vector3.ZERO
-	rain.emitting = false
+	var fall := Effects.motion(rain)
+	fall.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	fall.emission_box_extents = Vector3(24,0.5,24)
+	fall.direction = Vector3(0.05,-1,0)
+	fall.spread = 3
+	fall.initial_velocity_min = 24
+	fall.initial_velocity_max = 28
+	fall.gravity = Vector3.ZERO
 	rain.visible = false
 	var streak := QuadMesh.new()
 	streak.size = Vector2(0.025,0.7)
@@ -1525,8 +1523,7 @@ func build_rain() -> void:
 	look.distance_fade_min_distance = 1.5
 	look.distance_fade_max_distance = 5.0
 	streak.material = look
-	rain.mesh = streak
-	rain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rain.draw_pass_1 = streak
 	add_child(rain)
 	rain_voice.stream = Sound.rain_sample()
 	add_child(rain_voice)

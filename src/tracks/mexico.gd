@@ -191,6 +191,7 @@ func build_scenery() -> void:
 	build_canal()
 	build_palacio()
 	build_colonia()
+	build_dressing()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1962
 	tree_mix = {"broadleaf":0.6,"conifer":0.25,"palm":0.15}
@@ -323,7 +324,58 @@ func build_colonia() -> void:
 			lane += rng.randf_range(11.0,14.0)
 		s += rng.randf_range(11.0,14.0)
 
+# Race-weekend dressing (dressing.gd), not from the map, for the first half of the lap, which
+# the Foro Sol's stands do not reach: stands round the outside of Curva 1, Curva 4, Curva 6 and
+# the Esses, fans on the grass banks, walls with boards down both long straights, crowds on the
+# way into the braking corners, and villages of tents, low buildings and parked cars in the park.
+const Dressing := preload("res://src/tracks/dressing.gd")
+const STAND_GREEN := Color("#317453")
+const STAND_RED := Color("#c8402f")
+var crowd_ground: Array = []
+func build_dressing() -> void:
+	gather_boxes(self)
+	var dressing := Dressing.new(self)
+	dressing.mark_taken()
+	for i: int in [0,3,5,6,8,10]:
+		var bend: Vector2 = bends[i]
+		var side := outside_of(bend)
+		var s := bend.x-60.0
+		var k := 0
+		while s<bend.y+20.0:
+			# Each stand's footprint: rows reaching about 9 m back from 30 m out, 27 m long.
+			var place := dressing.frame(s,side*34.5)
+			if tree_allowed(place.origin) and dressing.allowed(s,side*34.5,place,Vector2(5.0,14.0)) and dressing.level_enough(s,side*30.0,12.0):
+				grandstand(s,side*30.0,27,6 if k%3==1 else 5,STAND_GREEN if k%2==0 else STAND_RED,k%3==1,true)
+				dressing.claim(place,Vector2(5.0,14.0))
+			s += 30.0
+			k += 1
+	# Taken again, so nothing lands on the new stands.
+	gather_boxes(self)
+	dressing = Dressing.new(self)
+	dressing.mark_taken()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1965
+	# On the first 200 m of each bend at most.
+	for i: int in [1,2,4,7,9]:
+		var bend: Vector2 = bends[i]
+		var slope := dressing.hillside_crowd(bend.x-60.0,minf(bend.y+20.0,bend.x+140.0),outside_of(bend),rng)
+		if not slope.is_empty(): crowd_ground.append(slope)
+	# The long straights have walls on both sides.
+	for straight: Array in dressing.wall_straights():
+		if straight[1]-straight[0]>600.0: dressing.wall_run(straight[0],straight[1],-straight[2])
+	# Crowds along both sides on the way into each braking corner and the Esses.
+	for i: int in [0,3,5,6,10,16]:
+		var from := bends[i].x-150.0
+		if i>0: from = maxf(bends[i-1].y+20.0,from)
+		for side: float in [-1.0,1.0]:
+			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
+	dressing.villages(rng,tree_allowed,Color("#efe7d6"),STAND_GREEN)
+	dressing.fill_infield(1966,tree_allowed,Color("#efe7d6"),STAND_GREEN)
+
+# Whether a tree, or a piece of the dressing, may stand at this ground point: off the canal, the
+# Palacio's ground and the slopes the fans stand on.
 func tree_allowed(location: Vector3) -> bool:
+	if Dressing.in_crowd(crowd_ground,Vector2(location.x,location.z)): return false
 	if canal_distance(Vector2(location.x,location.z))<10.0: return false
 	if palacio_at!=Vector3.INF and Vector2(location.x-palacio_at.x,location.z-palacio_at.z).length()<PALACIO_RADIUS+12.0: return false
 	return true

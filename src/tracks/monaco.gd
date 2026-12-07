@@ -295,10 +295,59 @@ func build_scenery() -> void:
 	crowd_spots.append(road(harbour,20))
 	# The town fills the hillside beyond the first row of buildings, and palms grow in its gaps.
 	Town.new(self,1929).build()
+	build_dressing()
 	tree_mix = {"palm":0.7,"broadleaf":0.3}
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1929
 	build_forest(rng,160)
+
+# Race-weekend dressing (dressing.gd), not from the map: spectators packed along the pavements
+# behind the debris fences, two or three deep, and small stands wherever there is room between
+# the road and the buildings. Nothing stands in the tunnel, the pits or the harbour.
+const Dressing := preload("res://src/tracks/dressing.gd")
+const STAND_RED := Color("#a44b45")
+const STAND_WHITE := Color("#e9e4da")
+func build_dressing() -> void:
+	gather_boxes(self)
+	var dressing := Dressing.new(self)
+	dressing.mark_taken()
+	var k := 0
+	for bend: Vector2 in bends:
+		var side := outside_of(bend)
+		var s := bend.x-50.0
+		while s<bend.y+20.0:
+			# Each stand's footprint: rows reaching about 7 m back from 15 m out, 18 m long.
+			var place := dressing.frame(s,side*18.5)
+			if tunnel_cover(s)==0.0 and tree_allowed(place.origin) and dressing.allowed(s,side*18.5,place,Vector2(4.0,10.0)):
+				grandstand(s,side*15.0,18,3,STAND_RED if k%2==0 else STAND_WHITE,false,true)
+				dressing.claim(place,Vector2(4.0,10.0))
+				k += 1
+			s += 22.0
+	gather_boxes(self)
+	dressing = Dressing.new(self)
+	dressing.mark_taken()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1930
+	# The pavement runs from the fence, RAIL_OFFSET beyond the kerb, to the buildings' fronts.
+	var near: float = half_width+RAIL_OFFSET+1.2
+	const BLOCK := 6.0
+	for side: float in [-1.0,1.0]:
+		var s := 0.0
+		while s<length_m:
+			var place := dressing.frame(s+BLOCK*0.5,side*(near+1.6))
+			var clear := tunnel_cover(s)==0.0 and tunnel_cover(s+BLOCK)==0.0 and not in_pits(place.origin,6.0) \
+				and tree_allowed(place.origin) and clear_of_road(place.origin,near-0.5) \
+				and dressing.room_for(place.origin,Vector2(1.8,BLOCK*0.5),place.basis)
+			var at := s
+			while clear and at<s+BLOCK:
+				for row in range(3):
+					if rng.randf()<0.35: continue
+					var spot := dressing.frame(at+rng.randf_range(-0.3,0.3),side*(near+row*1.1+rng.randf_range(-0.2,0.2)))
+					var look := Basis(Vector3.UP,PI*0.5+rng.randf_range(-0.4,0.4))
+					scenery.add(dressing.person,Transform3D(spot.basis*look.scaled(Vector3(1,rng.randf_range(0.9,1.08),1)),spot.origin),dressing.people,
+						GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,Dressing.SHIRTS[rng.randi_range(0,Dressing.SHIRTS.size()-1)],0.0,-1.0,true)
+				at += 1.0
+			s += BLOCK
 
 func yacht_hull() -> ArrayMesh:
 	var surface := SurfaceTool.new()

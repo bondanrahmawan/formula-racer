@@ -107,8 +107,8 @@ func level_enough(s: float, lane: float, depth: float) -> bool:
 # Spectators standing on a grass slope on one side from one station to another, from just behind
 # the barrier to about 25 m back, in clumps, with flags among them. Returns the ground they stand
 # on as [the box round it all, the box of each 8 m block], or [] when none found room, for the
-# circuit to keep its trees off (in_crowd()).
-func hillside_crowd(from: float, to: float, side: float, random: RandomNumberGenerator) -> Array:
+# circuit to keep its trees off (in_crowd()). open, when given, says whether a point may be used.
+func hillside_crowd(from: float, to: float, side: float, random: RandomNumberGenerator, open := Callable()) -> Array:
 	const BLOCK := 8.0
 	# Room is checked once for each cell of a block, ROW metres deep, and the cell's ground taken
 	# as a plane through three of its corners: checking each spectator is slow.
@@ -125,7 +125,7 @@ func hillside_crowd(from: float, to: float, side: float, random: RandomNumberGen
 		while row<deep:
 			var middle := side*(row+ROW*0.5)
 			var cell := frame(s+BLOCK*0.5,middle)
-			var clear := allowed(s+BLOCK*0.5,middle,cell,Vector2(ROW*0.5,BLOCK*0.5))
+			var clear: bool = allowed(s+BLOCK*0.5,middle,cell,Vector2(ROW*0.5,BLOCK*0.5)) and (not open.is_valid() or open.call(cell.origin))
 			row += ROW
 			if not clear: continue
 			var corner := ground(s,side*(row-ROW))

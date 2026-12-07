@@ -260,7 +260,7 @@ func on_land(location: Vector3) -> bool:
 	return not in_lake(Vector2(location.x,location.z))
 
 func tree_allowed(location: Vector3) -> bool:
-	return on_land(location)
+	return on_land(location) and not Dressing.in_crowd(crowd_ground,Vector2(location.x,location.z))
 
 func town_allowed(location: Vector3) -> bool:
 	return on_land(location)
@@ -305,19 +305,20 @@ func build_scenery() -> void:
 	build_forest(rng,700)
 
 # Race-weekend dressing (dressing.gd), not from the map: runs of stands round the outside of the
-# braking corners beside the single stands already there, crowds on the way into them, and fan
-# villages of tents, low buildings and parked cars on the open parkland. The concrete walls and
+# braking corners and five others beside the single stands already there, fans on the lawns
+# outside the other bends, crowds on the way into every bend, and fan villages of tents, low buildings and parked cars on the open parkland. The concrete walls and
 # their fences already line the road, so no walls with boards are added. All of it keeps off the
 # lake and back from its shore.
 const Dressing := preload("res://src/tracks/dressing.gd")
 const STAND_BLUE := Color("#1f4e9c")
 const STAND_GOLD := Color("#e0a526")
+var crowd_ground: Array = []
 const SHORE_GAP := 12.0
 func build_dressing() -> void:
 	gather_boxes(self)
 	var dressing := Dressing.new(self)
 	dressing.mark_taken()
-	for i: int in BRAKING:
+	for i: int in BRAKING+[1,3,9,11,13]:
 		var bend: Vector2 = bends[i]
 		var side := outside_of(bend)
 		var s := bend.x-60.0
@@ -336,8 +337,13 @@ func build_dressing() -> void:
 	dressing.mark_taken()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1996
-	# Crowds along both sides on the way into each braking corner.
-	for i: int in BRAKING:
+	# Fans on the lawns outside the bends that have no stands, on the first 200 m of each at most.
+	for i: int in [1,3,4,6,7,9,11,13]:
+		var bend: Vector2 = bends[i]
+		var slope := dressing.hillside_crowd(bend.x-60.0,minf(bend.y+20.0,bend.x+140.0),outside_of(bend),rng,park_open)
+		if not slope.is_empty(): crowd_ground.append(slope)
+	# Crowds along both sides on the way into every bend.
+	for i in range(bends.size()):
 		var from := bends[i].x-150.0
 		if i>0: from = maxf(bends[i-1].y+20.0,from)
 		for side: float in [-1.0,1.0]:

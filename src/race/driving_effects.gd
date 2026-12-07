@@ -21,8 +21,8 @@ var spray := {}
 var wet := false
 # Sparks and debris come from small pools used in turn; bursts counts every burst thrown.
 const BURST_POOL := 6
-var sparks: Array[CPUParticles3D] = []
-var debris: Array[CPUParticles3D] = []
+var sparks: Array[GPUParticles3D] = []
+var debris: Array[GPUParticles3D] = []
 var next_burst := 0
 var bursts := 0
 var debris_bursts := 0
@@ -58,32 +58,54 @@ func clear() -> void:
 	marks.multimesh.visible_instance_count = 0
 	last_points.clear()
 	hold.clear()
-	for puff: CPUParticles3D in dust.values()+spray.values():
+	for puff: GPUParticles3D in dust.values()+spray.values():
 		puff.emitting = false
 		puff.restart()
 		puff.emitting = false
 
-func new_sparks() -> CPUParticles3D:
-	var flash := CPUParticles3D.new()
-	flash.amount = 56
-	flash.lifetime = 0.45
+# Particles simulated on the graphics card: the CPU only passes on the emitter's place and
+# settings each frame. They stay where they were thrown (world space), so the box the renderer
+# culls them by reaches reach metres from the emitter all round, past the farthest particle.
+static func emitter(amount: int, lifetime: float, reach: Vector3) -> GPUParticles3D:
+	var node := GPUParticles3D.new()
+	node.amount = amount
+	node.lifetime = lifetime
+	node.local_coords = false
+	# Step every frame, as the CPU particles did (GPU particles default to 30 steps a second).
+	node.fixed_fps = 0
+	node.emitting = false
+	node.visibility_aabb = AABB(-reach,reach*2.0)
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.process_material = ParticleProcessMaterial.new()
+	return node
+
+# The emitter's motion settings: direction, speed, colour. Each emitter has its own.
+static func motion(node: GPUParticles3D) -> ParticleProcessMaterial:
+	return node.process_material as ParticleProcessMaterial
+
+static func ramp_texture(gradient: Gradient) -> GradientTexture1D:
+	var texture := GradientTexture1D.new()
+	texture.gradient = gradient
+	return texture
+
+func new_sparks() -> GPUParticles3D:
+	var flash := emitter(56,0.45,Vector3(12,12,12))
 	flash.one_shot = true
 	flash.explosiveness = 0.95
-	flash.local_coords = false
-	flash.emitting = false
-	flash.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
-	flash.emission_sphere_radius = 0.25
-	flash.spread = 70
-	flash.initial_velocity_min = 4.0
-	flash.initial_velocity_max = 12.0
-	flash.gravity = Vector3(0,-12,0)
-	flash.scale_amount_min = 0.5
-	flash.scale_amount_max = 1.5
+	var throw := motion(flash)
+	throw.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	throw.emission_sphere_radius = 0.25
+	throw.spread = 70
+	throw.initial_velocity_min = 4.0
+	throw.initial_velocity_max = 12.0
+	throw.gravity = Vector3(0,-12,0)
+	throw.scale_min = 0.5
+	throw.scale_max = 1.5
 	var heat := Gradient.new()
 	heat.set_color(0,Color(1.0,0.95,0.6,1.0))
 	heat.set_color(1,Color(0.9,0.25,0.08,0.0))
 	heat.add_point(0.4,Color(1.0,0.62,0.18,1.0))
-	flash.color_ramp = heat
+	throw.color_ramp = ramp_texture(heat)
 	var dot := QuadMesh.new()
 	dot.size = Vector2(0.11,0.11)
 	var look := StandardMaterial3D.new()
@@ -93,37 +115,32 @@ func new_sparks() -> CPUParticles3D:
 	look.vertex_color_use_as_albedo = true
 	look.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	dot.material = look
-	flash.mesh = dot
-	flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	flash.draw_pass_1 = dot
 	add_child(flash)
 	return flash
 
-func new_debris() -> CPUParticles3D:
-	var pieces := CPUParticles3D.new()
-	pieces.amount = 12
-	pieces.lifetime = 1.4
+func new_debris() -> GPUParticles3D:
+	var pieces := emitter(12,1.4,Vector3(16,16,16))
 	pieces.one_shot = true
 	pieces.explosiveness = 1.0
-	pieces.local_coords = false
-	pieces.emitting = false
-	pieces.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
-	pieces.emission_sphere_radius = 0.3
-	pieces.spread = 75
-	pieces.initial_velocity_min = 3.0
-	pieces.initial_velocity_max = 7.5
-	pieces.gravity = Vector3(0,-9.8,0)
-	pieces.angular_velocity_min = -540
-	pieces.angular_velocity_max = 540
-	pieces.scale_amount_min = 0.6
-	pieces.scale_amount_max = 1.3
+	var throw := motion(pieces)
+	throw.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	throw.emission_sphere_radius = 0.3
+	throw.spread = 75
+	throw.initial_velocity_min = 3.0
+	throw.initial_velocity_max = 7.5
+	throw.gravity = Vector3(0,-9.8,0)
+	throw.angular_velocity_min = -540
+	throw.angular_velocity_max = 540
+	throw.scale_min = 0.6
+	throw.scale_max = 1.3
 	var chip := BoxMesh.new()
 	chip.size = Vector3(0.12,0.035,0.09)
 	var carbon := StandardMaterial3D.new()
 	carbon.albedo_color = Color("#1c2228")
 	carbon.roughness = 0.5
 	chip.material = carbon
-	pieces.mesh = chip
-	pieces.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pieces.draw_pass_1 = chip
 	add_child(pieces)
 	return pieces
 
@@ -135,14 +152,14 @@ func burst(at: Vector3, travel: Vector3, strength: float) -> void:
 	next_burst = (next_burst+1)%BURST_POOL
 	var aim := (travel.normalized()*0.7+Vector3.UP).normalized()
 	flash.global_position = at
-	flash.direction = aim
-	flash.initial_velocity_max = lerpf(7.0,14.0,strength)
+	motion(flash).direction = aim
+	motion(flash).initial_velocity_max = lerpf(7.0,14.0,strength)
 	flash.restart()
 	flash.emitting = true
 	bursts += 1
 	if strength>=0.45:
 		pieces.global_position = at
-		pieces.direction = aim
+		motion(pieces).direction = aim
 		pieces.restart()
 		pieces.emitting = true
 		debris_bursts += 1
@@ -162,51 +179,48 @@ func add_mark(from: Vector3, to: Vector3, normal: Vector3, strength: float) -> v
 	mark_count = mini(mark_count+1,MARK_LIMIT)
 	marks.multimesh.visible_instance_count = mark_count
 
-func spray_for(car: Car) -> CPUParticles3D:
+func spray_for(car: Car) -> GPUParticles3D:
 	if spray.has(car): return spray[car]
-	var cloud := new_puff()
-	cloud.amount = 70
-	cloud.lifetime = 0.8
-	cloud.emission_box_extents = Vector3(0.9,0.15,0.2)
-	cloud.direction = Vector3(0,0.35,-1)
-	cloud.spread = 18
-	cloud.initial_velocity_min = 3.0
-	cloud.initial_velocity_max = 7.0
-	cloud.gravity = Vector3(0,-2.0,0)
-	cloud.scale_amount_min = 1.2
-	cloud.scale_amount_max = 2.6
+	var cloud := new_puff(70,0.8)
+	var throw := motion(cloud)
+	throw.emission_box_extents = Vector3(0.9,0.15,0.2)
+	throw.direction = Vector3(0,0.35,-1)
+	throw.spread = 18
+	throw.initial_velocity_min = 3.0
+	throw.initial_velocity_max = 7.0
+	throw.gravity = Vector3(0,-2.0,0)
+	throw.scale_min = 1.2
+	throw.scale_max = 2.6
 	add_child(cloud)
 	spray[car] = cloud
 	return cloud
 
-func dust_for(car: Car) -> CPUParticles3D:
+func dust_for(car: Car) -> GPUParticles3D:
 	if dust.has(car): return dust[car]
-	var puff := new_puff()
+	var puff := new_puff(48,0.9)
 	add_child(puff)
 	dust[car] = puff
 	return puff
 
-func new_puff() -> CPUParticles3D:
-	var puff := CPUParticles3D.new()
-	puff.amount = 48
-	puff.lifetime = 0.9
-	puff.local_coords = false
-	puff.emitting = false
-	puff.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	puff.emission_box_extents = Vector3(0.8,0.1,0.3)
-	puff.direction = Vector3(0,1,0)
-	puff.spread = 35
-	puff.initial_velocity_min = 1.0
-	puff.initial_velocity_max = 2.6
-	puff.gravity = Vector3(0,-1.2,0)
-	puff.damping_min = 1.5
-	puff.damping_max = 2.5
-	puff.scale_amount_min = 0.6
-	puff.scale_amount_max = 1.4
+# Dust and spray follow a car that may run at 90 m/s, leaving puffs up to 80 m behind it.
+func new_puff(amount: int, lifetime: float) -> GPUParticles3D:
+	var puff := emitter(amount,lifetime,Vector3(90,20,90))
+	var throw := motion(puff)
+	throw.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	throw.emission_box_extents = Vector3(0.8,0.1,0.3)
+	throw.direction = Vector3(0,1,0)
+	throw.spread = 35
+	throw.initial_velocity_min = 1.0
+	throw.initial_velocity_max = 2.6
+	throw.gravity = Vector3(0,-1.2,0)
+	throw.damping_min = 1.5
+	throw.damping_max = 2.5
+	throw.scale_min = 0.6
+	throw.scale_max = 1.4
 	var fade := Gradient.new()
 	fade.set_color(0,Color(1,1,1,0.55))
 	fade.set_color(1,Color(1,1,1,0))
-	puff.color_ramp = fade
+	throw.color_ramp = ramp_texture(fade)
 	var cloud := QuadMesh.new()
 	cloud.size = Vector2(1.1,1.1)
 	# A soft round puff: opaque centre fading to clear at the edge.
@@ -228,8 +242,7 @@ func new_puff() -> CPUParticles3D:
 	look.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	look.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	cloud.material = look
-	puff.mesh = cloud
-	puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	puff.draw_pass_1 = cloud
 	return puff
 
 func update_car(car: Car,view := Vector3.INF) -> void:
@@ -266,17 +279,17 @@ func update_car(car: Car,view := Vector3.INF) -> void:
 		var tint := Color("#9a8a62") if grass>0 else Color("#cfc9bd")
 		if gravel>0: tint = Color("#a8977a")
 		tint.a = clampf(car.speed/30.0,0.3,1.0)*(1.0 if grass>0 or gravel>0 else 0.35)
-		puff.color = tint
+		motion(puff).color = tint
 	puff.emitting = stirring
 	var cloud := spray_for(car)
 	var throwing := car.visible and wet and car.speed>10
 	if throwing:
 		cloud.global_position = car.global_transform*Vector3(0,0.35,-1.5)
-		cloud.direction = car.global_transform.basis*Vector3(0,0.35,-1)
+		motion(cloud).direction = car.global_transform.basis*Vector3(0,0.35,-1)
 		var density := 0.50
 		if view.is_finite():
 			var offset := car.to_local(view)
 			var overlap := (1.0-smoothstep(0.9,3.6,absf(offset.x)))*(1.0-smoothstep(2.5,5.0,absf(offset.y)))
 			density += 0.44*overlap*smoothstep(1.0,6.0,-offset.z)*(1.0-smoothstep(20.0,55.0,-offset.z))
-		cloud.color = Color(0.82,0.85,0.88,density*smoothstep(9.0,48.0,car.speed))
+		motion(cloud).color = Color(0.82,0.85,0.88,density*smoothstep(9.0,48.0,car.speed))
 	cloud.emitting = throwing
