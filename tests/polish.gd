@@ -191,12 +191,13 @@ func check_menu_pages() -> void:
 	check(race.team_ids.count(2)==1,"rivals represent other teams")
 	race.profile.driver_name = "Ana"
 
-# The menu's layout: the ways to drive first, then the weekend, the garage and the app; choice
+# The menu's layout: the ways to drive first, online play with them, then the weekend, the
+# garage and the app; choice
 # rows step both ways in place; Back returns to the row a page was opened from.
 func check_menu_structure() -> void:
 	var menu := race.menu
 	var keys := menu.rows().map(func(item: Button) -> String: return item.get_meta("key")).filter(func(key: String) -> bool: return key!="history")
-	check(keys==["race","championship","trial","sprint","school","circuit","race_options","setup","team","driver","settings","credits","quit"],"the main menu groups modes, the weekend, the garage and the app")
+	check(keys==["race","championship","trial","sprint","school","online","circuit","race_options","setup","team","driver","settings","credits","quit"],"the main menu groups modes, the weekend, the garage and the app")
 	menu.find_row("race_options").grab_focus()
 	menu.find_row("race_options").pressed.emit()
 	check(menu.page=="race_options","Race options opens its own page")
