@@ -20,12 +20,12 @@ const LINE_NAMES := ["Off","Braking","Full"]
 const FRAME_NAMES := ["VSync","30 FPS","60 FPS","Unlimited"]
 const NAME_LENGTH := 12
 # Championship rounds in order, and points by finishing place.
-const SEASON := ["monza","spa","suzuka","imola","interlagos","silverstone","monaco","zandvoort","mexico","bahrain","jeddah","spielberg","austin","hungaroring","barcelona","montreal","melbourne","las_vegas","baku","singapore","abu_dhabi","shanghai","portimao","sepang"]
+const SEASON := ["monza","spa","suzuka","imola","interlagos","silverstone","monaco","zandvoort","mexico","bahrain","jeddah","spielberg","austin","hungaroring","barcelona","montreal","melbourne","las_vegas","baku","singapore","abu_dhabi","shanghai","portimao","sepang","miami"]
 const POINTS := [10,7,5,3,2,1]
 var options := DEFAULTS.duplicate()
 var keys := KEYS.duplicate()
 var pads := PADS.duplicate()
-const CIRCUITS := {"monza":"Monza","spa":"Spa-Francorchamps","suzuka":"Suzuka","imola":"Imola","interlagos":"Interlagos","silverstone":"Silverstone","monaco":"Monaco","zandvoort":"Zandvoort","mexico":"Mexico City","bahrain":"Bahrain","jeddah":"Jeddah","spielberg":"Red Bull Ring","austin":"Circuit of the Americas","hungaroring":"Hungaroring","barcelona":"Barcelona-Catalunya","montreal":"Montreal","melbourne":"Albert Park","las_vegas":"Las Vegas","baku":"Baku","singapore":"Singapore","abu_dhabi":"Abu Dhabi","shanghai":"Shanghai","portimao":"Portimão","sepang":"Sepang"}
+const CIRCUITS := {"monza":"Monza","spa":"Spa-Francorchamps","suzuka":"Suzuka","imola":"Imola","interlagos":"Interlagos","silverstone":"Silverstone","monaco":"Monaco","zandvoort":"Zandvoort","mexico":"Mexico City","bahrain":"Bahrain","jeddah":"Jeddah","spielberg":"Red Bull Ring","austin":"Circuit of the Americas","hungaroring":"Hungaroring","barcelona":"Barcelona-Catalunya","montreal":"Montreal","melbourne":"Albert Park","las_vegas":"Las Vegas","baku":"Baku","singapore":"Singapore","abu_dhabi":"Abu Dhabi","shanghai":"Shanghai","portimao":"Portimão","sepang":"Sepang","miami":"Miami"}
 var circuit := "monza"
 var best_laps := {}
 var race_results := {}

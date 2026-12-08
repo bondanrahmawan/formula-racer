@@ -193,6 +193,50 @@ func add_building(surfaces: Dictionary, outline: PackedVector2Array, height: flo
 	building_rects.append(bounds)
 
 # No floodlight mast stands in a building.
+# A roof slab held up off the ground: its underside underside metres above the highest ground
+# under it, thickness metres deep, plain (no windows) and closed below, since it is seen from
+# under it.
+func add_canopy(surfaces: Dictionary, outline: PackedVector2Array, underside: float, thickness: float, colour: Color) -> void:
+	var area := 0.0
+	for k in range(outline.size()): area += outline[k].cross(outline[(k+1)%outline.size()])
+	if area<0.0: outline.reverse()
+	var high := -INF
+	for point in outline: high = maxf(high,forest_floor(Vector3(point.x,0,point.y)).y)
+	var bottom := high+underside
+	var top := bottom+thickness
+	var key := Vector2i(floori(outline[0].x/BUILDING_CELL),floori(outline[0].y/BUILDING_CELL))
+	if not surfaces.has(key):
+		var fresh := SurfaceTool.new()
+		fresh.begin(Mesh.PRIMITIVE_TRIANGLES)
+		surfaces[key] = fresh
+	var surface: SurfaceTool = surfaces[key]
+	var plain := Vector2(0,-10)
+	for k in range(outline.size()):
+		var a := outline[k]
+		var b := outline[(k+1)%outline.size()]
+		var edge := b-a
+		var normal := Vector3(edge.y,0,-edge.x).normalized()
+		var corners := [Vector3(a.x,top,a.y),Vector3(b.x,top,b.y),Vector3(b.x,bottom,b.y),Vector3(a.x,bottom,a.y)]
+		for index in [0,2,1,0,3,2]:
+			surface.set_color(colour.darkened(0.1))
+			surface.set_normal(normal)
+			surface.set_uv(plain)
+			surface.add_vertex(corners[index])
+	var triangles := Geometry2D.triangulate_polygon(outline)
+	for t in range(0,triangles.size(),3):
+		var p: Array[Vector2] = [outline[triangles[t]],outline[triangles[t+1]],outline[triangles[t+2]]]
+		if (p[1]-p[0]).cross(p[2]-p[0])<0.0: p = [p[0],p[2],p[1]]
+		for point in p:
+			surface.set_color(colour)
+			surface.set_normal(Vector3.UP)
+			surface.set_uv(plain)
+			surface.add_vertex(Vector3(point.x,top,point.y))
+		for point in [p[0],p[2],p[1]]:
+			surface.set_color(colour.darkened(0.3))
+			surface.set_normal(Vector3.DOWN)
+			surface.set_uv(plain)
+			surface.add_vertex(Vector3(point.x,bottom,point.y))
+
 func mast_allowed(base: Vector3) -> bool:
 	return not in_building(flat(base),2.0)
 
