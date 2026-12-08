@@ -564,7 +564,7 @@ func add_ground_mesh(surface: SurfaceTool) -> void:
 	surface.index()
 	var mesh := MeshInstance3D.new()
 	mesh.mesh = surface.commit()
-	add_child(mesh)
+	ground_meshes.add_child(mesh)
 
 # Banked bends as [from station, to station, degrees], stations in metres along the lap. The
 # outside of the bend is raised: the side is read from the road's direction across the range.

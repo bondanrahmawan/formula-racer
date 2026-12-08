@@ -89,7 +89,7 @@ func mark_taken() -> void:
 		if r.size.x<=120.0 and r.size.y<=120.0 and heights[i]>=0.3:
 			mark(r)
 	for node in track.find_children("*","VisualInstance3D",true,false):
-		if node==track.scenery or track.scenery.is_ancestor_of(node): continue
+		if track.is_surface_mesh(node): continue
 		var item: VisualInstance3D = node
 		take(into*item.global_transform*item.get_aabb())
 

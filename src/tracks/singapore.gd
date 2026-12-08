@@ -128,13 +128,23 @@ func adjust_centreline(count: int) -> void:
 	ease_points(count,POINTS,EASED)
 
 var water_rings: Array[PackedVector2Array] = []
+var water_bounds: Array[Rect2] = []
 const SHORE_CELL := 48.0
 const SHORE_REACH := 40.0
 var shore_cells := {}
+var water_edge_cells := {}
+var pure_water_cells := {}
 
 func index_shore() -> void:
 	shore_cells.clear()
+	water_bounds.clear()
+	water_edge_cells.clear()
+	pure_water_cells.clear()
 	for ring in water_rings:
+		if ring.is_empty(): continue
+		var bounds := Rect2(ring[0],Vector2.ZERO)
+		for p in ring: bounds = bounds.expand(p)
+		water_bounds.append(bounds.grow(0.01))
 		for k in range(ring.size()):
 			var a := ring[k]
 			var b := ring[(k+1)%ring.size()]
@@ -145,11 +155,29 @@ func index_shore() -> void:
 					var key := Vector2i(x,z)
 					if not shore_cells.has(key): shore_cells[key] = []
 					shore_cells[key].append([a,b])
+			var elow := Vector2i((a.min(b)/SHORE_CELL).floor())
+			var ehigh := Vector2i((a.max(b)/SHORE_CELL).floor())
+			for x in range(elow.x,ehigh.x+1):
+				for z in range(elow.y,ehigh.y+1):
+					water_edge_cells[Vector2i(x,z)] = true
+
+func _raw_in_water(at: Vector2) -> bool:
+	for i in range(water_rings.size()):
+		if not water_bounds[i].has_point(at): continue
+		if Geometry2D.is_point_in_polygon(at,water_rings[i]): return true
+	return false
 
 func in_water(at: Vector2) -> bool:
-	for ring in water_rings:
-		if Geometry2D.is_point_in_polygon(at,ring): return true
-	return false
+	if water_rings.is_empty(): return false
+	if shore_cells.is_empty(): index_shore()
+	var key := Vector2i((at/SHORE_CELL).floor())
+	if water_edge_cells.has(key):
+		return _raw_in_water(at)
+	if pure_water_cells.has(key):
+		return pure_water_cells[key]
+	var inside := _raw_in_water((Vector2(key)+Vector2(0.5,0.5))*SHORE_CELL)
+	pure_water_cells[key] = inside
+	return inside
 
 # Distance in metres from a ground point to the nearest water's edge, up to SHORE_REACH.
 func shore_distance(at: Vector2) -> float:

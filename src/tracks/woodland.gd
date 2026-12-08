@@ -169,7 +169,7 @@ func mark_occupied() -> void:
 			for x in range(maxi(int(low.x),0),mini(int(high.x)+1,columns)):
 				occupied[z*columns+x] = 1
 	for node in track.find_children("*","VisualInstance3D",true,false):
-		if node==track.scenery or track.scenery.is_ancestor_of(node): continue
+		if track.is_surface_mesh(node): continue
 		var item: VisualInstance3D = node
 		mark(into*item.global_transform*item.get_aabb())
 

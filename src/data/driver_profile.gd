@@ -81,6 +81,16 @@ var _pending_tasks: Array[int] = []
 
 const PAD_NAMES := {JOY_BUTTON_RIGHT_STICK:"Right stick click",JOY_BUTTON_A:"A",JOY_BUTTON_B:"B",JOY_BUTTON_X:"X",JOY_BUTTON_Y:"Y",JOY_BUTTON_LEFT_SHOULDER:"Left bumper",JOY_BUTTON_RIGHT_SHOULDER:"Right bumper",100:"Left stick ←",101:"Left stick →",109:"Left trigger",111:"Right trigger"}
 
+func _reap_completed_io() -> void:
+	if _pending_tasks.is_empty(): return
+	var still_running: Array[int] = []
+	for id in _pending_tasks:
+		if WorkerThreadPool.is_task_completed(id):
+			WorkerThreadPool.wait_for_task_completion(id)
+		else:
+			still_running.append(id)
+	_pending_tasks = still_running
+
 func flush_io() -> void:
 	for id in _pending_tasks:
 		WorkerThreadPool.wait_for_task_completion(id)
@@ -236,6 +246,7 @@ func save_telemetry() -> bool:
 
 func save_telemetry_async() -> void:
 	if not persist: return
+	_reap_completed_io()
 	var path := telemetry_file()
 	var snapshot := best_telemetry.duplicate(true)
 	var id := WorkerThreadPool.add_task(func() -> void:
@@ -314,14 +325,15 @@ func save_driver() -> void:
 
 func save_driver_async() -> void:
 	if not persist: return
+	_reap_completed_io()
 	var target_file := file
 	var bytes := _build_driver_config().encode_to_text().to_utf8_buffer()
 	var verified := driver_file_verified
 	var id := WorkerThreadPool.add_task(func() -> void:
 		_io_mutex.lock()
 		var ok := _write_driver_bytes(target_file,bytes,verified)
-		_io_mutex.unlock()
 		if ok: driver_file_verified = true
+		_io_mutex.unlock()
 	)
 	_pending_tasks.append(id)
 

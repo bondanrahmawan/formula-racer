@@ -264,6 +264,16 @@ func _ready() -> void:
 	help.add_theme_color_override("font_color",Color(CREAM,0.8))
 	frame.add_child(help)
 	get_viewport().gui_focus_changed.connect(show_help)
+	add_pad_menu_buttons()
+
+# Godot's built-in ui_accept and ui_cancel carry no controller buttons, so a controller could
+# move through the menu but not choose or go back: A chooses, B goes back.
+func add_pad_menu_buttons() -> void:
+	for pair in [["ui_accept",JOY_BUTTON_A],["ui_cancel",JOY_BUTTON_B]]:
+		var event := InputEventJoypadButton.new()
+		event.device = -1
+		event.button_index = pair[1]
+		if not InputMap.action_has_event(pair[0],event): InputMap.action_add_event(pair[0],event)
 
 # Text that may change while the page is open: a Callable is read again by refresh().
 func read(value: Variant) -> String:
@@ -481,12 +491,16 @@ func build(which: String, restore_scroll := -1) -> void:
 			command("Retire   ·   no points this round" if championship and mode=="race" else "Main menu","home")
 		"settings": build_settings()
 		"controls":
-			button(func(): return "Device    "+("Keyboard" if device_group=="keys" else "Controller"),swap_device,"device","Switch between the keyboard and controller bindings.")
+			# One line per action: its keyboard key, then its controller button.
+			control_line("",["KEYBOARD","CONTROLLER"])
 			for action: String in Profile.TITLES:
-				button(Profile.TITLES[action]+"    "+profile.binding_name(device_group,action),arm.bind(action),action,"Press, then press the new key or button.")
-			button("Restore defaults",restore_controls,"restore")
+				control_line(Profile.TITLES[action],[])
+				button(profile.binding_name("keys",action),arm.bind("keys",action),"keys:"+action,"Keyboard "+str(Profile.TITLES[action]).to_lower()+": press, then press the new key.")
+				button(profile.binding_name("pads",action),arm.bind("pads",action),"pads:"+action,"Controller "+str(Profile.TITLES[action]).to_lower()+": press, then press a button or move a stick or trigger.")
+				strip = null
+			button("Restore defaults",restore_controls,"restore","Put back the default keyboard and controller bindings.")
 			button("Back",back,"back")
-			text_row("Arrow keys also drive. Escape or controller Start opens pause during a circuit session.",15,CREAM)
+			text_row("Arrow keys also drive. Escape or controller Start opens pause during a circuit session. In menus, controller A chooses and B goes back.",15,CREAM)
 		"circuits":
 			text_row("Quick Race, Time Trial, the sprint and the driving school use this circuit.",16,CREAM)
 			default_focus = "circuit_"+profile.circuit
@@ -973,18 +987,47 @@ func back() -> void:
 			if page=="driver": profile.save_driver()
 			close_page()
 
-func swap_device() -> void:
-	device_group = "pads" if device_group=="keys" else "keys"
-	show_page("controls")
+const CONTROL_TITLE_WIDTH := 170.0
+
+# A Controls line: the action's title, then (for the header) column titles or (for an action)
+# the keyboard and controller rows that follow, side by side until strip is cleared.
+func control_line(title: String, columns: Array) -> void:
+	side_by_side()
+	var name_label := Label.new()
+	name_label.text = title
+	name_label.custom_minimum_size.x = CONTROL_TITLE_WIDTH
+	name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	name_label.add_theme_font_size_override("font_size",18)
+	name_label.add_theme_color_override("font_color",CREAM)
+	strip.add_child(name_label)
+	for column_title: String in columns:
+		var item := Label.new()
+		item.text = column_title
+		item.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		item.add_theme_font_size_override("font_size",14)
+		item.add_theme_color_override("font_color",GOLD)
+		item.add_theme_font_override("font",heavy)
+		# Lines up with the text inside the rows below.
+		var inset := StyleBoxEmpty.new()
+		inset.content_margin_left = 15
+		item.add_theme_stylebox_override("normal",inset)
+		strip.add_child(item)
+	if not columns.is_empty(): strip = null
 
 func restore_controls() -> void:
-	if device_group=="keys": profile.keys = Profile.KEYS.duplicate()
-	else: profile.pads = Profile.PADS.duplicate()
+	profile.keys = Profile.KEYS.duplicate()
+	profile.pads = Profile.PADS.duplicate()
 	profile.bind_controls()
 	profile.save_driver()
 	show_page("controls")
 
-func arm(action: String) -> void:
+# Leaves the assignment unchanged, back on the row that started it.
+func cancel_capture() -> void:
+	focus_key = device_group+":"+capture
+	show_page("controls")
+
+func arm(group: String, action: String) -> void:
+	device_group = group
 	capture = action
 	heading.text = "Assign "+str(Profile.TITLES[action]).to_lower()
 	notice = ""
@@ -1006,11 +1049,11 @@ func _input(event: InputEvent) -> void:
 		var code := -1
 		if event is InputEventKey and event.pressed:
 			if event.physical_keycode==KEY_ESCAPE:
-				show_page("controls")
+				cancel_capture()
 			elif device_group=="keys":
 				code = event.physical_keycode
 		elif event is InputEventJoypadButton and event.pressed:
-			if event.button_index==JOY_BUTTON_START: show_page("controls")
+			if event.button_index==JOY_BUTTON_START: cancel_capture()
 			elif device_group=="pads": code = event.button_index
 		elif device_group=="pads" and event is InputEventJoypadMotion and absf(event.axis_value)>0.70:
 			code = 100+2*event.axis+int(event.axis_value>0)
@@ -1026,7 +1069,7 @@ func _input(event: InputEvent) -> void:
 				profile.bind_controls()
 				profile.save_driver()
 				notice = ""
-			focus_key = capture
+			focus_key = device_group+":"+capture
 			show_page("controls")
 		get_viewport().set_input_as_handled()
 	elif (event.is_action_pressed("ui_left",true) or event.is_action_pressed("ui_right",true)) and focused_choice()!=null:

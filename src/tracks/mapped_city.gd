@@ -10,18 +10,62 @@ static func flat(location: Vector3) -> Vector2:
 	return Vector2(location.x,location.z)
 
 # The buildings, as world outlines clear of the road, and their bounding boxes.
+const BUILDING_BUCKET := 64.0
 var building_outlines: Array[PackedVector2Array] = []
 var building_rects: Array[Rect2] = []
+var building_cells := {}
+var _indexed_building_count := 0
+var _indexed_last_rect := Rect2()
 var facade_material: ShaderMaterial
 
+func _sync_building_cells() -> void:
+	var n := building_rects.size()
+	if n==_indexed_building_count and (n==0 or building_rects[n-1]==_indexed_last_rect):
+		return
+	var start := 0
+	if n>_indexed_building_count and _indexed_building_count>0 and building_rects[_indexed_building_count-1]==_indexed_last_rect:
+		start = _indexed_building_count
+	else:
+		building_cells.clear()
+	for idx in range(start,n):
+		var bounds := building_rects[idx]
+		var low_cell := Vector2i((bounds.position/BUILDING_BUCKET).floor())
+		var high_cell := Vector2i((bounds.end/BUILDING_BUCKET).floor())
+		for cx in range(low_cell.x,high_cell.x+1):
+			for cz in range(low_cell.y,high_cell.y+1):
+				var bkey := Vector2i(cx,cz)
+				if not building_cells.has(bkey): building_cells[bkey] = []
+				building_cells[bkey].append(idx)
+	_indexed_building_count = n
+	_indexed_last_rect = building_rects[n-1] if n>0 else Rect2()
+
 func in_building(at: Vector2, margin: float) -> bool:
-	for k in range(building_rects.size()):
-		if not building_rects[k].grow(margin).has_point(at): continue
-		var outline := building_outlines[k]
-		if Geometry2D.is_point_in_polygon(at,outline): return true
-		if margin<=0.0: continue
-		for j in range(outline.size()):
-			if at.distance_to(Geometry2D.get_closest_point_to_segment(at,outline[j],outline[(j+1)%outline.size()]))<margin: return true
+	if building_rects.is_empty(): return false
+	_sync_building_cells()
+	var pad := maxf(margin,0.0)
+	var low := Vector2i(((at-Vector2.ONE*pad)/BUILDING_BUCKET).floor())
+	var high := Vector2i(((at+Vector2.ONE*pad)/BUILDING_BUCKET).floor())
+	if low==high:
+		for k: int in building_cells.get(low,[]):
+			if not building_rects[k].grow(margin).has_point(at): continue
+			var outline := building_outlines[k]
+			if Geometry2D.is_point_in_polygon(at,outline): return true
+			if margin<=0.0: continue
+			for j in range(outline.size()):
+				if at.distance_to(Geometry2D.get_closest_point_to_segment(at,outline[j],outline[(j+1)%outline.size()]))<margin: return true
+		return false
+	var seen := {}
+	for cx in range(low.x,high.x+1):
+		for cz in range(low.y,high.y+1):
+			for k: int in building_cells.get(Vector2i(cx,cz),[]):
+				if seen.has(k): continue
+				seen[k] = true
+				if not building_rects[k].grow(margin).has_point(at): continue
+				var outline := building_outlines[k]
+				if Geometry2D.is_point_in_polygon(at,outline): return true
+				if margin<=0.0: continue
+				for j in range(outline.size()):
+					if at.distance_to(Geometry2D.get_closest_point_to_segment(at,outline[j],outline[(j+1)%outline.size()]))<margin: return true
 	return false
 
 # The road keeps this far clear of every building, beyond the walls where they stand back at the

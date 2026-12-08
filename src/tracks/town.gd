@@ -50,7 +50,7 @@ func build() -> void:
 		if r.size.x<=120.0 and r.size.y<=120.0:
 			claim(Rect2(r.position.x-2.0,r.position.y-2.0,r.size.x+4.0,r.size.y+4.0))
 	for node in track.find_children("*","VisualInstance3D",true,false):
-		if node==track.scenery or track.scenery.is_ancestor_of(node): continue
+		if track.is_surface_mesh(node): continue
 		var item: VisualInstance3D = node
 		take(into*item.global_transform*item.get_aabb())
 	var size: Vector3 = track.ground_size

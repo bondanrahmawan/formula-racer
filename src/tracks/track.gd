@@ -170,6 +170,12 @@ func _ready() -> void:
 	scenery = SceneryBatch.new()
 	scenery.name = "Scenery"
 	add_child(scenery)
+	ground_meshes = Node3D.new()
+	ground_meshes.name = "GroundMeshes"
+	add_child(ground_meshes)
+	road_meshes = Node3D.new()
+	road_meshes.name = "RoadMeshes"
+	add_child(road_meshes)
 	tree_material.shader = TREE_SHADER
 	tree_material.set_shader_parameter("wet",wet)
 	build_layout()
@@ -805,7 +811,17 @@ func wear_at(s: float) -> Vector2:
 # once the circuit is built.
 const SceneryBatch := preload("res://src/tracks/scenery_batch.gd")
 var scenery: SceneryBatch
+var ground_meshes: Node3D
+var road_meshes: Node3D
+var walls_root: Node3D
 var _pending_blocks := false
+
+func is_surface_mesh(node: Node) -> bool:
+	if node==scenery or scenery.is_ancestor_of(node): return true
+	if ground_meshes!=null and (node==ground_meshes or ground_meshes.is_ancestor_of(node)): return true
+	if road_meshes!=null and (node==road_meshes or road_meshes.is_ancestor_of(node)): return true
+	if walls_root!=null and (node==walls_root or walls_root.is_ancestor_of(node)): return true
+	return false
 
 func batch_scenery() -> void:
 	if _pending_blocks:
@@ -846,7 +862,7 @@ const FOOTING := 0.5
 # name. The start lights change colour, so they stay as they are.
 func gather_boxes(parent: Node) -> void:
 	for child in parent.get_children():
-		if child==scenery: continue
+		if child==scenery or child==ground_meshes or child==road_meshes or child==walls_root: continue
 		gather_boxes(child)
 		if not (child is MeshInstance3D and child.mesh is BoxMesh) or start_lamps.has(child): continue
 		var item: MeshInstance3D = child
@@ -1031,8 +1047,36 @@ func has_outside_runoff(_s: float) -> bool:
 	return false
 
 func build_ground() -> void:
-	var turf := block(ground_size,ground_centre+Vector3.DOWN*0.535,Color("#939b66"))
-	turf.material_override = ground_material(Color("#939b66"))
+	var grass_mat := ground_material(Color("#939b66"))
+	var top_y := (ground_centre.y-0.535)+ground_size.y*0.5
+	var min_x := ground_centre.x-ground_size.x*0.5
+	var min_z := ground_centre.z-ground_size.z*0.5
+	var max_x := ground_centre.x+ground_size.x*0.5
+	var max_z := ground_centre.z+ground_size.z*0.5
+	const TILE := 220.0
+	var cols := maxi(1,ceili(ground_size.x/TILE))
+	var rows := maxi(1,ceili(ground_size.z/TILE))
+	for rz in range(rows):
+		var z0 := min_z+rz*TILE
+		var z1 := minf(z0+TILE,max_z)
+		for cx in range(cols):
+			var x0 := min_x+cx*TILE
+			var x1 := minf(x0+TILE,max_x)
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			st.set_material(grass_mat)
+			var a := Vector3(x0,top_y,z0)
+			var b := Vector3(x1,top_y,z0)
+			var c := Vector3(x0,top_y,z1)
+			var d := Vector3(x1,top_y,z1)
+			for v: Vector3 in [a,b,c,b,d,c]:
+				st.set_normal(Vector3.UP)
+				st.add_vertex(v)
+			st.index()
+			var tile := MeshInstance3D.new()
+			tile.mesh = st.commit()
+			tile.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			ground_meshes.add_child(tile)
 	var ground := StaticBody3D.new()
 	var shape := CollisionShape3D.new()
 	var box := BoxShape3D.new()
@@ -1088,7 +1132,7 @@ func build_road() -> void:
 		var strip := MeshInstance3D.new()
 		surface.index()
 		strip.mesh = surface.commit()
-		add_child(strip)
+		road_meshes.add_child(strip)
 	batches.clear()
 	build_pit_wall()
 	var start := -1
@@ -1369,17 +1413,9 @@ func build_barriers() -> void:
 				build_guardrail(belts[3],belts[4],a+Vector3.UP*0.4,b+Vector3.UP*0.4,toward)
 			faces.append_array(PackedVector3Array([a,b,a+rise,b,b+rise,a+rise]))
 	if faces.is_empty(): return
-	var walls_root := Node3D.new()
+	walls_root = Node3D.new()
 	walls_root.name = "TyreWalls"
 	add_child(walls_root)
-	for belts: Array in sector_belts.values():
-		var mesh: ArrayMesh = null
-		for k in range(belts.size()):
-			mesh = belts[k].commit(mesh)
-		if mesh!=null:
-			var chunk := MeshInstance3D.new()
-			chunk.mesh = mesh
-			walls_root.add_child(chunk)
 	var shape := ConcavePolygonShape3D.new()
 	shape.backface_collision = true
 	shape.set_faces(faces)
@@ -1389,6 +1425,14 @@ func build_barriers() -> void:
 	body.add_child(collider)
 	body.add_to_group(BARRIER_GROUP)
 	walls_root.add_child(body)
+	for belts: Array in sector_belts.values():
+		var mesh: ArrayMesh = null
+		for k in range(belts.size()):
+			mesh = belts[k].commit(mesh)
+		if mesh!=null:
+			var chunk := MeshInstance3D.new()
+			chunk.mesh = mesh
+			walls_root.add_child(chunk)
 
 # One length of guardrail between ground points a and b, its face toward the road: two rails,
 # each shaded as a folded W-beam by tilting the normals of its halves, and a post behind them
