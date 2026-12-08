@@ -26,6 +26,7 @@ const COURSE_PATHS := {
 	"abu_dhabi":"res://src/tracks/abu_dhabi.gd",
 	"shanghai":"res://src/tracks/shanghai.gd",
 	"portimao":"res://src/tracks/portimao.gd",
+	"sepang":"res://src/tracks/sepang.gd",
 }
 const Car := preload("res://src/car/car.gd")
 const Sound := preload("res://src/car/motor_sound.gd")
