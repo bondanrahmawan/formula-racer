@@ -26,6 +26,12 @@ const CHEER_AT := 1.7
 const CARS_Z := -1.2
 # The camera circles this point while it closes in.
 const FOCUS := Vector3(0,1.55,STEP_Z)
+# The still behind the results: its field of view, how wide a stage it fits beside the table,
+# and the camera's height above the focus and where it aims.
+const FOV_STILL := 44.0
+const STILL_HALF_WIDTH := 3.6
+const STILL_RISE := 3.2
+const STILL_AIM := 0.0
 
 var playing := false
 var clock := 0.0
@@ -397,6 +403,7 @@ func finish() -> void:
 # Hides the podium and stops its sound; the caller shows what comes next first.
 func stop() -> void:
 	playing = false
+	if camera!=null: camera.projection = Camera3D.PROJECTION_PERSPECTIVE
 	cheer.stop()
 	confetti.emitting = false
 	fade_layer.visible = false
@@ -461,6 +468,24 @@ func aim_camera(t: float) -> void:
 	camera.fov = 44
 	camera.global_position = to_global(FOCUS+Vector3(sin(angle)*reach,height-FOCUS.y,cos(angle)*reach))
 	camera.look_at(to_global(FOCUS+Vector3.UP*lerpf(-0.2,0.55,k)))
+
+# The still behind the results: the camera stands square to the stage and its lens is shifted
+# so the whole podium sits in the part of the screen right of the results. covered is the share
+# of the screen's width the results take from the left.
+func frame_beside(covered: float) -> void:
+	if camera==null: return
+	var aspect := 16.0/9.0
+	var screen := camera.get_viewport().get_visible_rect().size
+	if screen.y>0: aspect = screen.x/screen.y
+	var half_height := tan(deg_to_rad(FOV_STILL)*0.5)
+	# Back far enough that the steps and the name tags fit the width left beside the results;
+	# the finale's tags carry points and are wider.
+	var room := maxf(1.0-covered,0.2)*half_height*aspect
+	var reach := clampf((STILL_HALF_WIDTH+(0.5 if finale else 0.0))/room,9.0,22.0)
+	camera.global_position = to_global(FOCUS+Vector3(0,STILL_RISE,reach))
+	camera.look_at(to_global(FOCUS+Vector3.UP*STILL_AIM))
+	var size := 2.0*camera.near*half_height
+	camera.set_frustum(size,Vector2(-covered*size*aspect*0.5,0),camera.near,camera.far)
 
 # Overshoots a little before settling, for the steps and the drivers popping up.
 static func ease_back(x: float) -> float:

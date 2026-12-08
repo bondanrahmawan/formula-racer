@@ -12,6 +12,9 @@ const CarSetup := preload("res://src/car/car_setup.gd")
 const CREAM := Color("#fff2d2")
 const GOLD := Color("#ffcb64")
 const WIDTH := 600
+# The results and standings tables need more room; the podium still behind the results is
+# framed to the right of this.
+const RESULTS_WIDTH := 760
 const TITLES := {"home":"Race weekend","history":"Championship history","standings":"Championship standings","pause":"Paused","settings":"Settings","controls":"Controls","results":"Results","credits":"Credits","school":"Driving school","driver":"Driver","circuits":"Circuit","teams":"Team car","pit_tyres":"Choose pit tyres","setup":"Car setup","race_options":"Race options","new_season":"Championship"}
 # Each saved option's row title and the help shown while it has focus.
 const OPTIONS := {
@@ -449,7 +452,7 @@ func build(which: String, restore_scroll := -1) -> void:
 	capture = ""
 	visible = true
 	# Results tables need more room than the menu column.
-	pane.offset_right = 900 if which=="history" else (760 if which in ["results","standings"] else WIDTH)
+	pane.offset_right = 900 if which=="history" else (RESULTS_WIDTH if which in ["results","standings"] else WIDTH)
 	if not new_page:
 		var focused := column.get_viewport().gui_get_focus_owner()
 		if focus_key=="" and focused!=null and column.is_ancestor_of(focused): focus_key = focused.get_meta("key","")

@@ -310,6 +310,8 @@ func show_gaps(text: String, color := CREAM) -> void:
 		gap_label.add_theme_color_override("font_color",color)
 	gap_label.visible = text!=""
 	gap_panel.visible = text!=""
+	# Two lines fit the panel; a longer list (the running order while watching) stretches it.
+	gap_panel.size.y = maxf(58.0,12.0+21.0*(text.count("\n")+1))
 
 func show_race(position_text: String,lap: String,time: String,record: String,banner: String,speed: float,gear: int,rpm := 0.0,condition := "") -> void:
 	show_lights(rpm)

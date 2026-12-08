@@ -446,15 +446,7 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 		voice.unit_size = 6
 	tire_voice.max_db = -16
 	curb_voice.max_db = -14
-	if player_audio:
-		# The camera moves between the nose and chase positions. Keep the driver's motor centred.
-		for voice in [engine_voice,engine_low_voice,engine_off_voice,exhaust_voice,shift_voice,pop_voice,turbo_voice]:
-			voice.attenuation_model = AudioStreamPlayer3D.ATTENUATION_DISABLED
-			voice.attenuation_filter_db = 0
-			voice.panning_strength = 0
-	else:
-		for voice in [engine_voice,engine_low_voice,engine_off_voice,exhaust_voice,shift_voice,pop_voice,turbo_voice]:
-			voice.max_db = -14
+	set_voices_heard()
 	turbo_voice.stream = sounds.get("turbo")
 	turbo_voice.volume_db = -80
 	exhaust_voice.stream = sounds.exhaust
@@ -981,14 +973,40 @@ func snapshot(time: float) -> Dictionary:
 	return {"time":time,"pose":global_transform,"velocity":linear_velocity,"angular":angular_velocity,
 		"look":look(),"rpm":rpm,"gear":gear,"throttle":gas,"brake":brake_pedal,"steer":wheel_angle}
 
-# Puts the car where a snapshot says, for a car driven on another computer. The car is frozen as a
-# kinematic body, so this computer's cars collide with it but do not push it. Its sounds, lights,
-# wings and wheels follow the snapshot; its own physics, damage and tyre model do not run.
+# Puts the car where a snapshot says, for a car driven on another computer, when it is far from
+# there; otherwise it chases the snapshots (chase()). Its sounds, lights, wings and wheels follow
+# the snapshot; its own physics, damage and tyre model do not run.
 func follow(state: Dictionary) -> void:
 	global_transform = state.pose
 	linear_velocity = state.velocity
 	angular_velocity = state.angular
-	last_velocity = state.velocity
+	show_state(state)
+
+# How a car driven on another computer moves here when it can be pushed: it takes the speed and
+# turning it has there, plus whatever brings it back to where it is there, a 1/CHASE_RATE
+# second correction. A bump from a car on this computer moves it, and both cars share the
+# push as two cars would; it then returns to its place. More than CHASE_SNAP metres off, as
+# after a recovery there, it is put straight there.
+const CHASE_RATE := 8.0
+const CHASE_SNAP := 4.0
+
+func chase(state: Dictionary) -> void:
+	var pose: Transform3D = state.pose
+	if global_position.distance_to(pose.origin)>CHASE_SNAP:
+		follow(state)
+		reset_physics_interpolation()
+		return
+	linear_velocity = (state.velocity as Vector3)+(pose.origin-global_position)*CHASE_RATE
+	var turn := (pose.basis.get_rotation_quaternion()*global_basis.get_rotation_quaternion().inverse()).normalized()
+	if turn.w<0.0: turn = -turn
+	var angle := turn.get_angle()
+	var axis := turn.get_axis() if angle>0.0001 else Vector3.UP
+	angular_velocity = (state.angular as Vector3)+axis*angle*CHASE_RATE
+	show_state(state)
+
+# Sounds, lights, wings and wheels as a snapshot shows them.
+func show_state(state: Dictionary) -> void:
+	last_velocity = linear_velocity
 	own_change = Vector3.ZERO
 	speed = maxf(0.0,(state.velocity as Vector3).dot(global_transform.basis.z))
 	rpm = state.rpm
@@ -1436,6 +1454,30 @@ func _set_loop_voices_paused(paused_state: bool) -> void:
 	tire_voice.stream_paused = paused_state
 	if paused_state and curb_voice.playing:
 		curb_voice.stop()
+
+# The car the camera follows is heard as the driver hears it; every other car from where it is.
+# Watching an online race, the camera moves from car to car.
+func set_player_audio(value: bool) -> void:
+	if value==player_audio: return
+	player_audio = value
+	set_voices_heard()
+
+func set_voices_heard() -> void:
+	for voice in [engine_voice,engine_low_voice,engine_off_voice,exhaust_voice,shift_voice,pop_voice,turbo_voice]:
+		if player_audio:
+			# The camera moves between the nose and chase positions. Keep the driver's motor centred.
+			voice.attenuation_model = AudioStreamPlayer3D.ATTENUATION_DISABLED
+			voice.attenuation_filter_db = 0
+			voice.panning_strength = 0
+			voice.max_db = 3.0
+		else:
+			voice.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
+			voice.attenuation_filter_db = -24.0
+			voice.panning_strength = 1.0
+			voice.max_db = -14
+	if player_audio and audio_culled:
+		audio_culled = false
+		_set_loop_voices_paused(false)
 
 func update_audio(curbed_section := false, dt := 0.016667, nose_view := false, listener_pos := Vector3.INF) -> void:
 	if not player_audio and listener_pos.is_finite():

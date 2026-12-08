@@ -5,8 +5,10 @@ extends SceneTree
 # car 1 between races: it waits on its grid slot, then follows the recorded states as they arrive
 # 30 times a second, drawn a tenth of a second behind, while this computer times it and runs none
 # of the rival AI's plans for it. When the states stop it carries on briefly, waits, and the
-# rival AI takes it back and races on. A rival is also handed over and back mid-race, and a new
-# field gives every car back to the AI. Nothing here saves.
+# rival AI takes it back and races on. A rival is also handed over and back mid-race. A car driven
+# elsewhere is struck: it gives way, the car that struck it feels the hit, and it is drawn back to
+# where its player has it, with no damage of its own here. A new field gives every car back to
+# the AI. Nothing here saves.
 const Race := preload("res://src/race/race.gd")
 const Profile := preload("res://src/data/driver_profile.gd")
 const RemoteDriver := preload("res://src/race/remote_driver.gd")
@@ -65,6 +67,7 @@ func run() -> void:
 	var recording := await record()
 	await remote_race(recording)
 	await midrace_handover()
+	await contact()
 	await new_field()
 	print("FAILURES ",failures)
 	quit(1 if failures else 0)
@@ -116,7 +119,7 @@ func remote_race(recording: Dictionary) -> void:
 	race.hand_to_remote(1)
 	race.start_session("race")
 	var car := race.cars[1]
-	check(race.is_remote(1) and car.freeze and car.freeze_mode==RigidBody3D.FREEZE_MODE_KINEMATIC,"the remote player's car stays frozen through the new session's start")
+	check(race.is_remote(1) and not car.freeze and car.gravity_scale==0.0,"the remote player's car can be pushed, and has no gravity of its own, from the new session's start")
 	await physics_frame
 	var grid := car.global_position
 	check(grid.distance_to((states[0].pose as Transform3D).origin)<0.5,"it waits on its own grid slot")
@@ -137,14 +140,18 @@ func remote_race(recording: Dictionary) -> void:
 		await physics_frame
 		other_path += other.global_position.distance_to(other_last)
 		other_last = other.global_position
-		var shown := race.elapsed-Race.REMOTE_DELAY
+		# The car chases the state drawn for this tick, and the physics step then carries it one
+		# tick on, as it does every car: it stands where the state one tick later has it.
+		var shown := race.elapsed-Race.REMOTE_DELAY+DT
 		var k := roundi((shown-float(states[0].time))/DT)
-		if shown>0.2 and shown<STOP-0.1 and k>=0 and k<states.size() and absf(float(states[k].time)-shown)<DT*0.5:
+		if shown>0.2 and shown<STOP-0.1 and k>=1 and k<states.size() and absf(float(states[k].time)-shown)<DT*0.5:
 			worst = maxf(worst,car.global_position.distance_to((states[k].pose as Transform3D).origin))
+			# In the slow chicanes a few centimetres across the road move the measured progress
+			# by most of a metre; the car's lap times come from its own computer.
 			worst_station = maxf(worst_station,absf(wrapf(car.s-stations[k],-race.track.length_m/2,race.track.length_m/2)))
 	print("drawn %.3f m from the recorded path at worst; timed %.2f m from the recorded station at worst" % [worst,worst_station])
 	check(worst<0.25,"the car is drawn on the path its player drove, a tenth of a second behind")
-	check(worst_station<0.5,"this computer measures its progress round the lap from where it is drawn")
+	check(worst_station<1.0,"this computer measures its progress round the lap from where it is drawn")
 	check(race.mistakes[1]==0 and not race.pit_called[1] and race.pit_phase[1]==0,"none of the rival AI's plans run for it")
 	print("the other rival drove %.0f m meanwhile, against %.0f m with the AI in car 1; %d contacts with car 1" % [other_path,recording.other_path,touches])
 	check(other_path>float(recording.other_path)*0.9,"the other rival races on as it does beside the AI")
@@ -171,7 +178,7 @@ func midrace_handover() -> void:
 	var car := race.cars[2]
 	var speed := car.speed
 	race.hand_to_remote(2)
-	check(race.is_remote(2) and car.freeze,"a rival's car can be handed over mid-race")
+	check(race.is_remote(2) and not car.freeze and car.gravity_scale==0.0,"a rival's car can be handed over mid-race")
 	for t in range(60): await physics_frame
 	var held := car.global_position
 	for t in range(10): await physics_frame
@@ -181,6 +188,39 @@ func midrace_handover() -> void:
 	var path := await driven(car,10.0)
 	print("mid-race: handed over at %.0f m/s; rival AI then drove %.0f m in 10 s" % [speed,path])
 	check(path>300.0 and car.speed>20.0 and race.clocks[2].recoveries==recoveries,"and back to the rival AI, which races on")
+
+# The player's car, standing on the grid all race, is sent at 12 m/s into a rival driven
+# elsewhere, whose player holds it still 6 m ahead.
+func contact() -> void:
+	var car := race.cars[2]
+	var player := race.cars[0]
+	race.hand_to_remote(2)
+	var spot := Transform3D(player.global_basis,player.global_position+player.global_basis.z*6.0)
+	var still: Dictionary = car.snapshot(race.race_clock())
+	still.pose = spot
+	still.velocity = Vector3.ZERO
+	still.angular = Vector3.ZERO
+	race.receive_remote(2,still)
+	for t in range(30): await physics_frame
+	check(car.global_position.distance_to(spot.origin)<0.05,"the rival driven elsewhere stands where its player holds it")
+	player.linear_velocity = player.global_basis.z*12.0
+	var pushed := 0.0
+	var slowest := 12.0
+	for t in range(60):
+		await physics_frame
+		pushed = maxf(pushed,car.global_position.distance_to(spot.origin))
+		slowest = minf(slowest,player.linear_velocity.dot(player.global_basis.z))
+	print("struck: pushed %.2f m at most; the striking car slowed to %.1f m/s" % [pushed,slowest])
+	check(pushed>0.1,"it gives way when struck")
+	check(slowest<8.0,"the car that strikes it feels the hit")
+	# Pulled apart, the two cars no longer touch, and the struck car goes back.
+	player.global_position -= player.global_basis.z*4.0
+	player.linear_velocity = Vector3.ZERO
+	player.reset_physics_interpolation()
+	for t in range(60): await physics_frame
+	check(car.global_position.distance_to(spot.origin)<0.1,"then it is drawn back to where its player has it (%.2f m off)" % car.global_position.distance_to(spot.origin))
+	check(car.damage_text()=="" and not car.needs_repair(),"its damage is its own computer's to judge")
+	race.hand_to_ai(2)
 
 # A new field starts with the rival AI in every car but the player's.
 func new_field() -> void:

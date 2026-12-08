@@ -12,10 +12,14 @@ extends Node
 # Each player's computer numbers the cars as if it hosted: its own car is 0. The host's car
 # number seat is car 0 there, and the host's cars before it move up one place.
 #
+# A player waiting for the next race can watch the host's: their computer runs it with every
+# car driven elsewhere, the host's car as car 0 and the cars numbered as the host numbers them.
+#
 # Messages: text frames carry JSON for the lobby, binary frames carry car states.
-#   guest -> host   hello {name, protocol}, left_race {}
-#   host -> guest   welcome {host, you}, lobby {status, players}, race {...}, ended {reason},
-#                   refused {reason}
+#   guest -> host   hello {name, protocol}, left_race {}, watch {}, unwatch {}, ping {t, trip},
+#                   timing {cars}
+#   host -> guest   welcome {host, you}, lobby {status, players, watch}, race {...}, ended {reason},
+#                   refused {reason}, pong {t, wall, session, clock}, timing {cars, order}
 #   both ways       states: kind STATES, the race number (u16), a count, then for each car its
 #                   number on the sender's grid, a flags byte (bit 0: on track) and the state
 #                   (see write_state()). States from another race than the one under way are
@@ -25,7 +29,7 @@ const Profile := preload("res://src/data/driver_profile.gd")
 const Teams := preload("res://src/data/team_grid.gd")
 const Menu := preload("res://src/race/race_menu.gd")
 
-const PROTOCOL := 1
+const PROTOCOL := 2
 const PORT := 8787
 const SEND_EVERY := 1.0/30.0
 const LOBBY_EVERY := 1.0
@@ -75,7 +79,28 @@ var seat := -1
 var host_name := ""
 var lobby := {}
 var in_race := false
+# Watching the host's race while waiting for the next one.
+var watching := false
 var guest_note := ""
+
+# Matching clocks. A player's computer pings the host: each answer gives the trip there and
+# back, the host's wall clock and, in a race, the host's race clock. The answer with the
+# quickest trip of the last PINGS gives the gap between the two wall clocks (the host's
+# reading is taken as half the trip old); the race clock's lead over the host's wall clock is
+# averaged over the race's answers. Before the lights go out this computer sets its own race
+# clock to the host's, so both start together; it leaves its clock alone once racing.
+const PINGS := 16
+const PING_EVERY := 0.5
+const PING_EVERY_START := 0.1
+# The race clock is moved only when it is this far off: it runs in physics ticks of 1/60 s.
+const CLOCK_SLACK := 0.02
+const WATCH_SLACK := 0.05
+var ping_clock := 0.0
+var trips := PackedFloat64Array()
+var wall_gaps := PackedFloat64Array()
+var race_leads := PackedFloat64Array()
+var lead_session := -1
+var best_trip := NAN
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -91,7 +116,9 @@ func _process(dt: float) -> void:
 	clock += dt
 	match role:
 		Role.HOST: poll_host(dt)
-		Role.GUEST: poll_guest(dt)
+		Role.GUEST:
+			poll_guest(dt)
+			if role==Role.GUEST: keep_time(dt)
 	if dirty and is_instance_valid(race) and race.menu.visible:
 		dirty = false
 		race.menu.refresh()
@@ -107,8 +134,65 @@ func shared_race() -> bool:
 	if not is_instance_valid(race) or not race.session_active: return false
 	match role:
 		Role.HOST: return race.mode=="race" and not race.championship and seated()>0
-		Role.GUEST: return in_race
+		Role.GUEST: return in_race or watching
 	return false
+
+# The host's session can be watched: a Quick Race.
+func watchable() -> bool:
+	return is_instance_valid(race) and race.session_active and race.mode=="race" and not race.championship
+
+func watchers() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for peer in greeted(): if peer.watching and peer.seat<=0: out.append(peer)
+	return out
+
+static func wall() -> float:
+	return Time.get_ticks_usec()/1000000.0
+
+func keep_time(dt: float) -> void:
+	if not opened: return
+	var starting: bool = (in_race or watching) and race.session_active and race.countdown>0
+	ping_clock += dt
+	if ping_clock>=(PING_EVERY_START if starting else PING_EVERY):
+		ping_clock = 0.0
+		send_text(socket,{"type":"ping","t":wall(),"trip":best_trip if not is_nan(best_trip) else -1.0})
+	if starting:
+		var host_clock := host_race_clock()
+		if not is_nan(host_clock) and absf(host_clock-race.race_clock())>CLOCK_SLACK: race.set_start_clock(host_clock)
+	# Watching, nothing is driven here: the clock follows the host's all race. Loading the circuit
+	# stalls this computer as the race is joined, so the clock it joined with is only a guess.
+	elif watching and race.session_active:
+		var host_clock := host_race_clock()
+		if not is_nan(host_clock) and absf(host_clock-race.race_clock())>WATCH_SLACK: race.watch_clock(host_clock)
+
+func pong(message: Dictionary) -> void:
+	var sent := float(message.get("t",NAN))
+	var host_wall := float(message.get("wall",NAN))
+	var now := wall()
+	if not is_finite(sent) or not is_finite(host_wall) or sent>now or now-sent>10.0: return
+	trips.append(now-sent)
+	wall_gaps.append(host_wall+(now-sent)/2.0-now)
+	if trips.size()>PINGS:
+		trips.remove_at(0)
+		wall_gaps.remove_at(0)
+	best_trip = trips[0]
+	for trip in trips: best_trip = minf(best_trip,trip)
+	var host_clock: Variant = message.get("clock")
+	var number := int(message.get("session",-1))
+	if host_clock is float and is_finite(host_clock) and (in_race or watching) and number==session:
+		if lead_session!=session:
+			lead_session = session
+			race_leads.clear()
+		race_leads.append(float(host_clock)-host_wall)
+		if race_leads.size()>PINGS: race_leads.remove_at(0)
+
+# The host's race clock now, as well as this computer can tell; NAN before it can.
+func host_race_clock() -> float:
+	if trips.is_empty() or race_leads.is_empty() or lead_session!=session: return NAN
+	var gap := wall_gaps[trips.find(best_trip)]
+	var lead := 0.0
+	for value in race_leads: lead += value
+	return wall()+gap+lead/race_leads.size()
 
 func seated() -> int:
 	return peers.filter(func(peer: Dictionary) -> bool: return peer.seat>0).size()
@@ -118,12 +202,14 @@ func greeted() -> Array[Dictionary]:
 	for peer in peers: if peer.greeted: out.append(peer)
 	return out
 
-# Host car number to this guest's, and back.
+# Host car number to this guest's, and back. A player watching (own -1) numbers them as the host.
 static func to_guest(h: int, own: int) -> int:
+	if own<0: return h
 	if h==own: return 0
 	return h+1 if h<own else h
 
 static func to_host(c: int, own: int) -> int:
+	if own<0: return c
 	if c==0: return own
 	return c-1 if c<=own else c
 
@@ -213,7 +299,7 @@ func poll_host(dt: float) -> void:
 			continue
 		var ws := WebSocketPeer.new()
 		if ws.accept_stream(tcp)!=OK: continue
-		peers.append({"socket":ws,"id":next_id,"name":"","seat":-1,"greeted":false,"since":clock,"open":false})
+		peers.append({"socket":ws,"id":next_id,"name":"","seat":-1,"greeted":false,"since":clock,"open":false,"trip":-1.0,"timed":"","watching":false})
 		next_id += 1
 	for peer in peers.duplicate():
 		var ws: WebSocketPeer = peer.socket
@@ -236,7 +322,8 @@ func poll_host(dt: float) -> void:
 	send_clock += dt
 	if send_clock>=SEND_EVERY:
 		send_clock = fmod(send_clock,SEND_EVERY)
-		if shared_race(): send_field()
+		if shared_race() or (watchable() and not watchers().is_empty()): send_field()
+	send_timings(dt)
 	lobby_clock += dt
 	if lobby_clock>=LOBBY_EVERY:
 		lobby_clock = 0.0
@@ -244,6 +331,50 @@ func poll_host(dt: float) -> void:
 			if not (peer.seat>0 and shared_race()): send_lobby(peer)
 		dirty = true
 
+
+# Lap times, finish, penalties, stops and retirement: each computer reports the cars it drives,
+# and the host passes every car's on to each player, all but the player's own. A report goes when
+# it changes, at most every TIMING_EVERY seconds.
+const TIMING_EVERY := 0.25
+var timing_clock := 0.0
+var sent_timing := ""
+
+func send_timings(dt: float) -> void:
+	timing_clock += dt
+	if timing_clock<TIMING_EVERY: return
+	timing_clock = 0.0
+	match role:
+		Role.HOST:
+			var watched := watchable() and not watchers().is_empty()
+			if not shared_race() and not watched: return
+			var all := []
+			for i in range(race.cars.size()):
+				var entry: Dictionary = race.timing(i)
+				entry.car = i
+				all.append(entry)
+			# Players watching get the running order too: their computer may have joined part way
+			# through and cannot count the laps itself.
+			var order := []
+			if watched:
+				for i in race.ordered_grid(): order.append([i,race.clocks[i].lap])
+			for peer in greeted():
+				var text := ""
+				if peer.seat>0 and shared_race():
+					var own: int = peer.seat
+					text = JSON.stringify({"type":"timing","cars":all.filter(func(entry: Dictionary) -> bool: return entry.car!=own)})
+				elif watched and peer.watching and peer.seat<=0:
+					text = JSON.stringify({"type":"timing","cars":all,"order":order})
+				if text!="" and text!=peer.timed and peer.socket.get_ready_state()==WebSocketPeer.STATE_OPEN:
+					peer.timed = text
+					peer.socket.send_text(text)
+		Role.GUEST:
+			if not in_race or not race.session_active: return
+			var entry: Dictionary = race.timing(0)
+			entry.car = 0
+			var text := JSON.stringify({"type":"timing","cars":[entry]})
+			if text!=sent_timing and socket.get_ready_state()==WebSocketPeer.STATE_OPEN:
+				sent_timing = text
+				socket.send_text(text)
 func host_text(peer: Dictionary, text: String) -> void:
 	if text.length()>4096: return
 	var message: Variant = JSON.parse_string(text)
@@ -267,6 +398,27 @@ func host_text(peer: Dictionary, text: String) -> void:
 				if race.session_active: race.notify_driver("%s left the race · the AI drives on" % peer.name)
 				send_lobby(peer)
 				dirty = true
+		"ping":
+			if not peer.greeted: return
+			var trip := float(message.get("trip",-1.0))
+			if is_finite(trip) and trip>=0.0 and trip<10.0: peer.trip = trip
+			var answer := {"type":"pong","t":message.get("t",0.0),"wall":wall(),"session":session}
+			if (peer.seat>0 and shared_race()) or (peer.watching and peer.seat<=0 and watchable()): answer.clock = race.race_clock()
+			send_text(peer.socket,answer)
+		"timing":
+			if peer.seat>0 and shared_race():
+				var cars: Variant = message.get("cars")
+				if cars is Array and cars.size()==1 and cars[0] is Dictionary and int(cars[0].get("car",-1))==0:
+					race.apply_timing(peer.seat,cars[0])
+		"watch":
+			if not peer.greeted or peer.seat>0: return
+			peer.watching = true
+			peer.timed = ""
+			if watchable(): send_text(peer.socket,watch_setup(peer))
+			dirty = true
+		"unwatch":
+			peer.watching = false
+			dirty = true
 
 # The host as players see them: their driver name, or "Host" when they have not set one.
 func host_label() -> String:
@@ -335,16 +487,20 @@ func before_grid() -> void:
 			for i in range(1,n):
 				if not taken.has(i): race.set_shown_name(i,"")
 		Role.GUEST:
-			if in_race:
-				for i in range(1,race.cars.size()): race.hand_to_remote(i)
+			if in_race or watching:
+				for i in range(0 if watching else 1,race.cars.size()): race.hand_to_remote(i)
 
 # Called once the cars stand on the grid: every seated player gets the race.
 func after_grid() -> void:
 	if role!=Role.HOST: return
 	var shared: bool = race.mode=="race" and not race.championship
 	session = (session+1)%65536
+	for peer in peers: peer.timed = ""
 	for peer in greeted():
-		if shared and peer.seat>0: send_text(peer.socket,race_setup(peer))
+		if shared and peer.seat>0:
+			peer.watching = false
+			send_text(peer.socket,race_setup(peer))
+		elif peer.watching and watchable(): send_text(peer.socket,watch_setup(peer))
 		else: send_lobby(peer)
 	dirty = true
 
@@ -359,25 +515,40 @@ func race_setup(peer: Dictionary) -> Dictionary:
 		"names":names,"slots":slots,"wet":race.session_wet,"air":race.session_air_offset,"wind":[wind.x,wind.y,wind.z],
 		"night":race.night,"countdown":race.countdown_total,"rain_change":race.rain_change_at}
 
+# The race for a player to watch, joined wherever it is: with the host's race clock now.
+func watch_setup(peer: Dictionary) -> Dictionary:
+	var setup := race_setup(peer)
+	setup.seat = -1
+	setup.watch = true
+	setup.clock = race.race_clock()
+	return setup
+
 # The host leaves a session: players racing in it are told; they keep their cars for the next.
 func session_ended() -> void:
 	match role:
 		Role.HOST:
 			for peer in greeted():
-				if peer.seat>0:
+				if peer.seat>0 or peer.watching:
+					peer.watching = false
 					send_text(peer.socket,{"type":"ended","reason":"The host left the race"})
 					send_lobby(peer)
 		Role.GUEST:
-			if in_race:
-				in_race = false
-				send_text(socket,{"type":"left_race"})
+			if in_race: send_text(socket,{"type":"left_race"})
+			elif watching: send_text(socket,{"type":"unwatch"})
+			in_race = false
+			watching = false
 			race.leave_online_setup()
 
 func send_lobby(peer: Dictionary) -> void:
 	var players := [host_label()+"  ·  host"]
-	for other in greeted(): players.append(other.name+("  ·  racing" if other.seat>0 and shared_race() else ""))
+	for other in greeted(): players.append(other.name+peer_state(other,""))
 	var waiting := "You join the next Quick Race in a rival's car." if race.cars.size()>1 else "The host's field has no rival car to take."
-	send_text(peer.socket,{"type":"lobby","status":host_status(),"next":waiting,"players":players})
+	send_text(peer.socket,{"type":"lobby","status":host_status(),"next":waiting,"players":players,"watch":watchable()})
+
+func peer_state(peer: Dictionary, otherwise: String) -> String:
+	if peer.seat>0 and shared_race(): return "  ·  racing"
+	if peer.watching and peer.seat<=0 and watchable(): return "  ·  watching"
+	return otherwise
 
 func host_status() -> String:
 	if not race.session_active: return "The host is in the menu"
@@ -393,15 +564,21 @@ func host_status() -> String:
 		"school": return "The host is in the driving school"
 	return "The host is driving"
 
-# Every player gets the states of all cars but their own, numbered as the host numbers them.
+# Every player racing gets the states of all cars but their own, numbered as the host numbers
+# them; every player watching gets all of them.
 func send_field() -> void:
 	var states := []
 	for i in range(race.cars.size()):
 		states.append({"car":i,"shown":race.cars[i].visible,"state":race.cars[i].snapshot(race.race_clock())})
+	var everyone := PackedByteArray()
 	for peer in greeted():
-		if peer.seat<=0: continue
-		var own: int = peer.seat
-		peer.socket.send(write_states(session,states.filter(func(entry: Dictionary) -> bool: return entry.car!=own)),WebSocketPeer.WRITE_MODE_BINARY)
+		if peer.socket.get_ready_state()!=WebSocketPeer.STATE_OPEN: continue
+		if peer.seat>0 and shared_race():
+			var own: int = peer.seat
+			peer.socket.send(write_states(session,states.filter(func(entry: Dictionary) -> bool: return entry.car!=own)),WebSocketPeer.WRITE_MODE_BINARY)
+		elif peer.watching and peer.seat<=0 and watchable():
+			if everyone.is_empty(): everyone = write_states(session,states)
+			peer.socket.send(everyone,WebSocketPeer.WRITE_MODE_BINARY)
 
 # --- Joining ---------------------------------------------------------------------------------
 
@@ -436,6 +613,7 @@ func join(text: String) -> String:
 	host_name = ""
 	lobby = {}
 	in_race = false
+	watching = false
 	guest_note = "Connecting to the host…"
 	race.menu.guest = true
 	dirty = true
@@ -447,8 +625,9 @@ func leave(note: String) -> void:
 	socket.poll()
 	role = Role.OFF
 	race.menu.guest = false
-	var was_racing := in_race
+	var was_racing := in_race or watching
 	in_race = false
+	watching = false
 	guest_note = note
 	race.leave_online_setup()
 	if was_racing and race.session_active and not race.finished: race.online_ended(note)
@@ -481,12 +660,13 @@ func poll_guest(dt: float) -> void:
 	send_clock += dt
 	if send_clock>=SEND_EVERY:
 		send_clock = fmod(send_clock,SEND_EVERY)
-		if shared_race():
+		if in_race and race.session_active:
 			var car = race.cars[0]
 			socket.send(write_states(session,[{"car":0,"shown":car.visible,"state":car.snapshot(race.race_clock())}]),WebSocketPeer.WRITE_MODE_BINARY)
+	send_timings(dt)
 
 func guest_text(text: String) -> void:
-	if text.length()>16384: return
+	if text.length()>65536: return
 	var message: Variant = JSON.parse_string(text)
 	if not message is Dictionary: return
 	match str(message.get("type","")):
@@ -497,11 +677,28 @@ func guest_text(text: String) -> void:
 		"lobby":
 			lobby = message
 			dirty = true
+		"pong": pong(message)
+		"timing":
+			var cars: Variant = message.get("cars")
+			if not cars is Array or not shared_race(): return
+			for entry: Variant in cars:
+				if not entry is Dictionary: continue
+				var c := to_guest(int(entry.get("car",-1)),seat)
+				if c>=0 and c<race.cars.size() and race.is_remote(c): race.apply_timing(c,entry)
+			var order: Variant = message.get("order")
+			if watching and order is Array:
+				var shown := []
+				for entry: Variant in order:
+					if entry is Array and entry.size()==2:
+						var c := int(entry[0])
+						if c>=0 and c<race.cars.size(): shown.append([c,clampi(int(entry[1]),0,999)])
+				race.watch_order = shown
 		"refused":
 			leave(str(message.get("reason","The host refused the connection")).left(200))
 		"ended":
-			if in_race:
+			if in_race or watching:
 				in_race = false
+				watching = false
 				race.leave_online_setup()
 				if race.session_active and not race.finished: race.online_ended(str(message.get("reason","")).left(200))
 			dirty = true
@@ -509,7 +706,9 @@ func guest_text(text: String) -> void:
 			var setup := guest_setup(message)
 			if setup.is_empty(): return
 			session = int(message.get("session",0))
-			in_race = true
+			sent_timing = ""
+			in_race = not setup.watch
+			watching = setup.watch
 			race.start_online_race(setup)
 			dirty = true
 
@@ -521,8 +720,9 @@ func guest_setup(message: Dictionary) -> Dictionary:
 	if not Profile.CIRCUITS.has(circuit) or not teams is Array or not slots is Array: return {}
 	var n: int = teams.size()
 	if n<2 or n>Teams.NAMES.size() or slots.size()!=n: return {}
-	var own := int(message.get("seat",-1))
-	if own<1 or own>=n: return {}
+	var watch := bool(message.get("watch",false))
+	var own := -1 if watch else int(message.get("seat",-1))
+	if not watch and (own<1 or own>=n): return {}
 	var host_teams := []
 	for team: Variant in teams:
 		var t := int(team)
@@ -549,7 +749,10 @@ func guest_setup(message: Dictionary) -> Dictionary:
 	var grid_order: Array[int] = []
 	for c: Variant in grid: grid_order.append(int(c))
 	seat = own
-	return {"circuit":circuit,"teams":order,"grid_order":grid_order,"names":names,"laps":clampi(int(message.get("laps",3)),1,99),
+	# Watching, the race is joined where the host's clock stands, carried on by half a trip.
+	var joined := float(message.get("clock",NAN))
+	if watch and is_finite(joined) and not is_nan(best_trip): joined += best_trip/2.0
+	return {"watch":watch,"clock":clampf(joined,-60.0,36000.0) if watch and is_finite(joined) else NAN,"circuit":circuit,"teams":order,"grid_order":grid_order,"names":names,"laps":clampi(int(message.get("laps",3)),1,99),
 		"wet":bool(message.get("wet",false)),"air":clampf(float(message.get("air",0.0)),-20.0,20.0),"wind":air,
 		"night":bool(message.get("night",false)),"countdown":clampf(float(message.get("countdown",3.0)),3.0,6.0),
 		"rain_change":float(message.get("rain_change",-1.0))}
@@ -558,7 +761,7 @@ func guest_states(data: PackedByteArray) -> void:
 	if not shared_race(): return
 	for entry in read_states(data,session):
 		var c := to_guest(entry.car,seat)
-		if c<=0 or c>=race.cars.size() or not race.is_remote(c): continue
+		if c<0 or c>=race.cars.size() or not race.is_remote(c): continue
 		receive(c,entry)
 
 func receive(i: int, entry: Dictionary) -> void:
@@ -651,7 +854,7 @@ func home_caption() -> String:
 			var count := greeted().size()
 			return "Online   ·   hosting   ·   %d %s   ›" % [count,"player" if count==1 else "players"]
 		Role.GUEST:
-			return "Online   ·   %s   ›" % ("racing" if in_race else "in %s's lobby" % host_name if host_name!="" else "connecting")
+			return "Online   ·   %s   ›" % ("racing" if in_race else "watching" if watching else "in %s's lobby" % host_name if host_name!="" else "connecting")
 	return "Online   ›"
 
 func build_online() -> void:
@@ -676,6 +879,8 @@ func build_online() -> void:
 			,"online_stop","Players in the lobby are disconnected and the rival AI takes their cars.")
 		Role.GUEST:
 			menu.text_row(guest_lines,17,Menu.CREAM)
+			if not in_race and not watching and bool(lobby.get("watch",false)):
+				menu.button("Watch the race",func(): send_text(socket,{"type":"watch"}),"online_watch","Watch the host's race from any car while you wait for the next one.")
 			menu.button("Leave the lobby",func():
 				leave("")
 				menu.show_page("online")
@@ -687,7 +892,7 @@ func host_lines() -> String:
 	if tunnel_url!="": lines.append("Address    "+tunnel_url)
 	elif tunnel_note!="": lines.append(tunnel_note)
 	var names := PackedStringArray()
-	for peer in greeted(): names.append(peer.name+("  ·  racing" if peer.seat>0 and shared_race() else "  ·  waiting"))
+	for peer in greeted(): names.append(peer.name+peer_state(peer,"  ·  waiting"))
 	lines.append("Players    "+(", ".join(names) if not names.is_empty() else "none yet"))
 	lines.append(host_status())
 	return "\n".join(lines)
@@ -696,6 +901,7 @@ func guest_lines() -> String:
 	if guest_note!="": return guest_note
 	var lines := PackedStringArray(["Lobby    "+(host_name if host_name!="" else address)])
 	if in_race: lines.append("Racing")
+	elif watching: lines.append("Watching the host's race")
 	elif not lobby.is_empty():
 		lines.append(str(lobby.get("status","")).left(200))
 		lines.append(str(lobby.get("next","")).left(200))

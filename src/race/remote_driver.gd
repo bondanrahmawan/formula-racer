@@ -36,6 +36,12 @@ func observe(stamp: float, local: float) -> void:
 	if is_nan(lag_target): lag = least
 	lag_target = least
 
+# This computer's clock was set again: the lag is measured afresh from the next state.
+func forget_lag() -> void:
+	arrived_at.clear()
+	arrival_lag.clear()
+	lag_target = NAN
+
 # The time on the sender's clock to draw at this computer's time.
 func drawn_time(local: float, delay: float, dt: float) -> float:
 	if not is_nan(lag_target): lag = move_toward(lag,lag_target,LAG_EASE*dt)
