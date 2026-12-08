@@ -1,0 +1,192 @@
+extends "res://src/tracks/mapped_city.gd"
+
+# Portimão, Autódromo Internacional do Algarve: projected longitude/latitude in metres, rotated to
+# put the start/finish straight along -Z.
+# https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/pt-2008.geojson
+# The trace runs clockwise. The game's first point is the start line, which lies 272 m beyond the
+# timing line (the race is 272 m short of 66 laps), both located from Formula 1 timing position
+# data; the map's own first point lies 21 m back down the start straight.
+const LAP_METRES := 4653.0
+const POINTS := [
+	Vector2(0,0), Vector2(0,-297.32), Vector2(1.14,-372.73), Vector2(3.01,-381.68),
+	Vector2(9.88,-388.49), Vector2(21.41,-394.85), Vector2(34.8,-398.71), Vector2(100.5,-423.23),
+	Vector2(146.04,-438.68), Vector2(159.96,-438.68), Vector2(169.81,-435.12), Vector2(282.88,-369.97),
+	Vector2(287.73,-361.95), Vector2(288.49,-354.44), Vector2(287.42,-347.91), Vector2(283.14,-340.82),
+	Vector2(273.77,-335.56), Vector2(192.5,-314.89), Vector2(179.41,-309.2), Vector2(166.95,-299.05),
+	Vector2(161.91,-292.18), Vector2(154.77,-280.36), Vector2(150.16,-259.47), Vector2(147.65,244.08),
+	Vector2(148.47,266.9), Vector2(155,276.8), Vector2(164.37,279.76), Vector2(175.04,277.31),
+	Vector2(183.06,270.03), Vector2(189.73,252.52), Vector2(243.94,120.3), Vector2(253.83,93.65),
+	Vector2(259.43,61.11), Vector2(259.35,37.35), Vector2(256.35,15.04), Vector2(226.28,-132.7),
+	Vector2(226.93,-147.92), Vector2(233.06,-162.93), Vector2(241.85,-175.07), Vector2(258.31,-187.88),
+	Vector2(327.99,-234.29), Vector2(336.54,-235.15), Vector2(345.62,-234.02), Vector2(357.96,-227.64),
+	Vector2(366.38,-217.31), Vector2(368.96,-206.83), Vector2(327.85,86.14), Vector2(326.73,99.48),
+	Vector2(328.7,117.08), Vector2(331.38,131.3), Vector2(341.23,151.31), Vector2(357.63,171.61),
+	Vector2(474.47,282.33), Vector2(482.83,296.7), Vector2(490.61,319.69), Vector2(493.62,355.55),
+	Vector2(491.63,369.33), Vector2(486.31,379.36), Vector2(479.61,385.29), Vector2(468.75,390.58),
+	Vector2(308.53,392.65), Vector2(297.51,395), Vector2(280.65,402.24), Vector2(261.45,414.02),
+	Vector2(245.07,430.68), Vector2(233.34,451.93), Vector2(181.35,564.53), Vector2(179.59,575.94),
+	Vector2(183.06,585.87), Vector2(189.93,598.07), Vector2(203.59,604.02), Vector2(215.84,605.04),
+	Vector2(222.2,602.49), Vector2(345.92,518.44), Vector2(361.05,515.55), Vector2(375.95,516.65),
+	Vector2(392.55,526.12), Vector2(403.38,543.4), Vector2(409.66,561.1), Vector2(410.86,572.8),
+	Vector2(408.94,595.52), Vector2(404.94,607.67), Vector2(398.08,621.08), Vector2(387.31,633.35),
+	Vector2(361.55,653.41), Vector2(236.74,737.72), Vector2(211.85,748.77), Vector2(190.64,755.44),
+	Vector2(174.45,758.14), Vector2(150.08,759.49), Vector2(128.11,757.37), Vector2(101.81,749.83),
+	Vector2(82.17,740.63), Vector2(63.05,729.04), Vector2(45.37,713.46), Vector2(28.34,695.64),
+	Vector2(16.24,674.51), Vector2(6.94,654.2), Vector2(-1.61,627.84), Vector2(-0.05,31.02),
+	Vector2(0,20.72)
+]
+# Lap distance and altitude in metres, from the start line: EU-DEM 25 m elevation sampled every
+# 20 m along the mapped trace through OpenTopoData, smoothed over about 60 m and kept every 40 m.
+# The start straight rises to a crest and drops into Turn 1, the lap climbs to its highest point
+# at Turns 10 and 11, and the long final right falls about 23 m onto the start straight.
+# https://www.opentopodata.org/datasets/eudem/
+const PROFILE := [
+	Vector2(0,97.7), Vector2(40,97.5), Vector2(80,97.3), Vector2(120,97.1), Vector2(160,96.9), Vector2(200,96.6),
+	Vector2(240,96.3), Vector2(280,96.4), Vector2(320,97.2), Vector2(360,98.7), Vector2(400,100.9), Vector2(440,102.9),
+	Vector2(480,103.3), Vector2(520,102.6), Vector2(560,102.1), Vector2(600,102.3), Vector2(640,103.3), Vector2(680,104.1),
+	Vector2(720,104), Vector2(760,102.7), Vector2(800,101.3), Vector2(840,101), Vector2(880,102.2), Vector2(920,104.6),
+	Vector2(960,106.9), Vector2(1000,108.1), Vector2(1040,108.7), Vector2(1080,109.4), Vector2(1120,111.1), Vector2(1160,113.4),
+	Vector2(1200,114.9), Vector2(1240,114.8), Vector2(1280,113.4), Vector2(1320,110.9), Vector2(1360,107.9), Vector2(1400,105.5),
+	Vector2(1440,104.2), Vector2(1480,104.7), Vector2(1520,107.2), Vector2(1560,110.7), Vector2(1600,114.1), Vector2(1640,116.3),
+	Vector2(1680,116.9), Vector2(1720,116.6), Vector2(1760,116.5), Vector2(1800,116.6), Vector2(1840,116.1), Vector2(1880,114.9),
+	Vector2(1920,113.8), Vector2(1960,112.8), Vector2(2000,111.3), Vector2(2040,110.5), Vector2(2080,112), Vector2(2120,115.1),
+	Vector2(2160,118.3), Vector2(2200,119.7), Vector2(2240,118.9), Vector2(2280,117.4), Vector2(2320,116.3), Vector2(2360,115.2),
+	Vector2(2400,113.6), Vector2(2440,112.3), Vector2(2480,113), Vector2(2520,115.8), Vector2(2560,118.9), Vector2(2600,121.5),
+	Vector2(2640,123.8), Vector2(2680,125.2), Vector2(2720,125.1), Vector2(2760,122.9), Vector2(2800,119.1), Vector2(2840,115),
+	Vector2(2880,111.7), Vector2(2920,110), Vector2(2960,110.3), Vector2(3000,112.3), Vector2(3040,114.3), Vector2(3080,114.6),
+	Vector2(3120,113.1), Vector2(3160,111.9), Vector2(3200,114), Vector2(3240,117.9), Vector2(3280,119.6), Vector2(3320,118.9),
+	Vector2(3360,117.8), Vector2(3400,116.8), Vector2(3440,115.1), Vector2(3480,113.3), Vector2(3520,112.3), Vector2(3560,111.9),
+	Vector2(3600,111.8), Vector2(3640,111.3), Vector2(3680,110.5), Vector2(3720,110.2), Vector2(3760,110), Vector2(3800,108.2),
+	Vector2(3840,104.9), Vector2(3880,101.9), Vector2(3920,99.2), Vector2(3960,96.5), Vector2(4000,94.8), Vector2(4040,94.5),
+	Vector2(4080,95.3), Vector2(4120,96.6), Vector2(4160,97.7), Vector2(4200,98.6), Vector2(4240,99.1), Vector2(4280,99.5),
+	Vector2(4320,100.5), Vector2(4360,101.9), Vector2(4400,102.8), Vector2(4440,103.2), Vector2(4480,103.4), Vector2(4520,102.4),
+	Vector2(4560,100.1), Vector2(4600,98.3), Vector2(4640,97.7), Vector2(4653,97.7)
+]
+# Entry and exit point indices on the mapped trace, in driving order. The numbering and each
+# corner's apex come from Formula 1 timing data: Turn 5 is the hairpin at the end of the back
+# straight, and Turn 15 the long right onto the start straight.
+const BENDS := [
+	[2,6,"TURN 1"], [7,10,"TURN 2"], [11,16,"TURN 3"], [17,22,"TURN 4"],
+	[23,29,"TURN 5"], [30,34,"TURN 6"], [35,39,"TURN 7"], [40,45,"TURN 8"],
+	[46,51,"TURN 9"], [52,55,"TURN 10"], [56,59,"TURN 11"], [60,65,"TURN 12"],
+	[66,72,"TURN 13"], [73,83,"TURN 14"], [85,98,"TURN 15"]
+]
+const BRAKING := [0, 2, 4, 10, 12]
+const Map := preload("res://src/tracks/portimao_map.gd")
+# Wall colours of the buildings, which Map.FOOTPRINTS index: white, cream, pale grey and the blue
+# glass of the Torre VIP.
+const FACADES := [Color("#f1efe9"),Color("#e8dcc4"),Color("#cfd0cc"),Color("#6f8fa8")]
+
+func build_layout() -> void:
+	# True north on the game plane, from the map's own longitude and latitude.
+	north = Vector2(0.28,-0.96)
+	land_tint = Color("#6f6a4c")
+	# Typical air temperature at the race, on an autumn afternoon in the Algarve, in °C.
+	usual_temp_c = 22.0
+	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
+	setup_wing = 9
+	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	# The pit lane runs on the right of the start straight, in front of the pit building. On the
+	# map it leaves the road inside Turn 15 and rejoins just before Turn 1; here it runs the length
+	# of the straight between them.
+	pit_from = -560.0
+	pit_to = 250.0
+	pit_box_from = -200.0
+	pit_side = 1.0
+	apply_profile(PROFILE,LAP_METRES)
+	# The sprint ends after the Turn 5 hairpin.
+	sprint_finish = bends[4].y+50
+
+func _init() -> void:
+	# The circuit sits on rolling Algarve hills: dry grass and scrub that rise and fall with the
+	# road and on into wooded slopes beyond it.
+	rolling_terrain = true
+	grid_spacing = 12.0
+	terrain_clearance_grade = 0.3
+	fill_grade = 0.2
+	embankment_width = 30.0
+	embankment_most = 50.0
+	upland_rise = 18.0
+	upland_reach = Vector2(55.0,240.0)
+	upland_grade = 0.3
+	upland_seed = 2008
+	grass_color = Color("#8c8f5e")
+	verge_color = Color("#959864")
+	# Wide asphalt run-off, edged with gravel only in places.
+	runoff_paved = true
+
+func has_outside_runoff(s: float) -> bool:
+	for i in BRAKING:
+		if s>=bends[i].x-12 and s<bends[i].y+10: return true
+	return false
+
+func tree_excluded(s: float,side: float) -> bool:
+	return s<LINE+220 or s>length_m-300 or in_landmark_zone(s,side)
+
+func tree_allowed(location: Vector3) -> bool:
+	return not in_building(flat(location),4.0) and not Dressing.in_crowd(crowd_ground,flat(location))
+
+func town_allowed(location: Vector3) -> bool:
+	return not in_building(flat(location),8.0) and not Dressing.in_crowd(crowd_ground,flat(location))
+
+func build_scenery() -> void:
+	build_start_bridge("P O R T I M Ã O")
+	build_corner_boards(BENDS,BRAKING)
+	build_buildings(Map.FOOTPRINTS,FACADES)
+	taken_ground.append_array(building_rects)
+	# Pit garages on the right of the start straight, in front of the pit building, and the main
+	# grandstand (Bancada Principal) facing them on the left, where OpenStreetMap puts it.
+	build_pit_garages(Color("#d2232a"))
+	for section in range(13):
+		grandstand(LINE-290+section*29,-18,27.5,6 if section%3==1 else 5,Color("#d2232a") if section%2==0 else Color("#1f5aa6"),true)
+	crowd_spots.append(road(LINE-120,-26)+Vector3.UP*3.0)
+	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
+	build_dressing()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2008
+	# Umbrella pines, cork oaks and eucalyptus on the dry hills.
+	tree_mix = {"conifer":0.45,"broadleaf":0.5,"poplar":0.05}
+	build_forest(rng,620)
+
+# Race-weekend dressing (dressing.gd), not from the map: stands outside the heavy braking corners,
+# fans on the grass slopes, walls with boards down the straights, crowds on the way into the
+# braking corners, and villages of tents, low buildings and parked cars round the lap.
+const Dressing := preload("res://src/tracks/dressing.gd")
+const STAND_RED := Color("#d2232a")
+const STAND_BLUE := Color("#1f5aa6")
+var crowd_ground: Array = []
+func build_dressing() -> void:
+	var dressing := Dressing.new(self)
+	for i: int in [2,4,12]:
+		var bend: Vector2 = bends[i]
+		var side := outside_of(bend)
+		var s := bend.x-50.0
+		var k := 0
+		while s<bend.y+10.0:
+			if not in_landmark_zone(s,side) and not in_building(flat(road(s,side*38.0)),8.0) and dressing.level_enough(s,side*30.0,12.0):
+				grandstand(s,side*30.0,27,6 if k%3==1 else 5,STAND_RED if k%2==0 else STAND_BLUE,k%3==1,true)
+			s += 33.0
+			k += 1
+		crowd_spots.append(verge_floor((bend.x+bend.y)*0.5,side*34.0)+Vector3.UP*3.0)
+	gather_boxes(self)
+	dressing = Dressing.new(self)
+	dressing.mark_taken()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2009
+	for i: int in [0,7,9,13]:
+		var slope := dressing.hillside_crowd(bends[i].x-90.0,bends[i].y+30.0,outside_of(bends[i]),rng)
+		if not slope.is_empty(): crowd_ground.append(slope)
+	for straight: Array in dressing.wall_straights():
+		if straight[1]-straight[0]>450.0: dressing.wall_run(straight[0],straight[1],-straight[2])
+	for i: int in BRAKING:
+		var from := bends[i].x-150.0
+		if i>0: from = maxf(bends[i-1].y+20.0,from)
+		for side: float in [-1.0,1.0]:
+			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
+	dressing.villages(rng,town_allowed,Color("#f3efe6"),STAND_RED)
+	dressing.fill_infield(2010,town_allowed,Color("#f3efe6"),STAND_RED)
+
+# Distant scenery in the sky (track.gd backdrop()).
+func backdrop() -> Array:
+	# The Serra de Monchique to the north, and the town of Portimão and the coast to the south-east.
+	return [[300,60,"hills",4.0,0.55],[120,200,"city",0.6,0.45]]
