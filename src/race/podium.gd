@@ -1,0 +1,417 @@
+extends Node3D
+
+# The podium after a race: the top three drivers (one or two in a small field) on stepped
+# blocks with their cars parked in front, set in the showroom bay. The steps rise, the
+# drivers step up, confetti falls and the winner lifts the trophy while the camera sweeps in.
+# It runs while the tree is paused; any key, button or click skips it. done fires at the end.
+signal done
+
+const Teams := preload("res://src/data/team_grid.gd")
+const Body := preload("res://src/car/car_body.gd")
+const Car := preload("res://src/car/car.gd")
+const DURATION := 6.5
+# Skipping is ignored this soon after the start, so a key still held from the race does not.
+const SKIP_AFTER := 0.45
+# Step order across the stage from the left: second, first, third.
+const STEP_X := [0.0,-2.05,2.05]
+const STEP_HEIGHT := [1.15,0.8,0.55]
+const STEP_SIZE := Vector2(2.0,1.7)
+const STEP_Z := -6.0
+const RISE_AT := [0.7,0.45,0.2]
+const RISE_TIME := 0.6
+const CHEER_AT := 1.7
+const CARS_Z := -1.2
+# The camera circles this point while it closes in.
+const FOCUS := Vector3(0,1.55,STEP_Z)
+
+var playing := false
+var clock := 0.0
+var camera: Camera3D
+var steps: Array[Node3D] = []
+var figures: Array[Node3D] = []
+var arms: Array = []
+var trophy: Node3D
+var cars: Array[Node3D] = []
+var name_tags: Array[Label3D] = []
+var title := Label3D.new()
+var subtitle := Label3D.new()
+var confetti := CPUParticles3D.new()
+var cheer := AudioStreamPlayer.new()
+var cheer_gain := 1.0
+var fade := ColorRect.new()
+var fade_layer := CanvasLayer.new()
+var second_burst := false
+var cheer_started := false
+var built := false
+var font: Font
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	hide()
+
+func build() -> void:
+	if built: return
+	built = true
+	font = load("res://assets/ui_font.tres")
+	var step_mat := material(Color("#e6e9eb"),0.45)
+	for place in range(3):
+		var step := Node3D.new()
+		step.position = Vector3(STEP_X[place],0,STEP_Z)
+		add_child(step)
+		var block := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = Vector3(STEP_SIZE.x,STEP_HEIGHT[place],STEP_SIZE.y)
+		box.material = step_mat
+		block.mesh = box
+		block.position.y = STEP_HEIGHT[place]*0.5
+		step.add_child(block)
+		var number := label(str(place+1),220)
+		number.modulate = Color("#132c30")
+		number.position = Vector3(0,STEP_HEIGHT[place]*0.5,STEP_SIZE.y*0.5+0.01)
+		step.add_child(number)
+		steps.append(step)
+	# The backdrop: a dark board with a chequered strip along its top and foot.
+	var board := MeshInstance3D.new()
+	var board_mesh := BoxMesh.new()
+	board_mesh.size = Vector3(11.0,5.6,0.2)
+	board_mesh.material = material(Color("#14262c"),0.7)
+	board.mesh = board_mesh
+	board.position = Vector3(0,3.1,STEP_Z-2.6)
+	add_child(board)
+	var squares := Image.create(44,2,false,Image.FORMAT_RGB8)
+	for x in range(44):
+		for y in range(2):
+			squares.set_pixel(x,y,Color.WHITE if (x+y)%2==0 else Color("#101416"))
+	var checker := StandardMaterial3D.new()
+	checker.albedo_texture = ImageTexture.create_from_image(squares)
+	checker.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	checker.roughness = 0.6
+	for y in [5.68,0.52]:
+		var strip := MeshInstance3D.new()
+		var quad := QuadMesh.new()
+		quad.size = Vector2(11.0,0.5)
+		quad.material = checker
+		strip.mesh = quad
+		strip.position = Vector3(0,y,STEP_Z-2.49)
+		add_child(strip)
+	title.font = font
+	title.font_size = 150
+	title.pixel_size = 0.006
+	title.outline_size = 0
+	title.modulate = Color("#fff2d2")
+	title.position = Vector3(0,4.85,STEP_Z-2.48)
+	add_child(title)
+	subtitle.font = font
+	subtitle.font_size = 80
+	subtitle.pixel_size = 0.006
+	subtitle.outline_size = 0
+	subtitle.modulate = Color("#ffcb64")
+	subtitle.position = Vector3(0,4.2,STEP_Z-2.48)
+	add_child(subtitle)
+	var key := SpotLight3D.new()
+	add_child(key)
+	key.position = Vector3(0,7.5,STEP_Z+5.5)
+	key.look_at(to_global(Vector3(0,1.2,STEP_Z)))
+	key.light_color = Color("#fff3df")
+	key.light_energy = 7.0
+	key.spot_range = 16
+	key.spot_angle = 38
+	key.spot_attenuation = 0.5
+	key.shadow_enabled = true
+	# Confetti from above the steps, in a spread of bright colours.
+	var paper := QuadMesh.new()
+	paper.size = Vector2(0.07,0.04)
+	var paper_mat := StandardMaterial3D.new()
+	paper_mat.vertex_color_use_as_albedo = true
+	paper_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	paper_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	paper_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	paper.material = paper_mat
+	confetti.mesh = paper
+	confetti.emitting = false
+	confetti.one_shot = true
+	confetti.amount = 260
+	confetti.lifetime = 4.5
+	confetti.explosiveness = 0.85
+	confetti.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	confetti.emission_box_extents = Vector3(3.2,0.2,0.6)
+	confetti.position = Vector3(0,5.2,STEP_Z+0.4)
+	confetti.direction = Vector3.UP
+	confetti.spread = 70
+	confetti.initial_velocity_min = 1.5
+	confetti.initial_velocity_max = 4.0
+	confetti.gravity = Vector3(0,-2.6,0)
+	confetti.damping_min = 0.8
+	confetti.damping_max = 1.6
+	confetti.angle_min = 0
+	confetti.angle_max = 360
+	confetti.angular_velocity_min = -540
+	confetti.angular_velocity_max = 540
+	var colours := Gradient.new()
+	colours.interpolation_mode = Gradient.GRADIENT_INTERPOLATE_CONSTANT
+	colours.offsets = PackedFloat32Array([0.0,0.2,0.4,0.6,0.8])
+	colours.colors = PackedColorArray([Color("#ffcb64"),Color("#ff5a4a"),Color("#59bcff"),Color("#fff2d2"),Color("#7be08c")])
+	confetti.color_initial_ramp = colours
+	add_child(confetti)
+	add_child(cheer)
+	fade_layer.layer = 2
+	fade.color = Color.BLACK
+	fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	fade_layer.add_child(fade)
+	fade_layer.visible = false
+	add_child(fade_layer)
+
+func material(colour: Color, roughness: float) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = colour
+	mat.roughness = roughness
+	return mat
+
+func label(text: String, size: int) -> Label3D:
+	var tag := Label3D.new()
+	tag.font = font
+	tag.text = text
+	tag.font_size = size
+	tag.pixel_size = 0.004
+	tag.outline_size = 0
+	return tag
+
+# entries: up to three {team, name} in finishing order. view is the camera the podium moves.
+func play(entries: Array, view: Camera3D, heading: String, note: String, cheer_stream: AudioStream, gain: float) -> void:
+	build()
+	clear_field()
+	camera = view
+	title.text = heading.to_upper()
+	subtitle.text = note
+	for place in range(3):
+		steps[place].visible = place<entries.size()
+		steps[place].scale.y = 0.001
+	for place in range(entries.size()):
+		var team: int = entries[place].team
+		var figure := driver_figure(team,place==0)
+		figure.position = Vector3(STEP_X[place],STEP_HEIGHT[place],STEP_Z)
+		figure.scale = Vector3.ONE*0.001
+		figure.visible = false
+		add_child(figure)
+		figures.append(figure)
+		var tag := label(str(entries[place].name),72)
+		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		tag.outline_size = 14
+		tag.modulate = Color("#fff2d2")
+		tag.outline_modulate = Color("#132c30")
+		tag.position = figure.position+Vector3.UP*(2.45 if place==0 else 2.05)
+		tag.visible = false
+		add_child(tag)
+		name_tags.append(tag)
+		var car := parked_car(team)
+		# Fanned out in front of the steps, noses toward the camera.
+		car.position = Vector3(STEP_X[place]*1.75,0.03,CARS_Z-(0.0 if place==0 else 0.6))
+		car.rotation.y = -STEP_X[place]*0.11
+		add_child(car)
+		cars.append(car)
+	confetti.emitting = false
+	cheer.stream = cheer_stream
+	cheer_gain = gain*0.55
+	cheer.volume_db = linear_to_db(maxf(cheer_gain,0.00001))
+	clock = 0.0
+	second_burst = false
+	cheer_started = false
+	playing = true
+	fade.modulate.a = 1.0
+	fade_layer.visible = true
+	show()
+	animate(0.0)
+
+func clear_field() -> void:
+	for node in figures+cars: node.queue_free()
+	for tag in name_tags: tag.queue_free()
+	figures.clear()
+	cars.clear()
+	name_tags.clear()
+	arms.clear()
+	trophy = null
+
+# A driver in the team's race suit, with arms on shoulder pivots. The winner holds a trophy.
+func driver_figure(team: int, winner: bool) -> Node3D:
+	var figure := Node3D.new()
+	var suit := material(Color(Teams.BASE[team]),0.55)
+	var trim := material(Color(Teams.ACCENT[team]),0.4)
+	var torso := CapsuleMesh.new()
+	torso.radius = 0.21
+	torso.height = 1.38
+	torso.material = suit
+	part(figure,torso,Vector3(0,0.69,0))
+	var belt := CylinderMesh.new()
+	belt.top_radius = 0.215
+	belt.bottom_radius = 0.215
+	belt.height = 0.09
+	belt.material = trim
+	part(figure,belt,Vector3(0,0.9,0))
+	var helmet := SphereMesh.new()
+	helmet.radius = 0.17
+	helmet.height = 0.32
+	helmet.material = trim
+	part(figure,helmet,Vector3(0,1.52,0))
+	var visor := BoxMesh.new()
+	visor.size = Vector3(0.22,0.07,0.06)
+	visor.material = material(Color("#101416"),0.15)
+	part(figure,visor,Vector3(0,1.53,0.14))
+	var limb := CapsuleMesh.new()
+	limb.radius = 0.062
+	limb.height = 0.64
+	limb.material = suit
+	var pair := []
+	for side: float in [1.0,-1.0]:
+		var shoulder := Node3D.new()
+		shoulder.position = Vector3(side*0.25,1.22,0)
+		figure.add_child(shoulder)
+		part(shoulder,limb,Vector3(0,-0.28,0))
+		pair.append(shoulder)
+	arms.append(pair)
+	if winner:
+		trophy = Node3D.new()
+		var gold := material(Color("#e8b54a"),0.2)
+		gold.metallic = 0.9
+		var cup := CylinderMesh.new()
+		cup.top_radius = 0.13
+		cup.bottom_radius = 0.05
+		cup.height = 0.24
+		cup.material = gold
+		part(trophy,cup,Vector3(0,0.2,0))
+		var stem := CylinderMesh.new()
+		stem.top_radius = 0.03
+		stem.bottom_radius = 0.07
+		stem.height = 0.14
+		stem.material = gold
+		part(trophy,stem,Vector3(0,0.05,0))
+		trophy.position = Vector3(0,1.92,0.04)
+		trophy.visible = false
+		figure.add_child(trophy)
+	return figure
+
+func part(parent: Node3D, mesh: Mesh, at: Vector3) -> void:
+	var node := MeshInstance3D.new()
+	node.mesh = mesh
+	node.position = at
+	parent.add_child(node)
+
+# The team's car as the race shows it: body, wings and four wheels, without the physics.
+func parked_car(team: int) -> Node3D:
+	var car := Node3D.new()
+	var paint := material(Color(Teams.BASE[team]),0.23)
+	paint.metallic = 0.27
+	paint.clearcoat_enabled = true
+	paint.clearcoat = 0.7
+	var shell := MeshInstance3D.new()
+	shell.mesh = Body.get_mesh(team)
+	shell.set_surface_override_material(Body.PAINT_SURFACE,paint)
+	car.add_child(shell)
+	for wing: Array in [[Body.get_front_wing(team),Body.FRONT_WING_AT],[Body.get_rear_wing(team),Body.REAR_WING_AT]]:
+		var piece := MeshInstance3D.new()
+		piece.mesh = wing[0]
+		piece.position = wing[1]
+		piece.set_surface_override_material(Body.PAINT_SURFACE,paint)
+		car.add_child(piece)
+	var tyre := CylinderMesh.new()
+	tyre.top_radius = Car.WHEEL_RADIUS
+	tyre.bottom_radius = Car.WHEEL_RADIUS
+	tyre.height = 0.32
+	tyre.radial_segments = 16
+	tyre.rings = 0
+	tyre.material = material(Color("#1a1c1e"),0.8)
+	for mount in Car.MOUNTS:
+		var wheel := MeshInstance3D.new()
+		wheel.mesh = tyre
+		wheel.position = mount-Vector3(0,Car.SPRING_LENGTH,0)
+		wheel.rotation.z = PI/2.0
+		car.add_child(wheel)
+	return car
+
+func _process(dt: float) -> void:
+	if not playing: return
+	clock += minf(dt,0.1)
+	animate(clock)
+	if clock>=DURATION: finish()
+
+func _input(event: InputEvent) -> void:
+	if not playing: return
+	var pressed: bool = (event is InputEventKey and event.pressed and not event.echo) or (event is InputEventJoypadButton and event.pressed) or (event is InputEventMouseButton and event.pressed)
+	if not pressed: return
+	get_viewport().set_input_as_handled()
+	if clock>=SKIP_AFTER: finish()
+
+func finish() -> void:
+	if not playing: return
+	playing = false
+	done.emit()
+
+# Hides the podium and stops its sound; the caller shows what comes next first.
+func stop() -> void:
+	playing = false
+	cheer.stop()
+	confetti.emitting = false
+	fade_layer.visible = false
+	hide()
+
+func animate(t: float) -> void:
+	fade.modulate.a = clampf(1.0-t/0.35,0.0,1.0)
+	if fade.modulate.a<=0.0: fade_layer.visible = false
+	for place in range(figures.size()):
+		var rise := clampf((t-RISE_AT[place])/RISE_TIME,0.0,1.0)
+		steps[place].scale.y = maxf(ease_back(rise),0.001)
+		var figure := figures[place]
+		var appear := clampf((t-RISE_AT[place]-RISE_TIME)/0.3,0.0,1.0)
+		figure.visible = appear>0.0
+		figure.scale = Vector3.ONE*maxf(ease_back(appear),0.001)
+		name_tags[place].visible = appear>=1.0
+		var cheering := t>=CHEER_AT
+		var pair: Array = arms[place]
+		var base := Vector3(STEP_X[place],STEP_HEIGHT[place],STEP_Z)
+		if place==0:
+			var lift := smoothstep(CHEER_AT,CHEER_AT+0.35,t)
+			var pump := sin((t-CHEER_AT)*9.0)*0.1 if cheering else 0.0
+			pair[0].rotation.z = lerpf(0.12,PI-0.32,lift)+pump
+			pair[1].rotation.z = -pair[0].rotation.z
+			var hop := absf(sin((t-CHEER_AT)*5.5))*0.26 if cheering and t<DURATION-0.8 else 0.0
+			figure.position = base+Vector3.UP*hop
+			if trophy!=null: trophy.visible = lift>0.6
+		else:
+			var wave := smoothstep(CHEER_AT+0.2,CHEER_AT+0.5,t)
+			var swing := sin((t-CHEER_AT)*7.0+place)*0.35 if cheering else 0.0
+			var outer := 1.0 if place==2 else -1.0
+			# The arm on the outside waves; the other hangs by the side.
+			pair[0 if outer>0 else 1].rotation.z = outer*lerpf(0.12,2.3+swing,wave)
+			pair[1 if outer>0 else 0].rotation.z = -outer*0.12
+			figure.position = base
+			figure.rotation.y = -outer*0.18
+		name_tags[place].position = figure.position+Vector3.UP*(2.45 if place==0 else 2.05)
+	if t>=CHEER_AT and not cheer_started:
+		cheer_started = true
+		confetti.restart()
+		confetti.emitting = true
+		if cheer.stream!=null and DisplayServer.get_name()!="headless": cheer.play()
+	if t>=CHEER_AT+1.9 and not second_burst:
+		second_burst = true
+		confetti.restart()
+		confetti.emitting = true
+	# The cheer fades over the last 1.2 s.
+	if cheer.playing: cheer.volume_db = linear_to_db(maxf(cheer_gain*clampf((DURATION-t)/1.2,0.0,1.0),0.00001))
+	if camera!=null: aim_camera(t)
+
+# The camera starts wide and high off to the left, then closes in and drifts round to the right.
+func aim_camera(t: float) -> void:
+	var k := 1.0-pow(1.0-clampf(t/DURATION,0.0,1.0),3.0)
+	var angle := lerpf(-0.5,0.16,k)
+	var reach := lerpf(13.5,10.8,k)
+	var height := lerpf(4.8,3.6,k)
+	camera.fov = 44
+	camera.global_position = to_global(FOCUS+Vector3(sin(angle)*reach,height-FOCUS.y,cos(angle)*reach))
+	camera.look_at(to_global(FOCUS+Vector3.UP*lerpf(-0.2,0.55,k)))
+
+# Overshoots a little before settling, for the steps and the drivers popping up.
+static func ease_back(x: float) -> float:
+	if x<=0.0: return 0.0
+	if x>=1.0: return 1.0
+	var c := 1.6
+	return 1.0+(c+1.0)*pow(x-1.0,3.0)+c*pow(x-1.0,2.0)

@@ -67,6 +67,10 @@ const NOSE_EYE := Vector3(0,1.03,0.22)
 const GRID_SHOT := 1.65
 var grid_intro := 0.0
 var bay := preload("res://src/race/showroom_bay.gd").new()
+# The podium plays in the bay once a race's results are final. Headless runs (the tests) leave
+# it out unless a test turns it on.
+var podium := preload("res://src/race/podium.gd").new()
+var podium_on := DisplayServer.get_name()!="headless"
 
 const Profile := preload("res://src/data/driver_profile.gd")
 const Menu := preload("res://src/race/race_menu.gd")
@@ -324,6 +328,9 @@ func _ready() -> void:
 	add_child(events)
 	bay.position = Vector3(0,2000,0)
 	add_child(bay)
+	podium.position = bay.position
+	podium.done.connect(end_podium)
+	add_child(podium)
 	control.race = self
 	add_child(control)
 	profile.load_driver()
@@ -693,18 +700,15 @@ func apply_frame_limit() -> void:
 		if not session_active and menu.visible:
 			var menu_cap := 60 if menu.page=="teams" else 30
 			if wanted==0 or wanted>menu_cap: wanted = menu_cap
-		elif world_frozen:
+		elif world_frozen and not podium.playing:
 			if wanted==0 or wanted>30: wanted = 30
 	Engine.max_fps = wanted
 
-func freeze_world() -> void:
+# backdrop false hides the world without the still behind the menu, for the podium, which
+# takes the still when it ends.
+func freeze_world(backdrop := true) -> void:
 	if world_frozen or DisplayServer.get_name()=="headless" or online.shared_race(): return
-	var tex := get_viewport().get_texture()
-	if tex!=null:
-		var img := tex.get_image()
-		if img!=null and not img.is_empty():
-			pause_shot.texture = ImageTexture.create_from_image(img)
-			pause_layer.visible = true
+	if backdrop: capture_backdrop()
 	world_frozen = true
 	if is_instance_valid(track): track.visible = false
 	frozen_car_vis.resize(cars.size())
@@ -718,6 +722,46 @@ func freeze_world() -> void:
 	ghost.visible = false
 	guide.visible = false
 	events.visible = false
+	apply_frame_limit()
+
+# The last frame drawn becomes the still behind the paused menu.
+func capture_backdrop() -> void:
+	if DisplayServer.get_name()=="headless": return
+	var tex := get_viewport().get_texture()
+	if tex!=null:
+		var img := tex.get_image()
+		if img!=null and not img.is_empty():
+			pause_shot.texture = ImageTexture.create_from_image(img)
+			pause_layer.visible = true
+
+# The top three of a race or sprint whose results are final, on the podium. Retired cars are
+# left off. Returns false when there is no podium to show: online, or no car classified.
+func start_podium() -> bool:
+	if not podium_on or not (mode in ["race","sprint"]) or online.shared_race(): return false
+	var entries := []
+	for i in ordered_grid():
+		if entries.size()==3: break
+		if clocks[i].retired.is_empty(): entries.append({"team":team_ids[i],"name":driver_name(i)})
+	if entries.is_empty(): return false
+	podium.playing = true
+	freeze_world(false)
+	menu.hide()
+	hud.hide()
+	bay.show()
+	camera.environment = bay.lighting
+	camera.near = 0.05
+	var note := "Sprint" if mode=="sprint" else "Race"
+	if championship: note = "Round %d of %d" % [current_round,Profile.SEASON.size()]
+	if crowd_stream==null: crowd_stream = Sound.crowd_sample()
+	podium.play(entries,camera,Profile.CIRCUITS[profile.circuit],note,crowd_stream,float(profile.options.effects))
+	return true
+
+func end_podium() -> void:
+	capture_backdrop()
+	podium.stop()
+	bay.hide()
+	camera.environment = null
+	menu.show_page("results")
 	apply_frame_limit()
 
 func unfreeze_world() -> void:
@@ -738,6 +782,7 @@ func unfreeze_world() -> void:
 	apply_frame_limit()
 
 func open_home() -> void:
+	podium.stop()
 	unfreeze_world()
 	flush_race_log()
 	online.session_ended()
@@ -882,6 +927,7 @@ func reset_trackside() -> void:
 	finish_crowd = null
 
 func start_session(kind: String) -> void:
+	podium.stop()
 	unfreeze_world()
 	flush_race_log()
 	bay.hide()
@@ -1661,7 +1707,7 @@ func build_rain() -> void:
 	add_child(rain_voice)
 
 func open_pause() -> void:
-	if finish_reveal>=0 or replay.playing: return
+	if finish_reveal>=0 or replay.playing or podium.playing: return
 	if session_active and not menu.visible:
 		radio.dismiss()
 		stop_rumble()
@@ -2803,7 +2849,7 @@ func _physics_process(dt: float) -> void:
 				profile.save_driver()
 			if championship and mode=="race" and not awarded: award_points(not clocks[0].retired.is_empty())
 			get_tree().paused = true
-			freeze_world()
+			if not start_podium(): freeze_world()
 
 # Slipstream and dirty air: each car takes the strongest effect of any racing car ahead of it
 # and in line with it, measured from car centre to car centre along its own heading.
