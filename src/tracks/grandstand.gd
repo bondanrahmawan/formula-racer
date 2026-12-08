@@ -6,6 +6,28 @@ const SHIRTS := [Color("#e7ded1"),Color("#474f60"),Color("#b94038"),Color("#447c
 const CROWD_SHADER := preload("res://src/tracks/crowd.gdshader")
 const Trackside := preload("res://src/tracks/trackside.gd")
 
+static var _shared_boxes: BoxMesh = null
+static var _shared_seated: ArrayMesh = null
+
+static func _get_shared_boxes() -> BoxMesh:
+	if _shared_boxes == null:
+		var mat := StandardMaterial3D.new()
+		mat.vertex_color_use_as_albedo = true
+		mat.vertex_color_is_srgb = true
+		mat.roughness = 0.9
+		mat.cull_mode = BaseMaterial3D.CULL_BACK
+		_shared_boxes = BoxMesh.new()
+		_shared_boxes.material = mat
+	return _shared_boxes
+
+static func _get_shared_seated() -> ArrayMesh:
+	if _shared_seated == null:
+		var crowd := ShaderMaterial.new()
+		crowd.shader = CROWD_SHADER
+		_shared_seated = Trackside.person_mesh(0.5)
+		_shared_seated.surface_set_material(0,crowd)
+	return _shared_seated
+
 var parts: Array[Transform3D] = []
 var colors: Array[Color] = []
 var people: Array[Transform3D] = []
@@ -53,24 +75,14 @@ func populate(length_m: float,rows: int,accent: Color,covered: bool,seed_value: 
 	if covered:
 		piece(Vector3(depth*0.5-0.8,top+3.03,0),Vector3(depth+0.7,0.18,length_m),Color("#d9d8ce"))
 		piece(Vector3(-1.10,top+2.94,0),Vector3(0.16,0.34,length_m),accent)
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.vertex_color_is_srgb = true
-	mat.roughness = 0.9
-	var boxes := BoxMesh.new()
-	boxes.material = mat
-	add_batch(boxes,parts,colors)
-	var crowd := ShaderMaterial.new()
-	crowd.shader = CROWD_SHADER
-	var seated := Trackside.person_mesh(0.5)
-	seated.surface_set_material(0,crowd)
-	add_batch(seated,people,shirts)
+	add_batch(_get_shared_boxes(),parts,colors,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,0.0,0.0)
+	add_batch(_get_shared_seated(),people,shirts,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,420.0,30.0)
 	parts.clear()
 	colors.clear()
 	people.clear()
 	shirts.clear()
 
-func add_batch(mesh: Mesh,poses: Array[Transform3D],tints: Array[Color]) -> void:
+func add_batch(mesh: Mesh,poses: Array[Transform3D],tints: Array[Color],shadows := GeometryInstance3D.SHADOW_CASTING_SETTING_ON,range_end := 0.0,range_margin := 0.0) -> void:
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
 	batch.use_colors = true
@@ -81,4 +93,8 @@ func add_batch(mesh: Mesh,poses: Array[Transform3D],tints: Array[Color]) -> void
 		batch.set_instance_color(i,tints[i])
 	var item := MultiMeshInstance3D.new()
 	item.multimesh = batch
+	item.cast_shadow = shadows
+	if range_end>0.0:
+		item.visibility_range_end = range_end
+		item.visibility_range_end_margin = range_margin
 	add_child(item)

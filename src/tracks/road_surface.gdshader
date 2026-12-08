@@ -46,7 +46,9 @@ float noise2(vec2 p) {
 
 void fragment() {
 	float variation = noise2(UV * vec2(0.8, 0.16));
-	float detail = noise2(UV * vec2(5.0, 1.6));
+	vec2 detail_uv = UV * vec2(5.0, 1.6);
+	float detail_fw = max(fwidth(detail_uv.x), fwidth(detail_uv.y));
+	float detail = detail_fw < 1.0 ? mix(noise2(detail_uv), 0.5, smoothstep(0.3, 1.0, detail_fw)) : 0.5;
 	float distance_to_line = abs(UV.x - UV2.x);
 	vec3 paint = COLOR.rgb;
 	if (!OUTPUT_IS_SRGB) {
@@ -67,7 +69,8 @@ void fragment() {
 	float water = mix(line_wetness, wetness, smoothstep(1.5, 4.0, distance_to_line));
 	float sheen = smoothstep(0.05, 0.6, water) * (0.85 + 0.3 * variation);
 	sheen = clamp(sheen, 0.0, 1.0);
-	ALBEDO = paint * (0.96 + 0.08 * variation) * (1.0 - rubber) * mix(1.0, 0.78, sheen) * (1.0 - cloud_shadow * cloud_cover_at(road_metres));
+	float shade = cloud_shadow > 0.001 ? (1.0 - cloud_shadow * cloud_cover_at(road_metres)) : 1.0;
+	ALBEDO = paint * (0.96 + 0.08 * variation) * (1.0 - rubber) * mix(1.0, 0.78, sheen) * shade;
 	ROUGHNESS = mix(0.88 - rubber * 0.19, mix(0.13, 0.33, variation), sheen);
 	SPECULAR = mix(0.33, 0.78, sheen);
 }

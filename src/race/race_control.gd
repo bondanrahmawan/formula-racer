@@ -75,6 +75,17 @@ var green_lap := 0
 var passed_sc: Dictionary = {}
 var previous_s := PackedFloat32Array()
 var rng := RandomNumberGenerator.new()
+var active_layer := 1
+
+func set_active_layer(layer: int) -> void:
+	active_layer = layer
+	_apply_layer(self,layer)
+
+static func _apply_layer(node: Node, layer: int) -> void:
+	if node is VisualInstance3D:
+		node.layers = layer
+	for child in node.get_children():
+		_apply_layer(child,layer)
 
 func _ready() -> void:
 	build_safety_car()
@@ -231,6 +242,7 @@ func yellow_flag() -> Node3D:
 	mesh.material = grey
 	pole.mesh = mesh
 	pole.position = Vector3(0,1.5,0)
+	pole.layers = active_layer
 	flag.add_child(pole)
 	var cloth := StandardMaterial3D.new()
 	cloth.albedo_color = Color("#ffd400")
@@ -244,6 +256,7 @@ func yellow_flag() -> Node3D:
 		piece.material = cloth
 		strip.mesh = piece
 		strip.position = Vector3(0.17+x*0.25,2.55,0.08*sin(x*1.4))
+		strip.layers = active_layer
 		flag.add_child(strip)
 	return flag
 
@@ -401,20 +414,26 @@ func judge_passes() -> void:
 		previous_s.resize(cars.size())
 		for i in range(cars.size()): previous_s[i] = cars[i].s
 		return
+	if state==GREEN and hazards.is_empty():
+		for i in range(cars.size()): previous_s[i] = cars[i].s
+		return
+	var len_m := length_m()
+	var half_len := len_m*0.5
 	var racing: Array[int] = []
 	for i in range(cars.size()):
 		if cars[i].visible and not race.clocks[i].out_of_race() and race.pit_phase[i]==0 and cars[i].s-previous_s[i]<5.0 and cars[i].s>=previous_s[i]-0.5:
 			racing.append(i)
+	var sc_out := safety_car_out()
 	for a in racing:
 		for b in racing:
 			if a==b: continue
-			var before: float = previous_s[a]-previous_s[b]
-			var now: float = cars[a].s-cars[b].s
+			var before: float = fposmod(previous_s[a]-previous_s[b]+half_len,len_m)-half_len
+			var now: float = fposmod(cars[a].s-cars[b].s+half_len,len_m)-half_len
 			if before<0.0 and now>0.0 and now<PASS_WINDOW and cars[b].speed>=SLOW_CAR and no_passing(cars[b].s):
 				race.add_penalty(a,pass_reason())
-		if safety_car_out() and not passed_sc.has(a):
-			var ahead: float = cars[a].s-sc_s
-			var was := previous_s[a]-sc_s
+		if sc_out and not passed_sc.has(a):
+			var ahead: float = fposmod(cars[a].s-sc_s+half_len,len_m)-half_len
+			var was: float = fposmod(previous_s[a]-sc_s+half_len,len_m)-half_len
 			if was<0.0 and ahead>=0.0 and ahead<PASS_WINDOW:
 				passed_sc[a] = true
 				race.add_penalty(a,"passing the safety car")
@@ -448,6 +467,7 @@ func add_debris(at: Vector3, car: Car) -> void:
 		piece.mesh = mesh
 		piece.position = ground+Vector3.UP*0.03
 		piece.rotation.y = rng.randf_range(-PI,PI)
+		piece.layers = active_layer
 		add_child(piece)
 		pieces.append(piece)
 	debris.append({"pieces":pieces,"until":race.elapsed+DEBRIS_CLEAR,"struck":{}})

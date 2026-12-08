@@ -128,18 +128,37 @@ func adjust_centreline(count: int) -> void:
 	ease_points(count,POINTS,EASED)
 
 var water_rings: Array[PackedVector2Array] = []
+const SHORE_CELL := 48.0
+const SHORE_REACH := 40.0
+var shore_cells := {}
+
+func index_shore() -> void:
+	shore_cells.clear()
+	for ring in water_rings:
+		for k in range(ring.size()):
+			var a := ring[k]
+			var b := ring[(k+1)%ring.size()]
+			var low := Vector2i(((a.min(b)-Vector2.ONE*SHORE_REACH)/SHORE_CELL).floor())
+			var high := Vector2i(((a.max(b)+Vector2.ONE*SHORE_REACH)/SHORE_CELL).floor())
+			for x in range(low.x,high.x+1):
+				for z in range(low.y,high.y+1):
+					var key := Vector2i(x,z)
+					if not shore_cells.has(key): shore_cells[key] = []
+					shore_cells[key].append([a,b])
 
 func in_water(at: Vector2) -> bool:
 	for ring in water_rings:
 		if Geometry2D.is_point_in_polygon(at,ring): return true
 	return false
 
-# Distance in metres from a ground point to the nearest water's edge.
+# Distance in metres from a ground point to the nearest water's edge, up to SHORE_REACH.
 func shore_distance(at: Vector2) -> float:
-	var best := INF
-	for ring in water_rings:
-		for k in range(ring.size()):
-			best = minf(best,at.distance_to(Geometry2D.get_closest_point_to_segment(at,ring[k],ring[(k+1)%ring.size()])))
+	if shore_cells.is_empty() and not water_rings.is_empty(): index_shore()
+	var best := SHORE_REACH
+	var key := Vector2i((at/SHORE_CELL).floor())
+	if not shore_cells.has(key): return best
+	for edge: Array in shore_cells[key]:
+		best = minf(best,at.distance_to(Geometry2D.get_closest_point_to_segment(at,edge[0],edge[1])))
 	return best
 
 # The city lies level just below the road. At the water the ground slopes down through the

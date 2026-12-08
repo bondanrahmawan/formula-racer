@@ -57,8 +57,12 @@ void fragment() {
 	if (gravel) {
 		vec2 pebble_uv = ground_metres * 7.0;
 		float footprint = max(fwidth(pebble_uv.x), fwidth(pebble_uv.y));
-		float pebbles = hash_cell(floor(pebble_uv)) - 0.5;
-		grain = pebbles * (1.0 - smoothstep(0.35, 1.2, footprint)) * 2.4;
+		if (footprint < 1.2) {
+			float pebbles = hash_cell(floor(pebble_uv)) - 0.5;
+			grain = pebbles * (1.0 - smoothstep(0.35, 1.2, footprint)) * 2.4;
+		} else {
+			grain = 0.0;
+		}
 		tint = vec3(1.0);
 	} else {
 		// Patches of grass in a few flat shades, tens of metres across.
@@ -72,18 +76,24 @@ void fragment() {
 		}
 		vec2 grain_uv = ground_metres * vec2(2.8, 3.3);
 		float footprint = max(fwidth(grain_uv.x), fwidth(grain_uv.y));
-		grain = (mottling(grain_uv) - 0.5) * (1.0 - smoothstep(0.28, 1.0, footprint)) * 0.5;
+		if (footprint < 1.0) {
+			grain = (mottling(grain_uv) - 0.5) * (1.0 - smoothstep(0.28, 1.0, footprint)) * 0.5;
+		} else {
+			grain = 0.0;
+		}
 		if (mown) {
 			float band = UV.x / 9.0;
 			float soft = fwidth(band);
-			float stripe = smoothstep(0.5 - soft, 0.5 + soft, abs(fract(band) - 0.5) * 2.0);
-			tint *= mix(1.0, 1.07, stripe * (1.0 - smoothstep(0.2, 0.6, soft)));
+			if (soft < 0.6) {
+				float stripe = smoothstep(0.5 - soft, 0.5 + soft, abs(fract(band) - 0.5) * 2.0);
+				tint *= mix(1.0, 1.07, stripe * (1.0 - smoothstep(0.2, 0.6, soft)));
+			}
 		}
 		// Slopes take a darker, browner green than level ground.
 		float slope = smoothstep(0.92, 0.75, level);
 		tint *= mix(vec3(1.0), vec3(0.80, 0.80, 0.70), slope);
 	}
-	float shade = 1.0 - cloud_shadow * cloud_cover_at(ground_metres);
+	float shade = cloud_shadow > 0.001 ? (1.0 - cloud_shadow * cloud_cover_at(ground_metres)) : 1.0;
 	ALBEDO = ground_color.rgb * paint * tint * (1.0 + grain * 0.23) * shade * (wet ? 0.78 : 1.0);
 	ROUGHNESS = wet ? 0.79 : 0.96;
 	SPECULAR = 0.17;

@@ -10,6 +10,7 @@ const CHANNELS := ["speed","throttle","brake","steer","gear","rpm","lateral_g","
 # Also kept, though older saved laps lack it: lane, the car's offset from the centreline in
 # metres (positive right), which the Time Trial ghost drives along.
 const EXTRA := ["lane"]
+const ALL_CHANNELS := ["speed","throttle","brake","steer","gear","rpm","lateral_g","long_g","slide","tow","aero_front","lane"]
 const G := 9.81
 # The lap being recorded, its number, and the session's best clean lap.
 var lap := {}
@@ -29,7 +30,7 @@ func reset() -> void:
 
 static func empty() -> Dictionary:
 	var data := {}
-	for channel: String in CHANNELS+EXTRA: data[channel] = PackedFloat32Array()
+	for channel: String in ALL_CHANNELS: data[channel] = PackedFloat32Array()
 	return data
 
 static func samples(data: Dictionary) -> int:
@@ -68,12 +69,13 @@ func record(car: Node, distance: float, before: float, length_m := INF) -> void:
 	while count*BIN<=distance and count*BIN<length_m:
 		var share := 1.0
 		if not previous.is_empty() and distance>before: share = clampf((count*BIN-before)/(distance-before),0.0,1.0)
-		for channel: String in CHANNELS+EXTRA:
+		for channel: String in ALL_CHANNELS:
 			var value: float = now[channel]
 			if share<1.0:
 				if channel=="gear": value = previous[channel] if share<0.5 else value
 				else: value = lerpf(previous[channel],value,share)
 			var stored: PackedFloat32Array = lap[channel]
+			lap[channel] = PackedFloat32Array()
 			stored.append(value)
 			lap[channel] = stored
 		count += 1

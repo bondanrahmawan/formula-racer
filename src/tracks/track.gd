@@ -148,6 +148,7 @@ const HALO_SHADER := preload("res://src/tracks/halo.gdshader")
 var tree_material := ShaderMaterial.new()
 var batches := {}
 var materials := {}
+var box_materials := {}
 # Materials that glow at night, as [material, glow colour].
 var night_materials := {}
 var night := false
@@ -648,6 +649,16 @@ func material(color: Color) -> StandardMaterial3D:
 		paint(m,color)
 	return materials[color]
 
+func box_material(color: Color) -> StandardMaterial3D:
+	if not box_materials.has(color):
+		var m := StandardMaterial3D.new()
+		m.cull_mode = BaseMaterial3D.CULL_BACK
+		m.vertex_color_use_as_albedo = true
+		m.vertex_color_is_srgb = true
+		box_materials[color] = m
+		paint(m,color)
+	return box_materials[color]
+
 # Water darkens every surface; the road and its paint also turn glossy.
 func paint(m: StandardMaterial3D, color: Color) -> void:
 	m.albedo_color = color.darkened(0.22) if wet else color
@@ -704,6 +715,8 @@ func set_wet(value: bool) -> void:
 	tree_material.set_shader_parameter("wet",wet)
 	for color: Color in materials:
 		paint(materials[color],color)
+	for color: Color in box_materials:
+		paint(box_materials[color],color)
 	for key: Array in night_materials:
 		paint(night_materials[key],key[0])
 	for ground: ShaderMaterial in ground_materials.values():
@@ -728,22 +741,25 @@ func ribbon(s: float, end: float, left: float, right: float, height: float, colo
 		for k in range(pieces):
 			ribbon(s,end,lerpf(left,right,float(k)/pieces),lerpf(left,right,float(k+1)/pieces),height,color,pavement)
 		return
-	var key: Variant = color if pavement==Pavement.NONE else pavement
+	var sector := floori(fposmod(s,maxf(length_m,1.0))/220.0)
+	var base_key: Variant = color if pavement==Pavement.NONE else pavement
+	var key := [base_key,sector]
 	if not batches.has(key):
 		var surface := SurfaceTool.new()
 		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 		if pavement==Pavement.NONE:
 			surface.set_material(gravel_material() if color==GRAVEL else material(color))
 		else:
-			var m := ShaderMaterial.new()
-			m.shader = ROAD_SHADER
-			m.set_shader_parameter("wetness",wetness)
-			m.set_shader_parameter("line_wetness",line_wetness)
-			m.set_shader_parameter("cloud_shadow",cloud_shadow)
-			m.set_shader_parameter("cloud_drift",cloud_drift)
-			m.set_shader_parameter("kerb",pavement==Pavement.KERB)
-			pavement_materials[pavement] = m
-			surface.set_material(m)
+			if not pavement_materials.has(pavement):
+				var m := ShaderMaterial.new()
+				m.shader = ROAD_SHADER
+				m.set_shader_parameter("wetness",wetness)
+				m.set_shader_parameter("line_wetness",line_wetness)
+				m.set_shader_parameter("cloud_shadow",cloud_shadow)
+				m.set_shader_parameter("cloud_drift",cloud_drift)
+				m.set_shader_parameter("kerb",pavement==Pavement.KERB)
+				pavement_materials[pavement] = m
+			surface.set_material(pavement_materials[pavement])
 		batches[key] = surface
 	var st: SurfaceTool = batches[key]
 	var lift := Vector3.UP * height
@@ -789,12 +805,17 @@ func wear_at(s: float) -> Vector2:
 # once the circuit is built.
 const SceneryBatch := preload("res://src/tracks/scenery_batch.gd")
 var scenery: SceneryBatch
+var _pending_blocks := false
 
 func batch_scenery() -> void:
-	gather_boxes(self)
+	if _pending_blocks:
+		gather_boxes(self)
+		_pending_blocks = false
 	if trackside_furniture:
 		Trackside.new(self).build()
-		gather_boxes(self)
+		if _pending_blocks:
+			gather_boxes(self)
+			_pending_blocks = false
 	if forest_count>0:
 		Woodland.new(self,forest_rng,tree_material).plant(forest_count,tree_mix)
 	scenery.finish()
@@ -852,10 +873,11 @@ func block(size: Vector3, pos: Vector3, color: Color) -> MeshInstance3D:
 	var item := MeshInstance3D.new()
 	var mesh := BoxMesh.new()
 	mesh.size = size
-	mesh.material = material(color)
+	mesh.material = box_material(color)
 	item.mesh = mesh
 	item.position = pos
 	add_child(item)
+	_pending_blocks = true
 	return item
 
 # Distant scenery, drawn in the sky beyond the far edge of the ground. north is true north on the
@@ -868,7 +890,7 @@ var land_tint := Color("#5d6b4f")
 var city_tint := Color("#808895")
 var sea_tint := Color("#3f6f86")
 var backdrop_map: ImageTexture
-const BACKDROP_SIZE := 4096
+const BACKDROP_SIZE := 1024
 const BACKDROP_PEAK_DEGREES := 14.3239
 
 func backdrop() -> Array:
@@ -878,6 +900,11 @@ func backdrop() -> Array:
 func backdrop_texture() -> ImageTexture:
 	if backdrop_map!=null: return backdrop_map
 	var items := backdrop()
+	if items.is_empty():
+		var empty_img := Image.create(1,1,false,Image.FORMAT_RGBA8)
+		empty_img.set_pixel(0,0,Color(0,0,0,0))
+		backdrop_map = ImageTexture.create_from_image(empty_img)
+		return backdrop_map
 	var image := Image.create(BACKDROP_SIZE,1,false,Image.FORMAT_RGBA8)
 	var smooth := FastNoiseLite.new()
 	smooth.seed = 7
@@ -1180,7 +1207,13 @@ func build_pit_surface(chalk: Color) -> void:
 			pit_ribbon(s,s+STEP,PIT_EDGE-0.15,PIT_EDGE,0.02,chalk)
 			if k%4==0: pit_ribbon(s,s+STEP,PIT_BOX-1.65,PIT_BOX-1.48,0.026,chalk)
 		elif edge>half_width+0.45 and next_edge>half_width+0.45:
-			var border: SurfaceTool = batches[chalk]
+			var border_key := [chalk,floori(fposmod(s,maxf(length_m,1.0))/220.0)]
+			if not batches.has(border_key):
+				var bsurf := SurfaceTool.new()
+				bsurf.begin(Mesh.PRIMITIVE_TRIANGLES)
+				bsurf.set_material(material(chalk))
+				batches[border_key] = bsurf
+			var border: SurfaceTool = batches[border_key]
 			var inward := -across(s)*0.18*pit_side
 			var end_inward := -across(s+STEP)*0.18*pit_side
 			for v: Vector3 in [b,b+inward,e,e,b+inward,e+end_inward]:
@@ -1304,11 +1337,8 @@ const ARMCO_POST := Color("#5f666b")
 # BARRIER-1.2 metres of the centreline of another part of the road, such as the inside of a
 # hairpin or a nearby straight, so it never stands on a road.
 func build_barriers() -> void:
-	var belts := [SurfaceTool.new(),SurfaceTool.new(),SurfaceTool.new(),SurfaceTool.new(),SurfaceTool.new()]
 	var colours := [Color("#c8423a"),Color("#ebe6d8"),Color("#26272b"),ARMCO,ARMCO_POST]
-	for k in range(belts.size()):
-		belts[k].begin(Mesh.PRIMITIVE_TRIANGLES)
-		belts[k].set_material(material(colours[k]))
+	var sector_belts := {}
 	var faces := PackedVector3Array()
 	for side in [-1.0,1.0]:
 		for i in range(0,centres.size()-1,2):
@@ -1318,6 +1348,16 @@ func build_barriers() -> void:
 			var a := verge_floor(s,side*BARRIER)+Vector3.DOWN*0.4
 			var b := verge_floor(end,side*BARRIER)+Vector3.DOWN*0.4
 			if not (clear_of_road(a,BARRIER-1.2) and clear_of_road(b,BARRIER-1.2)): continue
+			var sector := floori(s/220.0)
+			if not sector_belts.has(sector):
+				var sb: Array[SurfaceTool] = []
+				for k in range(colours.size()):
+					var st := SurfaceTool.new()
+					st.begin(Mesh.PRIMITIVE_TRIANGLES)
+					st.set_material(material(colours[k]))
+					sb.append(st)
+				sector_belts[sector] = sb
+			var belts: Array = sector_belts[sector]
 			var rise := Vector3.UP*(BARRIER_HEIGHT+0.4)
 			var toward: Vector3 = -across((s+end)*0.5)*side
 			var depth: Vector3 = -toward*0.7
@@ -1329,13 +1369,17 @@ func build_barriers() -> void:
 				build_guardrail(belts[3],belts[4],a+Vector3.UP*0.4,b+Vector3.UP*0.4,toward)
 			faces.append_array(PackedVector3Array([a,b,a+rise,b,b+rise,a+rise]))
 	if faces.is_empty(): return
-	var walls := MeshInstance3D.new()
-	walls.name = "TyreWalls"
-	var mesh: ArrayMesh = null
-	for k in range(belts.size()):
-		mesh = belts[k].commit(mesh)
-	walls.mesh = mesh
-	add_child(walls)
+	var walls_root := Node3D.new()
+	walls_root.name = "TyreWalls"
+	add_child(walls_root)
+	for belts: Array in sector_belts.values():
+		var mesh: ArrayMesh = null
+		for k in range(belts.size()):
+			mesh = belts[k].commit(mesh)
+		if mesh!=null:
+			var chunk := MeshInstance3D.new()
+			chunk.mesh = mesh
+			walls_root.add_child(chunk)
 	var shape := ConcavePolygonShape3D.new()
 	shape.backface_collision = true
 	shape.set_faces(faces)
@@ -1344,7 +1388,7 @@ func build_barriers() -> void:
 	var body := StaticBody3D.new()
 	body.add_child(collider)
 	body.add_to_group(BARRIER_GROUP)
-	walls.add_child(body)
+	walls_root.add_child(body)
 
 # One length of guardrail between ground points a and b, its face toward the road: two rails,
 # each shaded as a folded W-beam by tilting the normals of its halves, and a post behind them
@@ -1509,6 +1553,10 @@ func set_night(value: bool) -> void:
 func hide_wet_lights() -> void:
 	for light in wet_lights: light.hide()
 	last_light_view = Vector3.INF
+
+# Updates dynamic local lights near the camera (floodlights in wet/night races, tunnel lights on Monaco).
+func update_lights(view: Vector3) -> void:
+	update_wet_lights(view)
 
 # Reuse four lamps near the camera so a full lap of masts fits the compatibility renderer.
 func update_wet_lights(view: Vector3) -> void:

@@ -7,7 +7,16 @@ const Car := preload("res://src/car/car.gd")
 const MARK_SLIP := 1.15
 const MARK_WIDTH := 0.30
 const MARK_LIMIT := 3000
-var marks := MultiMeshInstance3D.new()
+const MARK_POOLS := 6
+const MARK_POOL_LIMIT := 500
+const MARK_CELL := 220.0
+var marks := Node3D.new()
+var mark_pools: Array[MultiMeshInstance3D] = []
+var mark_pool_cells: Array[Vector2i] = []
+var mark_pool_counts := PackedInt32Array()
+var mark_pool_next := PackedInt32Array()
+var mark_pool_lru := PackedInt32Array()
+var mark_clock := 0
 var mark_count := 0
 var next_mark := 0
 # Last marked point per car and wheel; NAN.x means no mark is in progress.
@@ -26,6 +35,14 @@ var debris: Array[GPUParticles3D] = []
 var next_burst := 0
 var bursts := 0
 var debris_bursts := 0
+var active_layer := 1
+
+func set_active_layer(layer: int) -> void:
+	active_layer = layer
+	for node: GPUParticles3D in sparks: node.layers = layer
+	for node: GPUParticles3D in debris: node.layers = layer
+	for node: GPUParticles3D in dust.values(): node.layers = layer
+	for node: GPUParticles3D in spray.values(): node.layers = layer
 
 func _ready() -> void:
 	for k in range(BURST_POOL):
@@ -40,22 +57,42 @@ func _ready() -> void:
 	paint.vertex_color_use_as_albedo = true
 	paint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	paint.cull_mode = BaseMaterial3D.CULL_DISABLED
+	paint.cull_mode = BaseMaterial3D.CULL_BACK
 	quad.material = paint
-	var multi := MultiMesh.new()
-	multi.transform_format = MultiMesh.TRANSFORM_3D
-	multi.use_colors = true
-	multi.mesh = quad
-	multi.instance_count = MARK_LIMIT
-	multi.visible_instance_count = 0
-	marks.multimesh = multi
-	marks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	marks.name = "SkidMarks"
 	add_child(marks)
+	mark_pool_counts.resize(MARK_POOLS)
+	mark_pool_next.resize(MARK_POOLS)
+	mark_pool_lru.resize(MARK_POOLS)
+	for p in range(MARK_POOLS):
+		var multi := MultiMesh.new()
+		multi.transform_format = MultiMesh.TRANSFORM_3D
+		multi.use_colors = true
+		multi.mesh = quad
+		multi.instance_count = MARK_POOL_LIMIT
+		multi.visible_instance_count = 0
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = multi
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.visibility_range_end = 260.0
+		mmi.visibility_range_end_margin = 20.0
+		marks.add_child(mmi)
+		mark_pools.append(mmi)
+		mark_pool_cells.append(Vector2i(2147483647,2147483647))
+		mark_pool_counts[p] = 0
+		mark_pool_next[p] = 0
+		mark_pool_lru[p] = 0
 
 func clear() -> void:
 	mark_count = 0
 	next_mark = 0
-	marks.multimesh.visible_instance_count = 0
+	mark_clock = 0
+	for p in range(MARK_POOLS):
+		mark_pools[p].multimesh.visible_instance_count = 0
+		mark_pool_cells[p] = Vector2i(2147483647,2147483647)
+		mark_pool_counts[p] = 0
+		mark_pool_next[p] = 0
+		mark_pool_lru[p] = 0
 	last_points.clear()
 	hold.clear()
 	for puff: GPUParticles3D in dust.values()+spray.values():
@@ -164,6 +201,28 @@ func burst(at: Vector3, travel: Vector3, strength: float) -> void:
 		pieces.emitting = true
 		debris_bursts += 1
 
+func _mark_pool_for(pos: Vector3) -> int:
+	var cell := Vector2i(floori(pos.x/MARK_CELL),floori(pos.z/MARK_CELL))
+	var oldest := 0
+	var oldest_tick := 2147483647
+	for p in range(MARK_POOLS):
+		if mark_pool_cells[p]==cell:
+			mark_clock += 1
+			mark_pool_lru[p] = mark_clock
+			return p
+		if mark_pool_lru[p]<oldest_tick:
+			oldest_tick = mark_pool_lru[p]
+			oldest = p
+	mark_clock += 1
+	mark_pool_cells[oldest] = cell
+	mark_pool_counts[oldest] = 0
+	mark_pool_next[oldest] = 0
+	mark_pool_lru[oldest] = mark_clock
+	var mmi := mark_pools[oldest]
+	mmi.position = Vector3((cell.x+0.5)*MARK_CELL,pos.y,(cell.y+0.5)*MARK_CELL)
+	mmi.multimesh.visible_instance_count = 0
+	return oldest
+
 func add_mark(from: Vector3, to: Vector3, normal: Vector3, strength: float) -> void:
 	var along := to-from
 	var length := along.length()
@@ -172,12 +231,18 @@ func add_mark(from: Vector3, to: Vector3, normal: Vector3, strength: float) -> v
 	var side := normal.cross(forward).normalized()
 	var up := forward.cross(side)
 	var basis := Basis(side*MARK_WIDTH,up,forward*length)
-	var place := Transform3D(basis,(from+to)*0.5+normal*0.018)
-	marks.multimesh.set_instance_transform(next_mark,place)
-	marks.multimesh.set_instance_color(next_mark,Color(1,1,1,clampf(0.4+strength*0.3,0.4,0.7)))
+	var world_pos := (from+to)*0.5+normal*0.018
+	var p := _mark_pool_for(world_pos)
+	var mmi := mark_pools[p]
+	var place := Transform3D(basis,world_pos-mmi.position)
+	var slot := mark_pool_next[p]
+	mmi.multimesh.set_instance_transform(slot,place)
+	mmi.multimesh.set_instance_color(slot,Color(1,1,1,clampf(0.4+strength*0.3,0.4,0.7)))
+	mark_pool_next[p] = (slot+1)%MARK_POOL_LIMIT
+	mark_pool_counts[p] = mini(mark_pool_counts[p]+1,MARK_POOL_LIMIT)
+	mmi.multimesh.visible_instance_count = mark_pool_counts[p]
 	next_mark = (next_mark+1)%MARK_LIMIT
 	mark_count = mini(mark_count+1,MARK_LIMIT)
-	marks.multimesh.visible_instance_count = mark_count
 
 func spray_for(car: Car) -> GPUParticles3D:
 	if spray.has(car): return spray[car]
@@ -191,6 +256,7 @@ func spray_for(car: Car) -> GPUParticles3D:
 	throw.gravity = Vector3(0,-2.0,0)
 	throw.scale_min = 1.2
 	throw.scale_max = 2.6
+	cloud.layers = active_layer
 	add_child(cloud)
 	spray[car] = cloud
 	return cloud
@@ -198,13 +264,14 @@ func spray_for(car: Car) -> GPUParticles3D:
 func dust_for(car: Car) -> GPUParticles3D:
 	if dust.has(car): return dust[car]
 	var puff := new_puff(48,0.9)
+	puff.layers = active_layer
 	add_child(puff)
 	dust[car] = puff
 	return puff
 
-# Dust and spray follow a car that may run at 90 m/s, leaving puffs up to 80 m behind it.
+# Dust and spray follow a car, with a tight culling box around the emitter.
 func new_puff(amount: int, lifetime: float) -> GPUParticles3D:
-	var puff := emitter(amount,lifetime,Vector3(90,20,90))
+	var puff := emitter(amount,lifetime,Vector3(24,9,24))
 	var throw := motion(puff)
 	throw.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 	throw.emission_box_extents = Vector3(0.8,0.1,0.3)
@@ -270,26 +337,35 @@ func update_car(car: Car,view := Vector3.INF) -> void:
 			points[i] = point
 		else:
 			points[i] = Vector3(NAN,0,0)
-	var puff := dust_for(car)
-	var stirring := car.visible and (gravel>0 or (not wet and (grass>0 or (curb>0 and car.speed>15))))
-	if stirring:
-		puff.global_position = car.global_transform*Vector3(0,0.1,-1.4)
-		# Thicker dust at speed, and much lighter from curbs than from grass.
-		# Gravel throws stones even in the rain.
-		var tint := Color("#9a8a62") if grass>0 else Color("#cfc9bd")
-		if gravel>0: tint = Color("#a8977a")
-		tint.a = clampf(car.speed/30.0,0.3,1.0)*(1.0 if grass>0 or gravel>0 else 0.35)
-		motion(puff).color = tint
-	puff.emitting = stirring
-	var cloud := spray_for(car)
-	var throwing := car.visible and wet and car.speed>10
-	if throwing:
-		cloud.global_position = car.global_transform*Vector3(0,0.35,-1.5)
-		motion(cloud).direction = car.global_transform.basis*Vector3(0,0.35,-1)
-		var density := 0.50
-		if view.is_finite():
-			var offset := car.to_local(view)
-			var overlap := (1.0-smoothstep(0.9,3.6,absf(offset.x)))*(1.0-smoothstep(2.5,5.0,absf(offset.y)))
-			density += 0.44*overlap*smoothstep(1.0,6.0,-offset.z)*(1.0-smoothstep(20.0,55.0,-offset.z))
-		motion(cloud).color = Color(0.82,0.85,0.88,density*smoothstep(9.0,48.0,car.speed))
-	cloud.emitting = throwing
+	var far_from_view := view.is_finite() and not car.player_audio and car.global_position.distance_squared_to(view)>220.0*220.0
+	var stirring := car.visible and not far_from_view and (gravel>0 or (not wet and (grass>0 or (curb>0 and car.speed>15))))
+	if stirring or dust.has(car):
+		var puff := dust_for(car)
+		if stirring:
+			puff.visible = true
+			puff.global_position = car.global_transform*Vector3(0,0.1,-1.4)
+			# Thicker dust at speed, and much lighter from curbs than from grass.
+			# Gravel throws stones even in the rain.
+			var tint := Color("#9a8a62") if grass>0 else Color("#cfc9bd")
+			if gravel>0: tint = Color("#a8977a")
+			tint.a = clampf(car.speed/30.0,0.3,1.0)*(1.0 if grass>0 or gravel>0 else 0.35)
+			motion(puff).color = tint
+		elif far_from_view:
+			puff.visible = false
+		puff.emitting = stirring
+	var throwing := car.visible and not far_from_view and wet and car.speed>10
+	if throwing or spray.has(car):
+		var cloud := spray_for(car)
+		if throwing:
+			cloud.visible = true
+			cloud.global_position = car.global_transform*Vector3(0,0.35,-1.5)
+			motion(cloud).direction = car.global_transform.basis*Vector3(0,0.35,-1)
+			var density := 0.50
+			if view.is_finite():
+				var offset := car.to_local(view)
+				var overlap := (1.0-smoothstep(0.9,3.6,absf(offset.x)))*(1.0-smoothstep(2.5,5.0,absf(offset.y)))
+				density += 0.44*overlap*smoothstep(1.0,6.0,-offset.z)*(1.0-smoothstep(20.0,55.0,-offset.z))
+			motion(cloud).color = Color(0.82,0.85,0.88,density*smoothstep(9.0,48.0,car.speed))
+		elif far_from_view:
+			cloud.visible = false
+		cloud.emitting = throwing

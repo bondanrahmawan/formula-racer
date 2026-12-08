@@ -19,7 +19,7 @@ var record_label := Label.new()
 # Shift lights: green, then red, then blue as the engine nears the upshift point; all flash at the limiter.
 const LIGHT_START_RPM := 6800.0
 const UPSHIFT_RPM := 9300.0
-const LIGHT_COLORS := ["#38d16a","#38d16a","#38d16a","#38d16a","#ff4a3d","#ff4a3d","#ff4a3d","#4f8dff","#4f8dff","#4f8dff"]
+const LIGHT_COLORS: Array[Color] = [Color("#38d16a"),Color("#38d16a"),Color("#38d16a"),Color("#38d16a"),Color("#ff4a3d"),Color("#ff4a3d"),Color("#ff4a3d"),Color("#4f8dff"),Color("#4f8dff"),Color("#4f8dff")]
 const LIGHT_OFF := Color("#2a3c3f")
 var lights: Array[ColorRect] = []
 var flash := 0
@@ -44,7 +44,12 @@ var inputs_panel: ColorRect
 var fps_enabled := false
 var fps_label := Label.new()
 var fps_panel: ColorRect
-var frame_times := PackedFloat32Array()
+const FPS_RING_SIZE := 512
+var fps_ring := PackedFloat32Array()
+var fps_head := 0
+var fps_tail := 0
+var fps_count := 0
+var fps_sum := 0.0
 var fps_clock := 0.0
 const AHEAD_GREEN := Color("#7ee08f")
 const BEHIND_RED := Color("#ff8a7a")
@@ -195,26 +200,46 @@ func _ready() -> void:
 	# Device changes are noticed in menus too, so the hints are right on the first frame back.
 	process_mode = Node.PROCESS_MODE_ALWAYS
 
+func _exit_tree() -> void:
+	if Input.joy_connection_changed.is_connected(_on_controller_change):
+		Input.joy_connection_changed.disconnect(_on_controller_change)
+
 func _process(delta: float) -> void:
 	var shown := fps_enabled and visible
 	fps_panel.visible = shown
 	fps_label.visible = shown
 	if not shown:
-		frame_times.clear()
+		fps_head = 0
+		fps_tail = 0
+		fps_count = 0
+		fps_sum = 0.0
 		return
-	frame_times.append(delta)
-	var seconds := 0.0
-	for t in frame_times: seconds += t
-	while frame_times.size()>1 and seconds-frame_times[0]>=2.0:
-		seconds -= frame_times[0]
-		frame_times.remove_at(0)
+	if fps_ring.is_empty():
+		fps_ring.resize(FPS_RING_SIZE)
+	if fps_count==FPS_RING_SIZE:
+		fps_sum -= fps_ring[fps_tail]
+		fps_tail = (fps_tail+1)%FPS_RING_SIZE
+		fps_count -= 1
+	fps_ring[fps_head] = delta
+	fps_head = (fps_head+1)%FPS_RING_SIZE
+	fps_count += 1
+	fps_sum += delta
+	while fps_count>1 and fps_sum-fps_ring[fps_tail]>=2.0:
+		fps_sum -= fps_ring[fps_tail]
+		fps_tail = (fps_tail+1)%FPS_RING_SIZE
+		fps_count -= 1
 	fps_clock += delta
 	if fps_clock<0.25: return
 	fps_clock = 0.0
 	var slowest := 0.0
-	for t in frame_times: slowest = maxf(slowest,t)
-	var average := seconds/maxf(frame_times.size(),1)
-	fps_label.text = "%d FPS     %.1f MS AVERAGE     %.1f MS SLOWEST" % [roundi(1.0/maxf(average,0.0001)),average*1000.0,slowest*1000.0]
+	var idx := fps_tail
+	for _k in range(fps_count):
+		var t := fps_ring[idx]
+		if t>slowest: slowest = t
+		idx = (idx+1)%FPS_RING_SIZE
+	var average := fps_sum/maxf(fps_count,1)
+	var text := "%d FPS     %.1f MS AVERAGE     %.1f MS SLOWEST" % [roundi(1.0/maxf(average,0.0001)),average*1000.0,slowest*1000.0]
+	if fps_label.text!=text: fps_label.text = text
 
 func _on_controller_change(_device: int,_connected: bool) -> void:
 	has_controller = not Input.get_connected_joypads().is_empty()
@@ -264,7 +289,8 @@ func show_lights(rpm: float) -> void:
 	var limiter := rpm>=UPSHIFT_RPM-60
 	for k in range(lights.size()):
 		var on := k<lit and (not limiter or flash<4)
-		lights[k].color = Color(LIGHT_COLORS[k]) if on else LIGHT_OFF
+		var c := LIGHT_COLORS[k] if on else LIGHT_OFF
+		if lights[k].color!=c: lights[k].color = c
 
 func show_start_lights(count: int, shown: bool) -> void:
 	start_panel.visible = shown
@@ -278,7 +304,7 @@ func show_side(left: bool, right: bool) -> void:
 	side_right.visible = right
 
 func show_gaps(text: String, color := CREAM) -> void:
-	gap_label.text = text
+	if gap_label.text!=text: gap_label.text = text
 	if gap_color==null or gap_color!=color:
 		gap_color = color
 		gap_label.add_theme_color_override("font_color",color)
@@ -287,15 +313,18 @@ func show_gaps(text: String, color := CREAM) -> void:
 
 func show_race(position_text: String,lap: String,time: String,record: String,banner: String,speed: float,gear: int,rpm := 0.0,condition := "") -> void:
 	show_lights(rpm)
-	condition_label.text = condition
+	if condition_label.text!=condition: condition_label.text = condition
 	condition_label.visible = condition!=""
 	condition_panel.visible = condition!=""
-	race_label.text = position_text+"     "+lap
-	clock_label.text = time
-	record_label.text = record
-	speed_label.text = str(roundi(speed*3.6))
-	gear_label.text = str(gear)
+	var race_text := position_text+"     "+lap
+	if race_label.text!=race_text: race_label.text = race_text
+	if clock_label.text!=time: clock_label.text = time
+	if record_label.text!=record: record_label.text = record
+	var speed_text := str(roundi(speed*3.6))
+	if speed_label.text!=speed_text: speed_label.text = speed_text
+	var gear_text := str(gear)
+	if gear_label.text!=gear_text: gear_label.text = gear_text
 	message_panel.visible = not banner.is_empty()
 	message_panel.position.y = 92 if start_panel.visible else 22
 	signal_label.position.y = message_panel.position.y+2
-	signal_label.text = banner
+	if signal_label.text!=banner: signal_label.text = banner

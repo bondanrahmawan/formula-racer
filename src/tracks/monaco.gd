@@ -180,6 +180,18 @@ func has_outside_runoff(s: float) -> bool:
 
 var tunnel_start: float
 var tunnel_end: float
+var tunnel_lights: Array[OmniLight3D] = []
+var tunnel_bounds := AABB()
+var tunnel_lights_on := true
+
+func update_lights(view: Vector3) -> void:
+	super.update_lights(view)
+	if tunnel_lights.is_empty(): return
+	var near := tunnel_bounds.has_point(view)
+	if near!=tunnel_lights_on:
+		tunnel_lights_on = near
+		for light in tunnel_lights:
+			light.visible = near
 
 func tunnel_cover(s: float) -> float:
 	var station := fposmod(s,length_m)
@@ -221,7 +233,15 @@ func build_scenery() -> void:
 			light.light_energy = 1.3
 			light.omni_range = 19.0
 			light.omni_attenuation = 0.75
+			light.visible = false
 			add_child(light)
+			tunnel_lights.append(light)
+	tunnel_lights_on = false
+	if not tunnel_lights.is_empty():
+		tunnel_bounds = AABB(tunnel_lights[0].position,Vector3.ZERO)
+		for light in tunnel_lights:
+			tunnel_bounds = tunnel_bounds.expand(light.position)
+		tunnel_bounds = tunnel_bounds.grow(180.0)
 	var facades := [Color("#d4ad92"),Color("#e2d4bd"),Color("#d7b591")]
 	var windows := SurfaceTool.new()
 	windows.begin(Mesh.PRIMITIVE_TRIANGLES)

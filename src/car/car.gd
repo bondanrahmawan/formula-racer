@@ -223,8 +223,10 @@ var engine_gain := 0.8
 var effects_gain := 0.8
 var delivered_load := 0.0
 var player_audio := false
-var tunnel_bus: StringName
-var tunnel_delay: AudioEffectDelay
+const TUNNEL_BUS := &"TunnelEngine"
+var tunnel_active := false
+var audio_culled := false
+var wheel_ray := PhysicsRayQueryParameters3D.new()
 var car_contacts := 0
 signal touched(other: Node)
 # Any contact, with the closing speed in m/s; the race throws sparks from the harder ones.
@@ -473,6 +475,8 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 	contact_monitor = true
 	max_contacts_reported = 6
 	body_entered.connect(on_contact)
+	wheel_ray.collision_mask = 1
+	wheel_ray.exclude = [get_rid()]
 
 # The signal arrives after the physics step has resolved the contact, so the car's speed is
 # already the speed after it. The hit is the velocity change over that step that the car's
@@ -951,12 +955,24 @@ func show_wings() -> void:
 
 # How the car looks at this moment, for a replay to show again: wing damage, brake glow, brake
 # light, tyre compound, then each wheel's drop, steer and turn. ReplayBody.pose() reads it.
-func look() -> PackedFloat32Array:
-	var state := PackedFloat32Array([front_wing,rear_wing,discs.emission_energy_multiplier,1.0 if rear_lamp.material_override==lamp_on else 0.0,compound])
+const LOOK_FLOATS := 17
+
+func write_look(state: PackedFloat32Array) -> void:
+	state[0] = front_wing
+	state[1] = rear_wing
+	state[2] = discs.emission_energy_multiplier
+	state[3] = 1.0 if rear_lamp.material_override==lamp_on else 0.0
+	state[4] = compound
 	for i in range(4):
-		state.append(wheel_nodes[i].position.y)
-		state.append(wheel_nodes[i].rotation.y)
-		state.append(spin_nodes[i].rotation.x)
+		var base := 5+i*3
+		state[base] = wheel_nodes[i].position.y
+		state[base+1] = wheel_nodes[i].rotation.y
+		state[base+2] = spin_nodes[i].rotation.x
+
+func look() -> PackedFloat32Array:
+	var state := PackedFloat32Array()
+	state.resize(LOOK_FLOATS)
+	write_look(state)
 	return state
 
 # The car's state at a moment of the session clock, for a car drawn on another computer: where it
@@ -1130,8 +1146,9 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 	var lengths := PackedFloat32Array([SPRING_LENGTH,SPRING_LENGTH,SPRING_LENGTH,SPRING_LENGTH])
 	for i in range(4):
 		var mount := global_transform*MOUNTS[i]
-		var query := PhysicsRayQueryParameters3D.create(mount,mount-up*(SPRING_LENGTH+WHEEL_RADIUS),1,[get_rid()])
-		var hit := space.intersect_ray(query)
+		wheel_ray.from = mount
+		wheel_ray.to = mount-up*(SPRING_LENGTH+WHEEL_RADIUS)
+		var hit := space.intersect_ray(wheel_ray)
 		if hit.is_empty(): continue
 		grounded[i] = true
 		contacts[i] = hit.position
@@ -1353,39 +1370,56 @@ func shift(dt: float) -> void:
 		shifts += 1
 		last_shift_up = false
 
+static func _ensure_tunnel_bus() -> AudioEffectDelay:
+	var index := AudioServer.get_bus_index(TUNNEL_BUS)
+	if index < 0:
+		AudioServer.add_bus()
+		index = AudioServer.bus_count - 1
+		AudioServer.set_bus_name(index, TUNNEL_BUS)
+		var delay := AudioEffectDelay.new()
+		delay.tap1_delay_ms = 58
+		delay.tap2_delay_ms = 107
+		delay.tap1_pan = -0.25
+		delay.tap2_pan = 0.30
+		AudioServer.add_bus_effect(index, delay)
+		return delay
+	if AudioServer.get_bus_effect_count(index) > 0:
+		var eff := AudioServer.get_bus_effect(index, 0)
+		if eff is AudioEffectDelay:
+			return eff
+	var fallback := AudioEffectDelay.new()
+	fallback.tap1_delay_ms = 58
+	fallback.tap2_delay_ms = 107
+	fallback.tap1_pan = -0.25
+	fallback.tap2_pan = 0.30
+	AudioServer.add_bus_effect(index, fallback)
+	return fallback
+
 func set_tunnel_echo(amount: float) -> void:
 	if amount <= 0.0:
-		if tunnel_delay != null: clear_tunnel_echo()
+		if tunnel_active: clear_tunnel_echo()
 		return
-	if tunnel_delay == null:
-		tunnel_bus = StringName("TunnelEngine%d" % get_instance_id())
-		AudioServer.add_bus()
-		var index := AudioServer.bus_count-1
-		AudioServer.set_bus_name(index,tunnel_bus)
-		tunnel_delay = AudioEffectDelay.new()
-		tunnel_delay.tap1_delay_ms = 58
-		tunnel_delay.tap2_delay_ms = 107
-		tunnel_delay.tap1_pan = -0.25
-		tunnel_delay.tap2_pan = 0.30
-		AudioServer.add_bus_effect(index,tunnel_delay)
+	var delay := _ensure_tunnel_bus()
+	if not tunnel_active:
+		tunnel_active = true
 		for voice in [engine_voice,engine_low_voice,engine_off_voice,exhaust_voice,shift_voice,pop_voice,turbo_voice]:
-			voice.bus = tunnel_bus
-	tunnel_delay.tap1_level_db = linear_to_db(maxf(0.0001,0.26*amount))
-	tunnel_delay.tap2_level_db = linear_to_db(maxf(0.0001,0.13*amount))
+			voice.bus = TUNNEL_BUS
+	delay.tap1_level_db = linear_to_db(maxf(0.0001,0.26*amount))
+	delay.tap2_level_db = linear_to_db(maxf(0.0001,0.13*amount))
 
 func clear_tunnel_echo() -> void:
+	tunnel_active = false
 	for voice in [engine_voice,engine_low_voice,engine_off_voice,exhaust_voice,shift_voice,pop_voice,turbo_voice]:
 		voice.bus = &"Master"
-	var index := AudioServer.get_bus_index(tunnel_bus)
-	if index > 0: AudioServer.remove_bus(index)
-	tunnel_delay = null
 
 func _exit_tree() -> void:
-	if tunnel_delay != null: clear_tunnel_echo()
+	if tunnel_active: clear_tunnel_echo()
 
 func stop_audio() -> void:
 	for voice in [engine_voice,engine_low_voice,engine_off_voice,shift_voice,pop_voice,tire_voice,impact_voice,exhaust_voice,curb_voice,turbo_voice]:
+		voice.stream_paused = false
 		voice.stop()
+	audio_culled = false
 	set_tunnel_echo(0.0)
 	heard_shifts = shifts
 	held_gas = 0.0
@@ -1393,7 +1427,31 @@ func stop_audio() -> void:
 	settled_throttle = 0.0
 	spool = 0.0
 
-func update_audio(curbed_section := false, dt := 0.016667, nose_view := false) -> void:
+func _set_loop_voices_paused(paused_state: bool) -> void:
+	engine_voice.stream_paused = paused_state
+	engine_low_voice.stream_paused = paused_state
+	engine_off_voice.stream_paused = paused_state
+	exhaust_voice.stream_paused = paused_state
+	turbo_voice.stream_paused = paused_state
+	tire_voice.stream_paused = paused_state
+	if paused_state and curb_voice.playing:
+		curb_voice.stop()
+
+func update_audio(curbed_section := false, dt := 0.016667, nose_view := false, listener_pos := Vector3.INF) -> void:
+	if not player_audio and listener_pos.is_finite():
+		var d2 := global_position.distance_squared_to(listener_pos)
+		if not audio_culled:
+			if d2 > 80.0 * 80.0:
+				audio_culled = true
+				_set_loop_voices_paused(true)
+				heard_shifts = shifts
+				return
+		else:
+			if d2 >= 72.0 * 72.0:
+				heard_shifts = shifts
+				return
+			audio_culled = false
+			_set_loop_voices_paused(false)
 	if not engine_voice.playing:
 		engine_voice.play()
 		if engine_low_voice.stream: engine_low_voice.play()
@@ -1453,7 +1511,12 @@ func update_audio(curbed_section := false, dt := 0.016667, nose_view := false) -
 	if player_audio:
 		tyre_mix = maxf(tyre_mix,front_scrub*(0.24 if nose_view else 0.14))
 		tire_voice.pitch_scale = 0.84+front_scrub*0.34
-	tire_voice.volume_db = linear_to_db(maxf(0.00001,tyre_mix*clampf(speed/14.0,0,1)*effects_gain))
+	var tire_quiet := (slipped <= 0.14 and (not player_audio or front_scrub <= 0.05)) or speed <= 0.5 or effects_gain <= 0.0
+	if tire_quiet:
+		if not tire_voice.stream_paused: tire_voice.stream_paused = true
+	else:
+		if tire_voice.stream_paused: tire_voice.stream_paused = false
+		tire_voice.volume_db = linear_to_db(maxf(0.00001,tyre_mix*clampf(speed/14.0,0,1)*effects_gain))
 	var wheels := 0
 	if curbed_section and speed>3.0 and effects_gain>0:
 		for i in range(4):

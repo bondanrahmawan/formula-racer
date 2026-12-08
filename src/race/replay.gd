@@ -28,8 +28,11 @@ const VIEWS := ["TV CAMERA","CHASE","ONBOARD"]
 # While a replay plays, the live cars and their effects are drawn only on this render layer,
 # which the replay camera leaves out.
 const LIVE_LAYER := 1 << 19
+const MAX_FRAMES := int(WINDOW*RATE)+4
 
 var frames: Array[Dictionary] = []
+var ring_head := 0
+var ring_count := 0
 var crash: Array[Dictionary] = []
 var since := 0.0
 # Seconds of recording left once hold() is called; the replay then keeps those last seconds.
@@ -38,12 +41,16 @@ var recording_left := INF
 var crash_left := -1.0
 var playing := false
 var reel: Array[Dictionary] = []
+var reel_start := 0
+var reel_count := 0
+var reel_cap := 1
 var clock := 0.0
 var view := 0
 var cars: Array = []
 var puppets: Array[Node3D] = []
 var hidden: Array[VisualInstance3D] = []
 var hidden_layers := PackedInt32Array()
+var layer_owners: Array = []
 var track
 var camera := Camera3D.new()
 var before_camera: Camera3D
@@ -82,7 +89,8 @@ func _notification(what: int) -> void:
 	if what==NOTIFICATION_PREDELETE and not listener.is_inside_tree(): listener.free()
 
 func clear() -> void:
-	frames.clear()
+	ring_head = 0
+	ring_count = 0
 	crash.clear()
 	since = 0.0
 	recording_left = INF
@@ -93,7 +101,7 @@ func hold(seconds: float) -> void:
 	recording_left = minf(recording_left,seconds)
 
 func has_frames() -> bool:
-	return frames.size()>=RATE*2.0
+	return ring_count>=RATE*2.0
 
 func has_crash() -> bool:
 	return not crash.is_empty()
@@ -102,36 +110,89 @@ func has_crash() -> bool:
 func mark_crash() -> void:
 	if crash_left<0.0: crash_left = CRASH_AFTER
 
+func _ring_slot(logical_index: int) -> Dictionary:
+	var cap := frames.size()
+	var start := (ring_head-ring_count+cap)%cap
+	return frames[(start+logical_index)%cap]
+
+func _clone_slot(slot: Dictionary) -> Dictionary:
+	var looks_copy: Array[PackedFloat32Array] = []
+	for l: PackedFloat32Array in slot.looks:
+		looks_copy.append(l.duplicate())
+	return {
+		"poses": slot.poses.duplicate(),
+		"stations": slot.stations.duplicate(),
+		"shown": slot.shown.duplicate(),
+		"looks": looks_copy,
+	}
+
 # Called every physics tick of a running session with its cars.
 func record(running_cars: Array, dt: float) -> void:
 	if crash_left>=0.0:
 		crash_left -= dt
 		if crash_left<0.0 or recording_left<=0.0:
 			crash_left = -1.0
-			var count := roundi((CRASH_BEFORE+CRASH_AFTER)*RATE)
-			crash = frames.slice(maxi(0,frames.size()-count))
+			var keep := mini(ring_count,roundi((CRASH_BEFORE+CRASH_AFTER)*RATE))
+			crash.clear()
+			var from := ring_count-keep
+			for k in range(from,ring_count):
+				crash.append(_clone_slot(_ring_slot(k)))
 	if recording_left<=0.0: return
 	recording_left -= dt
 	since += dt
 	if since<1.0/RATE: return
 	since -= 1.0/RATE
-	var poses: Array[Transform3D] = []
-	var stations := PackedFloat32Array()
-	var shown: Array[bool] = []
-	var looks: Array[PackedFloat32Array] = []
-	for car in running_cars:
-		poses.append(car.global_transform)
-		stations.append(car.s)
-		shown.append(car.visible)
-		looks.append(car.look())
-	frames.append({"poses":poses,"stations":stations,"shown":shown,"looks":looks})
-	if frames.size()>WINDOW*RATE: frames.pop_front()
+	var n := running_cars.size()
+	var slot: Dictionary
+	if ring_head<frames.size():
+		slot = frames[ring_head]
+	else:
+		var init_poses: Array[Transform3D] = []
+		var init_stations := PackedFloat32Array()
+		var init_shown: Array[bool] = []
+		var init_looks: Array[PackedFloat32Array] = []
+		slot = {"poses":init_poses,"stations":init_stations,"shown":init_shown,"looks":init_looks}
+		frames.append(slot)
+	var poses: Array[Transform3D] = slot.poses
+	if poses.size()!=n: poses.resize(n)
+	var stations: PackedFloat32Array = slot.stations
+	slot.stations = PackedFloat32Array()
+	if stations.size()!=n: stations.resize(n)
+	var shown: Array[bool] = slot.shown
+	if shown.size()!=n: shown.resize(n)
+	var looks: Array[PackedFloat32Array] = slot.looks
+	while looks.size()<n:
+		var buf := PackedFloat32Array()
+		buf.resize(17)
+		looks.append(buf)
+	if looks.size()>n: looks.resize(n)
+	for i in range(n):
+		var car = running_cars[i]
+		poses[i] = car.global_transform
+		stations[i] = car.s
+		shown[i] = car.visible
+		var look_buf: PackedFloat32Array = looks[i]
+		looks[i] = PackedFloat32Array()
+		car.write_look(look_buf)
+		looks[i] = look_buf
+	slot.stations = stations
+	ring_head = (ring_head+1)%MAX_FRAMES
+	if ring_count<MAX_FRAMES: ring_count += 1
 
 # Replays the last seconds, or the kept crash when which is "crash", on track with copies of
 # these cars. The cars and also_hidden (the effects around them) are kept out of the picture.
-func play(on_track, with_cars: Array, which := "last", also_hidden: Array = []) -> void:
-	reel = crash if which=="crash" else frames
-	if reel.size()<2: return
+func play(on_track, with_cars: Array, which := "last", also_hidden: Array = [], owners: Array = []) -> void:
+	if which=="crash":
+		reel = crash
+		reel_start = 0
+		reel_count = crash.size()
+		reel_cap = maxi(crash.size(),1)
+	else:
+		reel = frames
+		reel_count = ring_count
+		reel_cap = maxi(frames.size(),1)
+		reel_start = (ring_head-ring_count+reel_cap)%reel_cap
+	if reel_count<2: return
 	track = on_track
 	cars = with_cars
 	for car in cars:
@@ -140,6 +201,10 @@ func play(on_track, with_cars: Array, which := "last", also_hidden: Array = []) 
 		add_child(body)
 		puppets.append(body)
 	for item in cars+also_hidden: hide_live(item)
+	layer_owners = owners.duplicate()
+	for owner in layer_owners:
+		if is_instance_valid(owner) and owner.has_method("set_active_layer"):
+			owner.set_active_layer(LIVE_LAYER)
 	add_child(listener)
 	listener.make_current()
 	before_camera = get_viewport().get_camera_3d()
@@ -160,6 +225,10 @@ func stop() -> void:
 		if is_instance_valid(hidden[k]): hidden[k].layers = hidden_layers[k]
 	hidden.clear()
 	hidden_layers.clear()
+	for owner in layer_owners:
+		if is_instance_valid(owner) and owner.has_method("set_active_layer"):
+			owner.set_active_layer(1)
+	layer_owners.clear()
 	listener.clear_current()
 	remove_child(listener)
 	if is_instance_valid(before_camera): before_camera.current = true
@@ -169,10 +238,11 @@ func _process(dt: float) -> void:
 	if not playing: return
 	var slow := Input.is_action_pressed("ui_down")
 	clock += dt*(SLOW if slow else 1.0)
-	if clock*RATE>=reel.size()-1:
+	if clock*RATE>=reel_count-1:
 		stop()
 		return
-	label.text = "REPLAY   ·   %s%s" % [VIEWS[view],"   ·   SLOW" if slow else ""]
+	var title := "REPLAY   ·   %s%s" % [VIEWS[view],"   ·   SLOW" if slow else ""]
+	if label.text!=title: label.text = title
 	label.modulate.a = 0.6+0.4*cos(clock*TAU*0.8)
 	show_frame(clock)
 
@@ -200,10 +270,10 @@ func hide_live(item: Node) -> void:
 
 # Puts every car's copy where the car was t seconds into the reel, blending between kept frames.
 func show_frame(t: float) -> void:
-	var k := mini(floori(t*RATE),reel.size()-2)
+	var k := mini(floori(t*RATE),reel_count-2)
 	var share := clampf(t*RATE-k,0.0,1.0)
-	var a: Dictionary = reel[k]
-	var b: Dictionary = reel[k+1]
+	var a: Dictionary = reel[(reel_start+k)%reel_cap]
+	var b: Dictionary = reel[(reel_start+k+1)%reel_cap]
 	for i in range(mini(puppets.size(),a.poses.size())):
 		var from: Transform3D = a.poses[i]
 		var to: Transform3D = b.poses[i]

@@ -74,13 +74,32 @@ var setups := {}
 var file := FILE
 # Tests turn this off so they never overwrite the player's saved settings and records.
 var persist := true
+var driver_file_verified := false
+var _binding_cache := {}
+var _io_mutex := Mutex.new()
+var _pending_tasks: Array[int] = []
+
+const PAD_NAMES := {JOY_BUTTON_RIGHT_STICK:"Right stick click",JOY_BUTTON_A:"A",JOY_BUTTON_B:"B",JOY_BUTTON_X:"X",JOY_BUTTON_Y:"Y",JOY_BUTTON_LEFT_SHOULDER:"Left bumper",JOY_BUTTON_RIGHT_SHOULDER:"Right bumper",100:"Left stick ←",101:"Left stick →",109:"Left trigger",111:"Right trigger"}
+
+func flush_io() -> void:
+	for id in _pending_tasks:
+		WorkerThreadPool.wait_for_task_completion(id)
+	_pending_tasks.clear()
+
+func invalidate_binding_cache() -> void:
+	_binding_cache.clear()
 
 func load_driver() -> void:
+	flush_io()
+	_binding_cache.clear()
+	driver_file_verified = false
 	var cfg := ConfigFile.new()
 	if cfg.load(file)!=OK:
 		cfg = ConfigFile.new()
 		if cfg.load(file+".bak")!=OK:
 			return
+	else:
+		driver_file_verified = true
 	for key in DEFAULTS:
 		var value: Variant = cfg.get_value("settings",key,DEFAULTS[key])
 		if typeof(value)!=typeof(DEFAULTS[key]) or (value is float and not is_finite(value)):
@@ -212,17 +231,30 @@ func load_telemetry() -> void:
 # Writes every circuit's personal-best telemetry. Returns false when the file could not be written.
 func save_telemetry() -> bool:
 	if not persist: return true
+	flush_io()
+	return _write_telemetry_snapshot(telemetry_file(),best_telemetry)
+
+func save_telemetry_async() -> void:
+	if not persist: return
 	var path := telemetry_file()
+	var snapshot := best_telemetry.duplicate(true)
+	var id := WorkerThreadPool.add_task(func() -> void:
+		_io_mutex.lock()
+		_write_telemetry_snapshot(path,snapshot)
+		_io_mutex.unlock()
+	)
+	_pending_tasks.append(id)
+
+static func _write_telemetry_snapshot(path: String, snapshot: Dictionary) -> bool:
 	var stored := FileAccess.open(path+".new",FileAccess.WRITE)
 	if stored==null: return false
-	stored.store_var(best_telemetry)
+	stored.store_var(snapshot)
 	stored.close()
 	var absolute := ProjectSettings.globalize_path(path)
 	if FileAccess.file_exists(path) and DirAccess.remove_absolute(absolute)!=OK: return false
 	return DirAccess.rename_absolute(absolute+".new",absolute)==OK
 
-func save_driver() -> void:
-	if not persist: return
+func _build_driver_config() -> ConfigFile:
 	var cfg := ConfigFile.new()
 	for group in ["settings","keys","pads"]:
 		var values := options
@@ -252,18 +284,46 @@ func save_driver() -> void:
 		if best_traces.has(course): cfg.set_value(course,"trace",best_traces[course])
 		if school_best.has(course): cfg.set_value(course,"school",school_best[course])
 		if setups.has(course): cfg.set_value(course,"setup",setups[course])
-	save_error = true
-	if cfg.save(file+".new")!=OK:
-		return
-	var path := ProjectSettings.globalize_path(file)
-	if FileAccess.file_exists(file):
-		var old := ConfigFile.new()
-		if old.load(file)==OK:
+	return cfg
+
+static func _write_driver_bytes(target_file: String, bytes: PackedByteArray, verified: bool) -> bool:
+	var out := FileAccess.open(target_file+".new",FileAccess.WRITE)
+	if out==null: return false
+	out.store_buffer(bytes)
+	out.close()
+	var path := ProjectSettings.globalize_path(target_file)
+	if FileAccess.file_exists(target_file):
+		var should_backup := verified
+		if not should_backup:
+			var old := ConfigFile.new()
+			should_backup = old.load(target_file)==OK
+		if should_backup:
 			if DirAccess.copy_absolute(path,path+".bak")!=OK:
-				return
+				return false
 		if DirAccess.remove_absolute(path)!=OK:
-			return
-	save_error = DirAccess.rename_absolute(path+".new",path)!=OK
+			return false
+	return DirAccess.rename_absolute(path+".new",path)==OK
+
+func save_driver() -> void:
+	if not persist: return
+	flush_io()
+	var bytes := _build_driver_config().encode_to_text().to_utf8_buffer()
+	var ok := _write_driver_bytes(file,bytes,driver_file_verified)
+	save_error = not ok
+	if ok: driver_file_verified = true
+
+func save_driver_async() -> void:
+	if not persist: return
+	var target_file := file
+	var bytes := _build_driver_config().encode_to_text().to_utf8_buffer()
+	var verified := driver_file_verified
+	var id := WorkerThreadPool.add_task(func() -> void:
+		_io_mutex.lock()
+		var ok := _write_driver_bytes(target_file,bytes,verified)
+		_io_mutex.unlock()
+		if ok: driver_file_verified = true
+	)
+	_pending_tasks.append(id)
 
 func allowed(group: String, code: int) -> bool:
 	if group=="keys":
@@ -271,6 +331,7 @@ func allowed(group: String, code: int) -> bool:
 	return (code>=0 and code<JOY_BUTTON_MAX and code not in [JOY_BUTTON_START,JOY_BUTTON_BACK]) or (code>=100 and code<100+2*JOY_AXIS_MAX)
 
 func bind_controls() -> void:
+	_binding_cache.clear()
 	for action: String in KEYS:
 		var key_name := "key_"+action
 		var pad_name := "pad_"+action
@@ -303,17 +364,23 @@ func add_key(action: String, code: int) -> void:
 	InputMap.action_add_event(action,event)
 
 func binding_name(group: String, action: String) -> String:
+	var cache_key := group+":"+action
+	if _binding_cache.has(cache_key): return _binding_cache[cache_key]
+	var result: String
 	if group=="keys":
 		# Without a display (the tests) the key is named by its position on a US layout.
-		if DisplayServer.get_name()=="headless": return OS.get_keycode_string(keys[action])
-		return OS.get_keycode_string(DisplayServer.keyboard_get_keycode_from_physical(keys[action]))
-	var code := int(pads[action])
-	var names := {JOY_BUTTON_RIGHT_STICK:"Right stick click",JOY_BUTTON_A:"A",JOY_BUTTON_B:"B",JOY_BUTTON_X:"X",JOY_BUTTON_Y:"Y",JOY_BUTTON_LEFT_SHOULDER:"Left bumper",JOY_BUTTON_RIGHT_SHOULDER:"Right bumper",100:"Left stick ←",101:"Left stick →",109:"Left trigger",111:"Right trigger"}
-	if names.has(code):
-		return names[code]
-	if code>=100:
-		return "Axis %d %s" % [(code-100)/2,"+" if code%2 else "−"]
-	return "Button %d" % code
+		if DisplayServer.get_name()=="headless": result = OS.get_keycode_string(keys[action])
+		else: result = OS.get_keycode_string(DisplayServer.keyboard_get_keycode_from_physical(keys[action]))
+	else:
+		var code := int(pads[action])
+		if PAD_NAMES.has(code):
+			result = PAD_NAMES[code]
+		elif code>=100:
+			result = "Axis %d %s" % [(code-100)/2,"+" if code%2 else "−"]
+		else:
+			result = "Button %d" % code
+	_binding_cache[cache_key] = result
+	return result
 
 # Lap times rise from zero at every 10 m; anything else is ignored.
 static func valid_trace(trace: PackedFloat32Array) -> bool:

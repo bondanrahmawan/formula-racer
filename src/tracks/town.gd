@@ -11,7 +11,7 @@ const ROAD_GAP := 22.0
 # Blocks further than this from the road are extras, left out with Low graphics.
 const NEAR_TOWN := 150.0
 const FLOOR := 3.2
-const CELL := 320.0
+const CELL := 150.0
 const WALLS := [Color("#e8cfae"),Color("#f0dcc0"),Color("#e3b99a"),Color("#f2e6cf"),Color("#d9a77f"),Color("#efe4d2"),Color("#e9c9a4"),Color("#dcc2a8")]
 const TERRACOTTA := Color("#b5583d")
 
@@ -36,17 +36,19 @@ var roof_colour := TERRACOTTA
 func _init(owner, seed_value: int) -> void:
 	track = owner
 	rng.seed = seed_value
-	walls = track.material(Color.WHITE)
+	walls = track.box_material(Color.WHITE)
 	windows = track.night_material(Color("#5d7480"),Color("#ffd99a"))
-	dark_windows = track.material(Color("#4f636c"))
+	dark_windows = track.box_material(Color("#4f636c"))
 	# From afar a tower's many lit windows blur into a faint glow over its whole face.
 	towers = track.night_material(Color.WHITE,Color("#4a3c28"))
 
 func build() -> void:
 	for rect: Rect2 in track.taken_ground: claim(rect)
 	var into: Transform3D = track.global_transform.affine_inverse()
-	for pose: Transform3D in track.scenery.box_poses:
-		take(pose*AABB(Vector3(-0.5,-0.5,-0.5),Vector3.ONE))
+	track.scenery.sync_footprints()
+	for r: Rect2 in track.scenery.box_footprints:
+		if r.size.x<=120.0 and r.size.y<=120.0:
+			claim(Rect2(r.position.x-2.0,r.position.y-2.0,r.size.x+4.0,r.size.y+4.0))
 	for node in track.find_children("*","VisualInstance3D",true,false):
 		if node==track.scenery or track.scenery.is_ancestor_of(node): continue
 		var item: VisualInstance3D = node

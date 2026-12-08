@@ -93,28 +93,74 @@ func build_ground() -> void:
 					weights += weight
 				if level_ground: height = minf(height,weighted/weights)
 				hill_heights[z*hill_columns+x] = height-1.5
-	var terrain := SurfaceTool.new()
-	terrain.begin(Mesh.PRIMITIVE_TRIANGLES)
-	terrain.set_material(ground_material(grass_color))
-	for z in range(hill_rows-1):
-		for x in range(hill_columns-1):
-			add_quad(terrain,hill_vertex(x,z),hill_vertex(x+1,z),hill_vertex(x,z+1),hill_vertex(x+1,z+1))
-	if rolling_terrain: terrain.generate_normals()
-	add_ground_mesh(terrain)
+	var grass_mat := ground_material(grass_color)
+	var chunk_cells := maxi(1,roundi(220.0/grid_spacing))
+	var grid_normals := PackedVector3Array()
+	if rolling_terrain:
+		grid_normals.resize(hill_columns*hill_rows)
+		for gz in range(hill_rows):
+			var z0 := maxi(gz-1,0)
+			var z1 := mini(gz+1,hill_rows-1)
+			var dz := float(z1-z0)*grid_spacing
+			for gx in range(hill_columns):
+				var x0 := maxi(gx-1,0)
+				var x1 := mini(gx+1,hill_columns-1)
+				var dx := float(x1-x0)*grid_spacing
+				var hx := (hill_heights[gz*hill_columns+x1]-hill_heights[gz*hill_columns+x0])/maxf(dx,0.001)
+				var hz := (hill_heights[z1*hill_columns+gx]-hill_heights[z0*hill_columns+gx])/maxf(dz,0.001)
+				grid_normals[gz*hill_columns+gx] = Vector3(-hx,1.0,-hz).normalized()
+	for cz in range(0,hill_rows-1,chunk_cells):
+		var z_end := mini(cz+chunk_cells,hill_rows-1)
+		for cx in range(0,hill_columns-1,chunk_cells):
+			var x_end := mini(cx+chunk_cells,hill_columns-1)
+			var terrain := SurfaceTool.new()
+			terrain.begin(Mesh.PRIMITIVE_TRIANGLES)
+			terrain.set_material(grass_mat)
+			for z in range(cz,z_end):
+				for x in range(cx,x_end):
+					if rolling_terrain:
+						var va := hill_vertex(x,z)
+						var vb := hill_vertex(x+1,z)
+						var vc := hill_vertex(x,z+1)
+						var vd := hill_vertex(x+1,z+1)
+						var na := grid_normals[z*hill_columns+x]
+						var nb := grid_normals[z*hill_columns+x+1]
+						var nc := grid_normals[(z+1)*hill_columns+x]
+						var nd := grid_normals[(z+1)*hill_columns+x+1]
+						terrain.set_normal(na); terrain.add_vertex(va)
+						terrain.set_normal(nb); terrain.add_vertex(vb)
+						terrain.set_normal(nc); terrain.add_vertex(vc)
+						terrain.set_normal(nb); terrain.add_vertex(vb)
+						terrain.set_normal(nd); terrain.add_vertex(vd)
+						terrain.set_normal(nc); terrain.add_vertex(vc)
+					else:
+						add_quad(terrain,hill_vertex(x,z),hill_vertex(x+1,z),hill_vertex(x,z+1),hill_vertex(x+1,z+1))
+			add_ground_mesh(terrain)
 	build_skirt()
 	build_embankment_reaches()
 
-	var shoulder := SurfaceTool.new()
-	var slopes := SurfaceTool.new()
-	if rolling_terrain:
-		slopes.begin(Mesh.PRIMITIVE_TRIANGLES)
-		slopes.set_material(ground_material(grass_color))
-	shoulder.begin(Mesh.PRIMITIVE_TRIANGLES)
-	shoulder.set_material(ground_material(verge_color,true))
+	var verge_mat := ground_material(verge_color,true)
+	var shoulder_chunks := {}
+	var slope_chunks := {}
 	var faces := PackedVector3Array()
 	for i in range(centres.size()-1):
 		var s := i*STEP
 		if shoulder_skipped(s+STEP*0.5): continue
+		var sector := floori(s/220.0)
+		if not shoulder_chunks.has(sector):
+			var sh := SurfaceTool.new()
+			sh.begin(Mesh.PRIMITIVE_TRIANGLES)
+			sh.set_material(verge_mat)
+			shoulder_chunks[sector] = sh
+		var shoulder: SurfaceTool = shoulder_chunks[sector]
+		var slopes: SurfaceTool = null
+		if rolling_terrain:
+			if not slope_chunks.has(sector):
+				var sl := SurfaceTool.new()
+				sl.begin(Mesh.PRIMITIVE_TRIANGLES)
+				sl.set_material(grass_mat)
+				slope_chunks[sector] = sl
+			slopes = slope_chunks[sector]
 		# Beside the pit lane the level ground reaches past the paved edge.
 		var pit_verge := VERGE if paved_pit_side(s)==0.0 and paved_pit_side(s+STEP)==0.0 else PIT_EDGE+2.0
 		var left_verge := pit_verge if pit_side<0 else VERGE
@@ -171,8 +217,11 @@ func build_ground() -> void:
 			var end_outer := forest_floor(road(s+STEP,side*embankment_reach_at(s+STEP,side)))
 			add_quad(shoulder,verge,outer,end_verge,end_outer,s)
 			faces.append_array(PackedVector3Array([verge,end_verge,outer,outer,end_verge,end_outer]))
-	add_ground_mesh(shoulder)
-	if rolling_terrain: add_ground_mesh(slopes)
+	for sh: SurfaceTool in shoulder_chunks.values():
+		add_ground_mesh(sh)
+	if rolling_terrain:
+		for sl: SurfaceTool in slope_chunks.values():
+			add_ground_mesh(sl)
 	var shape := ConcavePolygonShape3D.new()
 	shape.backface_collision = true
 	shape.set_faces(faces)

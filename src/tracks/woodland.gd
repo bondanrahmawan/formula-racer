@@ -12,7 +12,7 @@ const ROAD_CLEAR := 25.0
 # Trees are drawn as models out to this distance from the middle of their patch of ground, and
 # as stand-ins beyond.
 const NEAR_REACH := 300.0
-const CELL := 320.0
+const CELL := 150.0
 # Bushes are drawn only this near.
 const BUSH_REACH := 200.0
 # The road's whereabouts, in squares this many metres across: the nearest centreline point out
@@ -160,8 +160,14 @@ func mark_occupied() -> void:
 	occupied.resize(columns*rows)
 	occupied.fill(0)
 	var into: Transform3D = track.global_transform.affine_inverse()
-	for pose: Transform3D in track.scenery.box_poses:
-		mark(pose*AABB(Vector3(-0.5,-0.5,-0.5),Vector3.ONE))
+	track.scenery.sync_footprints()
+	for r: Rect2 in track.scenery.box_footprints:
+		if r.size.x>120.0 or r.size.y>120.0: continue
+		var low := ((r.position-origin-Vector2(2,2))/SPACING).floor()
+		var high := ((r.end-origin+Vector2(2,2))/SPACING).floor()
+		for z in range(maxi(int(low.y),0),mini(int(high.y)+1,rows)):
+			for x in range(maxi(int(low.x),0),mini(int(high.x)+1,columns)):
+				occupied[z*columns+x] = 1
 	for node in track.find_children("*","VisualInstance3D",true,false):
 		if node==track.scenery or track.scenery.is_ancestor_of(node): continue
 		var item: VisualInstance3D = node

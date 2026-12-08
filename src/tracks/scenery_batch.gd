@@ -25,8 +25,30 @@ var low_box := shaded_box(1)
 var tall_box := shaded_box(4)
 var groups := {}
 var box_poses: Array[Transform3D] = []
+var box_footprints: Array[Rect2] = []
+var box_heights := PackedFloat32Array()
+var _footprint_cursor := 0
 # Pieces left out with Low graphics are drawn under this node.
 var extras := Node3D.new()
+
+# Incrementally projects newly added box_poses into 2D footprints once so Trackside, Town,
+# and Woodland do not re-project the same boxes multiple times per build.
+func sync_footprints() -> void:
+	var total := box_poses.size()
+	if _footprint_cursor>=total: return
+	box_footprints.resize(total)
+	box_heights.resize(total)
+	for i in range(_footprint_cursor,total):
+		var p: Transform3D = box_poses[i]
+		var bx := p.basis.x
+		var by := p.basis.y
+		var bz := p.basis.z
+		var hx := (absf(bx.x)+absf(by.x)+absf(bz.x))*0.5
+		var hy := absf(bx.y)+absf(by.y)+absf(bz.y)
+		var hz := (absf(bx.z)+absf(by.z)+absf(bz.z))*0.5
+		box_footprints[i] = Rect2(p.origin.x-hx,p.origin.z-hz,hx*2.0,hz*2.0)
+		box_heights[i] = hy
+	_footprint_cursor = total
 
 func _ready() -> void:
 	extras.name = "Extras"
@@ -79,9 +101,16 @@ func finish() -> void:
 		var poses: Array = groups[key][0]
 		var tints: Array = groups[key][1]
 		# The batch stands at the middle of its pieces, where its distance is measured from.
+		# Distance-culled LOD batches (near/far pairs) share their cell's horizontal centre so
+		# transitions never overlap or gap.
 		var middle := Vector3.ZERO
 		for pose: Transform3D in poses: middle += pose.origin
 		middle /= poses.size()
+		if key[5]>0.0 or key[6]>0.0:
+			var cell: float = key[3]
+			var square: Vector2i = key[4]
+			middle.x = (square.x+0.5)*cell
+			middle.z = (square.y+0.5)*cell
 		var multimesh := MultiMesh.new()
 		multimesh.transform_format = MultiMesh.TRANSFORM_3D
 		multimesh.use_colors = key[8]

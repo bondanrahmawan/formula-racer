@@ -193,6 +193,23 @@ func world_outline(outline: Array) -> PackedVector2Array:
 var sea_outline := PackedVector2Array()
 var old_city := PackedVector2Array()
 
+const SHORE_CELL := 48.0
+const SHORE_REACH := 80.0
+var shore_cells := {}
+
+func index_shore() -> void:
+	shore_cells.clear()
+	for k in range(sea_outline.size()):
+		var a := sea_outline[k]
+		var b := sea_outline[(k+1)%sea_outline.size()]
+		var low := Vector2i(((a.min(b)-Vector2.ONE*SHORE_REACH)/SHORE_CELL).floor())
+		var high := Vector2i(((a.max(b)+Vector2.ONE*SHORE_REACH)/SHORE_CELL).floor())
+		for x in range(low.x,high.x+1):
+			for z in range(low.y,high.y+1):
+				var key := Vector2i(x,z)
+				if not shore_cells.has(key): shore_cells[key] = []
+				shore_cells[key].append([a,b])
+
 func in_sea(at: Vector2) -> bool:
 	return Geometry2D.is_point_in_polygon(at,sea_outline)
 
@@ -201,6 +218,15 @@ func shore_distance(at: Vector2) -> float:
 	var best := INF
 	for k in range(sea_outline.size()):
 		best = minf(best,at.distance_to(Geometry2D.get_closest_point_to_segment(at,sea_outline[k],sea_outline[(k+1)%sea_outline.size()])))
+	return best
+
+func shore_distance_near(at: Vector2) -> float:
+	if shore_cells.is_empty() and not sea_outline.is_empty(): index_shore()
+	var best := SHORE_REACH
+	var key := Vector2i((at/SHORE_CELL).floor())
+	if not shore_cells.has(key): return best
+	for edge: Array in shore_cells[key]:
+		best = minf(best,at.distance_to(Geometry2D.get_closest_point_to_segment(at,edge[0],edge[1])))
 	return best
 
 # The city lies just below the road, following its heights, which are eased across the ground by
@@ -254,7 +280,7 @@ func build_rolling_heights() -> void:
 			var shore := lerpf(c,d,v-floorf(v))
 			var at := hill_origin+Vector2(x,z)*grid_spacing
 			# Near the coast the coarse distance is not enough: measure it here.
-			if absf(shore)<60.0: shore = -shore_distance(at) if in_sea(at) else shore_distance(at)
+			if absf(shore)<60.0: shore = -shore_distance_near(at) if in_sea(at) else shore_distance_near(at)
 			var k := z*hill_columns+x
 			# The hills rise inland, away from both the shore and the streets.
 			var rise := INLAND_RISE*smoothstep(250.0,1100.0,shore)

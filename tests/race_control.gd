@@ -132,6 +132,30 @@ func circuit() -> void:
 	check(race.clocks[0].penalty==penalty+Race.PENALTY_SECONDS,"passing in a yellow zone is a penalty")
 	pass_once(race,5.0)
 	check(race.clocks[0].penalty==penalty+Race.PENALTY_SECONDS,"passing a crawling car in a yellow zone is allowed")
+	# Lapped-car regression: leader lapping a backmarker inside a yellow zone must still be penalised.
+	var lap_len := track.length_m
+	control.previous_s.resize(race.cars.size())
+	for i in range(race.cars.size()): control.previous_s[i] = race.cars[i].s
+	control.previous_s[0] = FAR+lap_len-2.0
+	control.previous_s[1] = FAR
+	race.cars[0].s = FAR+lap_len+2.0
+	race.cars[1].s = FAR+0.5
+	race.cars[1].speed = 20.0
+	var p_before_lap := race.clocks[0].penalty
+	control.judge_passes()
+	check(race.clocks[0].penalty==p_before_lap+Race.PENALTY_SECONDS,"leader lapping a backmarker in a yellow zone is a penalty")
+	# Lapped car passing the Safety Car must still be penalised.
+	race.cars[1].s = saved[1]
+	control.previous_s[1] = saved[1]
+	control.state = RaceControl.SAFETY_CAR
+	control.safety_car.visible = true
+	control.sc_s = FAR+lap_len
+	control.passed_sc.clear()
+	control.previous_s[0] = FAR-2.0
+	race.cars[0].s = FAR+2.0
+	var p_before_sc := race.clocks[0].penalty
+	control.judge_passes()
+	check(race.clocks[0].penalty==p_before_sc+Race.PENALTY_SECONDS,"a lapped car passing the safety car is a penalty")
 	race.cars[0].s = saved[0]
 	race.cars[1].s = saved[1]
 	control.reset()

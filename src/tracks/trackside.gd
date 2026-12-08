@@ -81,8 +81,13 @@ func build() -> void:
 func mark_taken() -> void:
 	for rect: Rect2 in track.taken_ground: mark(rect)
 	var into: Transform3D = track.global_transform.affine_inverse()
-	for pose: Transform3D in track.scenery.box_poses:
-		take(pose*AABB(Vector3(-0.5,-0.5,-0.5),Vector3.ONE))
+	track.scenery.sync_footprints()
+	var fps: Array[Rect2] = track.scenery.box_footprints
+	var heights: PackedFloat32Array = track.scenery.box_heights
+	for i in range(fps.size()):
+		var r: Rect2 = fps[i]
+		if r.size.x<=120.0 and r.size.y<=120.0 and heights[i]>=0.3:
+			mark(r)
 	for node in track.find_children("*","VisualInstance3D",true,false):
 		if node==track.scenery or track.scenery.is_ancestor_of(node): continue
 		var item: VisualInstance3D = node
@@ -223,7 +228,7 @@ func build_spectators(bend: Vector2, side: float) -> bool:
 				var look := Basis(Vector3.UP,PI*0.5+rng.randf_range(-0.4,0.4))
 				var height := rng.randf_range(0.9,1.08)
 				track.scenery.add(person,Transform3D(spot.basis*look.scaled(Vector3(1,height,1)),spot.origin),people,
-					GeometryInstance3D.SHADOW_CASTING_SETTING_ON,shirts[rng.randi_range(0,shirts.size()-1)],0.0,-1.0,true)
+					GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,shirts[rng.randi_range(0,shirts.size()-1)],0.0,420.0,true)
 			lane += 1.5
 		s += 0.95
 	# Flags on poles among the crowd.

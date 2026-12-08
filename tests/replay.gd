@@ -88,6 +88,12 @@ func replay_after_finish() -> void:
 	print("race ran %.1f s during the replay, %d rivals moved on" % [race.elapsed-started,moved])
 	check(race.replay.playing and moved==race.cars.size()-1,"the rivals race on while the replay plays")
 	check(live_cars_hidden(),"and are kept out of the replay's picture")
+	# Dynamically spawned rival dust and debris during active replay must also get LIVE_LAYER and restore on stop().
+	var rival_car: Car = race.cars[1]
+	var dyn_dust := race.effects.dust_for(rival_car)
+	race.control.add_debris(rival_car.global_position,rival_car)
+	var dyn_debris_piece: MeshInstance3D = race.control.debris[race.control.debris.size()-1].pieces[0]
+	check(dyn_dust.layers==race.replay.LIVE_LAYER and dyn_debris_piece.layers==race.replay.LIVE_LAYER,"dynamically spawned rival dust and debris during replay stay on LIVE_LAYER")
 	var escape := InputEventKey.new()
 	escape.physical_keycode = KEY_ESCAPE
 	escape.keycode = KEY_ESCAPE
@@ -96,6 +102,7 @@ func replay_after_finish() -> void:
 	Input.flush_buffered_events()
 	await process_frame
 	check(not race.replay.playing and race.menu.visible and race.menu.page=="results","Escape ends it back at the results, without pausing the race")
+	check(dyn_dust.layers==1 and dyn_debris_piece.layers==1 and race.effects.active_layer==1 and race.control.active_layer==1,"stopping replay restores dynamically spawned dust and debris back to layer 1")
 
 func run() -> void:
 	race = load("res://src/race/race.tscn").instantiate()
