@@ -3,13 +3,16 @@ extends Node3D
 # The podium after a race: the top three drivers (one or two in a small field) on stepped
 # blocks with their cars parked in front, set in the showroom bay. The steps rise, the
 # drivers step up, confetti falls and the winner lifts the trophy while the camera sweeps in.
-# It runs while the tree is paused; any key, button or click skips it. done fires at the end.
+# The championship finale uses the same stage for the season's top three: gold trim, their
+# points, a bigger trophy and a longer show. It runs while the tree is paused; any key,
+# button or click skips it. done fires at the end.
 signal done
 
 const Teams := preload("res://src/data/team_grid.gd")
 const Body := preload("res://src/car/car_body.gd")
 const Car := preload("res://src/car/car.gd")
 const DURATION := 6.5
+const FINALE_DURATION := 9.0
 # Skipping is ignored this soon after the start, so a key still held from the race does not.
 const SKIP_AFTER := 0.45
 # Step order across the stage from the left: second, first, third.
@@ -41,6 +44,17 @@ var cheer_gain := 1.0
 var fade := ColorRect.new()
 var fade_layer := CanvasLayer.new()
 var second_burst := false
+var third_burst := false
+# Whether this show is the championship finale, and its length.
+var finale := false
+var duration := DURATION
+var board_mat: StandardMaterial3D
+var checker: StandardMaterial3D
+var gold_strip: StandardMaterial3D
+var strips: Array[MeshInstance3D] = []
+var party_colours := Gradient.new()
+var gold_colours := Gradient.new()
+var key: SpotLight3D
 var cheer_started := false
 var built := false
 var font: Font
@@ -74,7 +88,8 @@ func build() -> void:
 	var board := MeshInstance3D.new()
 	var board_mesh := BoxMesh.new()
 	board_mesh.size = Vector3(11.0,5.6,0.2)
-	board_mesh.material = material(Color("#14262c"),0.7)
+	board_mat = material(Color("#14262c"),0.7)
+	board_mesh.material = board_mat
 	board.mesh = board_mesh
 	board.position = Vector3(0,3.1,STEP_Z-2.6)
 	add_child(board)
@@ -82,7 +97,7 @@ func build() -> void:
 	for x in range(44):
 		for y in range(2):
 			squares.set_pixel(x,y,Color.WHITE if (x+y)%2==0 else Color("#101416"))
-	var checker := StandardMaterial3D.new()
+	checker = StandardMaterial3D.new()
 	checker.albedo_texture = ImageTexture.create_from_image(squares)
 	checker.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	checker.roughness = 0.6
@@ -94,6 +109,9 @@ func build() -> void:
 		strip.mesh = quad
 		strip.position = Vector3(0,y,STEP_Z-2.49)
 		add_child(strip)
+		strips.append(strip)
+	gold_strip = material(Color("#e8b54a"),0.25)
+	gold_strip.metallic = 0.8
 	title.font = font
 	title.font_size = 150
 	title.pixel_size = 0.006
@@ -108,7 +126,7 @@ func build() -> void:
 	subtitle.modulate = Color("#ffcb64")
 	subtitle.position = Vector3(0,4.2,STEP_Z-2.48)
 	add_child(subtitle)
-	var key := SpotLight3D.new()
+	key = SpotLight3D.new()
 	add_child(key)
 	key.position = Vector3(0,7.5,STEP_Z+5.5)
 	key.look_at(to_global(Vector3(0,1.2,STEP_Z)))
@@ -147,11 +165,14 @@ func build() -> void:
 	confetti.angle_max = 360
 	confetti.angular_velocity_min = -540
 	confetti.angular_velocity_max = 540
-	var colours := Gradient.new()
-	colours.interpolation_mode = Gradient.GRADIENT_INTERPOLATE_CONSTANT
-	colours.offsets = PackedFloat32Array([0.0,0.2,0.4,0.6,0.8])
-	colours.colors = PackedColorArray([Color("#ffcb64"),Color("#ff5a4a"),Color("#59bcff"),Color("#fff2d2"),Color("#7be08c")])
-	confetti.color_initial_ramp = colours
+	party_colours.interpolation_mode = Gradient.GRADIENT_INTERPOLATE_CONSTANT
+	party_colours.offsets = PackedFloat32Array([0.0,0.2,0.4,0.6,0.8])
+	party_colours.colors = PackedColorArray([Color("#ffcb64"),Color("#ff5a4a"),Color("#59bcff"),Color("#fff2d2"),Color("#7be08c")])
+	# The finale's confetti is gold, silver and white.
+	gold_colours.interpolation_mode = Gradient.GRADIENT_INTERPOLATE_CONSTANT
+	gold_colours.offsets = PackedFloat32Array([0.0,0.4,0.7])
+	gold_colours.colors = PackedColorArray([Color("#ffcb64"),Color("#fff2d2"),Color("#c9ced3")])
+	confetti.color_initial_ramp = party_colours
 	add_child(confetti)
 	add_child(cheer)
 	fade_layer.layer = 2
@@ -177,10 +198,25 @@ func label(text: String, size: int) -> Label3D:
 	tag.outline_size = 0
 	return tag
 
-# entries: up to three {team, name} in finishing order. view is the camera the podium moves.
-func play(entries: Array, view: Camera3D, heading: String, note: String, cheer_stream: AudioStream, gain: float) -> void:
+# entries: up to three {team, name} in finishing order, with points for the finale. view is
+# the camera the podium moves.
+func play(entries: Array, view: Camera3D, heading: String, note: String, cheer_stream: AudioStream, gain: float, is_finale := false) -> void:
 	build()
 	clear_field()
+	finale = is_finale
+	duration = FINALE_DURATION if finale else DURATION
+	board_mat.albedo_color = Color("#191712") if finale else Color("#14262c")
+	for strip in strips: strip.material_override = gold_strip if finale else null
+	title.modulate = Color("#ffcb64") if finale else Color("#fff2d2")
+	subtitle.modulate = Color("#fff2d2") if finale else Color("#ffcb64")
+	key.light_color = Color("#ffe2b0") if finale else Color("#fff3df")
+	confetti.color_initial_ramp = gold_colours if finale else party_colours
+	confetti.amount = 360 if finale else 260
+	# The finale's banner text sits higher and smaller, above the champion's tag.
+	title.font_size = 120 if finale else 150
+	title.position.y = 5.0 if finale else 4.85
+	subtitle.font_size = 64 if finale else 80
+	subtitle.position.y = 4.4 if finale else 4.2
 	camera = view
 	title.text = heading.to_upper()
 	subtitle.text = note
@@ -195,12 +231,16 @@ func play(entries: Array, view: Camera3D, heading: String, note: String, cheer_s
 		figure.visible = false
 		add_child(figure)
 		figures.append(figure)
-		var tag := label(str(entries[place].name),72)
+		var caption := str(entries[place].name)
+		if entries[place].has("points"): caption += "   ·   %d pts" % int(entries[place].points)
+		var tag := label(caption,72)
 		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		tag.outline_size = 14
 		tag.modulate = Color("#fff2d2")
 		tag.outline_modulate = Color("#132c30")
-		tag.position = figure.position+Vector3.UP*(2.45 if place==0 else 2.05)
+		# The text grows upward from just above the head, so a second line clears the helmet.
+		tag.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+		tag.position = tag_spot(place)
 		tag.visible = false
 		add_child(tag)
 		name_tags.append(tag)
@@ -216,12 +256,19 @@ func play(entries: Array, view: Camera3D, heading: String, note: String, cheer_s
 	cheer.volume_db = linear_to_db(maxf(cheer_gain,0.00001))
 	clock = 0.0
 	second_burst = false
+	third_burst = false
 	cheer_started = false
 	playing = true
 	fade.modulate.a = 1.0
 	fade_layer.visible = true
 	show()
 	animate(0.0)
+
+# Where a driver's name tag sits when they stand still on their step.
+func tag_spot(place: int) -> Vector3:
+	var above := 1.9
+	if place==0: above = 2.55 if finale else 2.3
+	return Vector3(STEP_X[place],STEP_HEIGHT[place]+above,STEP_Z)
 
 func clear_field() -> void:
 	for node in figures+cars: node.queue_free()
@@ -286,6 +333,7 @@ func driver_figure(team: int, winner: bool) -> Node3D:
 		stem.material = gold
 		part(trophy,stem,Vector3(0,0.05,0))
 		trophy.position = Vector3(0,1.92,0.04)
+		if finale: trophy.scale = Vector3.ONE*1.6
 		trophy.visible = false
 		figure.add_child(trophy)
 	return figure
@@ -332,7 +380,7 @@ func _process(dt: float) -> void:
 	if not playing: return
 	clock += minf(dt,0.1)
 	animate(clock)
-	if clock>=DURATION: finish()
+	if clock>=duration: finish()
 
 func _input(event: InputEvent) -> void:
 	if not playing: return
@@ -373,7 +421,7 @@ func animate(t: float) -> void:
 			var pump := sin((t-CHEER_AT)*9.0)*0.1 if cheering else 0.0
 			pair[0].rotation.z = lerpf(0.12,PI-0.32,lift)+pump
 			pair[1].rotation.z = -pair[0].rotation.z
-			var hop := absf(sin((t-CHEER_AT)*5.5))*0.26 if cheering and t<DURATION-0.8 else 0.0
+			var hop := absf(sin((t-CHEER_AT)*5.5))*0.26 if cheering and t<duration-0.8 else 0.0
 			figure.position = base+Vector3.UP*hop
 			if trophy!=null: trophy.visible = lift>0.6
 		else:
@@ -385,7 +433,8 @@ func animate(t: float) -> void:
 			pair[1 if outer>0 else 0].rotation.z = -outer*0.12
 			figure.position = base
 			figure.rotation.y = -outer*0.18
-		name_tags[place].position = figure.position+Vector3.UP*(2.45 if place==0 else 2.05)
+		# The finale's champion holds the bigger trophy and the tags stay still, clear of the banner.
+		name_tags[place].position = tag_spot(place)+(Vector3.ZERO if finale else figure.position-base)
 	if t>=CHEER_AT and not cheer_started:
 		cheer_started = true
 		confetti.restart()
@@ -395,15 +444,19 @@ func animate(t: float) -> void:
 		second_burst = true
 		confetti.restart()
 		confetti.emitting = true
+	if finale and t>=CHEER_AT+3.8 and not third_burst:
+		third_burst = true
+		confetti.restart()
+		confetti.emitting = true
 	# The cheer fades over the last 1.2 s.
-	if cheer.playing: cheer.volume_db = linear_to_db(maxf(cheer_gain*clampf((DURATION-t)/1.2,0.0,1.0),0.00001))
+	if cheer.playing: cheer.volume_db = linear_to_db(maxf(cheer_gain*clampf((duration-t)/1.2,0.0,1.0),0.00001))
 	if camera!=null: aim_camera(t)
 
 # The camera starts wide and high off to the left, then closes in and drifts round to the right.
 func aim_camera(t: float) -> void:
-	var k := 1.0-pow(1.0-clampf(t/DURATION,0.0,1.0),3.0)
+	var k := 1.0-pow(1.0-clampf(t/duration,0.0,1.0),3.0)
 	var angle := lerpf(-0.5,0.16,k)
-	var reach := lerpf(13.5,10.8,k)
+	var reach := lerpf(13.5,9.8 if finale else 10.8,k)
 	var height := lerpf(4.8,3.6,k)
 	camera.fov = 44
 	camera.global_position = to_global(FOCUS+Vector3(sin(angle)*reach,height-FOCUS.y,cos(angle)*reach))

@@ -71,6 +71,8 @@ var bay := preload("res://src/race/showroom_bay.gd").new()
 # it out unless a test turns it on.
 var podium := preload("res://src/race/podium.gd").new()
 var podium_on := DisplayServer.get_name()!="headless"
+# After the last round's podium the season's top three take it for the championship finale.
+var finale_due := false
 
 const Profile := preload("res://src/data/driver_profile.gd")
 const Menu := preload("res://src/race/race_menu.gd")
@@ -735,14 +737,16 @@ func capture_backdrop() -> void:
 			pause_layer.visible = true
 
 # The top three of a race or sprint whose results are final, on the podium. Retired cars are
-# left off. Returns false when there is no podium to show: online, or no car classified.
+# left off. After the championship's last round the finale follows. Returns false when there
+# is nothing to show: online, or no car classified and no finale.
 func start_podium() -> bool:
 	if not podium_on or not (mode in ["race","sprint"]) or online.shared_race(): return false
+	finale_due = season_complete()
 	var entries := []
 	for i in ordered_grid():
 		if entries.size()==3: break
 		if clocks[i].retired.is_empty(): entries.append({"team":team_ids[i],"name":driver_name(i)})
-	if entries.is_empty(): return false
+	if entries.is_empty() and not finale_due: return false
 	podium.playing = true
 	freeze_world(false)
 	menu.hide()
@@ -750,13 +754,33 @@ func start_podium() -> bool:
 	bay.show()
 	camera.environment = bay.lighting
 	camera.near = 0.05
+	if crowd_stream==null: crowd_stream = Sound.crowd_sample()
+	if entries.is_empty():
+		start_finale()
+		return true
 	var note := "Sprint" if mode=="sprint" else "Race"
 	if championship: note = "Round %d of %d" % [current_round,Profile.SEASON.size()]
-	if crowd_stream==null: crowd_stream = Sound.crowd_sample()
 	podium.play(entries,camera,Profile.CIRCUITS[profile.circuit],note,crowd_stream,float(profile.options.effects))
 	return true
 
+# The last round of a championship has been scored.
+func season_complete() -> bool:
+	return championship and mode=="race" and awarded and current_round>=Profile.SEASON.size()
+
+# The season's top three by the final standings, with their points, and the champion named.
+func start_finale() -> void:
+	finale_due = false
+	var entries := []
+	for i in standings():
+		if entries.size()==3: break
+		entries.append({"team":int(profile.season_teams[i]),"name":driver_name(i),"points":int(profile.season_points[i])})
+	var note := "%d rounds   ·   Champion %s" % [Profile.SEASON.size(),entries[0].name]
+	podium.play(entries,camera,"Championship",note,crowd_stream,float(profile.options.effects),true)
+
 func end_podium() -> void:
+	if finale_due:
+		start_finale()
+		return
 	capture_backdrop()
 	podium.stop()
 	bay.hide()
@@ -783,6 +807,7 @@ func unfreeze_world() -> void:
 
 func open_home() -> void:
 	podium.stop()
+	finale_due = false
 	unfreeze_world()
 	flush_race_log()
 	online.session_ended()
@@ -928,6 +953,7 @@ func reset_trackside() -> void:
 
 func start_session(kind: String) -> void:
 	podium.stop()
+	finale_due = false
 	unfreeze_world()
 	flush_race_log()
 	bay.hide()

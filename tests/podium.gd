@@ -74,11 +74,46 @@ func check_entries() -> void:
 	check(race.start_podium() and race.podium.figures.size()==1 and race.podium.steps[1].visible==false,"a field with one classified car shows one step")
 	race.podium.finish()
 	race.menu_command("home")
+	race.profile.options.grid_size = Profile.DEFAULTS.grid_size
+	race.apply_options()
+	check_finale()
 	race.start_session("trial")
 	check(not race.start_podium(),"Time Trial has no podium")
 	race.menu_command("home")
 	race.profile.options.grid_size = Profile.DEFAULTS.grid_size
 	race.apply_options()
+
+# After the last round's race podium, the season's top three take the podium with their points.
+func check_finale() -> void:
+	race.start_session("race")
+	var count: int = race.cars.size()
+	race.championship = true
+	race.current_round = Profile.SEASON.size() - 1
+	race.awarded = true
+	race.profile.season_teams = race.team_ids.duplicate()
+	race.profile.season_points = range(count)
+	race.profile.season_points.fill(0)
+	race.profile.season_points[2] = 180
+	race.profile.season_points[0] = 150
+	race.profile.season_points[4] = 120
+	race.profile.season_places = Profile.new_places(count)
+	race.profile.season_last_order = range(count)
+	for i in range(count): race.clocks[i].finished_at = 100.0+i*1.5
+	check(race.start_podium() and not race.podium.finale and not race.finale_due,"a round before the last has the race podium and no finale")
+	race.podium.finish()
+	check(race.menu.visible and race.menu.page=="results","without a finale the results follow the race podium")
+	race.current_round = Profile.SEASON.size()
+	check(race.start_podium() and not race.podium.finale and race.finale_due,"the last round's race podium comes first")
+	race.podium.finish()
+	check(race.podium.playing and race.podium.finale and not race.menu.visible,"the championship finale follows the last round's podium")
+	check(race.podium.name_tags[0].text==race.driver_name(2)+"   ·   180 pts" and race.podium.name_tags[1].text.ends_with("150 pts") and race.podium.name_tags[2].text.ends_with("120 pts"),"the season's top three stand on the finale podium with their points")
+	check(race.podium.subtitle.text.contains("Champion "+race.driver_name(2)) and race.podium.title.text=="CHAMPIONSHIP","the finale names the champion")
+	race.podium.animate(race.podium.DURATION)
+	check(race.podium.playing and race.podium.trophy.scale.x>1.0,"the finale runs longer than a race podium, with a bigger trophy")
+	race.podium.finish()
+	check(not race.podium.playing and race.menu.visible and race.menu.page=="results" and not race.bay.visible,"the results follow the finale")
+	race.menu_command("home")
+	race.profile.season_round = 0
 
 func step() -> void:
 	ticks += 1
