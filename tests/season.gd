@@ -37,7 +37,9 @@ func begin() -> void:
 	race.profile.season_round = 0
 	race.profile.season_points = [0,0,0,0,0,0]
 	race.profile.last_season = ""
+	race.profile.pit_order = []
 	race.apply_options()
+	check(race.pit_slot==PackedInt32Array(range(race.cars.size())),"before any finished championship the boxes follow the grid")
 	# A fixed start-light hold keeps the start, and so the contacts in it, the same every run.
 	race.start_rng.seed = 1
 	judge_contacts()
@@ -123,8 +125,21 @@ func step() -> void:
 			check(rounds_seen==Profile.SEASON.size(),"the championship ends after the final round")
 			check(race.menu.report.contains("Champion"),"the final results name the champion")
 			check(race.profile.last_season.begins_with("Last championship"),"the season result is kept")
+			var table: Array[int] = race.profile.standings()
+			var ranked := table.map(func(i: int) -> int: return int(race.profile.season_teams[i]))
+			print("Final standings by team ",ranked)
+			check(race.profile.pit_order==ranked,"the final standings set next season's pit box order")
 			race.menu_command("home")
 			check(race.menu.column.get_children().any(func(item: Node) -> bool: return item is Button and item.text.begins_with("Championship   ·   %d rounds" % Profile.SEASON.size())),"a new championship can start from the main menu")
+			race.configure_grid()
+			var first_box: int = race.team_ids.find(ranked[0])
+			check(race.pit_slot[first_box]==0,"the champions take the first pit box")
+			check(race.pit_slot[0]==table.find(0),"the player's box follows their championship place (P%d)" % (table.find(0)+1))
+			var track := race.track
+			var lane: float = (track.PIT_BOX-1.4+track.PIT_EDGE-0.15)*0.5*track.pit_side
+			var box_centre: Vector3 = track.road(track.LINE+track.pit_from+race.box_of(0),lane)
+			var marked: AABB = track.player_box.get_aabb()
+			check((marked.position+marked.size*0.5).distance_to(box_centre)<0.3,"the gold marking moves to the player's box")
 			quit(1 if failures else 0)
 	elif ticks>LIMIT_TICKS:
 		check(false,"round %d finishes within %d s" % [race.current_round,LIMIT_TICKS/60])

@@ -208,7 +208,20 @@ func build_scenery() -> void:
 	build_towers()
 	build_hospitality()
 	build_city()
+	# Tall covered stands round the lap, before the rest of the dressing takes the ground.
+	gather_boxes(self)
+	var stands := Dressing.new(self)
+	stands.mark_taken()
+	stands.tall_stands(build_open,[STAND_GREEN,STAND_WHITE],func(i: int) -> float:
+		return signf(bank_at((bends[i].x+bends[i].y)*0.5)) if i==12 else outside_of(bends[i]))
 	build_dressing()
+	# Belts of date palms and broad shade trees on the sand behind the walls and farther out, off
+	# the corniche, which has its own palms, so trees stand over the catch fences all round the lap.
+	gather_boxes(self)
+	var belts := Dressing.new(self)
+	belts.mark_taken()
+	belts.tree_belts(2024,[Vector2(22.0,40.0),Vector2(55.0,85.0)],{"palm":0.45,"broadleaf":0.55},func(location: Vector3) -> bool:
+		return build_open(location) and tree_allowed(location),16.0)
 	# Only the planted palms: tree_excluded keeps the rest of the ground bare.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2021

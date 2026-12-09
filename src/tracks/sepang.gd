@@ -158,6 +158,17 @@ func build_scenery() -> void:
 	stands(bends[6].x-130.0,bends[6].x,-1.0,42.0,10,STAND_BLUE)
 	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
 	build_dressing()
+	# Tall covered stands round the rest of the lap, after the hillstands have taken their slopes.
+	gather_boxes(self)
+	var more := Dressing.new(self)
+	more.mark_taken()
+	more.tall_stands(tree_allowed,[STAND_YELLOW,STAND_BLUE])
+	# Belts of rainforest trees and oil palms behind the tyre walls and farther out, and the edge
+	# of the plantations beyond, so trees stand against the sky all round the lap.
+	gather_boxes(self)
+	var belts := Dressing.new(self)
+	belts.mark_taken()
+	belts.tree_belts(2002,[Vector2(25.0,45.0),Vector2(60.0,95.0),Vector2(115.0,150.0)],{"broadleaf":0.6,"palm":0.4},tree_allowed,20.0)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1999
 	# Rainforest trees and oil palms.

@@ -188,9 +188,13 @@ func tree_allowed(location: Vector3) -> bool:
 	var at := flat(location)
 	return not in_building(at,4.0) and not under_ramp(at,4.0) and not Dressing.in_crowd(crowd_ground,at)
 
+# The suburbs stand between SUBURB_GAP and SUBURB_REACH metres from the road, past the stadium's
+# lots, and clear of every mapped building and ramp.
+const SUBURB_GAP := 220.0
+const SUBURB_REACH := 700.0
 func town_allowed(location: Vector3) -> bool:
 	var at := flat(location)
-	return not in_building(at,8.0) and not under_ramp(at,8.0)
+	return not in_building(at,8.0) and not under_ramp(at,8.0) and clear_of_road(location,SUBURB_GAP) and not clear_of_road(location,SUBURB_REACH)
 
 # Concrete walls stand where the tyre walls would on a permanent circuit.
 func build_barriers() -> void:
@@ -212,7 +216,29 @@ func build_scenery() -> void:
 		if not in_building(flat(road(s,-30)),2.0): grandstand(s,-18,27.5,7,STAND_TEAL,true)
 	crowd_spots.append(road(LINE-60,-26)+Vector3.UP*3.0)
 	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
+	# Tall covered stands round the lap, before the rest of the dressing takes the ground.
+	gather_boxes(self)
+	var stands := Dressing.new(self)
+	stands.mark_taken()
+	stands.tall_stands(lot_open,[STAND_TEAL,STAND_PINK])
 	build_dressing()
+	# Belts of royal palms and shade trees along the lots' edges, close behind the walls and
+	# farther out, so trees stand over the walls' catch fences all round the lap.
+	gather_boxes(self)
+	var belts := Dressing.new(self)
+	belts.mark_taken()
+	belts.tree_belts(2025,[Vector2(24.0,40.0),Vector2(60.0,90.0)],{"palm":0.5,"broadleaf":0.5},tree_allowed,18.0)
+	# The low sprawl of Miami Gardens beyond the stadium's lots: houses, warehouses and offices,
+	# with the odd apartment block over them.
+	var suburbs := Town.new(self,2026)
+	suburbs.wall_colours = FACADES+[Color("#f2e3c6"),Color("#d8e4e0"),Color("#efd4cf")]
+	suburbs.pitched_share = 0.25
+	suburbs.roof_colour = Color("#9a6a52")
+	suburbs.empty_share = 0.2
+	suburbs.floors = Vector2i(1,3)
+	suburbs.tall_share = 0.12
+	suburbs.tall_floors = Vector2i(6,14)
+	suburbs.build()
 	# Palms along the walks and round the stadium, and a few shade trees.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2022

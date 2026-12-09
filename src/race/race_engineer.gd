@@ -16,6 +16,12 @@ var selected := 0
 var expires := 0.0
 var voice := ""
 var speaking := false
+# On Windows the engine's own speech holds up the game for a tenth of a second or more each
+# time it speaks or stops, so the engineer speaks through a helper process fed one line at a
+# time: "volume<TAB>text" speaks, a line without a tab stops. The helper ends when the game
+# closes its input.
+const HELPER := "Add-Type -AssemblyName System.Speech;$s=New-Object System.Speech.Synthesis.SpeechSynthesizer;$v=$s.GetInstalledVoices()|Where-Object{$_.Enabled -and $_.VoiceInfo.Culture.Name -like 'en*'}|Select-Object -First 1;if($v){$s.SelectVoice($v.VoiceInfo.Name)};while(($l=[Console]::In.ReadLine()) -ne $null){$s.SpeakAsyncCancelAll();$p=$l.Split([char]9,2);if($p.Count -eq 2){$s.Volume=[int]$p[0];[void]$s.SpeakAsync($p[1])}}"
+var helper := {}
 var was_flat := false
 var lap_ok := false
 var lap_conditions := -1
@@ -43,10 +49,33 @@ func _ready() -> void:
 	header.add_theme_font_size_override("font_size",15)
 	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	body.add_theme_font_size_override("font_size",18)
-	if DisplayServer.has_feature(DisplayServer.FEATURE_TEXT_TO_SPEECH):
+	if DisplayServer.get_name()!="headless" and OS.get_name()=="Windows":
+		helper = OS.execute_with_pipe("powershell.exe",["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-Command",HELPER],false)
+	if not helper_running() and DisplayServer.has_feature(DisplayServer.FEATURE_TEXT_TO_SPEECH):
 		var voices := DisplayServer.tts_get_voices_for_language("en")
 		if not voices.is_empty(): voice = voices[0]
 	hide()
+
+func helper_running() -> bool:
+	return not helper.is_empty() and OS.is_process_running(int(helper.pid))
+
+func _exit_tree() -> void:
+	if helper.is_empty(): return
+	var pipe: FileAccess = helper.stdio
+	pipe.close()
+	if OS.is_process_running(int(helper.pid)): OS.kill(int(helper.pid))
+	helper = {}
+
+# Speaks the text, or stops speaking when volume is 0.
+func speak(text: String, volume: int) -> void:
+	speaking = volume>0
+	if helper_running():
+		var pipe: FileAccess = helper.stdio
+		pipe.store_string(("%d\t%s\n" % [volume,text.replace("\n"," ").replace("\t"," ")]) if volume>0 else "stop\n")
+		pipe.flush()
+	elif not voice.is_empty():
+		if volume>0: DisplayServer.tts_speak(text,voice,volume,1.0,1.0,0,true)
+		else: DisplayServer.tts_stop()
 
 func reset() -> void:
 	dismiss()
@@ -60,9 +89,7 @@ func dismiss() -> void:
 	selecting = false
 	orders = false
 	offer_orders = false
-	if speaking:
-		DisplayServer.tts_stop()
-		speaking = false
+	if speaking: speak("",0)
 	hide()
 
 func _process(_dt: float) -> void:
@@ -137,9 +164,7 @@ func say(message: String) -> void:
 	reset_size()
 	show()
 	var volume := roundi(100*float(race.profile.options.radio_volume))
-	if volume>0 and not voice.is_empty():
-		DisplayServer.tts_speak(message,voice,volume,1.0,1.0,0,true)
-		speaking = true
+	if volume>0: speak(message,volume)
 
 func order(choice: int) -> String:
 	if race.pit_phase[0]>0: return "Already in the pit lane."
@@ -295,7 +320,7 @@ func gap_report(ahead: bool) -> String:
 
 func pit_loss() -> float:
 	var track = race.track
-	var box: float = track.pit_box_at(0)
+	var box: float = race.box_of(0)
 	var span: float = track.pit_length()
 	var loss: float = race.PIT_SERVICE
 	if race.cars[0].front_wing>=race.WING_CHANGE_FROM: loss += race.WING_CHANGE

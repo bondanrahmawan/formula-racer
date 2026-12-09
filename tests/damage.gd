@@ -269,7 +269,7 @@ func circuits() -> void:
 	await wait(race,RaceControl.CAR_CLEAR+0.5)
 	check(not race.cars[2].visible and race.cars[2].collision_layer==0,"a retired car is taken off the track")
 	race.update_results()
-	check(race.menu.report.contains("\tDNF\t") and race.menu.report.contains("engine failure"),"the results show why a car retired")
+	check(race.menu.report.contains("\tDNF\t") and race.menu.report.replace(race.menu.CELL_BREAK," ").contains("engine failure"),"the results show why a car retired")
 	# The damage the player sees, and the stops it calls for.
 	player.front_wing = 0.5
 	race.refresh_hud()
@@ -278,10 +278,10 @@ func circuits() -> void:
 	await wait(race,0.1)
 	check(race.pit_called[3],"a rival with a broken wing calls a stop")
 	var real_s := player.s
-	player.s = track.LINE+track.pit_from+track.pit_box_at(0)
+	player.s = track.LINE+track.pit_from+race.box_of(0)
 	race.pit_phase[0] = 1
 	race.update_pit(0,DT)
-	check(race.pit_phase[0]==2 and is_equal_approx(race.pit_total[0],Race.PIT_SERVICE+Race.WING_CHANGE),"a stop with a damaged wing takes %.1f s" % (Race.PIT_SERVICE+Race.WING_CHANGE))
+	check(race.pit_phase[0]==2 and is_equal_approx(race.pit_total[0]-race.pit_extra[0],Race.PIT_SERVICE+Race.WING_CHANGE),"a stop with a damaged wing takes %.1f s" % (Race.PIT_SERVICE+Race.WING_CHANGE))
 	race.pit_timer[0] = 0.0001
 	race.update_pit(0,DT)
 	check(player.front_wing==0.0 and player.front_wing_part.visible and race.clocks[0].stops==1,"the stop fits a new front wing")

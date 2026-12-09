@@ -130,7 +130,22 @@ func build_scenery() -> void:
 	build_landmarks()
 	build_outcrops()
 	build_pumpjacks()
+	# Tall stands round the bends and along the straights.
+	gather_boxes(self); var stands := Dressing.new(self); stands.mark_taken()
+	stands.tall_stands(tree_allowed,[Color("#aa7542"),Color("#b8423a")])
 	build_dressing()
+	# Belts of date palms and scrub behind them, last, on the sand still free.
+	gather_boxes(self); var belts := Dressing.new(self); belts.mark_taken()
+	belts.tree_belts(2009,[Vector2(22.0,40.0),Vector2(50.0,75.0),Vector2(90.0,120.0)],{"palm":0.8,"bush":0.2},belt_open,18.0,5.5)
+	# Walled compounds and low flat-roofed houses of the villages round Sakhir, out in the desert
+	# beyond the outcrops' nearest reach.
+	var villages := Town.new(self,2010)
+	villages.pitched_share = 0.0
+	villages.empty_share = 0.45
+	villages.floors = Vector2i(1,2)
+	villages.tall_share = 0.03
+	villages.tall_floors = Vector2i(4,7)
+	villages.build()
 	# Low desert scrub, sparse and well back from the road.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2004
@@ -209,6 +224,22 @@ func build_dressing() -> void:
 var crowd_ground: Array = []
 func tree_allowed(location: Vector3) -> bool:
 	return not Dressing.in_crowd(crowd_ground,Vector2(location.x,location.z))
+
+# The villages keep to a band of desert well back from the circuit.
+const VILLAGE_GAP := 200.0
+const VILLAGE_REACH := 600.0
+func town_allowed(location: Vector3) -> bool:
+	return clear_of_road(location,VILLAGE_GAP) and not clear_of_road(location,VILLAGE_REACH)
+
+# The belts also keep off the outcrops and the pumpjacks, which the dressing cannot see.
+func belt_open(location: Vector3) -> bool:
+	if not tree_allowed(location): return false
+	var at := Vector2(location.x,location.z)
+	for rock: Vector3 in outcrops:
+		if at.distance_to(Vector2(rock.x,rock.z))<50.0: return false
+	for well: Vector3 in pumpjacks:
+		if at.distance_to(Vector2(well.x,well.z))<12.0: return false
+	return true
 
 # Outcrops of banded sandstone stand out of the desert well back from the road: a few blocks of
 # rock each, sunk into the sand, with darker bands of strata. The smallest go with Low graphics.

@@ -174,6 +174,10 @@ func build_scenery() -> void:
 			if in_pits(front,18.0) or not clear_of_road(front,25.0): continue
 			grandstand(s,side*31,24,5,Color("#da762d"),false,true)
 			crowd_spots.append(front+Vector3.UP*3.0)
+	# The town of Zandvoort, south of the circuit behind the dunes, and a ring of tall stands round
+	# the lap: they stand up against the sky where the low dunes leave the view open.
+	build_town()
+	build_tall_stands()
 	build_dune_paths()
 	for index: int in [3,5,9]:
 		var side := outside_of(bends[index])
@@ -183,10 +187,11 @@ func build_scenery() -> void:
 		if clear_of_road(foot,37.0) and not in_pits(foot,9.0):
 			build_viewing_shelter(s,lane)
 	build_dressing()
+	build_pine_belts()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1948
-	tree_mix = {"bush":0.52,"conifer":0.31,"broadleaf":0.17}
-	build_forest(rng,300)
+	tree_mix = {"bush":0.35,"conifer":0.45,"broadleaf":0.2}
+	build_forest(rng,700)
 
 # Open-front timber shelters overlook the inland dune paths. Sink each post
 # to the local ground while the floor and canopy stay level.
@@ -265,6 +270,45 @@ func build_dressing() -> void:
 
 func tree_allowed(location: Vector3) -> bool:
 	return not Dressing.in_crowd(crowd_ground,Vector2(location.x,location.z))
+
+# Zandvoort's apartment blocks and houses, between bearings TOWN_BEARINGS from the circuit's middle,
+# kept TOWN_GAP metres back from the road so the dunes stay open in front of them.
+const TOWN_BEARINGS := Vector2(140.0,250.0)
+const TOWN_GAP := 90.0
+func build_town() -> void:
+	var town := Town.new(self,1949)
+	town.wall_colours = [Color("#efe9dc"),Color("#e2d6c2"),Color("#d9cdb8"),Color("#f4f0e6"),Color("#c9a98a"),Color("#b9806a")]
+	town.pitched_share = 0.35
+	town.roof_colour = Color("#6d4a3e")
+	town.empty_share = 0.25
+	town.floors = Vector2i(3,6)
+	town.tall_share = 0.12
+	town.tall_floors = Vector2i(9,13)
+	town.build()
+
+func town_allowed(location: Vector3) -> bool:
+	var east := Vector2(-north.y,north.x)
+	var offset := Vector2(location.x-ground_centre.x,location.z-ground_centre.z)
+	var bearing := fposmod(rad_to_deg(atan2(offset.dot(east),offset.dot(north))),360.0)
+	return bearing>TOWN_BEARINGS.x and bearing<TOWN_BEARINGS.y and clear_of_road(location,TOWN_GAP)
+
+# Tall covered stands (dressing.gd tall_stands()) on the outside of every bend and down the
+# straights, wherever the dunes leave room and level ground for one. The outside of a banked bend
+# is its high side.
+func build_tall_stands() -> void:
+	gather_boxes(self)
+	var dressing := Dressing.new(self)
+	dressing.mark_taken()
+	dressing.tall_stands(tree_allowed,[STAND_ORANGE,STAND_NAVY],func(i: int) -> float:
+		return signf(bank_at((bends[i].x+bends[i].y)*0.5)) if i==2 or i==11 else outside_of(bends[i]))
+
+# Belts of dune pine and scrub 55 to 120 m out on both sides, broken into clumps, so that the
+# skyline over the low dunes is never bare for long.
+func build_pine_belts() -> void:
+	gather_boxes(self)
+	var dressing := Dressing.new(self)
+	dressing.mark_taken()
+	dressing.tree_belts(1950,[Vector2(55.0,75.0),Vector2(95.0,120.0)],{"conifer":0.7,"bush":0.3},tree_allowed,45.0)
 
 func build_dune_paths() -> void:
 	var rng := RandomNumberGenerator.new()

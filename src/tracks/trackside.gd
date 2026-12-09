@@ -273,15 +273,24 @@ func build_paddock() -> void:
 			var place := frame(s,lane)
 			if not track.clear_of_road(place.origin,absf(lane)-2.0) or not room_for(place.origin,Vector2(1.6,7.5),place.basis): continue
 			claim(place,Vector2(1.6,7.5))
+			# The k-th truck and motorhome belong to the team using the k-th box, in its colours
+			# (pit_garages.gd), on a circuit with garages.
 			if row==0:
-				var team: Color = colours[k%colours.size()]
-				put(place,Vector3(0,2.35,-1.2),Vector3(2.5,3.9,13.4),team,true,true)
+				if track.garages!=null:
+					team_piece(place,Vector3(0,2.35,-1.2),Vector3(2.5,3.9,13.4),k,0)
+					team_piece(place,Vector3(-1.27,1.35,-1.2),Vector3(0.04,0.35,13.0),k,1)
+				else: put(place,Vector3(0,2.35,-1.2),Vector3(2.5,3.9,13.4),colours[k%colours.size()],true,true)
 				put(place,Vector3(0,2.0,6.9),Vector3(2.5,3.0,2.4),Color("#e8e4d8"),true,true)
 				put(place,Vector3(0,0.35,0),Vector3(2.3,0.7,15.5),Color("#2b2f36"),true,true)
 			else:
 				put(place,Vector3(0,1.95,0),Vector3(2.6,3.3,11.0),Color("#efece3"),true,true)
 				put(place,Vector3(-1.32,2.2,0),Vector3(0.05,0.9,10.6),Color("#2f3d45"),false,true)
-				put(place,Vector3(-1.32,1.1,0),Vector3(0.05,0.25,10.6),colours[(k+3)%colours.size()],false,true)
+				if track.garages!=null: team_piece(place,Vector3(-1.32,1.1,0),Vector3(0.05,0.25,10.6),k,0)
+				else: put(place,Vector3(-1.32,1.1,0),Vector3(0.05,0.25,10.6),colours[(k+3)%colours.size()],false,true)
+	if track.garages!=null: track.garages.finish_paddock(track.scenery.extras)
+
+func team_piece(place: Transform3D, at: Vector3, size: Vector3, index: int, role: int) -> void:
+	track.garages.truck_piece(place*Transform3D(Basis.from_scale(size),at),index,role)
 
 # A field of parked cars beside the circuit near the start, where the ground is free.
 func build_car_park() -> void:

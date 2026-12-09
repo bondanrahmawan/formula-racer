@@ -349,7 +349,19 @@ func build_scenery() -> void:
 	build_wall_of_champions()
 	build_casino()
 	build_biosphere()
+	# Tall covered stands round the lap, before the rest of the dressing takes the ground.
+	gather_boxes(self)
+	var stands := Dressing.new(self)
+	stands.mark_taken()
+	stands.tall_stands(island_open,[STAND_RED,STAND_BLUE])
 	build_dressing()
+	# Belts of the island park's maples, ashes and willows close behind the walls and farther
+	# out, so trees stand over the walls' catch fences all round the lap. Unlike the rest of the
+	# dressing they may stand by the shore, where the strip of land between road and water is narrow.
+	gather_boxes(self)
+	var belts := Dressing.new(self)
+	belts.mark_taken()
+	belts.tree_belts(1980,[Vector2(18.0,30.0),Vector2(45.0,70.0),Vector2(85.0,110.0)],{"broadleaf":0.85,"conifer":0.15},tree_allowed,16.0)
 	# Downtown's towers across the river to the north-west, the tallest about 200 m, and the low
 	# blocks of the south shore.
 	var city := Town.new(self,1967)

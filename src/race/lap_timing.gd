@@ -22,6 +22,8 @@ var penalty := 0.0
 var strikes := 0
 # Pit stops made in this race.
 var stops := 0
+# The highest forward speed in this session, in metres a second.
+var top_speed := 0.0
 # Why the car retired ("accident", "suspension", "engine"), empty while it runs, and when.
 var retired := ""
 var retired_at := -1.0
@@ -94,6 +96,12 @@ func advance(previous: float, current: float, line: float, length_m: float, time
 	return true
 
 # The fastest completed lap, clean or not; 0 when none.
+# Average speed over the completed laps, in metres a second; 0 before the first.
+func average_speed(length_m: float) -> float:
+	var driven := 0.0
+	for t in lap_times: driven += t
+	return lap_times.size()*length_m/driven if driven>0 else 0.0
+
 func fastest_lap() -> float:
 	var best := 0.0
 	for t in lap_times:

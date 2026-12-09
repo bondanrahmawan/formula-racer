@@ -142,7 +142,18 @@ func build_scenery() -> void:
 		grandstand(middle,outside*32,30,5,Color("#b3302c"),false,true)
 		crowd_spots.append(verge_floor(middle,outside*36)+Vector3.UP*3.0)
 	build_hillsides()
+	# Tall covered stands round the lap, before the rest of the dressing takes the ground.
+	gather_boxes(self)
+	var stands := Dressing.new(self)
+	stands.mark_taken()
+	stands.tall_stands(dressing_open,[STAND_RED,STAND_GOLD])
 	build_dressing()
+	# Belts of stone pine and holm oak behind the tyre walls and farther out on the slopes, so
+	# trees stand against the sky all round the lap.
+	gather_boxes(self)
+	var belts := Dressing.new(self)
+	belts.mark_taken()
+	belts.tree_belts(1995,[Vector2(35.0,55.0),Vector2(75.0,105.0)],{"stone_pine":0.6,"broadleaf":0.4},dressing_open,28.0)
 	# Stone pine and holm oak on the slopes around the circuit.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1991
@@ -178,7 +189,9 @@ func build_hillsides() -> void:
 		var side := outside_of(bend)
 		var s := lerpf(bend.x,bend.y,0.45)
 		planted_rows.append(["stone_pine",s,side*42,8,8.5,9.0])
+		for k in range(8): keep_clear(road(s+k*8.5,side*42))
 		planted_rows.append(["bush",s+8,side*27,21,1.55,1.35])
+		for k in range(0,21,3): keep_clear(road(s+8+k*1.55,side*27))
 	build_outcrops()
 
 # Race-weekend dressing (dressing.gd), not from the map: more stands round the outside of the
@@ -233,6 +246,29 @@ func build_dressing() -> void:
 func tree_allowed(location: Vector3) -> bool:
 	return not Dressing.in_crowd(crowd_ground,Vector2(location.x,location.z))
 
+# Ground the hedges, the stone pines planted with them and the limestone outcrops keep: the
+# outcrops are drawn as instances and the planted rows are planted last, so the dressing cannot
+# find them for itself. Filed by KEEP_CELL square.
+const KEEP_CELL := 32.0
+const KEEP_GAP := 12.0
+var kept := {}
+func keep_clear(at: Vector3) -> void:
+	var key := Vector2i(floori(at.x/KEEP_CELL),floori(at.z/KEEP_CELL))
+	if not kept.has(key): kept[key] = []
+	kept[key].append(Vector2(at.x,at.z))
+
+# Whether a piece of the dressing may stand at this ground point: off the fans' banks and clear
+# of the hedges, planted pines and outcrops.
+func dressing_open(location: Vector3) -> bool:
+	if not tree_allowed(location): return false
+	var at := Vector2(location.x,location.z)
+	var cell := Vector2i(floori(at.x/KEEP_CELL),floori(at.y/KEEP_CELL))
+	for dz in range(-1,2):
+		for dx in range(-1,2):
+			for spot: Vector2 in kept.get(cell+Vector2i(dx,dz),[]):
+				if at.distance_to(spot)<KEEP_GAP: return false
+	return true
+
 # Low limestone shelves on the exposed banks, beyond the runoff and access roads.
 func build_outcrops() -> void:
 	var stone := SphereMesh.new()
@@ -251,6 +287,7 @@ func build_outcrops() -> void:
 			var size := Vector3(rng.randf_range(3,6),rng.randf_range(1,3),rng.randf_range(2,4))
 			var turn := Basis(Vector3.UP,rng.randf_range(0,PI))*Basis(Vector3.RIGHT,rng.randf_range(-0.25,0.25))
 			var tint := Color("#ae906b").lerp(Color("#dac49d"),rng.randf())
+			keep_clear(p)
 			scenery.add(stone,Transform3D(turn*Basis.from_scale(size),p),material(Color.WHITE),
 				GeometryInstance3D.SHADOW_CASTING_SETTING_ON,tint,0.0,340.0,true)
 

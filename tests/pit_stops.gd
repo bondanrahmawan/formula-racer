@@ -188,7 +188,7 @@ func step() -> void:
 		started = race.elapsed
 		return
 	var d := track.pit_approach(player.s)
-	if race.pit_phase[0]==2 and is_nan(box_error): box_error = d-track.pit_box_at(0)
+	if race.pit_phase[0]==2 and is_nan(box_error): box_error = d-race.box_of(0)
 	if race.pit_phase[0]>0: lane_in_pit = maxf(lane_in_pit,player.lane*track.pit_side)
 	elif d<-1.0 or d>track.pit_length(): lane_outside = maxf(lane_outside,absf(player.lane))
 	if race.pit_phase[0]>0 and d>track.pit_taper+3.0 and d<track.pit_length()-track.pit_taper*0.5: fastest_in_lane = maxf(fastest_in_lane,player.speed)

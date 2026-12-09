@@ -15,7 +15,7 @@ const WIDTH := 600
 # The standings table needs more room than the menu column.
 const STANDINGS_WIDTH := 760
 # The results pane; the podium still behind the results is framed to the right of it.
-const RESULTS_WIDTH := 590
+const RESULTS_WIDTH := 640
 # Breaks a report's table cell into lines, as a line break would end the table row.
 const CELL_BREAK := " "
 const TITLES := {"home":"Race weekend","history":"Championship history","standings":"Championship standings","pause":"Paused","settings":"Settings","controls":"Controls","results":"Results","credits":"Credits","school":"Driving school","driver":"Driver","circuits":"Circuit","teams":"Team car","pit_tyres":"Choose pit tyres","setup":"Car setup","race_options":"Race options","new_season":"Championship"}
@@ -887,6 +887,8 @@ func draw_report(content: String) -> void:
 				cell.add_theme_font_size_override("font_size",14 if heading_cell else 17)
 				cell.add_theme_color_override("font_color",GOLD if heading_cell else CREAM)
 				if numeric[c]: cell.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+				# A heading on two lines keeps the others on its bottom line, over the column.
+				if heading_cell: cell.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 				grid.add_child(cell)
 		details.add_child(grid)
 

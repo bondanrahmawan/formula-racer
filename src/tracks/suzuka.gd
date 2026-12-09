@@ -285,7 +285,18 @@ func build_scenery() -> void:
 	build_roller_coaster()
 	build_hillside_stands()
 	build_tea_fields()
+	# Tall covered stands round the lap, before the rest of the dressing takes the ground.
+	gather_boxes(self)
+	var stands := Dressing.new(self)
+	stands.mark_taken()
+	stands.tall_stands(dressing_open,[STAND_RED,STAND_BLUE])
 	build_dressing()
+	# Belts of Japanese cedar, cypress and broadleaf wood behind the tyre walls and farther out on
+	# the hills, so trees stand against the sky all round the lap.
+	gather_boxes(self)
+	var belts := Dressing.new(self)
+	belts.mark_taken()
+	belts.tree_belts(1965,[Vector2(30.0,50.0),Vector2(70.0,100.0)],{"conifer":0.6,"broadleaf":0.4},dressing_open,25.0)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1962
 	# Japanese cedar and cypress, with broadleaf woods between.
@@ -367,6 +378,28 @@ func build_dressing() -> void:
 func tree_allowed(location: Vector3) -> bool:
 	return not Dressing.in_crowd(crowd_ground,Vector2(location.x,location.z))
 
+# Ground the tea fields keep: they are planted last, so the dressing cannot find them for itself.
+# Filed by KEEP_CELL square.
+const KEEP_CELL := 32.0
+const KEEP_GAP := 10.0
+var kept := {}
+func keep_clear(at: Vector3) -> void:
+	var key := Vector2i(floori(at.x/KEEP_CELL),floori(at.z/KEEP_CELL))
+	if not kept.has(key): kept[key] = []
+	kept[key].append(Vector2(at.x,at.z))
+
+# Whether a piece of the dressing may stand at this ground point: off the fans' banks and clear
+# of the tea fields.
+func dressing_open(location: Vector3) -> bool:
+	if not tree_allowed(location): return false
+	var at := Vector2(location.x,location.z)
+	var cell := Vector2i(floori(at.x/KEEP_CELL),floori(at.y/KEEP_CELL))
+	for dz in range(-1,2):
+		for dx in range(-1,2):
+			for spot: Vector2 in kept.get(cell+Vector2i(dx,dz),[]):
+				if at.distance_to(spot)<KEEP_GAP: return false
+	return true
+
 # Tea grows in low, clipped rows on the slopes of Mie: two fields beside the climb from the
 # hairpin and one before Spoon, on whichever side is clear of other roads.
 func build_tea_fields() -> void:
@@ -378,6 +411,8 @@ func build_tea_fields() -> void:
 				break
 		for row in range(9):
 			planted_rows.append(["bush",start+row*0.9,side*(34.0+row*2.3),44,1.75,1.05])
+			if row%4==0:
+				for k in range(0,44,4): keep_clear(road(start+row*0.9+k*1.75,side*(34.0+row*2.3)))
 
 # A roller coaster in the amusement park beside the Ferris wheel: a figure of eight on white
 # trestles, its high side crossing over its low side.

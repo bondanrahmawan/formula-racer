@@ -278,7 +278,8 @@ func check_tables() -> void:
 	check(race.menu.report.contains("+2.500") and race.menu.report.contains("fastest lap") and race.menu.report.contains("incl. +5 s"),"race results show gaps, the fastest lap and penalties")
 	var grid: GridContainer = race.menu.details.get_children().filter(func(item: Node) -> bool: return item is GridContainer)[0]
 	var time_cell: Label = grid.get_child(grid.columns*2+2)
-	check(grid.columns==5 and time_cell.horizontal_alignment==HORIZONTAL_ALIGNMENT_RIGHT,"result times line up in a right-aligned column")
+	check(grid.columns==7 and time_cell.horizontal_alignment==HORIZONTAL_ALIGNMENT_RIGHT,"result times line up in a right-aligned column")
+	check(race.menu.report.contains("Top"+race.menu.CELL_BREAK+"km/h") and race.menu.report.contains("Avg"+race.menu.CELL_BREAK+"km/h") and race.menu.report.contains("\t"+race.kmh(race.track.length_m/100.0,1)+"\t"),"race results show each car's top and average speed")
 	race.menu_command("home")
 
 func check_settings() -> void:

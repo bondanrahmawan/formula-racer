@@ -59,6 +59,9 @@ var running_out := []
 # leaving its qualifying and coming back does not roll it again. Empty when none.
 var round_weather := {}
 var last_season := ""
+# The pit boxes' order of teams, from the first box at the pit entry: the latest finished
+# championship's final standings. Empty until a championship has been finished.
+var pit_order := []
 # The player's name in results; empty shows "You".
 var driver_name := ""
 # Per circuit: lap time at every 10 m of the personal-best lap, and best driving-school times.
@@ -208,6 +211,8 @@ func load_driver() -> void:
 	var season_text: Variant = cfg.get_value("championship","last_season","")
 	if season_text is String:
 		last_season = season_text.left(90)
+	var boxes: Variant = cfg.get_value("championship","pit_order",[])
+	pit_order = boxes.duplicate() if boxes is Array and boxes.size()>=2 and Teams.valid(boxes,boxes.size()) else []
 	for course: String in CIRCUITS:
 		var record: Variant = cfg.get_value(course,"best",0.0)
 		if (typeof(record)==TYPE_FLOAT or typeof(record)==TYPE_INT) and is_finite(float(record)) and float(record)>0:
@@ -287,6 +292,7 @@ func _build_driver_config() -> ConfigFile:
 	cfg.set_value("championship","running_out",running_out)
 	cfg.set_value("championship","round_weather",round_weather)
 	cfg.set_value("championship","last_season",last_season)
+	cfg.set_value("championship","pit_order",pit_order)
 	cfg.set_value("driver","name",driver_name)
 	for course: String in CIRCUITS:
 		if course=="mexico": cfg.set_value(course,"grid_aligned",true)
@@ -428,6 +434,17 @@ static func new_places(count := 6) -> Array:
 		row.fill(0)
 		rows.append(row)
 	return rows
+
+# The teams in pit box order for a field of these teams: the latest finished championship's
+# standings, then any team it did not have, in the order given. Without a finished
+# championship, or with standings false, the boxes follow the order given.
+func box_teams(teams: Array, standings := true) -> Array:
+	var order := pit_order.duplicate() if standings else []
+	for team in teams:
+		if not order.has(team): order.append(team)
+	for team in range(Teams.NAMES.size()):
+		if not order.has(team): order.append(team)
+	return order
 
 # Starts a new championship: no points and no finishes.
 func reset_season() -> void:

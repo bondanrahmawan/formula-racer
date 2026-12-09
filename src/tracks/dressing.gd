@@ -230,3 +230,70 @@ func palm_grove(centre: Vector3, radius: float, count: int, random: RandomNumber
 		var width: float = height*Woodland.SPECIES[kind].width
 		track.scenery.add(woodland.models[kind],Transform3D(Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3(width,height,width)),
 			track.forest_floor(at)+Vector3.DOWN*0.25),track.tree_material,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,Color.WHITE,0.0,500.0,kind=="bush")
+
+# Tall covered stands, ten rows deep, on the outside of every bend and about every 120 m down the
+# straights, wherever there is room and level ground and open says the point may be used. They
+# stand up against the sky where low pieces leave the view open. colours are taken in turn; side,
+# when given, says which side a bend's stands go on, by the bend's index.
+func tall_stands(open: Callable, colours: Array, side_of := Callable()) -> void:
+	var k := 0
+	for i in range(track.bends.size()):
+		var bend: Vector2 = track.bends[i]
+		var side: float = side_of.call(i) if side_of.is_valid() else track.outside_of(bend)
+		var s := bend.x-90.0
+		while s<bend.y+30.0:
+			if tall_stand(s,side,open,colours[k%colours.size()]): k += 1
+			s += 30.0
+	for i in range(track.bends.size()):
+		var to: float = track.bends[i+1].x-100.0 if i+1<track.bends.size() else track.length_m-300.0
+		var s: float = track.bends[i].y+60.0
+		while s<to:
+			for side: float in [-1.0,1.0]:
+				if tall_stand(s,side,open,colours[k%colours.size()]):
+					k += 1
+					break
+			s += 120.0
+
+func tall_stand(s: float, side: float, open: Callable, colour: Color) -> bool:
+	var place := frame(s,side*38.0)
+	if not open.call(place.origin) or not allowed(s,side*38.0,place,Vector2(8.0,14.0)) or not level_enough(s,side*30.0,15.0): return false
+	track.grandstand(s,side*30.0,27,10,colour,true,true)
+	claim(place,Vector2(8.0,14.0))
+	return true
+
+# Heights in metres of the trees tree_belts() plants, by species.
+const BELT_HEIGHTS := {"conifer":Vector2(7.0,13.0),"bush":Vector2(1.6,2.8),"broadleaf":Vector2(9.0,16.0),"palm":Vector2(7.0,11.0),
+	"stone_pine":Vector2(6.0,11.0),"poplar":Vector2(14.0,22.0)}
+# Belts of trees along both sides of the lap, one in each band of lanes [near, far], broken into
+# clumps by a slow wave, so the skyline beside the road is never bare for long. Each tree stands
+# on the ground itself, at least margin metres from any road, where open allows and there is room.
+# mix weighs the species, the first one first.
+func tree_belts(seed_value: int, bands: Array, mix: Dictionary, open: Callable, margin: float, step := 7.0) -> void:
+	var random := RandomNumberGenerator.new()
+	random.seed = seed_value
+	var woods := Woodland.new(track,random,track.tree_material)
+	var weights := 0.0
+	for name: String in mix: weights += mix[name]
+	var s := 0.0
+	while s<track.length_m:
+		for side: float in [-1.0,1.0]:
+			for band: Vector2 in bands:
+				if sin(s/37.0+band.x*0.11+side*1.7)+0.6*sin(s/13.0+side)<-0.2: continue
+				var at: Vector3 = track.road(s+random.randf_range(-3.0,3.0),side*random.randf_range(band.x,band.y))
+				at = track.forest_floor(at)
+				if not track.clear_of_road(at,margin) or track.in_pits(at,20.0) or not open.call(at): continue
+				if not room_for(at,Vector2(2.0,2.0),Basis.IDENTITY): continue
+				var roll := random.randf()*weights
+				var kind: String = mix.keys().back()
+				for name: String in mix:
+					roll -= mix[name]
+					if roll<0.0:
+						kind = name
+						break
+				var tall: Vector2 = BELT_HEIGHTS[kind]
+				var height := random.randf_range(tall.x,tall.y)
+				var width: float = height*Woodland.SPECIES[kind].width
+				track.scenery.add(woods.models[kind],Transform3D(Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3(width,height,width)),
+					at+Vector3.DOWN*0.25),track.tree_material,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,Color.WHITE,0.0,0.0,kind=="bush")
+				claim(Transform3D(Basis.IDENTITY,at),Vector2(2.0,2.0))
+		s += step

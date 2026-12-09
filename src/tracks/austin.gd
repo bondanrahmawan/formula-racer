@@ -181,7 +181,18 @@ func build_scenery() -> void:
 	build_tower()
 	build_hillside_crowd()
 	build_amphitheatre()
+	# Tall covered stands round the lap, before the rest of the dressing takes the ground.
+	gather_boxes(self)
+	var stands := Dressing.new(self)
+	stands.mark_taken()
+	stands.tall_stands(tree_allowed,[STAND_RED,STAND_BLUE])
 	build_dressing()
+	# Belts of live oak and Ashe juniper behind the tyre walls and farther out on the prairie, so
+	# trees stand against the sky all round the lap.
+	gather_boxes(self)
+	var belts := Dressing.new(self)
+	belts.mark_taken()
+	belts.tree_belts(2015,[Vector2(35.0,55.0),Vector2(75.0,105.0)],{"broadleaf":0.62,"conifer":0.38},tree_allowed,28.0)
 	# Clumps of live oak and Ashe juniper on the prairie.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2012

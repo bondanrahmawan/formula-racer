@@ -262,8 +262,12 @@ func on_land(location: Vector3) -> bool:
 func tree_allowed(location: Vector3) -> bool:
 	return on_land(location) and not Dressing.in_crowd(crowd_ground,Vector2(location.x,location.z))
 
+# Suburbs stand on land between SUBURB_GAP and SUBURB_REACH metres from the road: past the park,
+# and no farther than the view from the road reaches them.
+const SUBURB_GAP := 200.0
+const SUBURB_REACH := 600.0
 func town_allowed(location: Vector3) -> bool:
-	return on_land(location)
+	return on_land(location) and clear_of_road(location,SUBURB_GAP) and not clear_of_road(location,SUBURB_REACH)
 
 # Concrete walls stand where the tyre walls would on a permanent circuit.
 func build_barriers() -> void:
@@ -290,7 +294,29 @@ func build_scenery() -> void:
 		crowd_spots.append(road(middle,outside*36)+Vector3.UP*3.0)
 	# A large screen beyond the outside of Turn 1 marks the end of the main straight.
 	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
+	# Tall covered stands round the lap, before the rest of the dressing takes the ground.
+	gather_boxes(self)
+	var stands := Dressing.new(self)
+	stands.mark_taken()
+	stands.tall_stands(park_open,[STAND_BLUE,STAND_GOLD])
 	build_dressing()
+	# Belts of the park's elms and gums close behind the walls and farther out, so trees stand
+	# over the walls' catch fences all round the lap.
+	gather_boxes(self)
+	var belts := Dressing.new(self)
+	belts.mark_taken()
+	belts.tree_belts(1954,[Vector2(28.0,45.0),Vector2(65.0,95.0)],{"broadleaf":0.8,"conifer":0.12,"palm":0.08},tree_allowed,22.0)
+	# The houses and apartment blocks of Middle Park, Albert Park, South Melbourne and St Kilda
+	# round the park's edge, kept back from the road so the parkland stays open in front of them.
+	var suburbs := Town.new(self,1995)
+	suburbs.wall_colours = [Color("#e8dfd0"),Color("#d9c7b0"),Color("#c98f72"),Color("#efe9df"),Color("#b7a48e"),Color("#d6d1c8")]
+	suburbs.pitched_share = 0.5
+	suburbs.roof_colour = Color("#7a5546")
+	suburbs.empty_share = 0.2
+	suburbs.floors = Vector2i(2,4)
+	suburbs.tall_share = 0.15
+	suburbs.tall_floors = Vector2i(8,20)
+	suburbs.build()
 	# The towers of the city centre about 3 km to the north, the tallest about 300 m; the office
 	# and apartment towers along St Kilda Road beyond the park's eastern edge; and the low blocks
 	# of South Melbourne and St Kilda to the west and south.

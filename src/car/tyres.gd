@@ -12,7 +12,7 @@ const GRIP: Array[float] = [1.0,0.96,0.88,0.80]
 const WEAR: Array[float] = [1.0,0.50,1.4,2.0]
 const COLOURS := [Color("#ed3649"),Color("#e9e6d9"),Color("#3fae49"),Color("#2a7fd4")]
 # Observed soft wear on a clean lap. Stint estimates end where the grip drop steepens.
-const CLEAN_LAP_WEAR := 0.17
+const CLEAN_LAP_WEAR := 0.14
 const CLIFF := 0.70
 # Water on the road, from 0 (dry) to 1 (standing water): the grip each compound loses at full
 # water, and how fast that loss arrives (a power of the water share; below 1 it comes early).

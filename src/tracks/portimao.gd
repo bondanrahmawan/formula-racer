@@ -141,7 +141,18 @@ func build_scenery() -> void:
 		grandstand(LINE-290+section*29,-18,27.5,6 if section%3==1 else 5,Color("#d2232a") if section%2==0 else Color("#1f5aa6"),true)
 	crowd_spots.append(road(LINE-120,-26)+Vector3.UP*3.0)
 	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
+	# Tall covered stands round the lap, before the rest of the dressing takes the ground.
+	gather_boxes(self)
+	var stands := Dressing.new(self)
+	stands.mark_taken()
+	stands.tall_stands(tree_allowed,[STAND_RED,STAND_BLUE])
 	build_dressing()
+	# Belts of umbrella pine and cork oak behind the tyre walls and farther out on the hills, so
+	# trees stand against the sky all round the lap.
+	gather_boxes(self)
+	var belts := Dressing.new(self)
+	belts.mark_taken()
+	belts.tree_belts(2011,[Vector2(30.0,50.0),Vector2(70.0,100.0)],{"stone_pine":0.45,"broadleaf":0.55},tree_allowed,25.0)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2008
 	# Umbrella pines, cork oaks and eucalyptus on the dry hills.

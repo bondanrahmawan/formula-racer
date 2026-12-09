@@ -1304,21 +1304,48 @@ func build_pit_surface(chalk: Color) -> void:
 			for v: Vector3 in [b,b+inward,e,e,b+inward,e+end_inward]:
 				border.set_normal(Vector3.UP)
 				border.add_vertex(v+Vector3.UP*0.027)
-	# The player uses the gold box.
+	# The player's box is marked gold over its grey (mark_player_box()).
 	for i in range(11):
 		var s := LINE+pit_from+pit_box_at(i)
 		var near := PIT_BOX-1.4
 		var far := PIT_EDGE-0.15
-		var box_color := Color("#c99a45") if i==0 else Color("#666b6f")
-		pit_ribbon(s-3.0,s+3.0,near,far,0.018,box_color)
+		pit_ribbon(s-3.0,s+3.0,near,far,0.018,Color("#666b6f"))
 		pit_ribbon(s+1.5,s+1.75,near+0.25,near+1.1,0.027,chalk)
 		pit_ribbon(s+1.5,s+1.75,far-1.1,far-0.25,0.027,chalk)
 		pit_ribbon(s-3.0,s-2.85,near,far,0.024,chalk)
 		pit_ribbon(s+2.85,s+3.0,near,far,0.024,chalk)
 		pit_ribbon(s-3.0,s+3.0,near,near+0.15,0.024,chalk)
+	build_pit_lines(chalk)
 
+# The painted lines where the pit lane leaves and rejoins the road, along the inside edge of a
+# pitting car's path through each taper: they run from the road to the end of the pit wall.
+func build_pit_lines(chalk: Color) -> void:
+	var span := pit_length()
+	var key := [chalk,"pit lines"]
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	surface.set_material(material(chalk))
+	batches[key] = surface
+	for part: Vector2 in [Vector2(pit_taper*0.2,pit_taper),Vector2(span-pit_taper,span-pit_taper*0.2)]:
+		var d := part.x
+		while d<part.y-0.01:
+			var e := minf(d+1.0,part.y)
+			var corners: Array[Vector3] = []
+			for at: float in [d,e]:
+				var lane := absf(pit_lane_at(at))-1.6
+				var s := LINE+pit_from+at
+				corners.append(road(s,(lane-0.1)*pit_side))
+				corners.append(road(s,(lane+0.1)*pit_side))
+			for v: Vector3 in [corners[0],corners[1],corners[2],corners[1],corners[3],corners[2]]:
+				surface.set_normal(Vector3.UP)
+				surface.add_vertex(v+Vector3.UP*0.03)
+			d = e
+
+# The garage row, with each team's stand on the pit wall in front of its box. paint_teams()
+# dresses them, and the paddock trucks, in the colours of the teams using the boxes.
+var garages: Node3D
 func build_pit_garages(accent: Color) -> void:
-	var garages := preload("res://src/tracks/pit_garages.gd").new()
+	garages = preload("res://src/tracks/pit_garages.gd").new()
 	garages.name = "PitGarages"
 	add_child(garages)
 	var width := pit_box_at(1)-pit_box_at(0)-0.35
@@ -1327,7 +1354,83 @@ func build_pit_garages(accent: Color) -> void:
 		var side := across(s)*pit_side
 		var frame := Transform3D(Basis(side,Vector3.UP,side.cross(Vector3.UP)),road(s,(PIT_EDGE+0.65)*pit_side))
 		garages.bay(frame,width,i,accent)
+		garages.stand(Transform3D(frame.basis,road(s,PIT_WALL*pit_side)),i,accent)
 	garages.finish()
+
+# teams lists the team using each box, from the first box at the pit entry.
+func paint_teams(teams: Array) -> void:
+	if garages!=null: garages.paint_teams(teams)
+
+# The gold floor of the player's box, between the chalk lines of box slot.
+var player_box: MeshInstance3D
+func mark_player_box(slot: int) -> void:
+	var near := PIT_BOX-1.4
+	var far := PIT_EDGE-0.15
+	if player_box==null:
+		player_box = MeshInstance3D.new()
+		player_box.name = "PlayerBox"
+		player_box.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(player_box)
+	# On the lane's own surface, as the grey box floors are, between them and the chalk.
+	var s := LINE+pit_from+pit_box_at(slot)
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	surface.set_material(material(Color("#c99a45")))
+	var a := road(s-3.0,near*pit_side)
+	var b := road(s-3.0,far*pit_side)
+	var c := road(s+3.0,near*pit_side)
+	var e := road(s+3.0,far*pit_side)
+	for v: Vector3 in [a,b,c,b,e,c]:
+		surface.set_normal(Vector3.UP)
+		surface.add_vertex(v+Vector3.UP*0.021)
+	player_box.mesh = surface.commit()
+
+# The light at the end of the pit lane: red while it is closed, before a race start, green
+# while it is open.
+var exit_light: Node3D
+var exit_lamps: Array[MeshInstance3D] = []
+var exit_open := true
+const EXIT_COLOURS := [[Color("#ff352b"),Color("#3a1715")],[Color("#39ee87"),Color("#13301f")]]
+func build_pit_exit_light() -> void:
+	var s := LINE+pit_to-pit_taper
+	exit_light = Node3D.new()
+	exit_light.name = "PitExitLight"
+	add_child(exit_light)
+	# Kept out of the scenery batch: its lamps change colour.
+	surface_roots.append(exit_light)
+	exit_light.position = road(s,(PIT_EDGE+0.9)*pit_side)
+	exit_light.rotation.y = atan2(-direction(s).x,-direction(s).z)
+	for part: Array in [[Vector3(0,1.5,0),Vector3(0.16,3.0,0.16),Color("#717974")],[Vector3(0,3.2,0),Vector3(0.34,0.8,0.26),Color("#1b2226")]]:
+		var piece := MeshInstance3D.new()
+		var mesh := BoxMesh.new()
+		mesh.size = part[1]
+		mesh.material = material(part[2])
+		piece.mesh = mesh
+		piece.position = part[0]
+		exit_light.add_child(piece)
+	for k in range(2):
+		var lamp := MeshInstance3D.new()
+		var mesh := BoxMesh.new()
+		mesh.size = Vector3(0.22,0.22,0.05)
+		lamp.mesh = mesh
+		lamp.position = Vector3(0,3.38-k*0.34,0.14)
+		exit_light.add_child(lamp)
+		exit_lamps.append(lamp)
+		for lit in [true,false]:
+			var mat := StandardMaterial3D.new()
+			mat.albedo_color = EXIT_COLOURS[k][0 if lit else 1]
+			if lit: mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			exit_materials.append(mat)
+	exit_open = false
+	set_pit_exit_open(true)
+
+# Lit and unlit materials for the red lamp, then the green one.
+var exit_materials: Array[StandardMaterial3D] = []
+func set_pit_exit_open(open: bool) -> void:
+	if open==exit_open or exit_lamps.is_empty(): return
+	exit_open = open
+	for k in range(2):
+		exit_lamps[k].material_override = exit_materials[k*2+(0 if (k==1)==open else 1)]
 
 func build_pit_wall() -> void:
 	var span := pit_length()
@@ -1343,6 +1446,7 @@ func build_pit_wall() -> void:
 	sign_at(LINE+pit_from+pit_taper,18.5*pit_side,"%d" % roundi(PIT_SPEED*3.6),2.0,1.2)
 	# Clear of the pit lane's paved edge: the sign is 4.8 m wide.
 	sign_at(LINE+pit_to-pit_taper*0.4,19.2*pit_side,"PIT EXIT",4.8,1.25)
+	build_pit_exit_light()
 
 # Gives a scenery piece a collision body that damages the cars that hit it.
 # A street circuit's catch fence: chain-link panels height metres tall standing on a wall's top

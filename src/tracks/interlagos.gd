@@ -157,12 +157,23 @@ func build_scenery() -> void:
 	build_climb(dressing)
 	build_corner_stands()
 	build_neighbourhoods()
+	# Tall stands round the bends and along the straights, off the crowded banks.
+	keep_banks_clear()
+	gather_boxes(self)
+	var stands := Dressing.new(self)
+	stands.mark_taken()
+	stands.tall_stands(dressing_open,[Color("#e0b23a"),Color("#488369")])
 	# Taken again, so the crowds and the infield keep off the new stands and houses.
 	gather_boxes(self)
 	dressing = Dressing.new(self)
 	dressing.mark_taken()
 	build_bank_crowds(dressing)
 	dressing.fill_infield(1944,func(at: Vector3) -> bool: return lake_reach(Vector2(at.x,at.z))>=1.7)
+	# Belts of trees behind the stands and the infield, last, so they find the ground left.
+	gather_boxes(self)
+	var belts := Dressing.new(self)
+	belts.mark_taken()
+	belts.tree_belts(1940,[Vector2(30.0,50.0),Vector2(70.0,100.0)],{"broadleaf":0.7,"palm":0.15,"conifer":0.15},dressing_open,25.0)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1940
 	tree_mix = {"broadleaf":0.7,"palm":0.2,"conifer":0.1}
@@ -233,6 +244,35 @@ func build_lake() -> void:
 func tree_allowed(location: Vector3) -> bool:
 	return lake_reach(Vector2(location.x,location.z))>1.25
 
+# The crowds on the grass banks are instanced people the dressing cannot see, so the ground they
+# stand on is noted here, filed by KEEP_CELL square, and the tall stands and tree belts keep off it.
+const BANK_PATCHES := [[2170.0,2290.0],[2340.0,2450.0],[2520.0,2610.0],[2650.0,2760.0]]
+const KEEP_CELL := 32.0
+const KEEP_GAP := 10.0
+var kept := {}
+func keep_banks_clear() -> void:
+	for patch: Array in BANK_PATCHES:
+		var s: float = patch[0]
+		while s<=patch[1]:
+			var depth := 20.0
+			while depth<=66.0:
+				var at := road(s,-depth)
+				var key := Vector2i(floori(at.x/KEEP_CELL),floori(at.z/KEEP_CELL))
+				if not kept.has(key): kept[key] = []
+				kept[key].append(Vector2(at.x,at.z))
+				depth += 6.0
+			s += 6.0
+
+func dressing_open(location: Vector3) -> bool:
+	if not tree_allowed(location): return false
+	var at := Vector2(location.x,location.z)
+	var cell := Vector2i(floori(at.x/KEEP_CELL),floori(at.y/KEEP_CELL))
+	for dz in range(-1,2):
+		for dx in range(-1,2):
+			for spot: Vector2 in kept.get(cell+Vector2i(dx,dz),[]):
+				if at.distance_to(spot)<KEEP_GAP: return false
+	return true
+
 # The climb from Junção to the pits: a concrete wall with a catch fence and boards on the
 # outside, a run of stands behind it and houses up the slope beyond them.
 const Dressing := preload("res://src/tracks/dressing.gd")
@@ -286,7 +326,7 @@ func bank_surface(at: Vector3, s: float) -> Vector3:
 func build_bank_crowds(dressing: Dressing) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1943
-	for patch: Array in [[2170.0,2290.0],[2340.0,2450.0],[2520.0,2610.0],[2650.0,2760.0]]:
+	for patch: Array in BANK_PATCHES:
 		var s: float = patch[0]
 		while s<patch[1]:
 			var depth := 22.0

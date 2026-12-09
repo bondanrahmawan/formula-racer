@@ -92,9 +92,16 @@ const RIVAL_LAP_FACTOR := 1.03
 const FUEL_PER_LAP_KG := 6.0
 const Tyres := preload("res://src/car/tyres.gd")
 const CarSetup := preload("res://src/car/car_setup.gd")
-const WEAR_PER_LAP := 0.30
-# Seconds stationary in the box while four new tyres go on.
+const WEAR_PER_LAP := 0.26
+# Seconds stationary in the box while four new tyres go on, give or take PIT_SPREAD.
 const PIT_SERVICE := 2.6
+const PIT_SPREAD := Vector2(-0.2,0.3)
+# About one stop in ten is slow: one wheel takes this many extra seconds.
+const SLOW_STOP_CHANCE := 0.1
+const SLOW_STOP := Vector2(1.0,3.5)
+# A car stays in its box until no car coming down the pit lane would reach it within this many
+# seconds.
+const RELEASE_GAP := 2.0
 # A stop also fits a new nose and front wing when the old one has this much damage or more,
 # which adds WING_CHANGE seconds at the box.
 const WING_CHANGE := 7.0
@@ -114,6 +121,15 @@ var pit_called: Array[bool] = []
 var pit_timer := PackedFloat32Array()
 # Each car's stop length in seconds, with the wing change when one is due.
 var pit_total := PackedFloat32Array()
+# How far this stop's work runs over or under PIT_SERVICE, the slow wheel's share of it and
+# which wheel that is, and whether the stop fits a new wing.
+var pit_extra := PackedFloat32Array()
+var pit_delay := PackedFloat32Array()
+var pit_slow_wheel := PackedInt32Array()
+var pit_wing := PackedByteArray()
+var pit_rng := RandomNumberGenerator.new()
+# Each car's pit box, counted from the first box at the pit entry (Profile.box_teams()).
+var pit_slot := PackedInt32Array()
 var tyre_metres := PackedFloat32Array()
 # Penalties: seconds added to the race time, and how many times off the track earn the first.
 const PENALTY_SECONDS := 5.0
@@ -327,6 +343,8 @@ var cached_qualifying_start := NAN
 var pause_layer := CanvasLayer.new()
 var pause_shot := TextureRect.new()
 var results_backdrop: Texture2D = null
+# The podium still beside the results is shown at full brightness, without the menu's tint.
+const PODIUM_TINT := Color("#10282e00")
 var world_frozen := false
 var frozen_car_vis: Array[bool] = []
 var window_focused := true
@@ -439,10 +457,27 @@ func _ready() -> void:
 		menu.notice = interrupted
 		menu.show_page("home")
 
+# Gives each car its team's pit box and dresses the garages to match. The boxes follow the latest
+# finished championship's standings; online they follow the shared grid, so that every computer
+# puts each car in the same box.
+func assign_boxes() -> void:
+	var order: Array = profile.box_teams(team_ids,not online_setup.has("teams"))
+	pit_slot.resize(team_ids.size())
+	for i in range(team_ids.size()): pit_slot[i] = order.find(team_ids[i])
+	if is_instance_valid(track):
+		track.paint_teams(order)
+		track.mark_player_box(pit_slot[0])
+
+# Metres into the pit lane of car i's box.
+func box_of(i: int) -> float:
+	return track.pit_box_at(pit_slot[i] if i<pit_slot.size() else i)
+
 func configure_grid() -> void:
 	var teams: Array = profile.season_teams if championship else Teams.entrants(profile.options.team,profile.options.grid_size)
 	if online_setup.has("teams"): teams = online_setup.teams
-	if team_ids == teams: return
+	if team_ids == teams:
+		assign_boxes()
+		return
 	team_ids = teams.duplicate()
 	while car_pool.size()<teams.size():
 		var car := Car.new()
@@ -500,6 +535,9 @@ func configure_grid() -> void:
 	pit_timer.resize(cars.size())
 	pit_total.resize(cars.size())
 	pit_called.resize(cars.size())
+	for list in [pit_extra,pit_delay,pit_slow_wheel,pit_wing]: list.resize(cars.size())
+	events.prepare(team_ids)
+	assign_boxes()
 	tyre_metres.resize(cars.size())
 	rival_bias.resize(cars.size())
 	lap_pace.resize(cars.size())
@@ -542,6 +580,7 @@ func load_course(script: GDScript) -> void:
 	guide_key = ""
 	refresh_guide()
 	build_crowd()
+	if not team_ids.is_empty(): assign_boxes()
 
 # The guide and the school targets use the player's plan for the current weather.
 func refresh_guide() -> void:
@@ -800,6 +839,7 @@ func end_podium() -> void:
 	podium.stop()
 	bay.hide()
 	camera.environment = null
+	menu.backdrop.color = PODIUM_TINT
 	menu.show_page("results")
 	apply_frame_limit()
 
@@ -1062,6 +1102,11 @@ func reset_grid() -> void:
 	pit_called.fill(false)
 	pit_timer.fill(0.0)
 	pit_total.fill(PIT_SERVICE)
+	pit_extra.fill(0.0)
+	pit_delay.fill(0.0)
+	pit_slow_wheel.fill(-1)
+	pit_wing.fill(0)
+	pit_rng.seed = 2611
 	tyre_metres.fill(0.0)
 	pace_rng.seed = 2026
 	message = ""
@@ -1464,13 +1509,14 @@ func show_qualifying(final: bool) -> void:
 	var place := grid_order.find(0)+1
 	var own: float = qualifying_times.get(0,0.0)
 	menu.summary = "Grid position P%d%s    ·    %s" % [place,"" if final else " provisional",Profile.clock_time(own) if own>0 else "No valid lap"]
-	var rows := PackedStringArray(["Pos\tDriver\tLap"])
+	var rows := PackedStringArray(["Pos\tDriver\tLap"+speed_headings()])
 	for position in range(grid_order.size()):
 		var i := grid_order[position]
 		var t: float = qualifying_times.get(i,0.0)
 		var shown := Profile.clock_time(t) if t>0 else "No time"
 		if t<=0 and not final and not qualifying_done[i]: shown = "On track" if cars[i].visible else "In the pits"
-		rows.append("%d\t%s\t%s" % [position+1,driver_name(i),shown])
+		# The average is over the qualifying lap.
+		rows.append("%d\t%s\t%s\t%s\t%s" % [position+1,driver_name(i),shown,kmh(clocks[i].top_speed),kmh(track.length_m/t if t>0 else 0.0,1)])
 	menu.report = "\n".join(rows)
 
 # The driver's qualifying is over: a clean lap, or a retirement. The car leaves the track and
@@ -2215,7 +2261,7 @@ func call_pit() -> void:
 func update_pit(i: int, dt: float) -> void:
 	var car := cars[i]
 	var d := track.pit_approach(car.s)
-	var box := track.pit_box_at(i)
+	var box := box_of(i)
 	match pit_phase[i]:
 		0:
 			if pit_called[i] and d>-160.0 and d<10.0:
@@ -2226,23 +2272,34 @@ func update_pit(i: int, dt: float) -> void:
 		1:
 			if (box-d<1.5 and car.speed<1.5) or box-d<-2.0:
 				pit_phase[i] = 2
-				pit_total[i] = PIT_SERVICE+(WING_CHANGE if car.front_wing>=WING_CHANGE_FROM else 0.0)
+				pit_wing[i] = 1 if car.front_wing>=WING_CHANGE_FROM else 0
+				pit_delay[i] = 0.0
+				pit_slow_wheel[i] = -1
+				if pit_rng.randf()<SLOW_STOP_CHANCE:
+					pit_delay[i] = pit_rng.randf_range(SLOW_STOP.x,SLOW_STOP.y)
+					pit_slow_wheel[i] = pit_rng.randi_range(0,3)
+				pit_extra[i] = pit_rng.randf_range(PIT_SPREAD.x,PIT_SPREAD.y)+pit_delay[i]
+				pit_total[i] = PIT_SERVICE+pit_extra[i]+(WING_CHANGE if pit_wing[i] else 0.0)
 				pit_timer[i] = pit_total[i]
 			elif d>track.pit_length():
 				pit_phase[i] = 0
 		2:
+			var working := pit_timer[i]>0.0
 			pit_timer[i] -= dt
-			if pit_timer[i]<=0.0:
+			if working and pit_timer[i]<=0.0:
 				car.fit_new_tyres(next_compound[i])
-				var wing := car.front_wing>=WING_CHANGE_FROM
+				var wing := pit_wing[i]==1
 				if wing: car.repair_front_wing()
 				tyre_metres[i] = 0.0
 				clocks[i].stops += 1
-				pit_phase[i] = 3
 				if i==0:
 					mark_running_round()
 					refresh_guide()
-					notify_driver("New %s tyres%s · %.1f s stop" % [Tyres.NAMES[car.compound].to_lower()," and front wing" if wing else "",pit_total[i]])
+					notify_driver("New %s tyres%s · %.1f s%s" % [Tyres.NAMES[car.compound].to_lower()," and front wing" if wing else "",pit_total[i]," · slow stop" if pit_delay[i]>0.0 else " stop"])
+			# The crew holds the car while another comes down the lane.
+			if pit_timer[i]<=0.0 and release_clear(i):
+				pit_phase[i] = 3
+				if i==0 and pit_timer[i]<-0.3: notify_driver("Released · held %.1f s for traffic" % -pit_timer[i])
 		3:
 			if d>=track.pit_length()-1.0 or d<-1.0:
 				pit_phase[i] = 0
@@ -2250,12 +2307,29 @@ func update_pit(i: int, dt: float) -> void:
 				rival_bias[i] = car.lane-line_for(i,car.s+clampf(5+car.speed*0.37,6,30))
 				if i==0: notify_driver("Pit exit")
 
+# Whether car i may leave its box: no car coming down the pit lane behind it, and not going to
+# stop at a box before this one, is alongside or would reach it within RELEASE_GAP seconds.
+func release_clear(i: int) -> bool:
+	var box := box_of(i)
+	for j in range(cars.size()):
+		var other := cars[j]
+		if j==i or not other.visible or other.speed<1.0: continue
+		var d := track.pit_approach(other.s)
+		if d<-30.0 or d>box+4.0: continue
+		# Only cars in the pit lane: cars racing down the straight beside it pass on the road.
+		if is_remote(j):
+			if other.lane*track.pit_side<Track.PIT_WALL+0.5: continue
+		elif pit_phase[j]==0 or (pit_phase[j]==1 and box_of(j)<box-1.0): continue
+		var behind := box-d
+		if behind<8.0 or behind/minf(other.speed,Track.PIT_SPEED)<RELEASE_GAP: return false
+	return true
+
 # Drives a car through the pit lane: the fast lane at the limit, the box lane at its box.
 func pit_input(i: int) -> Vector3:
 	var car := cars[i]
 	if pit_phase[i]==2: return Vector3(0,0,1)
 	var d := track.pit_approach(car.s)
-	var box := track.pit_box_at(i)
+	var box := box_of(i)
 	var span := track.pit_length()
 	var lookahead := clampf(4.0+car.speed*0.35,5.0,16.0)
 	var ahead := d+lookahead
@@ -2649,6 +2723,8 @@ func score_round(round: int, finish_order: Array, retired: bool, out := [], deta
 	if round>=Profile.SEASON.size():
 		var table := standings()
 		profile.last_season = "Last championship    P%d · %d points" % [table.find(0)+1,profile.season_points[0]]
+		# Next season the champions take the first pit box, and so on down the standings.
+		profile.pit_order = table.map(func(i: int) -> int: return int(profile.season_teams[i]))
 		profile.season_round = 0
 	else:
 		profile.season_round = round+1
@@ -2722,6 +2798,8 @@ func update_progress(i: int,dt: float) -> void:
 		retire_car(i)
 	if clock.out_of_race() or countdown>0:
 		return
+	# From the velocity, which a car driven on another computer takes from the network too.
+	clock.top_speed = maxf(clock.top_speed,car.linear_velocity.dot(car.global_transform.basis.z))
 	if mode=="race":
 		if own: radio.observe(outside)
 		tyre_metres[i] += car.speed*dt
@@ -2921,7 +2999,8 @@ func _physics_process(dt: float) -> void:
 				var under_roof := 1.0-smoothstep(10.0,12.0,absf(car.lane))
 				car.set_tunnel_echo(track.tunnel_cover(car.s)*under_roof)
 			car.update_audio(track.has_curb(car.s),dt,int(profile.options.camera)==1,camera.global_position)
-	events.service(track,cars[0],pit_phase[0],pit_timer[0],pit_total[0],dt,float(profile.options.effects))
+	events.service(self,dt,float(profile.options.effects))
+	track.set_pit_exit_open(not session_active or countdown<=0)
 	var finish_s := track.sprint_finish if mode=="sprint" else Track.LINE
 	if (mode=="race" and clocks[0].lap>=race_laps or mode=="sprint") and (finished or fposmod(finish_s-cars[0].s,track.length_m)<160):
 		events.flag.visible = true
@@ -3077,7 +3156,9 @@ func trial_debrief() -> String:
 	var rows := PackedStringArray()
 	rows.append("Session best    "+Profile.clock_time(clock.session_best))
 	rows.append("Personal best    "+Profile.clock_time(profile.best))
+	if clock.top_speed>0: rows.append("Top speed    %s km/h" % kmh(clock.top_speed))
 	if clock.session_best<=0: return "\n".join(rows)
+	rows.append("Average speed on your best lap    %s km/h" % kmh(track.length_m/clock.session_best,1))
 	var ideal := clock.ideal_lap()
 	if ideal>0 and ideal<clock.session_best-0.0005: rows.append("Ideal lap from your best sectors    "+Profile.clock_time(ideal))
 	var reference := trace_sectors(trial_reference,trial_reference_best) if trial_reference.size()>0 else PackedFloat32Array()
@@ -3119,6 +3200,15 @@ func stretch(first_bin: int, bins: int) -> String:
 	var where := "%.1f to %.1f km" % [from_d/1000.0,to_d/1000.0]
 	return corner+"  ·  "+where if corner!="" else where
 
+# The headings of the top and average speed columns, the unit on a second line to keep them narrow.
+func speed_headings() -> String:
+	return "\tTop"+menu.CELL_BREAK+"km/h\tAvg"+menu.CELL_BREAK+"km/h"
+
+# A speed in metres a second as km/h, to the given decimals; blank when there is none.
+func kmh(metres_a_second: float, decimals := 0) -> String:
+	if metres_a_second<=0: return ""
+	return ("%."+str(decimals)+"f") % (metres_a_second*3.6)
+
 func update_results() -> void:
 	var rows := PackedStringArray()
 	var order := ordered_grid()
@@ -3131,7 +3221,7 @@ func update_results() -> void:
 		if lap>0 and (fastest<=0 or lap<fastest):
 			fastest = lap
 			fastest_driver = i
-	rows.append("Pos\tDriver\tTime"+("\tBest lap" if racing else "")+"\t")
+	rows.append("Pos\tDriver\tTime"+("\tBest lap" if racing else "")+speed_headings()+"\t")
 	for place in range(order.size()):
 		var i := order[place]
 		var t := clocks[i].total_time()
@@ -3147,12 +3237,17 @@ func update_results() -> void:
 			else: status = "Lap %d of %d" % [clampi(clocks[i].lap,1,race_laps),race_laps]
 		# Notes stack in the last column, one to a line, so the table stays narrow.
 		var notes := PackedStringArray()
-		if t<0 and not clocks[i].retired.is_empty(): notes.append(RETIRE_REASONS[clocks[i].retired])
+		if t<0 and not clocks[i].retired.is_empty():
+			# The reason's last word on a line of its own.
+			var reason: String = RETIRE_REASONS[clocks[i].retired]
+			var cut := reason.rfind(" ")
+			notes.append(reason.substr(0,cut)+menu.CELL_BREAK+reason.substr(cut+1) if cut>0 else reason)
 		if clocks[i].penalty>0: notes.append("incl. +%d s" % roundi(clocks[i].penalty))
 		if clocks[i].stops>0: notes.append("%d %s" % [clocks[i].stops,"stop" if clocks[i].stops==1 else "stops"])
 		if racing and i==fastest_driver: notes.append("fastest lap")
 		var row := "%d\t%s\t%s" % [place+1,driver_name(i),status]
 		if racing: row += "\t"+(Profile.clock_time(clocks[i].fastest_lap()) if clocks[i].fastest_lap()>0 else "")
+		row += "\t"+kmh(clocks[i].top_speed)+"\t"+kmh(clocks[i].average_speed(track.length_m),1)
 		rows.append(row+"\t"+menu.CELL_BREAK.join(notes))
 	if racing and clocks[0].lap_times.size()>1:
 		var laps := PackedStringArray()
@@ -3396,7 +3491,8 @@ func refresh_hud() -> void:
 		var tread := 1.0-(player.wear[0]+player.wear[1]+player.wear[2]+player.wear[3])*0.25
 		condition += ("     " if not condition.is_empty() else "")+"%s %d%% %s     FUEL %.1f KG" % [Tyres.SHORT_NAMES[player.compound],roundi(tread*100.0),temperatures,player.fuel]
 		if clock.penalty>0: condition += "     PENALTY +%d S" % roundi(clock.penalty)
-		if pit_phase[0]==2: condition += "     FIT %s%s %.1f S" % [Tyres.SHORT_NAMES[next_compound[0]]," + WING" if pit_total[0]>PIT_SERVICE else "",maxf(pit_timer[0],0.0)]
+		if pit_phase[0]==2 and pit_timer[0]<=0.0: condition += "     HOLD · CAR IN PIT LANE"
+		elif pit_phase[0]==2: condition += "     FIT %s%s %.1f S" % [Tyres.SHORT_NAMES[next_compound[0]]," + WING" if pit_wing[0] else "",pit_timer[0]]
 		elif pit_phase[0]>0: condition += "     PIT LANE 80 KM/H" if track.pit_approach(player.s)>=track.pit_taper*0.5 else "     PIT ENTRY"
 		elif pit_called[0]: condition += "     BOX "+Tyres.SHORT_NAMES[next_compound[0]]
 		elif (tread<0.45 or player.needs_repair() or (control.state!=RaceControl.GREEN and tread<0.70) or not tyre_suits(player.compound)) and clock.lap<race_laps: condition += "     %s  PIT" % profile.binding_name("pads" if hud.using_pad else "keys","pit")
@@ -3421,6 +3517,7 @@ func replay_finished() -> void:
 			freeze_world(false)
 			pause_shot.texture = results_backdrop
 			pause_layer.visible = true
+			menu.backdrop.color = PODIUM_TINT
 		else:
 			freeze_world()
 	menu.show_page(replay_page)

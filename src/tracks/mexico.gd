@@ -191,7 +191,12 @@ func build_scenery() -> void:
 	build_canal()
 	build_palacio()
 	build_colonia()
+	# Tall stands round the bends and along the straights, then belts of park trees behind them.
+	gather_boxes(self); var stands := Dressing.new(self); stands.mark_taken()
+	stands.tall_stands(tree_allowed,[STAND_GREEN,STAND_RED])
 	build_dressing()
+	gather_boxes(self); var belts := Dressing.new(self); belts.mark_taken()
+	belts.tree_belts(1986,[Vector2(30.0,50.0),Vector2(70.0,100.0)],{"broadleaf":0.65,"conifer":0.35},tree_allowed,25.0)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1962
 	tree_mix = {"broadleaf":0.6,"conifer":0.25,"palm":0.15}
