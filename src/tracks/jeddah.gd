@@ -1,4 +1,4 @@
-extends "res://src/tracks/hill_track.gd"
+extends "res://src/tracks/mapped_city.gd"
 
 # Jeddah Corniche Circuit: projected longitude/latitude in metres, rotated to put the start/finish straight along -Z.
 # https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/sa-2021.geojson
@@ -69,6 +69,10 @@ const FENCE_HEIGHT := 3.5
 const WALL := 11.4
 # The sea begins this far to the right of the return leg's centreline.
 const SHORE := 70.0
+const Map := preload("res://src/tracks/jeddah_map.gd")
+# Wall colours of the mapped buildings: coastal ivory stucco, modern pit/paddock concrete,
+# reflective Red Sea glass hotels/towers, and warm Arabian sandstone of the Ash Shati district.
+const FACADES := [Color("#e8e2d5"),Color("#cfd6dc"),Color("#425c6e"),Color("#d4c3a3")]
 
 func build_layout() -> void:
 	# True north on the game plane, from fitting the map to its surveyed route.
@@ -80,22 +84,33 @@ func build_layout() -> void:
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
 	setup_wing = 9
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	# Real Formula 1 sectors: Sector 1 ends exiting the banked Turn 13 hairpin onto the return
+	# sweeps, Sector 2 ends approaching the high-speed Turn 22/23 chicane.
+	sector_splits = Vector2(bends[12].y+60.0-LINE,bends[21].x-60.0-LINE)/length_m
 	pit_from = -300.0
 	pit_to = 165.0
 	pit_box_from = -150.0
 	# The pit lane runs on the left of the start straight, inside the lap.
 	pit_side = -1.0
 	apply_profile([Vector2(0,HEIGHT),Vector2(LAP_METRES*0.5,HEIGHT),Vector2(LAP_METRES,HEIGHT)],LAP_METRES)
-	apply_banking([[bends[12].x,bends[12].y,TURN_13_BANK]])
+	# Turn 13's iconic 12-degree banking, plus subtle 2-degree camber on key sweeping bends.
+	apply_banking([
+		[bends[5].x,bends[5].y,2.0],
+		[bends[12].x,bends[12].y,TURN_13_BANK],
+		[bends[19].x,bends[19].y,2.0],
+		[bends[26].x,bends[26].y,2.0]
+	])
 	# The Grand Prix runs after sunset under floodlights.
 	night_race = true
 	# The sprint ends after Turn 4.
 	sprint_finish = bends[3].y+50
 
 func _init() -> void:
-	# Bare sand beside the shore.
+	# Warm Red Sea coastal sand beside the reclaimed Corniche shore, with Saudi green-and-white kerbs.
 	grass_color = Color("#cbb488")
 	verge_color = Color("#bca57c")
+	curb_light = Color("#f0f0e8")
+	curb_dark = Color("#1e824c")
 	# Level ground around the circuit, not a hillside: the reclaimed shore lies just below the
 	# road (build_rolling_heights), not a step below it.
 	hillside_grade = 0.0
@@ -108,16 +123,22 @@ func _init() -> void:
 
 # The reclaimed shore is level and lies just below the road. Outside the banked Turn 13 a mound
 # of fill rises to the raised edge and eases back to the level within about 80 m; beyond the
-# corniche's promenade the shore shelves under the sea.
+# corniche's promenade the shore shelves under the sea, while inland land cells blend into the
+# regional SRTM 30 m coastal elevation from jeddah_map.gd.
 const GROUND_BELOW := 0.35
 const SEABED := -3.0
 func build_rolling_heights() -> void:
 	hill_heights.fill(-GROUND_BELOW)
 	var sea := sea_outline()
+	var is_sea := PackedByteArray()
+	is_sea.resize(hill_heights.size())
+	is_sea.fill(0)
 	for z in range(hill_rows):
 		for x in range(hill_columns):
 			if Geometry2D.is_point_in_polygon(hill_origin+Vector2(x,z)*grid_spacing,sea):
-				hill_heights[z*hill_columns+x] = SEABED
+				var k := z*hill_columns+x
+				hill_heights[k] = SEABED
+				is_sea[k] = 1
 	var radius := ceili(90.0/grid_spacing)
 	var clearance := VERGE+grid_spacing*sqrt(2.0)
 	var from_i := floori((bends[12].x-120.0)/STEP)
@@ -131,14 +152,16 @@ func build_rolling_heights() -> void:
 		var cell := Vector2i(((centre-hill_origin)/grid_spacing).floor())
 		for z in range(maxi(0,cell.y-radius),mini(hill_rows,cell.y+radius+2)):
 			for x in range(maxi(0,cell.x-radius),mini(hill_columns,cell.x+radius+2)):
+				var k := z*hill_columns+x
+				if is_sea[k]==1: continue
 				var delta := hill_origin+Vector2(x,z)*grid_spacing-centre
 				var distance := delta.length()
 				var lane := delta.dot(right)
 				if distance>90.0 or lane*slope<=0.0: continue
 				var edge := road(s,clampf(lane,-bank_reach,bank_reach)).y
 				var support := lerpf(edge-GROUND_BELOW-maxf(0.0,distance-clearance)*0.03,-GROUND_BELOW,smoothstep(45.0,85.0,distance))
-				var k := z*hill_columns+x
 				hill_heights[k] = maxf(hill_heights[k],support)
+	apply_dem_hills(is_sea)
 	# No other part of the road may be undercut: within its verge the ground stays below it.
 	for i in range(0,centres.size()-1,3):
 		var s := i*STEP
@@ -148,11 +171,61 @@ func build_rolling_heights() -> void:
 		var reach := ceili((clearance+30.0)/grid_spacing)
 		for z in range(maxi(0,cell.y-reach),mini(hill_rows,cell.y+reach+2)):
 			for x in range(maxi(0,cell.x-reach),mini(hill_columns,cell.x+reach+2)):
+				var k := z*hill_columns+x
+				if is_sea[k]==1: continue
 				var delta := hill_origin+Vector2(x,z)*grid_spacing-centre
 				var lane := delta.dot(right)
 				var edge := road(s,clampf(lane,-bank_reach,bank_reach)).y
-				var k := z*hill_columns+x
 				hill_heights[k] = minf(hill_heights[k],edge-GROUND_BELOW+maxf(0.0,delta.length()-clearance)*0.34)
+
+# Blends land cells (beyond 55 m from any part of the road and outside the Red Sea) into the
+# real-world SRTM 30 m coastal heightfield from jeddah_map.gd while preserving the reclaimed
+# shore, Turn 13 mound, and seabed.
+func apply_dem_hills(is_sea: PackedByteArray) -> void:
+	var count := hill_heights.size()
+	var road_dist := PackedFloat32Array()
+	road_dist.resize(count)
+	road_dist.fill(180.0)
+	var ceiling := PackedFloat32Array()
+	ceiling.resize(count)
+	ceiling.fill(INF)
+	var radius := ceili(180.0/grid_spacing)
+	var stride := maxi(1,floori(grid_spacing/STEP))
+	for i in range(0,centres.size()-1,stride):
+		var p := centres[i]
+		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
+		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
+		var clearance := verge+grid_spacing*sqrt(2.0)
+		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
+			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
+				var d := cell.distance_to(Vector2(x,z))*grid_spacing
+				if d>180.0: continue
+				var k := z*hill_columns+x
+				if d<road_dist[k]: road_dist[k] = d
+				var lim := p.y+maxf(0.0,d-clearance)*0.30-GROUND_BELOW
+				if lim<ceiling[k]: ceiling[k] = lim
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var k := z*hill_columns+x
+			if is_sea[k]==1: continue
+			var w := smoothstep(55.0,165.0,road_dist[k])
+			if w<=0.0: continue
+			var at := hill_origin+Vector2(x,z)*grid_spacing
+			var dem_y := sample_dem(at/plan_scale)
+			var blended := maxf(hill_heights[k],lerpf(hill_heights[k],dem_y,w))
+			hill_heights[k] = minf(blended,ceiling[k])
+
+func sample_dem(plan_pos: Vector2) -> float:
+	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
+	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
+	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
+	var fx := clampf(uv.x-x,0.0,1.0)
+	var fz := clampf(uv.y-z,0.0,1.0)
+	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
+	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
+	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
+	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
+	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
 
 # The sea's edge along the corniche, SHORE metres right of the return leg, closed far out at sea.
 func sea_outline() -> PackedVector2Array:
@@ -170,12 +243,24 @@ func sea_outline() -> PackedVector2Array:
 	shore.append_array(far)
 	return shore
 
-# Paved escape roads beyond the heavy braking zones of Turn 1, Turn 4, Turn 22 and Turn 27;
-# their real extent was not checked.
+# Paved escape roads beyond the heavy braking zones of Turn 1/2, Turn 4, Turn 13, Turn 22 and Turn 27.
 func has_outside_runoff(s: float) -> bool:
-	for i in [0, 3, 21, 26]:
+	for i in [0, 1, 3, 21, 26]:
 		if s>=bends[i].x-12 and s<bends[i].y+10: return true
 	return false
+
+func runoff_paved_at(_s: float) -> bool:
+	return true
+
+# Iconic Saudi emerald-green and dark asphalt painted tarmac run-off aprons at key braking zones.
+const APRON_GREEN := Color("#1a7a4c")
+const APRON_DARK := Color("#2c353d")
+func runoff_color_at(s: float) -> Color:
+	var at := fposmod(s,length_m)
+	for i in [0, 1, 3, 12, 21, 26]:
+		if at>=bends[i].x-14 and at<=bends[i].y+12:
+			return APRON_GREEN if posmod(floori(at/10.0),2)==0 else APRON_DARK
+	return APRON_DARK
 
 func tree_excluded(_s: float,_side: float) -> bool:
 	return true
@@ -188,6 +273,8 @@ func build_scenery() -> void:
 	build_start_bridge("J E D D A H")
 	build_corner_boards(BENDS,BRAKING)
 	build_concrete_walls(WALL,FENCE_HEIGHT)
+	build_buildings(Map.FOOTPRINTS,FACADES)
+	taken_ground.append_array(building_rects)
 	# Pit garages on the left of the start straight and a grandstand on the right.
 	build_pit_garages(Color("#1f7a52"))
 	for section in range(5):
@@ -203,10 +290,9 @@ func build_scenery() -> void:
 	build_sea()
 	build_corniche()
 	build_fountain()
+	build_landmarks()
 	build_palm_avenues()
 	build_infield_groves()
-	build_towers()
-	build_hospitality()
 	build_city()
 	# Tall covered stands round the lap, before the rest of the dressing takes the ground.
 	gather_boxes(self)
@@ -215,13 +301,13 @@ func build_scenery() -> void:
 	stands.tall_stands(build_open,[STAND_GREEN,STAND_WHITE],func(i: int) -> float:
 		return signf(bank_at((bends[i].x+bends[i].y)*0.5)) if i==12 else outside_of(bends[i]))
 	build_dressing()
-	# Belts of date palms and broad shade trees on the sand behind the walls and farther out, off
+	# Belts of date palms and coastal shade trees on the sand behind the walls and farther out, off
 	# the corniche, which has its own palms, so trees stand over the catch fences all round the lap.
 	gather_boxes(self)
 	var belts := Dressing.new(self)
 	belts.mark_taken()
-	belts.tree_belts(2024,[Vector2(22.0,40.0),Vector2(55.0,85.0)],{"palm":0.45,"broadleaf":0.55},func(location: Vector3) -> bool:
-		return build_open(location) and tree_allowed(location),16.0)
+	belts.tree_belts(2024,[Vector2(22.0,40.0),Vector2(55.0,85.0)],{"palm":0.65,"broadleaf":0.35},func(location: Vector3) -> bool:
+		return build_open(location) and tree_allowed(location),20.0)
 	# Only the planted palms: tree_excluded keeps the rest of the ground bare.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2021
@@ -411,11 +497,12 @@ func build_dressing() -> void:
 		for side: float in [-1.0,1.0]:
 			dressing.crowd_line(from,bends[i].x-10.0,side,rng,crowd_open)
 	dressing.villages(rng,build_open,Color("#e6e0d2"),Color("#2b8a5c"))
-	# Two more rows farther out, where the sand runs on toward the city and the sea.
-	var s := LINE+300.0
+	# Outer hospitality/parking pockets where the sand runs toward the city, trimmed to stay
+	# clear of mapped OSM buildings and keep draw calls lean.
+	var s := LINE+320.0
 	var built := 0
-	while s<length_m-250.0:
-		for lane: float in [-95.0,95.0,-140.0,140.0]:
+	while s<length_m-260.0:
+		for lane: float in [-105.0,105.0]:
 			var place := dressing.frame(s,lane)
 			if not build_open(place.origin) or not dressing.allowed(s,lane,place,Vector2(13.0,13.0)): continue
 			dressing.claim(place,Vector2(13.0,13.0))
@@ -424,21 +511,22 @@ func build_dressing() -> void:
 				1: dressing.hospitality(place)
 				2: dressing.low_building(place,rng,Color("#e6e0d2"),Color("#2b8a5c"))
 			built += 1
-		s += 110.0
+		s += 155.0
 	dressing.fill_infield(2023,build_open,Color("#e6e0d2"),Color("#2b8a5c"))
 
-# Whether fans may stand at this ground point: out of the sea and off the groves' lawns.
+# Whether fans may stand at this ground point: out of the sea, off mapped buildings, and off the groves' lawns.
 func crowd_open(location: Vector3) -> bool:
 	var at := Vector2(location.x,location.z)
 	if Geometry2D.is_point_in_polygon(at,sea_ground()): return false
+	if in_building(at,6.0): return false
 	for centre in grove_centres:
 		if at.distance_to(centre)<36.0: return false
 	return true
 
 # Whether a stand, tent, building or car park may stand at this ground point: where fans may,
-# and off the corniche.
+# clear of mapped buildings, and off the corniche.
 func build_open(location: Vector3) -> bool:
-	return crowd_open(location) and not Geometry2D.is_point_in_polygon(Vector2(location.x,location.z),corniche_ground())
+	return crowd_open(location) and not in_building(flat(location),10.0) and not Geometry2D.is_point_in_polygon(Vector2(location.x,location.z),corniche_ground())
 
 # The sea, as its outline, and the corniche with the sea beyond it, from just behind the return
 # leg's wall.
@@ -464,7 +552,7 @@ func corniche_ground() -> PackedVector2Array:
 	return corniche_cache
 
 func tree_allowed(location: Vector3) -> bool:
-	return not Dressing.in_crowd(crowd_ground,Vector2(location.x,location.z))
+	return not in_building(flat(location),4.0) and not Dressing.in_crowd(crowd_ground,Vector2(location.x,location.z))
 
 # Palms line the circuit behind its walls, one every 26 m on each side. They keep off the inside
 # of every bend, so the view through it stays open, off the braking zones of the slow corners, and
@@ -487,24 +575,25 @@ func palm_allowed(s: float, side: float) -> bool:
 		if s>bend.x-30.0 and s<bend.y+30.0 and side!=outside_of(bend): return false
 	return true
 
-# Low white and sand-coloured blocks of the city fill the ground inland of the circuit, and
-# towers rise beyond it to the east and north-east.
+# Low white and sand-coloured blocks of the city fill the ground inland of the circuit behind
+# the mapped OSM buildings, and towers rise beyond it to the east and north-east.
 func build_city() -> void:
 	var city := Town.new(self,2021)
 	city.wall_colours = [Color("#e2dac8"),Color("#d6cab2"),Color("#c9bb9d"),Color("#e6e0d2"),Color("#bdaf94"),Color("#d3c6ab")]
 	city.pitched_share = 0.0
-	city.empty_share = 0.2
+	city.empty_share = 0.35
 	city.floors = Vector2i(2,5)
 	city.tall_share = 0.08
 	city.tall_floors = Vector2i(8,14)
 	city.build()
-	city.skyline(30.0,150.0,150.0,1300.0,55,30.0,150.0)
+	city.skyline(30.0,150.0,180.0,1200.0,36,30.0,150.0)
 
 # East of the whole circuit, measured in 40 m bands from south to north: the city lies inland, and
-# the sea and the lagoon to the west of it.
+# the sea and the lagoon to the west of it. Keeps clear of mapped OSM buildings.
 const INLAND_BAND := 40.0
 var inland_edge := {}
 func town_allowed(location: Vector3) -> bool:
+	if in_building(flat(location),14.0): return false
 	var east := Vector2(-north.y,north.x)
 	if inland_edge.is_empty():
 		for point in centres:
@@ -539,39 +628,63 @@ func build_sea() -> void:
 	water.mesh = sea.commit()
 	add_child(water)
 
-# Tower blocks of the city stand inland, east of the outward leg: on the driver's right there.
-func build_towers() -> void:
-	var leg := (bends[4].y+bends[5].x)*0.5
-	var colors := [Color("#d8d1c2"),Color("#a9b9c0"),Color("#c9b79a"),Color("#e6e1d6")]
-	for k in range(9):
-		var s := leg-480+k*120
-		var lane := 140.0+(k%3)*45
-		var height := 40.0+float((k*37)%60)
-		var tower := landmark_block(Vector3(24,height,24),s,lane,0.0,colors[k%4],60.0)
-		if tower==null: continue
-		for level in range(1,int(height/6)):
-			var band := block(Vector3(24.4,0.8,24.4),tower.position+Vector3.UP*(level*6.0-height*0.5),Color("#3c4c56"))
-			band.rotation.y = tower.rotation.y
-
-# Low hospitality and team buildings stand just behind the walls on the inland side of the outward
-# leg, so the street circuit is lined with buildings rather than open sand.
-func build_hospitality() -> void:
-	var colors := [Color("#ece7dc"),Color("#d9cfbd"),Color("#c9c3b6")]
-	var k := 0
-	var s := bends[3].y+60.0
-	while s<bends[12].x-60.0:
-		var height := 8.0+float(k%3)*3.5
-		var lane := WALL+16.0+float(k%2)*6.0
-		var building := landmark_block(Vector3(16,height,36),s,lane,0.0,colors[k%3])
-		if building!=null:
-			# A dark band of glazing along each floor and a roof slab that overhangs it.
-			for floor_index in range(int(height/3.5)):
-				var glazing := block(Vector3(16.3,1.5,34),building.position+Vector3.UP*(floor_index*3.5+2.0-height*0.5),Color("#33424b"))
-				glazing.rotation.y = building.rotation.y
-			var roof := block(Vector3(17.6,0.5,37.6),building.position+Vector3.UP*(height*0.5+0.25),Color("#f3efe6"))
-			roof.rotation.y = building.rotation.y
-		s += 170.0
-		k += 1
+# Signature batched Jeddah night-race landmarks (zero extra draw calls via SceneryBatch):
+# - Illuminated Jeddah Pit Building / Race Control cantilevered fins along the pit complex
+# - Corniche Marina Lighthouse / Jeddah Yacht Club glowing waterfront beacon near Turn 13
+# - Glowing night-race overhead sponsor bridges on the approach to Turn 13, Turn 22 and Turn 27
+func build_landmarks() -> void:
+	var paint := material(Color.WHITE)
+	var glow_white := night_material(Color("#f4f6f4"),Color("#dff6eb"))
+	var glow_green := night_material(Color("#24a064"),Color("#2be088"))
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var no_shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Cantilevered illuminated architectural fins and Race Control tower above the pit building
+	# on the left (infield) side of the start/finish straight.
+	var rc_s := LINE-45.0
+	var rc_foot := forest_floor(road(rc_s,-34.0))
+	var rc_basis := Basis(Vector3.UP,atan2(-direction(rc_s).x,-direction(rc_s).z))
+	scenery.add_box(Vector3(10.0,16.0,14.0),Transform3D(rc_basis,rc_foot+Vector3.UP*8.0),paint,shade,true,Color("#d8dde0"))
+	scenery.add_box(Vector3(13.5,3.2,16.5),Transform3D(rc_basis,rc_foot+Vector3.UP*17.2),paint,shade,false,Color("#2e424e"))
+	scenery.add_box(Vector3(14.0,0.6,17.0),Transform3D(rc_basis,rc_foot+Vector3.UP*19.1),glow_green,no_shadow,false,Color.WHITE)
+	for k in range(8):
+		var fs := LINE-150.0+k*36.0
+		var ff := forest_floor(road(fs,-30.0))
+		var fb := Basis(Vector3.UP,atan2(-direction(fs).x,-direction(fs).z))
+		var slant := fb*Basis(Vector3.BACK,0.22)
+		scenery.add_box(Vector3(11.0,1.2,1.6),Transform3D(slant,ff+Vector3.UP*13.8+fb*Vector3(4.5,0,0)),paint,shade,false,Color("#e8ecea"))
+		scenery.add_box(Vector3(11.2,0.38,1.7),Transform3D(slant,ff+Vector3.UP*14.6+fb*Vector3(4.5,0,0)),glow_white if k%2==0 else glow_green,no_shadow,false,Color.WHITE)
+	# Corniche Marina Lighthouse / Jeddah Yacht Club illuminated beacon overlooking Turn 13.
+	var ms := (bends[12].x+bends[12].y)*0.5
+	var m_out := signf(bank_at(ms))
+	var mf := forest_floor(road(ms,m_out*125.0))
+	if not in_building(flat(mf),8.0):
+		var mb := Basis(Vector3.UP,atan2(-direction(ms).x,-direction(ms).z))
+		scenery.add_box(Vector3(11.0,5.0,11.0),Transform3D(mb,mf+Vector3.UP*2.5),paint,shade,true,Color("#e8e2d5"))
+		scenery.add_box(Vector3(5.6,28.0,5.6),Transform3D(mb,mf+Vector3.UP*19.0),paint,shade,true,Color("#f0eee8"))
+		for band in range(3):
+			scenery.add_box(Vector3(6.2,0.9,6.2),Transform3D(mb,mf+Vector3.UP*(12.0+band*8.5)),glow_green,no_shadow,false,Color.WHITE)
+		scenery.add_box(Vector3(7.4,4.2,7.4),Transform3D(mb,mf+Vector3.UP*35.0),glow_white,no_shadow,false,Color.WHITE)
+		scenery.add_box(Vector3(1.2,7.0,1.2),Transform3D(mb,mf+Vector3.UP*40.5),glow_green,no_shadow,false,Color.WHITE)
+	# Glowing night-race overhead sponsor bridges approaching Turn 13, Turn 22 and Turn 27.
+	for site: Array in [[bends[12].x-140.0,glow_green],[bends[21].x-160.0,glow_white],[bends[26].x-150.0,glow_green]]:
+		var bs: float = site[0]
+		var strip_mat: Material = site[1]
+		var mid := road(bs)
+		var right := across(bs)
+		var along := direction(bs)
+		along.y = 0.0
+		along = along.normalized()
+		var basis := Basis(right,Vector3.UP,-along)
+		var deck_y := mid.y+6.8
+		var half_span := WALL+2.8
+		for side: float in [-1.0,1.0]:
+			var foot := forest_floor(mid+right*side*half_span)
+			var ph := maxf(2.0,deck_y+1.4-foot.y)
+			scenery.add_box(Vector3(1.5,ph,2.2),Transform3D(basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#cfd6dc"))
+		var span_len := half_span*2.0+1.5
+		scenery.add_box(Vector3(span_len,2.1,2.4),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,Color("#243038"))
+		for face: float in [-1.25,1.25]:
+			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),strip_mat,no_shadow,false,Color.WHITE)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:
