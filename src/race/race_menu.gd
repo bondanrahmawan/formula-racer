@@ -96,6 +96,14 @@ var season_next := ""
 var finale_ready := false
 var picture_ready := false
 var picture_note := ""
+# Save podium picture is a see-through round button in the top right corner, over the podium
+# beside the table: a camera icon, named only while the pointer is on it. F12 or controller Y
+# presses it too. Where the picture went shows under it for a few seconds.
+var picture_button := Button.new()
+var picture_label := Label.new()
+const PICTURE_TITLE := "Save podium picture   F12"
+const PICTURE_MARGIN := 24
+const PICTURE_PAGES := ["results","season_final"]
 var season_report := ""
 var history_return := "home"
 var history_index := 0
@@ -251,6 +259,7 @@ func _ready() -> void:
 	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	backdrop.color = Color("#10282e80")
 	backdrop.add_child(pane)
+	build_picture_button()
 	pane.anchor_bottom = 1
 	pane.offset_right = WIDTH
 	var skin := StyleBoxFlat.new()
@@ -461,6 +470,7 @@ func build(which: String, restore_scroll := -1) -> void:
 	page = which
 	capture = ""
 	visible = true
+	update_picture_button()
 	# Results tables need more room than the menu column.
 	pane.offset_right = 900 if which=="history" else (RESULTS_WIDTH if which=="results" else (STANDINGS_WIDTH if which in ["standings","season_final"] else WIDTH))
 	if not new_page:
@@ -761,16 +771,88 @@ func build_results() -> void:
 		text_row("The next race starts when the host starts it.",17,GOLD)
 	else:
 		command("Race again" if mode!="trial" else "Drive again","restart")
-	picture_row()
 	if mode!="school" and replay_ready.call() and not live.call(): command("Watch replay","replay","","The last 30 seconds again from beside the track.")
 	if mode!="school" and crash_ready.call() and not live.call(): command("Replay the last crash","replay_crash")
 	if not (championship and mode=="race" and awaiting!=""): command("Main menu","home")
 
-# Save podium picture, while a clean picture of the last podium is kept, and where it went.
-func picture_row() -> void:
-	if not picture_ready: return
-	command("Save podium picture","podium_picture","","Saves the podium without the menu as a PNG in your Pictures folder.")
-	if picture_note!="": text_row(picture_note,15,CREAM)
+func build_picture_button() -> void:
+	var drawing := Image.new()
+	drawing.load_svg_from_string(CAMERA_ICON,0.6)
+	picture_button.icon = ImageTexture.create_from_image(drawing)
+	picture_button.focus_mode = Control.FOCUS_NONE
+	picture_button.add_theme_font_size_override("font_size",17)
+	for colour in ["font_color","font_hover_color","font_pressed_color"]: picture_button.add_theme_color_override(colour,CREAM)
+	picture_button.add_theme_color_override("icon_normal_color",Color(CREAM,0.8))
+	picture_button.add_theme_color_override("icon_hover_color",CREAM)
+	picture_button.add_theme_color_override("icon_pressed_color",GOLD)
+	picture_button.add_theme_constant_override("h_separation",10)
+	for state in ["normal","hover","pressed"]:
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color("#08191c",0.3 if state=="normal" else 0.78)
+		style.border_color = Color(CREAM,0.3 if state=="normal" else 0.65)
+		style.set_border_width_all(1)
+		style.set_corner_radius_all(26)
+		style.content_margin_left = 12
+		style.content_margin_right = 12
+		style.content_margin_top = 10
+		style.content_margin_bottom = 10
+		picture_button.add_theme_stylebox_override(state,style)
+	picture_button.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	picture_button.mouse_entered.connect(name_picture_button.bind(true))
+	picture_button.mouse_exited.connect(name_picture_button.bind(false))
+	picture_button.pressed.connect(press_picture)
+	picture_button.visible = false
+	backdrop.add_child(picture_button)
+	picture_label.add_theme_font_size_override("font_size",14)
+	picture_label.add_theme_color_override("font_color",CREAM)
+	picture_label.add_theme_color_override("font_outline_color",Color("#08191c"))
+	picture_label.add_theme_constant_override("outline_size",6)
+	picture_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	picture_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	picture_label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	picture_label.offset_right = -PICTURE_MARGIN
+	picture_label.offset_top = PICTURE_MARGIN+58
+	picture_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	picture_label.visible = false
+	backdrop.add_child(picture_label)
+	name_picture_button(false)
+
+# A camera: body with its top bump, lens and flash, in white for the icon colours to tint.
+const CAMERA_ICON := "<svg xmlns='http://www.w3.org/2000/svg' width='48' height='48' viewBox='0 0 48 48'><path d='M17 10 H31 L34 15 H41 A4 4 0 0 1 45 19 V37 A4 4 0 0 1 41 41 H7 A4 4 0 0 1 3 37 V19 A4 4 0 0 1 7 15 H14 Z' fill='none' stroke='#ffffff' stroke-width='3' stroke-linejoin='round'/><circle cx='24' cy='27.5' r='8' fill='none' stroke='#ffffff' stroke-width='3'/><circle cx='38.5' cy='21' r='2' fill='#ffffff'/></svg>"
+
+# Shows the title while the pointer is on the button; the button stays in the corner and
+# widens to the left.
+func name_picture_button(named: bool) -> void:
+	picture_button.text = PICTURE_TITLE if named else ""
+	var fit := picture_button.get_minimum_size()
+	picture_button.offset_right = -PICTURE_MARGIN
+	picture_button.offset_left = -PICTURE_MARGIN-fit.x
+	picture_button.offset_top = PICTURE_MARGIN
+	picture_button.offset_bottom = PICTURE_MARGIN+fit.y
+
+func update_picture_button() -> void:
+	picture_button.visible = picture_ready and page in PICTURE_PAGES
+	picture_label.visible = picture_button.visible and picture_note!=""
+	picture_label.text = picture_note
+
+func press_picture() -> void:
+	if not picture_button.visible: return
+	play_ui("confirm")
+	requested.emit("podium_picture")
+
+# Where the picture went, under the button, fading after a few seconds.
+func picture_saved(note: String) -> void:
+	picture_note = note
+	update_picture_button()
+	picture_label.modulate.a = 1.0
+	var fade := create_tween()
+	fade.tween_interval(4.0)
+	fade.tween_property(picture_label,"modulate:a",0.0,0.6)
+	fade.tween_callback(func() -> void:
+		if picture_note==note:
+			picture_note = ""
+			update_picture_button()
+	)
 
 # The championship table after the finale: each round's top three and the final standings.
 func build_season_final() -> void:
@@ -779,7 +861,6 @@ func build_season_final() -> void:
 	details.add_theme_constant_override("separation",4)
 	column.add_child(details)
 	draw_report(season_report)
-	picture_row()
 	if not profile.championship_history.is_empty(): button("Championship history",open_history,"history")
 	command("Main menu","home")
 
@@ -1113,6 +1194,9 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif event is InputEventKey and event.echo:
 		return
+	elif picture_button.visible and ((event is InputEventKey and event.pressed and event.physical_keycode==KEY_F12) or (event is InputEventJoypadButton and event.pressed and event.button_index==JOY_BUTTON_Y)):
+		press_picture()
+		get_viewport().set_input_as_handled()
 	elif page=="results" and (event.is_action_pressed("key_restart") or event.is_action_pressed("pad_restart")):
 		requested.emit("restart")
 		get_viewport().set_input_as_handled()

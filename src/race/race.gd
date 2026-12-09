@@ -884,9 +884,7 @@ func end_podium() -> void:
 # Saves the clean podium picture from the results or the championship table.
 func save_podium_picture() -> void:
 	var path := podium.save_picture(podium_picture)
-	menu.picture_note = "Saved to "+path if path!="" else "The picture could not be saved."
-	menu.focus_key = "podium_picture"
-	menu.show_page(menu.page)
+	menu.picture_saved("Saved to "+path if path!="" else "The picture could not be saved.")
 
 # The championship table after the finale: each round's top three, then the final standings.
 func season_report() -> String:

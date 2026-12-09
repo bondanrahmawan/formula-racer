@@ -142,20 +142,33 @@ func check_finale() -> void:
 func check_pictures() -> void:
 	var folder := OS.get_user_data_dir().path_join("podium_test_pictures")
 	race.podium.picture_dir = folder
-	check(not buttons().has("Save podium picture"),"without a picture there is nothing to save")
+	var corner: Button = race.menu.picture_button
+	check(not corner.visible,"without a picture there is nothing to save")
 	var picture := Image.create(32,18,false,Image.FORMAT_RGBA8)
 	picture.fill(Color("#ffcb64"))
 	race.podium_picture = picture
 	race.menu.picture_ready = true
 	race.menu.show_page(race.menu.page)
-	check(buttons().has("Save podium picture"),"the championship table offers Save podium picture")
-	race.menu_command("podium_picture")
+	check(corner.visible and not buttons().has("Save podium picture"),"Save podium picture is the corner button, not a row in the list")
+	check(corner.text=="" and corner.icon!=null and corner.focus_mode==Control.FOCUS_NONE,"the corner button shows only its camera icon")
+	var style: StyleBoxFlat = corner.get_theme_stylebox("normal")
+	check(style.bg_color.a<0.5,"the corner button is see-through")
+	var right_edge := corner.offset_right
+	corner.mouse_entered.emit()
+	check(corner.text.begins_with("Save podium picture") and corner.offset_right==right_edge and corner.offset_left<right_edge-100.0,"pointing at it names it, widening to the left in the corner")
+	corner.mouse_exited.emit()
+	check(corner.text=="","the name goes when the pointer leaves")
+	corner.pressed.emit()
 	var saved: String = race.menu.picture_note.trim_prefix("Saved to ")
 	check(race.menu.picture_note.begins_with("Saved to ") and FileAccess.file_exists(saved) and saved.get_file().begins_with("championship-"),"the picture is saved as a PNG named after the show")
 	var loaded := Image.load_from_file(saved)
 	check(loaded!=null and loaded.get_size()==Vector2i(32,18),"the saved picture is the clean podium picture")
-	race.menu_command("podium_picture")
-	check(race.menu.picture_note.trim_prefix("Saved to ")!=saved,"a second save does not overwrite the first")
+	check(race.menu.picture_label.visible and race.menu.picture_label.text==race.menu.picture_note,"where the picture went shows under the button")
+	key(KEY_F12)
+	check(race.menu.picture_note.trim_prefix("Saved to ")!=saved and race.menu.page=="season_final","F12 saves another picture without overwriting the first or leaving the page")
+	race.menu.show_page("pause")
+	check(not corner.visible,"the corner button is only on the results and the championship table")
+	race.menu.show_page("season_final")
 	for file in DirAccess.get_files_at(folder): DirAccess.remove_absolute(folder.path_join(file))
 	DirAccess.remove_absolute(folder)
 
