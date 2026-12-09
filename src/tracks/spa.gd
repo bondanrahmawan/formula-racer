@@ -1,4 +1,4 @@
-extends "res://src/tracks/hill_track.gd"
+extends "res://src/tracks/mapped_city.gd"
 
 # Metres in the local plane, oriented along the start straight.
 # https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/be-1925.geojson
@@ -50,30 +50,76 @@ const BENDS := [
 	[129,134,"BLANCHIMONT"], [141,150,"BUS STOP"]
 ]
 const LAP_METRES := 7004.0
-# Lap distance and altitude in metres, from the operator's access map, page 3.
-# https://www.spa-francorchamps.be/sites/default/files/pdf/en/SF_access-organiser.pdf
+# Lap distance and altitude in metres: EU-DEM 25 m elevation sampled every 40 m along the mapped
+# trace through OpenTopoData and gently smoothed, with the Route du Circuit underpass dip before
+# the Bus Stop bridged smoothly. Preserves the 39 m drop into Eau Rouge, the steep climb and blind
+# crest at Raidillon, the 471 m peak at Les Combes, and the 365 m low at Stavelot.
+# https://www.opentopodata.org/datasets/eudem/
 const PROFILE := [
-	Vector2(0,418), Vector2(220,424), Vector2(310,419), Vector2(690,403),
-	Vector2(890,391), Vector2(1130,415), Vector2(1490,446), Vector2(2200,463),
-	Vector2(2470,470), Vector2(2870,455), Vector2(3110,438), Vector2(3600,402),
-	Vector2(4280,377), Vector2(4740,375), Vector2(5100,373), Vector2(5700,388),
-	Vector2(6000,398), Vector2(6540,408), Vector2(7004,418)
+	Vector2(0,417.5), Vector2(40,418.3), Vector2(80,420.4), Vector2(120,423.9), Vector2(160,427.6), Vector2(200,430.5),
+	Vector2(240,430.9), Vector2(280,427.9), Vector2(320,425.2), Vector2(360,422.9), Vector2(400,420.8), Vector2(440,419.1),
+	Vector2(480,418.1), Vector2(520,416.4), Vector2(560,412.6), Vector2(600,408.4), Vector2(640,405.9), Vector2(680,402.5),
+	Vector2(720,399.6), Vector2(760,397.3), Vector2(800,395.0), Vector2(840,393.2), Vector2(880,392.4), Vector2(920,392.5),
+	Vector2(960,394.1), Vector2(1000,396.9), Vector2(1040,399.7), Vector2(1080,402.7), Vector2(1120,407.4), Vector2(1160,413.1),
+	Vector2(1200,418.2), Vector2(1240,422.5), Vector2(1280,425.2), Vector2(1320,428.0), Vector2(1360,431.3), Vector2(1400,434.6),
+	Vector2(1440,437.4), Vector2(1480,439.0), Vector2(1520,439.4), Vector2(1560,439.6), Vector2(1600,439.9), Vector2(1640,440.4),
+	Vector2(1680,441.0), Vector2(1720,441.7), Vector2(1760,443.5), Vector2(1800,445.8), Vector2(1840,448.2), Vector2(1880,451.3),
+	Vector2(1920,454.2), Vector2(1960,455.8), Vector2(2000,456.6), Vector2(2040,456.6), Vector2(2080,456.7), Vector2(2120,458.0),
+	Vector2(2160,459.8), Vector2(2200,461.4), Vector2(2240,462.5), Vector2(2280,462.2), Vector2(2320,460.3), Vector2(2360,459.3),
+	Vector2(2400,461.7), Vector2(2440,466.0), Vector2(2480,469.3), Vector2(2520,470.8), Vector2(2560,471.5), Vector2(2600,470.8),
+	Vector2(2640,468.9), Vector2(2680,466.8), Vector2(2720,464.9), Vector2(2760,463.8), Vector2(2800,462.5), Vector2(2840,460.1),
+	Vector2(2880,456.7), Vector2(2920,452.1), Vector2(2960,448.7), Vector2(3000,447.6), Vector2(3040,446.2), Vector2(3080,444.4),
+	Vector2(3120,441.8), Vector2(3160,438.5), Vector2(3200,434.8), Vector2(3240,431.2), Vector2(3280,426.6), Vector2(3320,422.0),
+	Vector2(3360,419.4), Vector2(3400,417.3), Vector2(3440,414.8), Vector2(3480,412.3), Vector2(3520,410.0), Vector2(3560,407.6),
+	Vector2(3600,405.4), Vector2(3640,403.3), Vector2(3680,400.9), Vector2(3720,397.9), Vector2(3760,394.1), Vector2(3800,390.0),
+	Vector2(3840,386.3), Vector2(3880,383.4), Vector2(3920,381.6), Vector2(3960,380.2), Vector2(4000,379.0), Vector2(4040,377.9),
+	Vector2(4080,376.9), Vector2(4120,376.5), Vector2(4160,377.0), Vector2(4200,378.3), Vector2(4240,379.9), Vector2(4280,381.9),
+	Vector2(4320,383.9), Vector2(4360,383.8), Vector2(4400,381.5), Vector2(4440,378.7), Vector2(4480,376.3), Vector2(4520,374.5),
+	Vector2(4560,373.9), Vector2(4600,375.1), Vector2(4640,376.1), Vector2(4680,376.6), Vector2(4720,377.0), Vector2(4760,377.7),
+	Vector2(4800,378.1), Vector2(4840,375.7), Vector2(4880,371.0), Vector2(4920,367.1), Vector2(4960,365.3), Vector2(5000,365.5),
+	Vector2(5040,368.8), Vector2(5080,373.6), Vector2(5120,376.4), Vector2(5160,376.9), Vector2(5200,376.0), Vector2(5240,375.2),
+	Vector2(5280,376.3), Vector2(5320,378.9), Vector2(5360,381.7), Vector2(5400,383.7), Vector2(5440,384.8), Vector2(5480,385.4),
+	Vector2(5520,386.0), Vector2(5560,386.6), Vector2(5600,387.8), Vector2(5640,389.6), Vector2(5680,391.5), Vector2(5720,392.8),
+	Vector2(5760,393.7), Vector2(5800,394.9), Vector2(5840,397.4), Vector2(5880,400.3), Vector2(5920,402.0), Vector2(5960,401.3),
+	Vector2(6000,398.5), Vector2(6040,395.4), Vector2(6080,394.5), Vector2(6120,397.0), Vector2(6160,400.5), Vector2(6200,402.9),
+	Vector2(6240,404.3), Vector2(6280,406.0), Vector2(6320,408.3), Vector2(6360,410.3), Vector2(6400,412.3), Vector2(6440,414.2),
+	Vector2(6480,415.0), Vector2(6520,415.0), Vector2(6560,414.7), Vector2(6600,414.9), Vector2(6640,415.3), Vector2(6680,415.8),
+	Vector2(6720,416.3), Vector2(6760,416.9), Vector2(6800,417.4), Vector2(6840,417.8), Vector2(6880,418.0), Vector2(6920,418.2),
+	Vector2(6960,418.0), Vector2(7000,417.6), Vector2(7004,417.5)
 ]
+
+const Map := preload("res://src/tracks/spa_map.gd")
+# Wall colours of the mapped buildings: Ardennes stone/cream, concrete pit complex, dark glass
+# hospitality/hotel, and terracotta brick of the Endurance pit building.
+const FACADES := [Color("#d9d2c2"),Color("#c8c6be"),Color("#5d6a75"),Color("#9e5140")]
 
 func build_layout() -> void:
 	# True north on the game plane, from fitting the map to its surveyed route.
 	north = Vector2(0.498,-0.867)
-	land_tint = Color("#3e5a3c")
+	land_tint = Color("#344d33")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 18.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
 	setup_wing = 5
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	# Real Formula 1 sectors: Sector 1 ends on the Kemmel Straight before Les Combes,
+	# Sector 2 ends exiting Paul Frère toward Blanchimont.
+	sector_splits = Vector2(bends[3].x-120.0-LINE,bends[10].y+80.0-LINE)/length_m
 	pit_from = -270.0
 	pit_to = 170.0
 	pit_box_from = -100.0
 	sprint_finish = bends[2].y+75
 	apply_profile(PROFILE,LAP_METRES)
+	# Subtle real-life corner camber: positive camber at La Source, Pouhon, Stavelot and Paul
+	# Frère, and the signature off-camber drop at Bruxelles (Rivage). Localized banking only
+	# subdivides these corners so straight-line geometry stays lean.
+	apply_banking([
+		[bends[0].x,bends[0].y,3.0],
+		[bends[5].x,bends[5].y,-3.0],
+		[bends[7].x,bends[7].y,4.0],
+		[bends[9].x,bends[9].y,3.5],
+		[bends[10].x,bends[10].y,3.5]
+	],45.0)
 	# The foot of the dip between La Source and Raidillon, where the road crosses the stream.
 	var lowest := INF
 	for i in range(floori(bends[0].y/STEP),ceili(bends[2].x/STEP)):
@@ -91,12 +137,15 @@ func _init() -> void:
 	fill_grade = 0.2
 	embankment_width = 30.0
 	embankment_most = 50.0
-	upland_rise = 30.0
+	upland_rise = 0.0
 	upland_reach = Vector2(50.0,240.0)
 	upland_grade = 0.32
 	upland_seed = 1921
-	grass_color = Color("#7a8d52")
-	verge_color = Color("#82945a")
+	# Deeper Ardennes hillside green and Spa's iconic Belgian yellow-and-red kerbs.
+	grass_color = Color("#5b7040")
+	verge_color = Color("#657a48")
+	curb_light = Color("#e6c229")
+	curb_dark = Color("#c8322b")
 
 # The Eau Rouge stream crosses under the road at the foot of the dip, in a valley of its own.
 var eau_rouge_station := 0.0
@@ -112,6 +161,7 @@ const BED_HALF := 5.0
 
 func build_rolling_heights() -> void:
 	super.build_rolling_heights()
+	apply_dem_hills()
 	lay_stream()
 	if stream.size()<2: return
 	# Carve the valley: never raise the ground, only lower it toward the stream.
@@ -151,6 +201,54 @@ func build_rolling_heights() -> void:
 			var carved := minf(hill_heights[k],floor_y)
 			hill_heights[k] = lerpf(hill_heights[k],carved,smoothstep(50.0,150.0,near))
 
+# Blends the surrounding terrain (beyond 55 m from any part of the road) into the real-world
+# EU-DEM 25 m Ardennes heightfield from spa_map.gd, while preserving road clearance and smooth
+# embankments. Zero runtime cost: bakes directly into the existing 12 m terrain grid.
+func apply_dem_hills() -> void:
+	var count := hill_heights.size()
+	var road_dist := PackedFloat32Array()
+	road_dist.resize(count)
+	road_dist.fill(180.0)
+	var ceiling := PackedFloat32Array()
+	ceiling.resize(count)
+	ceiling.fill(INF)
+	var radius := ceili(180.0/grid_spacing)
+	var stride := maxi(1,floori(grid_spacing/STEP))
+	for i in range(0,centres.size()-1,stride):
+		var p := centres[i]
+		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
+		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
+		var clearance := verge+grid_spacing*sqrt(2.0)
+		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
+			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
+				var d := cell.distance_to(Vector2(x,z))*grid_spacing
+				if d>180.0: continue
+				var k := z*hill_columns+x
+				if d<road_dist[k]: road_dist[k] = d
+				var lim := p.y+maxf(0.0,d-clearance)*terrain_clearance_grade-0.35
+				if lim<ceiling[k]: ceiling[k] = lim
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var k := z*hill_columns+x
+			var w := smoothstep(55.0,165.0,road_dist[k])
+			if w<=0.0: continue
+			var at := hill_origin+Vector2(x,z)*grid_spacing
+			var dem_y := sample_dem(at/plan_scale)
+			var blended := lerpf(hill_heights[k],dem_y,w)
+			hill_heights[k] = minf(blended,ceiling[k])
+
+func sample_dem(plan_pos: Vector2) -> float:
+	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
+	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
+	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
+	var fx := clampf(uv.x-x,0.0,1.0)
+	var fz := clampf(uv.y-z,0.0,1.0)
+	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
+	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
+	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
+	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
+	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
+
 # The stream runs square across the road at the foot of the dip, then wanders away down its
 # valley on one side and up toward its source on the other. It stops well short of any other
 # part of the road.
@@ -188,10 +286,29 @@ func clear_of_other_road(location: Vector3, s: float, margin: float) -> bool:
 		if Vector2(centres[j].x-location.x,centres[j].z-location.z).length_squared()<margin*margin: return false
 	return true
 
+# Outside run-off at La Source, Eau Rouge/Raidillon, Les Combes, Bruxelles, Pouhon, Fagnes,
+# Stavelot, Blanchimont and the Bus Stop.
 func has_outside_runoff(s: float) -> bool:
-	for i in [0,3,5,12]:
-		if s>=bends[i].x-15 and s<=bends[i].y+8: return true
+	for i in [0,1,2,3,5,7,8,9,11,12]:
+		if s>=bends[i].x-15 and s<=bends[i].y+10: return true
 	return false
+
+# Real-life Spa mixes paved tarmac run-off (La Source, Eau Rouge/Raidillon, Bus Stop) with
+# gravel traps at the faster sweeping bends and heavy braking zones.
+func runoff_paved_at(s: float) -> bool:
+	var at := fposmod(s,length_m)
+	for i in [0,1,2,12]:
+		if at>=bends[i].x-18 and at<=bends[i].y+12: return true
+	return false
+
+# Iconic red-and-yellow striped tarmac run-off aprons along Eau Rouge and Raidillon.
+const APRON_RED := Color("#b5332b")
+const APRON_YELLOW := Color("#d9b426")
+func runoff_color_at(s: float) -> Color:
+	var at := fposmod(s,length_m)
+	if at>=bends[1].x-18 and at<=bends[2].y+12:
+		return APRON_RED if posmod(floori(at/8.0),2)==0 else APRON_YELLOW
+	return super.runoff_color_at(s)
 
 func tree_excluded(s: float,_side: float) -> bool:
 	return s<LINE+300 or s>length_m-220 or (s>bends[1].x-90 and s<bends[2].y+55)
@@ -199,26 +316,41 @@ func tree_excluded(s: float,_side: float) -> bool:
 func build_scenery() -> void:
 	build_start_bridge("S P A   /   F R A N C O R C H A M P S")
 	build_corner_boards(BENDS,[0,3,5,7,8,12])
+	build_buildings(Map.FOOTPRINTS,FACADES)
+	taken_ground.append_array(building_rects)
+	# Historic wooden chalet overlooking the approach to Eau Rouge.
 	var chalet := landmark_block(Vector3(9,4,14),bends[1].x+18,-32,0,Color("#e2d4b6"))
 	if chalet!=null:
 		for side: float in [-1.0,1.0]:
 			var roof := block(Vector3(5.6,0.5,15),chalet.to_global(Vector3(side*2.4,3.0,0)),Color("#983c39"))
 			roof.basis = chalet.basis*Basis(Vector3.BACK,-side*0.40)
 	sign_at(bends[2].y+160,14,"KEMMEL",7,1.55)
+	# F1 pit garages on the right of the start/finish straight, and the covered Main Grandstand
+	# (Gold 1) running opposite them on the left.
 	build_pit_garages(Color("#823f33"))
-	# The covered stand on the hillside beside Raidillon, its seats stepping up the slope.
-	for section in range(5):
-		grandstand(bends[2].y-76+section*16,-22,15,4,Color("#436985"),true,true)
-	crowd_spots.append(verge_floor(bends[2].y-44,-29)+Vector3.UP*3.0)
+	for section in range(8):
+		grandstand(LINE-120+section*29,-18,27.5,6 if section%3==1 else 5,STAND_RED if section%2==0 else STAND_SLATE,true)
+	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
+	# The modern covered Raidillon grandstand (Gold 3) perched high on the hillside overlooking
+	# the climb out of Eau Rouge.
+	for section in range(7):
+		grandstand(bends[2].y-96+section*16,-24,15,6,STAND_SLATE if section%2==0 else STAND_RED,true,true)
+	crowd_spots.append(verge_floor(bends[2].y-48,-31)+Vector3.UP*3.5)
 	build_stream()
+	build_landmarks()
 	build_spruce_plantation()
 	build_campsite()
 	build_hamlet()
 	build_dressing()
+	# Dense Ardennes spruce belts behind the barriers around the wooded back half of the lap.
+	gather_boxes(self)
+	var belts := Dressing.new(self)
+	belts.mark_taken()
+	belts.tree_belts(1926,[Vector2(30.0,52.0),Vector2(70.0,108.0)],{"conifer":0.8,"broadleaf":0.2},off_kemmel,30.0)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1925
-	tree_mix = {"conifer":0.65,"broadleaf":0.35}
-	build_forest(rng,1150)
+	tree_mix = {"conifer":0.78,"broadleaf":0.22}
+	build_forest(rng,1450)
 
 # The Eau Rouge in its valley: water over a stony bed from the foot of the road's embankment
 # on each side, where it leaves a stone culvert under the road, wandering away down the valley.
@@ -276,6 +408,44 @@ func build_stream() -> void:
 		scenery.add_box(Vector3(8.1,0.35,1.3),wall*Transform3D(Basis.IDENTITY,Vector3(0,1.6,0)),material(Color("#6f6a61")),
 			GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
 
+# Signature batched Spa landmarks (zero extra draw calls via SceneryBatch):
+# - Race Control / Timing Tower beside La Source and the F1 pit exit
+# - Overhead track bridges across the Kemmel Straight and approaching the Bus Stop
+func build_landmarks() -> void:
+	var paint := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var flat := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Race Control tower on the inside right of La Source / pit exit.
+	var ts := bends[0].x-36.0
+	var tf := forest_floor(road(ts,28.0))
+	if clear_of_road(tf,22.0):
+		var tb := Basis(Vector3.UP,atan2(-direction(ts).x,-direction(ts).z))
+		scenery.add_box(Vector3(7.0,14.5,7.0),Transform3D(tb,tf+Vector3.UP*7.25),paint,shade,true,Color("#e4e0d5"))
+		scenery.add_box(Vector3(9.4,3.4,9.4),Transform3D(tb,tf+Vector3.UP*15.5),paint,shade,false,Color("#394854"))
+		scenery.add_box(Vector3(9.8,0.6,9.8),Transform3D(tb,tf+Vector3.UP*17.5),paint,shade,false,STAND_RED)
+		scenery.add_box(Vector3(7.4,0.8,7.4),Transform3D(tb,tf+Vector3.UP*10.2),paint,flat,false,STAND_RED)
+	# Overhead pedestrian / sponsor bridges across the Kemmel Straight and before the Bus Stop.
+	for site: Array in [[bends[2].y+340.0,STAND_SLATE,APRON_YELLOW],[bends[12].x-240.0,STAND_SLATE,STAND_RED]]:
+		var bs: float = site[0]
+		var span_c: Color = site[1]
+		var stripe_c: Color = site[2]
+		var mid := road(bs)
+		var right := across(bs)
+		var along := direction(bs)
+		along.y = 0.0
+		along = along.normalized()
+		var basis := Basis(right,Vector3.UP,-along)
+		var deck_y := mid.y+6.8
+		var half_span := BARRIER+2.5
+		for side: float in [-1.0,1.0]:
+			var foot := forest_floor(mid+right*side*half_span)
+			var ph := maxf(2.0,deck_y+1.4-foot.y)
+			scenery.add_box(Vector3(1.6,ph,2.4),Transform3D(basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#c7c4bc"))
+		var span_len := half_span*2.0+1.6
+		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
+		for face: float in [-1.34,1.34]:
+			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat,false,stripe_c)
+
 # Rows of spruce planted on the hillsides along the Kemmel straight, stopping well before the
 # braking boards for Les Combes so the corner shows from the end of the climb.
 # The plantations come in blocks of different ages, with rides and clearings between them, so
@@ -314,7 +484,7 @@ func build_campsite() -> void:
 			var s := middle-56.0+k*14.0+rng.randf_range(-3.0,3.0)
 			var lane := side*(52.0+row*11.0+rng.randf_range(-2.0,2.0))
 			var foot := forest_floor(road(s,lane))
-			if not clear_of_road(foot,44.0) or rng.randf()<0.12: continue
+			if not clear_of_road(foot,44.0) or in_building(flat(foot),6.0) or rng.randf()<0.12: continue
 			var turn := Basis(Vector3.UP,atan2(-direction(s).x,-direction(s).z)+rng.randf_range(-0.5,0.5))
 			var colour: Color = CAMP_COLOURS[rng.randi_range(0,CAMP_COLOURS.size()-1)]
 			if rng.randf()<0.3:
@@ -339,12 +509,12 @@ func build_campsite() -> void:
 
 # Race-weekend dressing (dressing.gd), not from the map: stands round the outside of La Source,
 # Les Combes, Pouhon and the Bus Stop, fans on the grass banks at Bruxelles, Pouhon, Fagnes and
-# Blanchimont, walls with boards down the straights, crowds on the way into the braking corners,
-# and villages of tents, low buildings and parked cars. The Kemmel straight keeps its spruce
-# plantations: nothing is added along it.
+# Blanchimont, walls with boards down the straights, and crowds on the way into the braking
+# corners. The infield stays wooded like the real Ardennes rather than filled with generic lots,
+# and the Kemmel straight keeps its spruce plantations.
 const Dressing := preload("res://src/tracks/dressing.gd")
-const STAND_BLUE := Color("#436985")
-const STAND_RED := Color("#a8473b")
+const STAND_SLATE := Color("#3d4f5e")
+const STAND_RED := Color("#b83a32")
 var crowd_ground: Array = []
 func build_dressing() -> void:
 	var dressing := Dressing.new(self)
@@ -355,8 +525,8 @@ func build_dressing() -> void:
 		var k := 0
 		while s<bend.y+10.0:
 			var front := verge_floor(s,side*30.0)
-			if not in_pits(front,12.0) and clear_of_road(front,26.0) and dressing.level_enough(s,side*30.0,12.0):
-				grandstand(s,side*30.0,27,6 if k%3==1 else 5,STAND_BLUE if k%2==0 else STAND_RED,k%3==1,true)
+			if not in_pits(front,12.0) and clear_of_road(front,26.0) and not in_building(flat(front),8.0) and dressing.level_enough(s,side*30.0,12.0):
+				grandstand(s,side*30.0,27,6 if k%3==1 else 5,STAND_SLATE if k%2==0 else STAND_RED,k%3==1,true)
 			s += 33.0
 			k += 1
 		crowd_spots.append(verge_floor((bend.x+bend.y)*0.5,side*34.0)+Vector3.UP*3.0)
@@ -387,14 +557,12 @@ func build_dressing() -> void:
 		if i>0: from = maxf(bends[i-1].y+20.0,from)
 		for lane_side: float in [-1.0,1.0]:
 			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,lane_side,rng,off_kemmel)
-	dressing.villages(rng,off_kemmel,Color("#e7e1d3"),STAND_RED)
-	dressing.fill_infield(1930,off_kemmel,Color("#e7e1d3"),STAND_RED)
 
 func tree_allowed(location: Vector3) -> bool:
-	return not Dressing.in_crowd(crowd_ground,Vector2(location.x,location.z))
+	return not in_building(flat(location),4.0) and not Dressing.in_crowd(crowd_ground,flat(location))
 
-# Whether a ground point is free for dressing: off the crowd slopes, and more than 70 m from the
-# Kemmel straight, where the spruce plantations stand.
+# Whether a ground point is free for dressing: off the crowd slopes, clear of mapped buildings,
+# and more than 70 m from the Kemmel straight, where the spruce plantations stand.
 var kemmel := PackedVector2Array()
 func off_kemmel(location: Vector3) -> bool:
 	if not tree_allowed(location): return false
@@ -423,6 +591,7 @@ func build_hamlet() -> void:
 			Vector2(-30,88),Vector2(-128,130),Vector2(-84,138)]:
 		var s := stavelot.x+site.x
 		var p := road(s,side*site.y)
+		if in_building(flat(p),10.0): continue
 		hamlet.plot(Vector2(p.x,p.z),rng_size(s,9.0,13.0),rng_size(s+7.0,12.0,17.0),atan2(-direction(s).x,-direction(s).z)+sin(s)*0.3)
 
 # A size between low and high that depends only on the station, so a plot keeps its size.

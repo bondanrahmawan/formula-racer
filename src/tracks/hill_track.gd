@@ -168,8 +168,9 @@ func build_ground() -> void:
 		# Collision spans both tires and the runoff. The road paint sits just above it.
 		# A banked road bends to level at the curb edge, so the surface is split there, and in
 		# narrow strips across the road: where the bank eases in, each step's surface twists.
+		var banked := not banks.is_empty() and (absf(bank_at(s))>0.0005 or absf(bank_at(s+STEP))>0.0005)
 		var lanes := [-left_verge,right_verge]
-		if not banks.is_empty():
+		if banked:
 			lanes = [-left_verge,-bank_reach,-bank_reach*0.5,0.0,bank_reach*0.5,bank_reach,right_verge]
 		for k in range(lanes.size()-1):
 			var left := road(s,lanes[k])
@@ -194,7 +195,7 @@ func build_ground() -> void:
 				end_reach = bank_start(s+STEP,side)
 				verge = road(s,side*reach)
 			var end_verge := road(s+STEP,side*end_reach)
-			if not banks.is_empty():
+			if banked:
 				var kink := road(s,side*bank_reach)+Vector3.DOWN*0.015
 				var end_kink := road(s+STEP,side*bank_reach)+Vector3.DOWN*0.015
 				add_quad(shoulder,inner,kink,end_inner,end_kink,s)

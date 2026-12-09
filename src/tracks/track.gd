@@ -118,9 +118,12 @@ var ground_size := Vector3(1050,1,1050)
 var ground_centre := Vector3(0,0,-100)
 var speed_limits := PackedFloat32Array()
 # Run-off beside each centreline step: -1 on the left, 1 on the right, 0 none. It is a gravel
-# trap unless runoff_paved, when it is asphalt.
+# trap unless runoff_paved (or runoff_paved_at(s)), when it is asphalt.
 var runoff_sides := PackedFloat32Array()
 var runoff_paved := false
+# Curb colours alternating along each bend (default white and red-orange).
+var curb_light := Color("#f2f0d8")
+var curb_dark := Color("#e66c4e")
 # Lateral offset of the racing line from the centreline, positive to the right, in metres.
 var line := PackedFloat32Array()
 var line_curvature := PackedFloat32Array()
@@ -772,8 +775,9 @@ func set_wetness(off_line: float, on_line: float) -> void:
 	if (wetness>0.3)!=wet: set_wet(wetness>0.3)
 
 func ribbon(s: float, end: float, left: float, right: float, height: float, color: Color, pavement := Pavement.NONE) -> void:
-	# On a banked road, wide strips are drawn in pieces that match the collision strips.
-	if not banks.is_empty() and right-left>bank_reach*0.5+0.01:
+	# On a banked road, wide strips are drawn in pieces that match the collision strips,
+	# only where this segment actually tilts.
+	if not banks.is_empty() and right-left>bank_reach*0.5+0.01 and (absf(bank_at(s))>0.0005 or absf(bank_at(end))>0.0005):
 		var pieces := ceili((right-left)/(bank_reach*0.5))
 		for k in range(pieces):
 			ribbon(s,end,lerpf(left,right,float(k)/pieces),lerpf(left,right,float(k+1)/pieces),height,color,pavement)
@@ -1146,14 +1150,14 @@ func build_road() -> void:
 		for side in [-1.0, 1.0]:
 			ribbon(s,s+STEP,side*(half_width-0.18),side*half_width,0.022,chalk)
 			if has_curb(s):
-				var curb := chalk if i % 4 < 2 else Color("#e66c4e")
+				var curb := curb_light if i % 4 < 2 else curb_dark
 				ribbon(s,s+STEP,side*half_width,side*(half_width+CarModel.CURB_WIDTH),0.024,curb,Pavement.KERB)
 		if has_outside_runoff(s):
 			# Runoff lies outside the local bend: left of a right-hander, right of a left-hander.
 			var turn := angle_difference(headings[posmod(i-4,segments)],headings[(i+4)%segments])
 			if absf(turn)>0.02:
 				runoff_side = -1.0 if turn>0 else 1.0
-			ribbon(s,s+STEP,runoff_side*(BARRIER-0.3),runoff_side*(half_width+1.1),0.006,Color("#5a5d63") if runoff_paved else GRAVEL)
+			ribbon(s,s+STEP,runoff_side*(BARRIER-0.3),runoff_side*(half_width+1.1),0.006,runoff_color_at(s))
 			runoff_sides[i] = runoff_side
 	for i in range(-6,6):
 		var s := grid_station(i)
@@ -1190,6 +1194,12 @@ func build_road() -> void:
 func runoff_at(s: float) -> float:
 	if runoff_sides.is_empty(): return 0.0
 	return runoff_sides[posmod(floori(fposmod(s,length_m)/STEP),runoff_sides.size())]
+
+func runoff_paved_at(_s: float) -> bool:
+	return runoff_paved
+
+func runoff_color_at(s: float) -> Color:
+	return Color("#5a5d63") if runoff_paved_at(s) else GRAVEL
 
 func pit_length() -> float:
 	return pit_to-pit_from

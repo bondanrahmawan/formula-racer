@@ -2874,7 +2874,7 @@ func update_progress(i: int,dt: float) -> void:
 	car.road_half_width = track.half_width
 	car.curb_beside = track.curb_at(car.s)
 	car.runoff_side = track.runoff_at(car.s)
-	car.runoff_paved = track.runoff_paved
+	car.runoff_paved = track.runoff_paved_at(car.s)
 	car.wetness = wetness
 	car.line_wetness = line_wetness
 	car.line_lane = track.line_at(car.s)
