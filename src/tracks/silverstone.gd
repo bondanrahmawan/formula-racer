@@ -1,4 +1,4 @@
-extends "res://src/tracks/hill_track.gd"
+extends "res://src/tracks/mapped_city.gd"
 
 # Silverstone: projected longitude/latitude in metres, rotated to put the Hamilton Straight between Club and Abbey along -Z.
 # https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/gb-1948.geojson
@@ -93,94 +93,241 @@ const BENDS := [
 	[101,109,"STOWE"], [117,120,"VALE"], [121,132,"CLUB"]
 ]
 
+const Map := preload("res://src/tracks/silverstone_map.gd")
+# Wall colours of the mapped buildings: Northamptonshire stone/cream, silver-grey cladding of the
+# Wing and Silverstone Park units, dark architectural glass (Hilton, Museum, Porsche Centre), and
+# warm British brick.
+const FACADES := [Color("#dcd5c5"),Color("#bfc6cc"),Color("#4b5b69"),Color("#9b5444")]
+
 func build_layout() -> void:
 	# True north on the game plane, from fitting the map to its surveyed route.
-	north = Vector2(-0.61,-0.792)
-	land_tint = Color("#5a6b48")
+	north = Vector2(-0.608,-0.794)
+	land_tint = Color("#4d623c")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 20.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
 	setup_wing = 9
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	# Real Formula 1 sectors: Sector 1 ends on the Wellington Straight 110 m before Brooklands,
+	# Sector 2 ends on the Hangar Straight 50 m after Chapel.
+	sector_splits = Vector2(bends[5].x-110.0-LINE,bends[11].y+50.0-LINE)/length_m
 	pit_from = -190.0
 	pit_to = 230.0
 	pit_box_from = -90.0
 	# The profile's mean height, about 153 m, sets the air density.
 	apply_profile(PROFILE,LAP_METRES)
+	# Subtle real-life corner camber at the signature sweeping corners: Abbey, Luffield, Copse,
+	# Maggotts/Becketts, Stowe and Club.
+	apply_banking([
+		[bends[0].x,bends[0].y,2.5],
+		[bends[6].x,bends[6].y,3.0],
+		[bends[8].x,bends[8].y,3.0],
+		[bends[9].x,bends[9].y,2.5],
+		[bends[10].x,bends[10].y,3.0],
+		[bends[12].x,bends[12].y,3.5],
+		[bends[14].x,bends[14].y,2.5]
+	],45.0)
 	# The sprint ends after Aintree.
 	sprint_finish = bends[4].y+50
 
 func _init() -> void:
-	# Grass on the old airfield that rises and falls with the road, with low farmland swells away
-	# from it, rather than a plain far below it.
+	# Northamptonshire airfield plateau and surrounding farmland swells baked from EU-DEM 25 m.
 	rolling_terrain = true
+	service_vehicles = true
 	grid_spacing = 12.0
 	terrain_clearance_grade = 0.3
 	fill_grade = 0.2
 	embankment_width = 30.0
 	embankment_most = 44.0
-	upland_rise = 5.0
+	upland_rise = 0.0
 	upland_reach = Vector2(60.0,240.0)
 	upland_seed = 1948
-	grass_color = Color("#939b66")
-	verge_color = Color("#8f9862")
+	# Authentic British airfield grass and Silverstone's iconic black-and-white kerbs.
+	grass_color = Color("#6c8248")
+	verge_color = Color("#748a4f")
+	curb_light = Color("#f2f0e6")
+	curb_dark = Color("#26292e")
 
+func build_rolling_heights() -> void:
+	super.build_rolling_heights()
+	apply_dem_hills()
+
+# Blends the surrounding terrain (beyond 55 m from any part of the road) into the real-world
+# EU-DEM 25 m Northamptonshire heightfield from silverstone_map.gd, preserving road clearance.
+func apply_dem_hills() -> void:
+	var count := hill_heights.size()
+	var road_dist := PackedFloat32Array()
+	road_dist.resize(count)
+	road_dist.fill(180.0)
+	var ceiling := PackedFloat32Array()
+	ceiling.resize(count)
+	ceiling.fill(INF)
+	var radius := ceili(180.0/grid_spacing)
+	var stride := maxi(1,floori(grid_spacing/STEP))
+	for i in range(0,centres.size()-1,stride):
+		var p := centres[i]
+		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
+		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
+		var clearance := verge+grid_spacing*sqrt(2.0)
+		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
+			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
+				var d := cell.distance_to(Vector2(x,z))*grid_spacing
+				if d>180.0: continue
+				var k := z*hill_columns+x
+				if d<road_dist[k]: road_dist[k] = d
+				var lim := p.y+maxf(0.0,d-clearance)*terrain_clearance_grade-0.35
+				if lim<ceiling[k]: ceiling[k] = lim
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var k := z*hill_columns+x
+			var w := smoothstep(55.0,165.0,road_dist[k])
+			if w<=0.0: continue
+			var at := hill_origin+Vector2(x,z)*grid_spacing
+			var dem_y := sample_dem(at/plan_scale)
+			var blended := lerpf(hill_heights[k],dem_y,w)
+			hill_heights[k] = minf(blended,ceiling[k])
+
+func sample_dem(plan_pos: Vector2) -> float:
+	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
+	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
+	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
+	var fx := clampf(uv.x-x,0.0,1.0)
+	var fz := clampf(uv.y-z,0.0,1.0)
+	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
+	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
+	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
+	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
+	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
+
+# Outside run-off at Abbey, Village, The Loop, Brooklands, Luffield, Copse, Maggotts/Becketts,
+# Stowe, Vale and Club.
 func has_outside_runoff(s: float) -> bool:
-	# Runoff on the outside of the heavy braking zones.
-	for i in [2, 3, 5, 12, 14]:
-		if s>=bends[i].x-12 and s<bends[i].y+10: return true
+	for i in [0,2,3,5,6,8,9,10,12,13,14]:
+		if s>=bends[i].x-14 and s<=bends[i].y+10: return true
 	return false
 
-func tree_excluded(s: float,side: float) -> bool:
-	return s<LINE+220 or s>length_m-260 or in_landmark_zone(s,side)
+# Real-life Silverstone mixes wide paved tarmac run-off (Abbey, Village, The Loop, Maggotts,
+# Becketts, Vale, Club) with gravel traps on the outside of Brooklands, Luffield, Copse and Stowe.
+func runoff_paved_at(s: float) -> bool:
+	var at := fposmod(s,length_m)
+	for i in [0,2,3,9,10,13,14]:
+		if at>=bends[i].x-16 and at<=bends[i].y+12: return true
+	return false
 
-# Silverstone began as an airfield: a curved-roof hangar beside the end of the Hangar Straight,
-# on the outside of the braking zone for Stowe, and an old control tower beyond it.
+# Signature red-and-white painted tarmac aprons along Maggotts/Becketts and Club.
+const APRON_RED := Color("#b8362e")
+const APRON_WHITE := Color("#e8e6de")
+func runoff_color_at(s: float) -> Color:
+	var at := fposmod(s,length_m)
+	if (at>=bends[9].x-16 and at<=bends[10].y+12) or (at>=bends[14].x-16 and at<=bends[14].y+12):
+		return APRON_RED if posmod(floori(at/9.0),2)==0 else APRON_WHITE
+	return super.runoff_color_at(s)
+
+func tree_excluded(s: float,side: float) -> bool:
+	return s<LINE+240 or s>length_m-260 or in_landmark_zone(s,side)
+
+# Batched signature Silverstone landmarks (zero extra draw calls via SceneryBatch):
+# - Silverstone Wing angled cantilever roof fins along the Hamilton Straight
+# - BRDC / Race Control tower beside pit exit
+# - Airfield hangar and control tower approaching Stowe
+# - Overhead pedestrian / sponsor bridges across Wellington Straight, Hangar Straight and Club
 func build_landmarks() -> void:
+	var paint := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var flat_shade := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Silverstone Wing: angled silver-slate cantilevered roof blades above the Wing pit complex.
+	for k in range(5):
+		var ws := wrapf(LINE-95.0+k*64.0,0.0,length_m)
+		var base := forest_floor(road(ws,40.0))
+		var along := direction(ws)
+		along.y = 0.0
+		along = along.normalized()
+		var right := across(ws)
+		var basis := Basis(right,Vector3.UP,-along)
+		var tilt := basis*Basis(Vector3.BACK,-0.16 if k%2==0 else 0.12)
+		scenery.add_box(Vector3(34.0,1.2,52.0),Transform3D(tilt,base+Vector3.UP*16.8),paint,shade,false,Color("#cfd5da"))
+		scenery.add_box(Vector3(35.0,0.55,2.2),Transform3D(tilt,base+Vector3.UP*17.5+along*25.0),paint,flat_shade,false,APRON_RED)
+	# Race Control / BRDC Timing Tower overlooking the pit exit and Abbey approach.
+	var ts := wrapf(LINE+195.0,0.0,length_m)
+	var tf := forest_floor(road(ts,34.0))
+	if clear_of_road(tf,22.0):
+		var tb := Basis(Vector3.UP,atan2(-direction(ts).x,-direction(ts).z))
+		scenery.add_box(Vector3(7.5,14.0,7.5),Transform3D(tb,tf+Vector3.UP*7.0),paint,shade,true,Color("#e2dfd6"))
+		scenery.add_box(Vector3(10.0,3.6,10.0),Transform3D(tb,tf+Vector3.UP*15.2),paint,shade,false,Color("#394854"))
+		scenery.add_box(Vector3(10.4,0.6,10.4),Transform3D(tb,tf+Vector3.UP*17.3),paint,shade,false,STAND_BLUE)
+		scenery.add_box(Vector3(7.9,0.7,7.9),Transform3D(tb,tf+Vector3.UP*9.8),paint,flat_shade,false,APRON_RED)
+	# Overhead pedestrian / sponsor bridges across the Wellington Straight, Hangar Straight and
+	# approaching Club.
+	for site: Array in [
+		[(bends[4].y+bends[5].x)*0.5,STAND_BLUE,APRON_WHITE],
+		[(bends[11].y+bends[12].x)*0.5,Color("#333a42"),APRON_RED],
+		[bends[14].x-45.0,STAND_BLUE,APRON_RED]
+	]:
+		var bs: float = site[0]
+		var span_c: Color = site[1]
+		var stripe_c: Color = site[2]
+		var mid := road(bs)
+		var right := across(bs)
+		var along := direction(bs)
+		along.y = 0.0
+		along = along.normalized()
+		var basis := Basis(right,Vector3.UP,-along)
+		var deck_y := mid.y+6.8
+		var half_span := BARRIER+2.5
+		for side: float in [-1.0,1.0]:
+			var foot := forest_floor(mid+right*side*half_span)
+			var ph := maxf(2.0,deck_y+1.4-foot.y)
+			scenery.add_box(Vector3(1.6,ph,2.4),Transform3D(basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#c7c4bc"))
+		var span_len := half_span*2.0+1.6
+		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
+		for face: float in [-1.34,1.34]:
+			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat_shade,false,stripe_c)
+	# Airfield hangar and old control tower beside the end of the Hangar Straight before Stowe.
 	var stowe := bends[12]
 	var side := outside_of(stowe)
 	var hangar_at := stowe.x-150.0
-	var lane := side*52.0
-	var base := forest_floor(road(hangar_at,lane))
-	if clear_of_road(base,30.0):
-		var hangar := MeshInstance3D.new()
+	var base := forest_floor(road(hangar_at,side*52.0))
+	if clear_of_road(base,30.0) and not in_building(flat(base),14.0):
 		var vault := CylinderMesh.new()
 		vault.top_radius = 14.0
 		vault.bottom_radius = 14.0
 		vault.height = 48.0
-		vault.radial_segments = 20
+		vault.radial_segments = 18
 		vault.rings = 0
-		vault.material = material(Color("#a3abaf"))
-		hangar.mesh = vault
-		# The cylinder lies along the road, half below the ground, so its roof is a vault.
 		var ahead := direction(hangar_at)
-		hangar.basis = Basis.looking_at(Vector3(ahead.x,0,ahead.z).normalized(),Vector3.UP)*Basis(Vector3.RIGHT,PI/2)
-		hangar.position = base
-		hangar.name = "LandmarkHangar"
-		add_child(hangar)
-		var door := block(Vector3(20,9,0.6),base+Vector3.UP*4.5-Vector3(ahead.x,0,ahead.z).normalized()*24.2,Color("#5f6a70"))
-		door.rotation.y = atan2(-ahead.x,-ahead.z)
+		var flat_ahead := Vector3(ahead.x,0,ahead.z).normalized()
+		var h_basis := Basis.looking_at(flat_ahead,Vector3.UP)*Basis(Vector3.RIGHT,PI/2)
+		scenery.add(vault,Transform3D(h_basis,base),paint,shade,Color("#a3abaf"))
+		var box_basis := Basis(Vector3.UP,atan2(-ahead.x,-ahead.z))
+		scenery.add_box(Vector3(20,9,0.6),Transform3D(box_basis,base+Vector3.UP*4.5-flat_ahead*24.2),paint,shade,false,Color("#5f6a70"))
 		for k in [-1,0,1]:
-			var skylight := block(Vector3(2.0,0.5,32),base+across(hangar_at)*k*4.0+Vector3.UP*(13.9-absf(k)*0.5),Color("#8ea9b0"))
-			skylight.rotation.y = door.rotation.y
+			scenery.add_box(Vector3(2.0,0.5,32),Transform3D(box_basis,base+across(hangar_at)*k*4.0+Vector3.UP*(13.9-absf(k)*0.5)),paint,flat_shade,false,Color("#8ea9b0"))
 	var tower_at := stowe.x-60.0
-	var tower := landmark_block(Vector3(9,10,9),tower_at,side*48.0,0.0,Color("#e4e1d6"))
-	if tower!=null: landmark_block(Vector3(10,3.4,10),tower_at,side*48.0,10.0,Color("#6fa3bd"))
+	var t_foot := forest_floor(road(tower_at,side*48.0))
+	if clear_of_road(t_foot,26.0) and not in_building(flat(t_foot),10.0):
+		var tb := Basis(Vector3.UP,atan2(-direction(tower_at).x,-direction(tower_at).z))
+		scenery.add_box(Vector3(9,10,9),Transform3D(tb,t_foot+Vector3.UP*5.0),paint,shade,true,Color("#e4e1d6"))
+		scenery.add_box(Vector3(10,3.4,10),Transform3D(tb,t_foot+Vector3.UP*11.7),paint,shade,false,Color("#6fa3bd"))
 	landmark_zones.append(Vector3(hangar_at-40.0,tower_at+25.0,side))
 
 func build_scenery() -> void:
 	build_start_bridge("S I L V E R S T O N E")
-	build_corner_boards(BENDS,[2, 3, 5, 12, 13])
-	# Pit garages on one side of the start straight and a grandstand on the other.
+	build_corner_boards(BENDS,[2,3,5,12,13])
+	build_buildings(Map.FOOTPRINTS,FACADES)
+	taken_ground.append_array(building_rects)
+	# Pit garages on the right of the Hamilton Straight and grandstands opposite on the left.
 	build_pit_garages(Color("#3d4f86"))
-	for section in range(4):
-		grandstand(LINE-60+section*29,-18,27.5,5,Color("#465b88"),true)
+	for section in range(5):
+		var s := LINE-80.0+section*30.0
+		if not in_building(flat(verge_floor(s,-18.0)),8.0):
+			grandstand(s,-18,27.5,5,STAND_BLUE if section%2==0 else Color("#f1f1ec"),true)
 	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
-	# A second stand on the outside of Luffield.
+	# A covered stand on the outside of Luffield.
 	var corner := bends[6]
 	var middle := (corner.x+corner.y)*0.5
-	var outside := 1.0 if Vector2(direction(corner.x).x,direction(corner.x).z).cross(Vector2(direction(corner.y).x,direction(corner.y).z))<0 else -1.0
-	grandstand(middle,outside*30,24,4,Color("#465b88"),false,true)
+	var outside := outside_of(corner)
+	if not in_building(flat(verge_floor(middle,outside*30.0)),8.0):
+		grandstand(middle,outside*30,24,5,STAND_BLUE,true,true)
 	crowd_spots.append(road(middle,outside*34)+Vector3.UP*3.0)
 	build_corner_stands()
 	build_landmarks()
@@ -188,11 +335,12 @@ func build_scenery() -> void:
 	build_dressing()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1948
+	tree_mix = {"broadleaf":0.82,"conifer":0.18}
 	build_forest(rng,700)
 
-# Race-weekend dressing: stands at the corners that had none, walls with boards down the
-# straights, crowds on the grass before the braking zones, and villages of tents, buildings and
-# parked cars. It keeps off the hedged fields.
+# Race-weekend dressing: stands at the major spectator corners, walls with boards down the
+# straights, and crowds before the braking zones. Mapped OSM buildings replace generic infield
+# and village clutter.
 const Dressing := preload("res://src/tracks/dressing.gd")
 func build_dressing() -> void:
 	for i: int in [0,3,5,12,13]:
@@ -201,7 +349,8 @@ func build_dressing() -> void:
 		var s := bend.x-60.0
 		var k := 0
 		while s<bend.y+10.0:
-			if not in_landmark_zone(s,side) and tree_allowed(verge_floor(s,side*42.0)):
+			var front := verge_floor(s,side*30.0)
+			if not in_landmark_zone(s,side) and not in_pits(front,12.0) and clear_of_road(front,26.0) and not in_building(flat(front),8.0) and tree_allowed(verge_floor(s,side*42.0)):
 				grandstand(s,side*30.0,27,7 if k%3==1 else 5,STAND_BLUE if k%2==0 else Color("#f1f1ec"),k%3==1,true)
 			s += 33.0
 			k += 1
@@ -219,7 +368,8 @@ func build_dressing() -> void:
 		if to-from<300.0: continue
 		for k in range(5):
 			var at := lerpf(from,to,0.5)+(k-2)*34.0
-			if not in_landmark_zone(at,side) and tree_allowed(verge_floor(at,side*42.0)):
+			var front := verge_floor(at,side*28.0)
+			if not in_landmark_zone(at,side) and not in_pits(front,12.0) and clear_of_road(front,26.0) and not in_building(flat(front),8.0) and tree_allowed(verge_floor(at,side*42.0)):
 				grandstand(at,side*28.0,30,6,STAND_BLUE if k%2==0 else Color("#b8423a"),k==2,true)
 		crowd_spots.append(verge_floor(lerpf(from,to,0.5),side*32.0)+Vector3.UP*3.0)
 	gather_boxes(self)
@@ -230,8 +380,6 @@ func build_dressing() -> void:
 		for side: float in [-1.0,1.0]:
 			var from := maxf(bends[i-1].y+20.0,bends[i].x-150.0)
 			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
-	dressing.villages(rng,tree_allowed,Color("#e4e0d4"),Color("#3d4f86"))
-	dressing.fill_infield(1952,tree_allowed,Color("#e4e0d4"),Color("#3d4f86"))
 
 const STAND_BLUE := Color("#465b88")
 
@@ -240,16 +388,22 @@ const STAND_BLUE := Color("#465b88")
 func build_corner_stands() -> void:
 	var copse: Vector2 = bends[8]
 	for section in range(2):
-		grandstand(copse.x-90.0+section*29.0,outside_of(copse)*38.0,27.5,5,STAND_BLUE,true,true)
+		var s := copse.x-90.0+section*29.0
+		if not in_building(flat(verge_floor(s,outside_of(copse)*38.0)),8.0):
+			grandstand(s,outside_of(copse)*38.0,27.5,5,STAND_BLUE,true,true)
 	crowd_spots.append(road(copse.x-75.0,outside_of(copse)*44.0)+Vector3.UP*3.0)
 	var becketts: Vector2 = bends[10]
 	var inside := -outside_of(becketts)
 	for section in range(3):
-		grandstand(becketts.x+90.0+section*29.0,inside*40.0,27.5,6,STAND_BLUE,true,true)
+		var s := becketts.x+90.0+section*29.0
+		if not in_building(flat(verge_floor(s,inside*40.0)),8.0):
+			grandstand(s,inside*40.0,27.5,6,STAND_BLUE,true,true)
 	crowd_spots.append(road(becketts.x+120.0,inside*46.0)+Vector3.UP*3.0)
 	var club: Vector2 = bends[14]
 	for section in range(3):
-		grandstand((club.x+club.y)*0.5-45.0+section*29.0,outside_of(club)*62.0,27.5,5,Color("#f1f1ec"),true,true)
+		var s := (club.x+club.y)*0.5-45.0+section*29.0
+		if not in_building(flat(verge_floor(s,outside_of(club)*62.0)),8.0):
+			grandstand(s,outside_of(club)*62.0,27.5,5,Color("#f1f1ec"),true,true)
 
 # The farmland round the old airfield: hedged fields of wheat, rapeseed and cut hay with round
 # bales, and the fans' campsites of tents and caravans. [share of the lap, side, lane, kind]
@@ -286,7 +440,7 @@ func build_farmland() -> void:
 		var along := Vector3(ahead.x,0,ahead.z).normalized()
 		var across_plot := Vector3(-along.z,0,along.x)
 		var centre := road(s,side*lane)
-		# Further out where the plot would come too near another part of the road.
+		# Further out where the plot would come too near another part of the road or a building.
 		var placed := false
 		for push: float in [0.0,20.0,40.0,70.0,100.0]:
 			centre = road(s,side*(lane+push))
@@ -388,16 +542,19 @@ func lay_campsite(spot: Transform3D, rng: RandomNumberGenerator) -> void:
 			b += rng.randf_range(7.0,9.5)
 		a += 9.0
 
-# Whether every part of a plot, hedge included, keeps PLOT_CLEARANCE metres from the road.
+# Whether every part of a plot, hedge included, keeps PLOT_CLEARANCE metres from the road and
+# stays clear of mapped buildings.
 const PLOT_CLEARANCE := 30.0
 func plot_clear(spot: Transform3D) -> bool:
 	for a in range(-3,4):
 		for b in range(-5,6):
 			var local := Vector3(PLOT_SIZE.y*0.5*a/3.0,0,PLOT_SIZE.x*0.5*b/5.0)
-			if not clear_of_road(spot*local,PLOT_CLEARANCE): return false
+			var p := spot*local
+			if not clear_of_road(p,PLOT_CLEARANCE) or in_building(flat(p),10.0): return false
 	return true
 
 func tree_allowed(location: Vector3) -> bool:
+	if in_building(flat(location),4.0): return false
 	for spot: Transform3D in plot_spots:
 		var local := spot.affine_inverse()*location
 		if absf(local.x)<PLOT_SIZE.y*0.5+6.0 and absf(local.z)<PLOT_SIZE.x*0.5+6.0: return false
