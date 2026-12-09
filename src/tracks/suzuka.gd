@@ -1,4 +1,4 @@
-extends "res://src/tracks/hill_track.gd"
+extends "res://src/tracks/mapped_city.gd"
 
 # Projected local metres, oriented along the pit straight.
 # https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/jp-1962.geojson
@@ -98,6 +98,11 @@ const PROFILE := [
 	Vector2(5607,34.0), Vector2(5647,34.6), Vector2(5687,34.2), Vector2(5727,33.2),
 	Vector2(5767,32.2), Vector2(5807,31.2)
 ]
+const Map := preload("res://src/tracks/suzuka_map.gd")
+# Wall colours of the mapped buildings: warm Japanese plaster/concrete, crisp pit/industrial
+# concrete, dark glass hospitality/hotel, and Suzuka red grandstand/Motopia trim.
+const FACADES := [Color("#dfd9cc"),Color("#c9ccd0"),Color("#4a5866"),Color("#a8463e")]
+
 # The upper road clears the lower one by at least this much at the crossover, in metres.
 const DECK_HEIGHT := 8.0
 const DECK_DEPTH := 0.95
@@ -107,18 +112,21 @@ const DECK_HALF_WIDTH := 10.0
 # Within this many metres of the crossing, along the upper road, its ramps stand on wing walls.
 const ABUTMENT := 60.0
 func _init() -> void:
-	# Rolling hillsides: the circuit climbs a low ridge from the plain, with wooded hills behind.
+	# Rolling hillsides: the circuit climbs a low ridge from the Mie plain, with wooded hills behind.
 	rolling_terrain = true
 	service_vehicles = true
 	grid_spacing = 10.0
 	fill_grade = 0.2
 	embankment_width = 30.0
 	embankment_most = 40.0
-	upland_rise = 14.0
+	upland_rise = 0.0
 	upland_reach = Vector2(50.0,200.0)
 	upland_seed = 1962
-	grass_color = Color("#83955a")
-	verge_color = Color("#86985c")
+	# Mie Prefecture hillside green and Suzuka's classic crisp white-and-red kerbs.
+	grass_color = Color("#6a7d48")
+	verge_color = Color("#72864f")
+	curb_light = Color("#f0ede4")
+	curb_dark = Color("#cc2e28")
 
 var bridge_station := 0.0
 # Where the lower road passes under the bridge, in metres along the lap.
@@ -127,12 +135,15 @@ var under_station := 0.0
 func build_layout() -> void:
 	# True north on the game plane, from fitting the map to its surveyed route.
 	north = Vector2(-0.641,0.768)
-	land_tint = Color("#4d6247")
+	land_tint = Color("#465c40")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 22.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
 	setup_wing = 9
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	# Real Formula 1 sectors: Sector 1 ends exiting Dunlop approaching Degner 1,
+	# Sector 2 ends on the back straight after Spoon before the crossover and 130R.
+	sector_splits = Vector2(bends[2].y+40.0-LINE,bends[6].y+180.0-LINE)/length_m
 	pit_from = -240.0
 	pit_to = 220.0
 	pit_box_from = -95.0
@@ -149,6 +160,70 @@ func build_layout() -> void:
 		var point := centres[i]
 		point.y -= dip*(1.0-smoothstep(DECK_HALF_SPAN,APPROACH,offset))
 		centres[i] = point
+	# Subtle real-life corner camber in Suzuka's key sweeping bends, kept clear of the crossover
+	# bridge and its ramps so the deck remains level.
+	var r130_from := maxf(bends[7].x,bridge_station+APPROACH+10.0)
+	var banked := [
+		[bends[0].x,bends[0].y,3.0],
+		[bends[2].x,bends[2].y,3.5],
+		[bends[6].x,bends[6].y,3.5],
+		[bends[9].x,bends[9].y,2.5]
+	]
+	if r130_from<bends[7].y-10.0:
+		banked.append([r130_from,bends[7].y,2.5])
+	apply_banking(banked,40.0)
+
+func build_rolling_heights() -> void:
+	super.build_rolling_heights()
+	apply_dem_hills()
+
+# Blends the surrounding terrain (beyond 55 m from any part of the road) into the real-world
+# SRTM 30 m Mie/Suzuka heightfield from suzuka_map.gd, while preserving road and crossover
+# clearance. Zero runtime cost: bakes directly into the existing 10 m terrain grid.
+func apply_dem_hills() -> void:
+	var count := hill_heights.size()
+	var road_dist := PackedFloat32Array()
+	road_dist.resize(count)
+	road_dist.fill(180.0)
+	var ceiling := PackedFloat32Array()
+	ceiling.resize(count)
+	ceiling.fill(INF)
+	var radius := ceili(180.0/grid_spacing)
+	var stride := maxi(1,floori(grid_spacing/STEP))
+	for i in range(0,centres.size()-1,stride):
+		var p := centres[i]
+		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
+		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
+		var clearance := verge+grid_spacing*sqrt(2.0)
+		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
+			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
+				var d := cell.distance_to(Vector2(x,z))*grid_spacing
+				if d>180.0: continue
+				var k := z*hill_columns+x
+				if d<road_dist[k]: road_dist[k] = d
+				var lim := p.y+maxf(0.0,d-clearance)*terrain_clearance_grade-0.35
+				if lim<ceiling[k]: ceiling[k] = lim
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var k := z*hill_columns+x
+			var w := smoothstep(55.0,165.0,road_dist[k])
+			if w<=0.0: continue
+			var at := hill_origin+Vector2(x,z)*grid_spacing
+			var dem_y := sample_dem(at/plan_scale)
+			var blended := lerpf(hill_heights[k],dem_y,w)
+			hill_heights[k] = minf(blended,ceiling[k])
+
+func sample_dem(plan_pos: Vector2) -> float:
+	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
+	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
+	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
+	var fx := clampf(uv.x-x,0.0,1.0)
+	var fz := clampf(uv.y-z,0.0,1.0)
+	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
+	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
+	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
+	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
+	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
 
 # The centreline's height at a station, in metres.
 func sample_height(s: float) -> float:
@@ -266,18 +341,37 @@ func land_quad(a: Vector3,b: Vector3,c: Vector3,d: Vector3,color: Color) -> void
 		surface.set_normal(normal)
 		surface.add_vertex(point)
 
+# Outside run-off at First/Second, S Curves, Dunlop, Degner 1/2, Hairpin, Spoon, 130R and the
+# Final Chicane (Casio Triangle).
 func has_outside_runoff(s: float) -> bool:
-	for i in [0,4,5,8]:
+	if shoulder_skipped(s): return false
+	for i in [0,1,2,3,4,5,6,7,8]:
 		if s>=bends[i].x-12 and s<=bends[i].y+10: return true
 	return false
+
+# Real-life Suzuka mixes traditional gravel traps (First/Second, S Curves, Dunlop, Degner,
+# Hairpin, Spoon) with paved asphalt run-off at 130R and the Final Chicane (Casio Triangle).
+func runoff_paved_at(s: float) -> bool:
+	var at := fposmod(s,length_m)
+	for i in [7,8]:
+		if at>=bends[i].x-16 and at<=bends[i].y+12: return true
+	return false
+
+func runoff_color_at(s: float) -> Color:
+	if runoff_paved_at(s):
+		return Color("#50555b")
+	return super.runoff_color_at(s)
 
 func tree_excluded(s: float,_side: float) -> bool:
 	return s<LINE+300 or s>length_m-290 or absf(s-bridge_station)<APPROACH
 
 func build_scenery() -> void:
 	build_start_bridge("S U Z U K A")
-	build_ferris_wheel()
 	build_corner_boards(BENDS,[0,3,5,6,8])
+	build_buildings(Map.FOOTPRINTS,FACADES)
+	taken_ground.append_array(building_rects)
+	build_ferris_wheel()
+	build_landmarks()
 	build_pit_garages(Color("#984b47"))
 	for section in range(4):
 		grandstand(LINE-43+section*29,-20,27.5,5,Color("#ad4d48"),true)
@@ -296,12 +390,50 @@ func build_scenery() -> void:
 	gather_boxes(self)
 	var belts := Dressing.new(self)
 	belts.mark_taken()
-	belts.tree_belts(1965,[Vector2(30.0,50.0),Vector2(70.0,100.0)],{"conifer":0.6,"broadleaf":0.4},dressing_open,25.0)
+	belts.tree_belts(1965,[Vector2(30.0,50.0),Vector2(70.0,100.0)],{"conifer":0.62,"broadleaf":0.38},dressing_open,25.0)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1962
-	# Japanese cedar and cypress, with broadleaf woods between.
-	tree_mix = {"conifer":0.6,"broadleaf":0.4}
+	# Japanese cedar, cypress and pine, with deciduous broadleaf woods between.
+	tree_mix = {"conifer":0.62,"broadleaf":0.38}
 	build_forest(rng,640)
+
+# Signature batched Suzuka landmarks (zero extra draw calls via SceneryBatch):
+# - Control Tower / Timing Tower on the inside of the pit straight
+# - Iconic Dunlop overhead bridge after Dunlop Curve and a sponsor bridge exiting the Hairpin
+func build_landmarks() -> void:
+	var paint := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var no_shade := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Suzuka Control Tower / Timing Tower on the inside right of the pit straight.
+	var ts := LINE+28.0
+	var tf := forest_floor(road(ts,34.0))
+	if clear_of_road(tf,24.0):
+		var tb := Basis(Vector3.UP,atan2(-direction(ts).x,-direction(ts).z))
+		scenery.add_box(Vector3(7.5,16.0,8.5),Transform3D(tb,tf+Vector3.UP*8.0),paint,shade,true,Color("#e8e6df"))
+		scenery.add_box(Vector3(9.8,3.6,10.6),Transform3D(tb,tf+Vector3.UP*17.2),paint,shade,false,Color("#3b4956"))
+		scenery.add_box(Vector3(10.2,0.65,11.0),Transform3D(tb,tf+Vector3.UP*19.3),paint,shade,false,STAND_RED)
+		scenery.add_box(Vector3(7.9,0.75,8.9),Transform3D(tb,tf+Vector3.UP*11.4),paint,no_shade,false,STAND_RED)
+	# Overhead sponsor bridges: Dunlop bridge approaching Degner 1, and Suzuka bridge after Hairpin.
+	for site: Array in [[bends[2].y+26.0,Color("#2c333b"),Color("#e6c229")],[bends[5].y+120.0,Color("#e8e4d8"),STAND_RED]]:
+		var bs: float = site[0]
+		var span_c: Color = site[1]
+		var stripe_c: Color = site[2]
+		var mid := road(bs)
+		var right := across(bs)
+		var along := direction(bs)
+		along.y = 0.0
+		along = along.normalized()
+		var basis := Basis(right,Vector3.UP,-along)
+		var deck_y := mid.y+6.8
+		var half_span := BARRIER+2.5
+		for side: float in [-1.0,1.0]:
+			var foot := forest_floor(mid+right*side*half_span)
+			var ph := maxf(2.0,deck_y+1.4-foot.y)
+			scenery.add_box(Vector3(1.6,ph,2.4),Transform3D(basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#c7c4bc"))
+		var span_len := half_span*2.0+1.6
+		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
+		for face: float in [-1.34,1.34]:
+			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,no_shade,false,stripe_c)
 
 # The side of the road, -1 left or 1 right, where the ground rises higher 45 m out.
 func uphill_side(s: float) -> float:
@@ -317,7 +449,7 @@ func build_hillside_stands() -> void:
 		var s := lerpf(curves.x,curves.y,0.18+k*0.3)
 		var side := uphill_side(s)
 		var front := verge_floor(s,side*31.0)
-		if in_pits(front,12.0) or not clear_of_road(front,26.0): continue
+		if in_pits(front,12.0) or not clear_of_road(front,26.0) or in_building(flat(front),8.0): continue
 		grandstand(s,side*31.0,24,6,Color("#3f6b8f"),false,true)
 		crowd_spots.append(front+Vector3.UP*3.0)
 	var hairpin := bends[5]
@@ -328,7 +460,7 @@ func build_hillside_stands() -> void:
 	for offset: float in [-34.0,-6.0]:
 		var s := middle+offset
 		var front := verge_floor(s,outside*30.0)
-		if not clear_of_road(front,25.0): continue
+		if not clear_of_road(front,25.0) or in_building(flat(front),8.0): continue
 		grandstand(s,outside*30.0,24,5,Color("#ad4d48"),false,true)
 		crowd_spots.append(front+Vector3.UP*3.0)
 
@@ -349,7 +481,7 @@ func build_dressing() -> void:
 		var k := 0
 		while s<bend.y+10.0:
 			var front := verge_floor(s,side*30.0)
-			if not in_pits(front,12.0) and clear_of_road(front,26.0) and dressing.level_enough(s,side*30.0,12.0):
+			if not in_pits(front,12.0) and clear_of_road(front,26.0) and not in_building(flat(front),8.0) and dressing.level_enough(s,side*30.0,12.0):
 				grandstand(s,side*30.0,27,6 if k%3==1 else 5,STAND_RED if k%2==0 else STAND_BLUE,k%3==1,true)
 			s += 33.0
 			k += 1
@@ -372,11 +504,9 @@ func build_dressing() -> void:
 		if i>0: from = maxf(bends[i-1].y+20.0,from)
 		for side: float in [-1.0,1.0]:
 			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
-	dressing.villages(rng,tree_allowed,Color("#efe9dc"),STAND_RED)
-	dressing.fill_infield(1964,tree_allowed,Color("#efe9dc"),STAND_RED)
 
 func tree_allowed(location: Vector3) -> bool:
-	return not Dressing.in_crowd(crowd_ground,Vector2(location.x,location.z))
+	return not in_building(flat(location),4.0) and not Dressing.in_crowd(crowd_ground,flat(location))
 
 # Ground the tea fields keep: they are planted last, so the dressing cannot find them for itself.
 # Filed by KEEP_CELL square.
@@ -421,8 +551,8 @@ func build_roller_coaster() -> void:
 	var centre := road(s,-150.0)
 	for lane: float in [-150.0,-175.0,-200.0,-130.0]:
 		centre = road(s,lane)
-		if clear_of_road(centre,85.0): break
-	if not clear_of_road(centre,80.0): return
+		if clear_of_road(centre,85.0) and not in_building(flat(centre),35.0): break
+	if not clear_of_road(centre,80.0) or in_building(flat(centre),25.0): return
 	var ahead := direction(s)
 	ahead.y = 0.0
 	var frame := Basis.looking_at(ahead.normalized())
