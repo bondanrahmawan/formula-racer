@@ -326,6 +326,7 @@ var crowd_stream: AudioStreamWAV
 var cached_qualifying_start := NAN
 var pause_layer := CanvasLayer.new()
 var pause_shot := TextureRect.new()
+var results_backdrop: Texture2D = null
 var world_frozen := false
 var frozen_car_vis: Array[bool] = []
 var window_focused := true
@@ -793,7 +794,9 @@ func end_podium() -> void:
 	if DisplayServer.get_name()!="headless":
 		podium.frame_beside(float(menu.RESULTS_WIDTH)/get_viewport().get_visible_rect().size.x)
 		await RenderingServer.frame_post_draw
+		if not finished or not world_frozen: return
 	capture_backdrop()
+	results_backdrop = pause_shot.texture
 	podium.stop()
 	bay.hide()
 	camera.environment = null
@@ -820,6 +823,7 @@ func unfreeze_world() -> void:
 func open_home() -> void:
 	podium.stop()
 	finale_due = false
+	results_backdrop = null
 	unfreeze_world()
 	flush_race_log()
 	online.session_ended()
@@ -849,6 +853,7 @@ func show_showroom() -> void:
 	bay.hide()
 	sun.show()
 	camera.environment = null
+	camera.near = 0.05
 	shadow_pads[0].visible = profile.options.detail!=1
 	for i in range(1,cars.size()): cars[i].visible = false
 	for tag in name_tags: tag.visible = false
@@ -966,6 +971,7 @@ func reset_trackside() -> void:
 func start_session(kind: String) -> void:
 	podium.stop()
 	finale_due = false
+	results_backdrop = null
 	unfreeze_world()
 	flush_race_log()
 	bay.hide()
@@ -3131,7 +3137,7 @@ func update_results() -> void:
 		var t := clocks[i].total_time()
 		var status := "On course"
 		if t>=0: status = Profile.clock_time(t) if place==0 else "+"+("%.3f" % (t-winner))
-		elif not clocks[i].retired.is_empty(): status = "DNF · "+RETIRE_REASONS[clocks[i].retired]
+		elif not clocks[i].retired.is_empty(): status = "DNF"
 		elif racing and clocks[0].out_of_race() and elapsed-clocks[0].left_at()>=60 and not online.shared_race():
 			# The results are final with this car still running: it did not retire, so it is
 			# classified where it ran, laps down on a finished winner, else by the lap it was on.
@@ -3139,13 +3145,15 @@ func update_results() -> void:
 				var down := maxi(1,clocks[order[0]].lap_times.size()-clocks[i].lap_times.size())
 				status = "+%d %s" % [down,"lap" if down==1 else "laps"]
 			else: status = "Lap %d of %d" % [clampi(clocks[i].lap,1,race_laps),race_laps]
+		# Notes stack in the last column, one to a line, so the table stays narrow.
 		var notes := PackedStringArray()
+		if t<0 and not clocks[i].retired.is_empty(): notes.append(RETIRE_REASONS[clocks[i].retired])
 		if clocks[i].penalty>0: notes.append("incl. +%d s" % roundi(clocks[i].penalty))
 		if clocks[i].stops>0: notes.append("%d %s" % [clocks[i].stops,"stop" if clocks[i].stops==1 else "stops"])
 		if racing and i==fastest_driver: notes.append("fastest lap")
 		var row := "%d\t%s\t%s" % [place+1,driver_name(i),status]
 		if racing: row += "\t"+(Profile.clock_time(clocks[i].fastest_lap()) if clocks[i].fastest_lap()>0 else "")
-		rows.append(row+"\t"+"   ".join(notes))
+		rows.append(row+"\t"+menu.CELL_BREAK.join(notes))
 	if racing and clocks[0].lap_times.size()>1:
 		var laps := PackedStringArray()
 		for k in range(clocks[0].lap_times.size()): laps.append("%d  %s" % [k+1,Profile.clock_time(clocks[0].lap_times[k])])
@@ -3265,7 +3273,7 @@ func update_camera(dt: float, snap: bool) -> void:
 		camera.global_position += camera.global_transform.basis*shake_offset
 		camera_direction = Vector3(pose.basis.z.x,0,pose.basis.z.z).normalized()
 		return
-	camera.near = 0.05
+	camera.near = 0.35
 	var heading := pose.basis.z
 	heading.y = 0
 	if heading.length_squared()>0.1:
@@ -3408,5 +3416,11 @@ var replay_page := "pause"
 var replay_hud := true
 func replay_finished() -> void:
 	hud.visible = replay_hud
-	if get_tree().paused: freeze_world()
+	if get_tree().paused:
+		if replay_page=="results" and results_backdrop!=null:
+			freeze_world(false)
+			pause_shot.texture = results_backdrop
+			pause_layer.visible = true
+		else:
+			freeze_world()
 	menu.show_page(replay_page)

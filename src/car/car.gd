@@ -387,6 +387,8 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 	lamp_on.emission = Color("#fa3928")
 	lamp_off.albedo_color = Color("#66302a")
 	rear_lamp = part(Vector3(0.28,0.19,0.08),Vector3(0,0.53,-1.88),lamp_off)
+	rear_lamp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rear_lamp.visibility_range_end = 160.0
 	var tire := CylinderMesh.new()
 	tire.top_radius = WHEEL_RADIUS
 	tire.bottom_radius = WHEEL_RADIUS
@@ -426,16 +428,24 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 		rim.mesh = hub
 		rim.position.x = signf(mount.x)*0.163
 		rim.rotation.z = PI/2.0
+		rim.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		rim.visibility_range_end = 95.0
+		rim.visibility_range_end_margin = 10.0
 		spinner.add_child(rim)
 		var marking := MeshInstance3D.new()
 		marking.mesh = stripe
 		marking.position.x = signf(mount.x)*0.161
 		marking.rotation.z = PI/2.0
 		marking.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		marking.visibility_range_end = 95.0
+		marking.visibility_range_end_margin = 10.0
 		spinner.add_child(marking)
 		if mount.z>0:
 			for arm in range(2):
 				var link := part(Vector3(0.035,0.045,1.0),Vector3.ZERO,carbon)
+				link.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				link.visibility_range_end = 95.0
+				link.visibility_range_end_margin = 10.0
 				wishbones.append(link)
 		wheel_nodes.append(holder)
 		spin_nodes.append(spinner)

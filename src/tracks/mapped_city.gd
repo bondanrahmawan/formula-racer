@@ -17,6 +17,8 @@ var building_cells := {}
 var _indexed_building_count := 0
 var _indexed_last_rect := Rect2()
 var facade_material: ShaderMaterial
+var _road_bands: Array[PackedVector2Array] = []
+var _road_band_rects: Array[Rect2] = []
 
 func _sync_building_cells() -> void:
 	var n := building_rects.size()
@@ -76,12 +78,13 @@ const PIT_BUILDING_GAP := PIT_EDGE+PIT_GARAGE_DEPTH+2.0
 # The buildings from OpenStreetMap, each its own outline raised to its height, with the road's
 # band cut out of any that the map puts too near it. They are one mesh for each square of ground,
 # drawn with the facade shader.
-const BUILDING_CELL := 320.0
+const BUILDING_CELL := 160.0
 func build_buildings(footprints: Array, facades: Array) -> void:
 	facade_material = ShaderMaterial.new()
 	facade_material.shader = FACADE_SHADER
 	facade_material.set_shader_parameter("night",night)
 	facade_material.set_shader_parameter("wet",wet)
+	_build_road_bands()
 	var surfaces := {}
 	var half := Vector2(ground_size.x,ground_size.z)*0.5-Vector2(20,20)
 	var middle := Vector2(ground_centre.x,ground_centre.z)
@@ -97,43 +100,68 @@ func build_buildings(footprints: Array, facades: Array) -> void:
 		if absf(centre.x-middle.x)>half.x or absf(centre.y-middle.y)>half.y: continue
 		for piece in clear_of_road_pieces(outline):
 			add_building(surfaces,piece,item[0],item[1],facades[item[2]],number)
+	var buildings_root := Node3D.new()
+	buildings_root.name = "Buildings"
+	add_child(buildings_root)
+	surface_roots.append(buildings_root)
 	for key: Vector2i in surfaces:
 		var surface: SurfaceTool = surfaces[key]
 		var mesh := MeshInstance3D.new()
 		mesh.name = "Buildings%d_%d" % [key.x,key.y]
 		mesh.mesh = surface.commit()
 		mesh.material_override = facade_material
-		add_child(mesh)
+		buildings_root.add_child(mesh)
+
+# Precomputes compact road exclusion polygons (normal road runs and pit-straight runs) with
+# their 2D bounding boxes once per build so clear_of_road_pieces() never scans centres or
+# recomputes offset_polyline() per building.
+func _build_road_bands() -> void:
+	_road_bands.clear()
+	_road_band_rects.clear()
+	const CHUNK_PTS := 40
+	var run := PackedVector2Array()
+	var run_gap := 0.0
+	for i in range(0,centres.size(),2):
+		var at := Vector2(centres[i].x,centres[i].z)
+		var gap := PIT_BUILDING_GAP if pit_progress(i*STEP)<=pit_length() else BUILDING_GAP
+		if not run.is_empty() and gap!=run_gap:
+			_append_road_band(run,run_gap)
+			run = PackedVector2Array()
+		run.append(at)
+		run_gap = gap
+		if run.size()>=CHUNK_PTS:
+			_append_road_band(run,run_gap)
+			run = PackedVector2Array([at])
+	_append_road_band(run,run_gap)
+
+func _append_road_band(run: PackedVector2Array, gap: float) -> void:
+	if run.is_empty(): return
+	if run.size()==1: run.append(run[0]+Vector2(0.01,0))
+	for band in Geometry2D.offset_polyline(run,gap,Geometry2D.JOIN_ROUND,Geometry2D.END_ROUND):
+		if band.is_empty(): continue
+		var rect := Rect2(band[0],Vector2.ZERO)
+		for pt in band: rect = rect.expand(pt)
+		_road_bands.append(band)
+		_road_band_rects.append(rect)
 
 # The parts of outline that lie clear of the road: BUILDING_GAP from it, and PIT_BUILDING_GAP
 # from the pit straight.
 func clear_of_road_pieces(outline: PackedVector2Array) -> Array[PackedVector2Array]:
 	var bounds := Rect2(outline[0],Vector2.ZERO)
 	for point in outline: bounds = bounds.expand(point)
+	var bound_center := bounds.get_center()
+	var bound_radius := bounds.size.length()*0.5
+	if clear_of_road(Vector3(bound_center.x,0.0,bound_center.y),bound_radius+PIT_BUILDING_GAP+STEP*3.0):
+		return [outline]
+	if _road_bands.is_empty(): _build_road_bands()
 	var pieces: Array[PackedVector2Array] = [outline]
-	var reach := bounds.grow(PIT_BUILDING_GAP+STEP*2.0)
-	var run := PackedVector2Array()
-	var run_gap := 0.0
-	for i in range(0,centres.size(),2):
-		var at := Vector2(centres[i].x,centres[i].z)
-		var gap := PIT_BUILDING_GAP if pit_progress(i*STEP)<=pit_length() else BUILDING_GAP
-		if not reach.has_point(at) or (not run.is_empty() and gap!=run_gap):
-			pieces = cut_band(pieces,run,run_gap)
-			run = PackedVector2Array()
-		if reach.has_point(at):
-			run.append(at)
-			run_gap = gap
-	return cut_band(pieces,run,run_gap)
-
-func cut_band(pieces: Array[PackedVector2Array], run: PackedVector2Array, gap: float) -> Array[PackedVector2Array]:
-	if run.is_empty() or pieces.is_empty(): return pieces
-	if run.size()==1: run.append(run[0]+Vector2(0.01,0))
-	var bands := Geometry2D.offset_polyline(run,gap,Geometry2D.JOIN_ROUND,Geometry2D.END_ROUND)
-	for band in bands:
+	for k in range(_road_bands.size()):
+		if not _road_band_rects[k].intersects(bounds): continue
 		var kept: Array[PackedVector2Array] = []
 		for piece in pieces:
-			kept.append_array(Geometry2D.clip_polygons(piece,band))
+			kept.append_array(Geometry2D.clip_polygons(piece,_road_bands[k]))
 		pieces = kept
+		if pieces.is_empty(): break
 	return pieces
 
 # One building: walls from just below the ground's lowest point under it (or from its underside,

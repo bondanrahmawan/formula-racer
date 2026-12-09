@@ -269,7 +269,7 @@ func circuits() -> void:
 	await wait(race,RaceControl.CAR_CLEAR+0.5)
 	check(not race.cars[2].visible and race.cars[2].collision_layer==0,"a retired car is taken off the track")
 	race.update_results()
-	check(race.menu.report.contains("DNF · engine failure"),"the results show why a car retired")
+	check(race.menu.report.contains("\tDNF\t") and race.menu.report.contains("engine failure"),"the results show why a car retired")
 	# The damage the player sees, and the stops it calls for.
 	player.front_wing = 0.5
 	race.refresh_hud()

@@ -12,9 +12,12 @@ const CarSetup := preload("res://src/car/car_setup.gd")
 const CREAM := Color("#fff2d2")
 const GOLD := Color("#ffcb64")
 const WIDTH := 600
-# The results and standings tables need more room; the podium still behind the results is
-# framed to the right of this.
-const RESULTS_WIDTH := 760
+# The standings table needs more room than the menu column.
+const STANDINGS_WIDTH := 760
+# The results pane; the podium still behind the results is framed to the right of it.
+const RESULTS_WIDTH := 590
+# Breaks a report's table cell into lines, as a line break would end the table row.
+const CELL_BREAK := " "
 const TITLES := {"home":"Race weekend","history":"Championship history","standings":"Championship standings","pause":"Paused","settings":"Settings","controls":"Controls","results":"Results","credits":"Credits","school":"Driving school","driver":"Driver","circuits":"Circuit","teams":"Team car","pit_tyres":"Choose pit tyres","setup":"Car setup","race_options":"Race options","new_season":"Championship"}
 # Each saved option's row title and the help shown while it has focus.
 const OPTIONS := {
@@ -452,7 +455,7 @@ func build(which: String, restore_scroll := -1) -> void:
 	capture = ""
 	visible = true
 	# Results tables need more room than the menu column.
-	pane.offset_right = 900 if which=="history" else (RESULTS_WIDTH if which in ["results","standings"] else WIDTH)
+	pane.offset_right = 900 if which=="history" else (RESULTS_WIDTH if which=="results" else (STANDINGS_WIDTH if which=="standings" else WIDTH))
 	if not new_page:
 		var focused := column.get_viewport().gui_get_focus_owner()
 		if focus_key=="" and focused!=null and column.is_ancestor_of(focused): focus_key = focused.get_meta("key","")
@@ -879,7 +882,7 @@ func draw_report(content: String) -> void:
 		for r in range(rows.size()):
 			for c in range(columns):
 				var cell := Label.new()
-				cell.text = rows[r][c] if c<rows[r].size() else ""
+				cell.text = (rows[r][c] if c<rows[r].size() else "").replace(CELL_BREAK,"\n")
 				var heading_cell := header and r==0
 				cell.add_theme_font_size_override("font_size",14 if heading_cell else 17)
 				cell.add_theme_color_override("font_color",GOLD if heading_cell else CREAM)

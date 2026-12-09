@@ -29,7 +29,7 @@ const FOCUS := Vector3(0,1.55,STEP_Z)
 # The still behind the results: its field of view, how wide a stage it fits beside the table,
 # and the camera's height above the focus and where it aims.
 const FOV_STILL := 44.0
-const STILL_HALF_WIDTH := 3.6
+const STILL_HALF_WIDTH := 4.6
 const STILL_RISE := 3.2
 const STILL_AIM := 0.0
 
@@ -42,13 +42,13 @@ var arms: Array = []
 var trophy: Node3D
 var cars: Array[Node3D] = []
 var name_tags: Array[Label3D] = []
-var title := Label3D.new()
-var subtitle := Label3D.new()
-var confetti := CPUParticles3D.new()
-var cheer := AudioStreamPlayer.new()
+var title: Label3D
+var subtitle: Label3D
+var confetti: CPUParticles3D
+var cheer: AudioStreamPlayer
 var cheer_gain := 1.0
-var fade := ColorRect.new()
-var fade_layer := CanvasLayer.new()
+var fade: ColorRect
+var fade_layer: CanvasLayer
 var second_burst := false
 var third_burst := false
 # Whether this show is the championship finale, and its length.
@@ -118,6 +118,7 @@ func build() -> void:
 		strips.append(strip)
 	gold_strip = material(Color("#e8b54a"),0.25)
 	gold_strip.metallic = 0.8
+	title = Label3D.new()
 	title.font = font
 	title.font_size = 150
 	title.pixel_size = 0.006
@@ -125,6 +126,7 @@ func build() -> void:
 	title.modulate = Color("#fff2d2")
 	title.position = Vector3(0,4.85,STEP_Z-2.48)
 	add_child(title)
+	subtitle = Label3D.new()
 	subtitle.font = font
 	subtitle.font_size = 80
 	subtitle.pixel_size = 0.006
@@ -151,6 +153,7 @@ func build() -> void:
 	paper_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 	paper_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	paper.material = paper_mat
+	confetti = CPUParticles3D.new()
 	confetti.mesh = paper
 	confetti.emitting = false
 	confetti.one_shot = true
@@ -180,8 +183,11 @@ func build() -> void:
 	gold_colours.colors = PackedColorArray([Color("#ffcb64"),Color("#fff2d2"),Color("#c9ced3")])
 	confetti.color_initial_ramp = party_colours
 	add_child(confetti)
+	cheer = AudioStreamPlayer.new()
 	add_child(cheer)
+	fade_layer = CanvasLayer.new()
 	fade_layer.layer = 2
+	fade = ColorRect.new()
 	fade.color = Color.BLACK
 	fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	fade.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -404,9 +410,9 @@ func finish() -> void:
 func stop() -> void:
 	playing = false
 	if camera!=null: camera.projection = Camera3D.PROJECTION_PERSPECTIVE
-	cheer.stop()
-	confetti.emitting = false
-	fade_layer.visible = false
+	if cheer!=null: cheer.stop()
+	if confetti!=null: confetti.emitting = false
+	if fade_layer!=null: fade_layer.visible = false
 	hide()
 
 func animate(t: float) -> void:

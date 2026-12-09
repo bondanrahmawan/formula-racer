@@ -38,7 +38,7 @@ func piece(at: Vector3,size: Vector3,color: Color) -> void:
 	colors.append(color)
 
 # Local +X goes away from the track and +Z runs along the seating rows.
-func populate(length_m: float,rows: int,accent: Color,covered: bool,seed_value: int) -> void:
+func populate(length_m: float,rows: int,accent: Color,covered: bool,seed_value: int,scenery: Node = null) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
 	var depth := rows*1.45
@@ -75,8 +75,18 @@ func populate(length_m: float,rows: int,accent: Color,covered: bool,seed_value: 
 	if covered:
 		piece(Vector3(depth*0.5-0.8,top+3.03,0),Vector3(depth+0.7,0.18,length_m),Color("#d9d8ce"))
 		piece(Vector3(-1.10,top+2.94,0),Vector3(0.16,0.34,length_m),accent)
-	add_batch(_get_shared_boxes(),parts,colors,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,0.0,0.0)
-	add_batch(_get_shared_seated(),people,shirts,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,420.0,30.0)
+	if scenery!=null:
+		var stand_mesh := _get_shared_boxes()
+		var stand_mat: Material = stand_mesh.material
+		for i in range(parts.size()):
+			scenery.add(stand_mesh,transform*parts[i],stand_mat,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,colors[i],0.0,-1.0,false)
+		var seated_mesh := _get_shared_seated()
+		var crowd_mat: Material = seated_mesh.surface_get_material(0)
+		for i in range(people.size()):
+			scenery.add(seated_mesh,transform*people[i],crowd_mat,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,shirts[i],0.0,420.0,false)
+	else:
+		add_batch(_get_shared_boxes(),parts,colors,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,0.0,0.0)
+		add_batch(_get_shared_seated(),people,shirts,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,420.0,30.0)
 	parts.clear()
 	colors.clear()
 	people.clear()

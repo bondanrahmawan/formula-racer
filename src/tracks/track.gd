@@ -149,6 +149,9 @@ var tree_material := ShaderMaterial.new()
 var batches := {}
 var materials := {}
 var box_materials := {}
+var box_material_colors := {}
+var _shared_box_matte: StandardMaterial3D
+var _shared_box_gloss: StandardMaterial3D
 # Materials that glow at night, as [material, glow colour].
 var night_materials := {}
 var night := false
@@ -662,8 +665,35 @@ func box_material(color: Color) -> StandardMaterial3D:
 		m.vertex_color_use_as_albedo = true
 		m.vertex_color_is_srgb = true
 		box_materials[color] = m
+		box_material_colors[m] = color
 		paint(m,color)
 	return box_materials[color]
+
+func _shared_box_material(gloss: bool) -> StandardMaterial3D:
+	if gloss:
+		if _shared_box_gloss==null:
+			_shared_box_gloss = StandardMaterial3D.new()
+			_shared_box_gloss.cull_mode = BaseMaterial3D.CULL_BACK
+			_shared_box_gloss.vertex_color_use_as_albedo = true
+			_shared_box_gloss.vertex_color_is_srgb = true
+			_update_shared_box_materials()
+		return _shared_box_gloss
+	if _shared_box_matte==null:
+		_shared_box_matte = StandardMaterial3D.new()
+		_shared_box_matte.cull_mode = BaseMaterial3D.CULL_BACK
+		_shared_box_matte.vertex_color_use_as_albedo = true
+		_shared_box_matte.vertex_color_is_srgb = true
+		_update_shared_box_materials()
+	return _shared_box_matte
+
+func _update_shared_box_materials() -> void:
+	var tint := Color.WHITE.darkened(0.22) if wet else Color.WHITE
+	if _shared_box_matte!=null:
+		_shared_box_matte.albedo_color = tint
+		_shared_box_matte.roughness = 0.6 if wet else 0.87
+	if _shared_box_gloss!=null:
+		_shared_box_gloss.albedo_color = tint
+		_shared_box_gloss.roughness = 0.28 if wet else 0.87
 
 # Water darkens every surface; the road and its paint also turn glossy.
 func paint(m: StandardMaterial3D, color: Color) -> void:
@@ -723,6 +753,7 @@ func set_wet(value: bool) -> void:
 		paint(materials[color],color)
 	for color: Color in box_materials:
 		paint(box_materials[color],color)
+	_update_shared_box_materials()
 	for key: Array in night_materials:
 		paint(night_materials[key],key[0])
 	for ground: ShaderMaterial in ground_materials.values():
@@ -814,6 +845,7 @@ var scenery: SceneryBatch
 var ground_meshes: Node3D
 var road_meshes: Node3D
 var walls_root: Node3D
+var surface_roots: Array[Node] = []
 var _pending_blocks := false
 
 func is_surface_mesh(node: Node) -> bool:
@@ -821,6 +853,9 @@ func is_surface_mesh(node: Node) -> bool:
 	if ground_meshes!=null and (node==ground_meshes or ground_meshes.is_ancestor_of(node)): return true
 	if road_meshes!=null and (node==road_meshes or road_meshes.is_ancestor_of(node)): return true
 	if walls_root!=null and (node==walls_root or walls_root.is_ancestor_of(node)): return true
+	if floodlights!=null and (node==floodlights or floodlights.is_ancestor_of(node)): return true
+	for root in surface_roots:
+		if is_instance_valid(root) and (node==root or root.is_ancestor_of(node)): return true
 	return false
 
 func batch_scenery() -> void:
@@ -862,19 +897,25 @@ const FOOTING := 0.5
 # name. The start lights change colour, so they stay as they are.
 func gather_boxes(parent: Node) -> void:
 	for child in parent.get_children():
-		if child==scenery or child==ground_meshes or child==road_meshes or child==walls_root: continue
+		if child==scenery or child==ground_meshes or child==road_meshes or child==walls_root or child==floodlights or surface_roots.has(child): continue
 		gather_boxes(child)
 		if not (child is MeshInstance3D and child.mesh is BoxMesh) or start_lamps.has(child): continue
 		var item: MeshInstance3D = child
 		var box: BoxMesh = item.mesh
 		var look: Material = item.material_override
 		if look==null: look = item.get_surface_override_material(0)
-		if look==null: look = box.material
+		var tint := Color.WHITE
+		if look==null:
+			look = box.material
+			if box_material_colors.has(look):
+				var color: Color = box_material_colors[look]
+				look = _shared_box_material(color.get_luminance()<0.32 or color==Color("#f2f0d8"))
+				tint = color
 		if look==null or not item.is_visible_in_tree() or box.size[box.size.max_axis_index()]>200.0: continue
 		var pose := global_transform.affine_inverse()*item.global_transform
 		var foot := pose*(Vector3.DOWN*box.size.y*0.5)
 		var grounded := foot.y-forest_floor(Vector3(foot.x,0.0,foot.z)).y<FOOTING
-		scenery.add_box(box.size,pose,look,item.cast_shadow,grounded)
+		scenery.add_box(box.size,pose,look,item.cast_shadow,grounded,tint)
 		if item.get_child_count()>0 or not str(item.name).begins_with("@"):
 			var stand_in := Node3D.new()
 			stand_in.transform = item.transform
@@ -1310,10 +1351,9 @@ func build_pit_wall() -> void:
 # The fence is seen, not driven into: the wall below it stops the cars.
 func build_catch_fence(runs: Array, height: float) -> void:
 	if runs.is_empty(): return
-	var panels := SurfaceTool.new()
-	panels.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var posts := SurfaceTool.new()
-	posts.begin(Mesh.PRIMITIVE_TRIANGLES)
+	const CHUNK := 220.0
+	var panel_surfaces := {}
+	var post_surfaces := {}
 	var box := BoxMesh.new()
 	box.size = Vector3.ONE
 	var along := 0.0
@@ -1326,28 +1366,52 @@ func build_catch_fence(runs: Array, height: float) -> void:
 		var b_top := b+Vector3.UP*height+lean
 		var length := a.distance_to(b)
 		var normal := (b-a).cross(a_top-a).normalized()
+		var key := Vector2i(floori(a.x/CHUNK),floori(a.z/CHUNK))
+		if not panel_surfaces.has(key):
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			panel_surfaces[key] = st
+		var panels: SurfaceTool = panel_surfaces[key]
 		for corner: Array in [[a,0.0,0.0],[b,length,0.0],[a_top,0.0,height],[b,length,0.0],[b_top,length,height],[a_top,0.0,height]]:
 			panels.set_normal(normal)
 			panels.set_uv(Vector2(along+float(corner[1]),float(corner[2])))
 			panels.add_vertex(corner[0])
 		along += length
 		if k%2==0:
+			if not post_surfaces.has(key):
+				var pst := SurfaceTool.new()
+				pst.begin(Mesh.PRIMITIVE_TRIANGLES)
+				post_surfaces[key] = pst
+			var posts: SurfaceTool = post_surfaces[key]
 			var axis := a_top-a
 			var basis := Basis(Quaternion(Vector3.UP,axis.normalized()))*Basis.from_scale(Vector3(0.11,axis.length(),0.11))
 			posts.append_from(box,0,Transform3D(basis,(a+a_top)*0.5))
 	var fence := ShaderMaterial.new()
 	fence.shader = FENCE_SHADER
-	panels.set_material(fence)
-	var panel_mesh := MeshInstance3D.new()
-	panel_mesh.name = "CatchFence"
-	panel_mesh.mesh = panels.commit()
-	panel_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(panel_mesh)
-	posts.set_material(material(Color("#59626a")))
-	var post_mesh := MeshInstance3D.new()
-	post_mesh.name = "CatchFencePosts"
-	post_mesh.mesh = posts.commit()
-	add_child(post_mesh)
+	var panel_root := Node3D.new()
+	panel_root.name = "CatchFence"
+	add_child(panel_root)
+	surface_roots.append(panel_root)
+	for key: Vector2i in panel_surfaces:
+		var st: SurfaceTool = panel_surfaces[key]
+		st.set_material(fence)
+		var panel_mesh := MeshInstance3D.new()
+		panel_mesh.name = "CatchFence%d_%d" % [key.x,key.y]
+		panel_mesh.mesh = st.commit()
+		panel_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		panel_root.add_child(panel_mesh)
+	var post_mat := material(Color("#59626a"))
+	var post_root := Node3D.new()
+	post_root.name = "CatchFencePosts"
+	add_child(post_root)
+	surface_roots.append(post_root)
+	for key: Vector2i in post_surfaces:
+		var pst: SurfaceTool = post_surfaces[key]
+		pst.set_material(post_mat)
+		var post_mesh := MeshInstance3D.new()
+		post_mesh.name = "CatchFencePosts%d_%d" % [key.x,key.y]
+		post_mesh.mesh = pst.commit()
+		post_root.add_child(post_mesh)
 
 func make_barrier(item: MeshInstance3D, trimesh := false) -> void:
 	if trimesh: item.create_trimesh_collision()
@@ -1523,7 +1587,19 @@ func grandstand(s: float,lane: float,length_m: float,rows: int,accent: Color,cov
 	stand.name = "Grandstand"
 	stand.transform = Transform3D(Basis(outward,Vector3.UP,along),front)
 	add_child(stand,true)
-	stand.populate(length_m,rows,accent,covered,roundi(s*10.0+lane*31.0))
+	stand.populate(length_m,rows,accent,covered,roundi(s*10.0+lane*31.0),scenery)
+	var min_x := INF
+	var max_x := -INF
+	var min_z := INF
+	var max_z := -INF
+	for lx: float in [-1.2,rows*1.45]:
+		for lz: float in [-length_m*0.5,length_m*0.5]:
+			var pt := stand.transform*Vector3(lx,0.0,lz)
+			min_x = minf(min_x,pt.x)
+			max_x = maxf(max_x,pt.x)
+			min_z = minf(min_z,pt.z)
+			max_z = maxf(max_z,pt.z)
+	taken_ground.append(Rect2(min_x,min_z,max_x-min_x,max_z-min_z))
 	if follow_ground:
 		var foundation := block(Vector3(rows*1.45,3.0,length_m),
 			front+outward*((rows-1)*0.725)-Vector3.UP*1.5,Color("#8e897c"))
@@ -1632,15 +1708,14 @@ func mast_allowed(_base: Vector3) -> bool:
 	return true
 
 func build_floodlights() -> void:
+	const CHUNK := 250.0
 	floodlights = Node3D.new()
 	floodlights.name = "Floodlights"
 	add_child(floodlights)
 	var box := BoxMesh.new()
 	box.size = Vector3.ONE
-	var steel := SurfaceTool.new()
-	steel.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var lamps := SurfaceTool.new()
-	lamps.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var steel_chunks := {}
+	var lamp_chunks := {}
 	var pit_span := Vector2(LINE+pit_from-30.0,LINE+pit_to+30.0)
 	var masts := 0
 	for k in range(floori(length_m/MAST_SPACING)):
@@ -1651,6 +1726,16 @@ func build_floodlights() -> void:
 		var base := forest_floor(road(s,side*MAST_LANE))
 		# Where the road doubles back, a mast must not stand on another stretch of it.
 		if not clear_of_road(base,half_width+7.0) or not mast_allowed(base): continue
+		var key := Vector2i(floori(base.x/CHUNK),floori(base.z/CHUNK))
+		if not steel_chunks.has(key):
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			steel_chunks[key] = st
+			var lt := SurfaceTool.new()
+			lt.begin(Mesh.PRIMITIVE_TRIANGLES)
+			lamp_chunks[key] = lt
+		var steel: SurfaceTool = steel_chunks[key]
+		var lamps: SurfaceTool = lamp_chunks[key]
 		var ahead := direction(s)
 		var facing := Basis.looking_at(Vector3(ahead.x,0,ahead.z).normalized(),Vector3.UP)
 		var toward_road := facing.x*-side
@@ -1663,19 +1748,23 @@ func build_floodlights() -> void:
 		masts += 1
 	floodlight_count = masts
 	if masts==0: return
-	var frame := MeshInstance3D.new()
-	steel.set_material(material(Color("#5f6668")))
-	frame.mesh = steel.commit()
-	frame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	floodlights.add_child(frame)
+	var steel_mat := material(Color("#5f6668"))
 	var glow := StandardMaterial3D.new()
 	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	glow.albedo_color = Color("#fff4d8")
-	var heads := MeshInstance3D.new()
-	lamps.set_material(glow)
-	heads.mesh = lamps.commit()
-	heads.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	floodlights.add_child(heads)
+	for key: Vector2i in steel_chunks:
+		var steel: SurfaceTool = steel_chunks[key]
+		var frame := MeshInstance3D.new()
+		steel.set_material(steel_mat)
+		frame.mesh = steel.commit()
+		frame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		floodlights.add_child(frame)
+		var lamps: SurfaceTool = lamp_chunks[key]
+		var heads := MeshInstance3D.new()
+		lamps.set_material(glow)
+		heads.mesh = lamps.commit()
+		heads.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		floodlights.add_child(heads)
 	# A soft glow round each lamp, facing the camera.
 	var quad := QuadMesh.new()
 	var halo := ShaderMaterial.new()

@@ -277,26 +277,36 @@ func build_skirt() -> void:
 			tints.append(land.lerp(sea_tint,smoothstep(0.6,0.95,shore)))
 		points.append(ring)
 		colours.append(tints)
-	var skirt := SurfaceTool.new()
-	skirt.begin(Mesh.PRIMITIVE_TRIANGLES)
-	skirt.set_material(ground_material(Color.WHITE))
-	for k in range(rim.size()):
-		var j := (k+1)%rim.size()
-		for r in range(SKIRT_RINGS.size()-1):
-			var corners := [points[k][r],points[j][r],points[k][r+1],points[j][r+1]]
-			var tints := [colours[k][r],colours[j][r],colours[k][r+1],colours[j][r+1]]
-			var normal: Vector3 = (corners[2]-corners[0]).cross(corners[1]-corners[0]).normalized()
-			if normal.y<0: normal = -normal
-			for v: int in [0,1,2,1,3,2]:
-				skirt.set_color(tints[v])
-				skirt.set_normal(normal)
-				skirt.add_vertex(corners[v])
-	skirt.index()
-	var mesh := MeshInstance3D.new()
-	mesh.name = "Horizon"
-	mesh.mesh = skirt.commit()
-	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mesh)
+	var horizon := Node3D.new()
+	horizon.name = "Horizon"
+	ground_meshes.add_child(horizon)
+	var mat := ground_material(Color.WHITE)
+	const WEDGES := 8
+	var n := rim.size()
+	for w in range(WEDGES):
+		var start_k := (w*n)/WEDGES
+		var end_k := ((w+1)*n)/WEDGES
+		if start_k>=end_k: continue
+		var skirt := SurfaceTool.new()
+		skirt.begin(Mesh.PRIMITIVE_TRIANGLES)
+		skirt.set_material(mat)
+		for k in range(start_k,end_k):
+			var j := (k+1)%n
+			for r in range(SKIRT_RINGS.size()-1):
+				var corners := [points[k][r],points[j][r],points[k][r+1],points[j][r+1]]
+				var tints := [colours[k][r],colours[j][r],colours[k][r+1],colours[j][r+1]]
+				var normal: Vector3 = (corners[2]-corners[0]).cross(corners[1]-corners[0]).normalized()
+				if normal.y<0: normal = -normal
+				for v: int in [0,1,2,1,3,2]:
+					skirt.set_color(tints[v])
+					skirt.set_normal(normal)
+					skirt.add_vertex(corners[v])
+		skirt.index()
+		var mesh := MeshInstance3D.new()
+		mesh.name = "Horizon%d" % w
+		mesh.mesh = skirt.commit()
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		horizon.add_child(mesh)
 
 # Share of the sea in the backdrop at a bearing in degrees from north: 1 within a stretch of sea,
 # easing to 0 over 8 degrees at its ends.
@@ -319,10 +329,11 @@ func shoulder_skipped(_s: float) -> bool:
 # centreline, with a catch fence fence_height metres tall on top where it is given, or at BARRIER behind run-off. They are left out beside the pit lane, and where two
 # parts of the lap run side by side one wall serves both.
 func build_concrete_walls(wall_lane: float, fence_height := 0.0) -> void:
+	const CHUNK := 220.0
 	var fence_runs := []
-	var concrete := SurfaceTool.new()
-	concrete.begin(Mesh.PRIMITIVE_TRIANGLES)
-	concrete.set_material(material(Color("#d9d6cf")))
+	var surfaces := {}
+	var faces := PackedVector3Array()
+	var wall_mat := material(Color("#d9d6cf"))
 	var segments := centres.size()-1
 	for side in [-1,1]:
 		for i in range(0,segments,2):
@@ -333,18 +344,42 @@ func build_concrete_walls(wall_lane: float, fence_height := 0.0) -> void:
 			if runoff_sides[i]==side or runoff_sides[mini(i+1,segments-1)]==side: lane = BARRIER
 			var a := verge_floor(s,side*lane)
 			var b := verge_floor(end,side*lane)
-			if not clear_of_road((a+b)*0.5,lane-1.2): continue
-			if side<0:
-				add_quad(concrete,b,a,b+Vector3.UP*1.1,a+Vector3.UP*1.1)
-			else:
-				add_quad(concrete,a,b,a+Vector3.UP*1.1,b+Vector3.UP*1.1)
+			var mid := (a+b)*0.5
+			if not clear_of_road(mid,lane-1.2): continue
+			var key := Vector2i(floori(mid.x/CHUNK),floori(mid.z/CHUNK))
+			if not surfaces.has(key):
+				var st := SurfaceTool.new()
+				st.begin(Mesh.PRIMITIVE_TRIANGLES)
+				st.set_material(wall_mat)
+				surfaces[key] = st
+			var concrete: SurfaceTool = surfaces[key]
+			var p0 := b if side<0 else a
+			var p1 := a if side<0 else b
+			var p2 := p0+Vector3.UP*1.1
+			var p3 := p1+Vector3.UP*1.1
+			add_quad(concrete,p0,p1,p2,p3)
+			faces.append_array(PackedVector3Array([p0,p1,p2,p1,p3,p2]))
 			fence_runs.append([a+Vector3.UP*1.1,b+Vector3.UP*1.1,-across(s)*side])
-	var walls := MeshInstance3D.new()
+	var walls := Node3D.new()
 	walls.name = "ConcreteWalls"
-	concrete.generate_normals()
-	walls.mesh = concrete.commit()
 	add_child(walls)
-	make_barrier(walls,true)
+	surface_roots.append(walls)
+	for key: Vector2i in surfaces:
+		var st: SurfaceTool = surfaces[key]
+		st.generate_normals()
+		var chunk := MeshInstance3D.new()
+		chunk.name = "ConcreteWalls%d_%d" % [key.x,key.y]
+		chunk.mesh = st.commit()
+		walls.add_child(chunk)
+	if not faces.is_empty():
+		var shape := ConcavePolygonShape3D.new()
+		shape.set_faces(faces)
+		var col := CollisionShape3D.new()
+		col.shape = shape
+		var body := StaticBody3D.new()
+		body.add_to_group(BARRIER_GROUP)
+		body.add_child(col)
+		walls.add_child(body)
 	if fence_height>0.0: build_catch_fence(fence_runs,fence_height)
 
 # Sample the broad landscape every three cells. Inverse fourth power weights
