@@ -452,7 +452,7 @@ func take_picture() -> void:
 	await RenderingServer.frame_post_draw
 	var path := save_picture(get_viewport().get_texture().get_image())
 	taking = false
-	hint.text = ("Saved to "+path if path!="" else "The picture could not be saved")
+	hint.text = ("Saved  "+path.get_file() if path!="" else "The picture could not be saved")
 	note_until = clock+3.0
 	hint_layer.visible = playing
 

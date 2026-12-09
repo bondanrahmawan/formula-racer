@@ -345,6 +345,8 @@ var pause_shot := TextureRect.new()
 var results_backdrop: Texture2D = null
 # A clean picture of the latest podium, without the menu or hints, for Save podium picture.
 var podium_picture: Image = null
+# Where the last saved picture went, in full; "" when the last save failed.
+var last_picture_path := ""
 # The podium still beside the results is shown at full brightness, without the menu's tint.
 const PODIUM_TINT := Color("#10282e00")
 var world_frozen := false
@@ -884,7 +886,9 @@ func end_podium() -> void:
 # Saves the clean podium picture from the results or the championship table.
 func save_podium_picture() -> void:
 	var path := podium.save_picture(podium_picture)
-	menu.picture_saved("Saved to "+path if path!="" else "The picture could not be saved.")
+	last_picture_path = path
+	# Only the file name: the folder (Pictures\Formula Racer) is the same every time.
+	menu.picture_saved("Saved  "+path.get_file() if path!="" else "The picture could not be saved.")
 
 # The championship table after the finale: each round's top three, then the final standings.
 func season_report() -> String:
