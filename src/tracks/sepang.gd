@@ -90,12 +90,15 @@ const GRANDSTAND_ROOF := Color("#f4f4f0")
 func build_layout() -> void:
 	# True north on the game plane, from the map's own longitude and latitude.
 	north = Vector2(0.997,0.077)
-	land_tint = Color("#4f6a3e")
+	land_tint = Color("#3f5c30")
 	# Typical air temperature at the race, on a humid afternoon in Selangor, in °C.
 	usual_temp_c = 31.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
 	setup_wing = 2
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	# Real Formula 1 sectors: Sector 1 ends exiting Turn 4 onto the fast Turn 5/6 sweepers,
+	# Sector 2 ends exiting Turn 11 approaching Turn 12.
+	sector_splits = Vector2(bends[3].y+80.0-LINE,bends[10].y+90.0-LINE)/length_m
 	# The pit lane runs on the right of the start straight, in front of the pit building. On the
 	# map it leaves the road inside the Turn 15 hairpin and rejoins just before Turn 1; here it runs
 	# beside the straight between them.
@@ -104,31 +107,121 @@ func build_layout() -> void:
 	pit_box_from = 60.0
 	pit_side = 1.0
 	apply_profile(PROFILE,LAP_METRES)
+	# Subtle real-life corner camber: positive camber through Turn 1, the fast Turn 5/6 sweepers,
+	# the Turn 9 hairpin, and the heavy-braking Turns 14 and 15. Localized banking only subdivides
+	# these corners so straight-line geometry stays lean.
+	apply_banking([
+		[bends[0].x,bends[0].y,3.0],
+		[bends[4].x,bends[4].y,3.5],
+		[bends[5].x,bends[5].y,3.5],
+		[bends[8].x,bends[8].y,2.5],
+		[bends[13].x,bends[13].y,3.0],
+		[bends[14].x,bends[14].y,3.0]
+	],40.0)
 	# The sprint ends after Turn 4.
 	sprint_finish = bends[3].y+50
 
 func _init() -> void:
-	# The circuit sits on low rolling ground cut out of oil palm plantations: lush grass that rises
-	# and falls with the road, and banks of forest and palms beyond it.
+	# The circuit sits on low rolling ground cut out of oil palm plantations: lush tropical grass
+	# that rises and falls with the real Selangor SRTM hillsides beyond the road.
 	rolling_terrain = true
+	service_vehicles = true
 	grid_spacing = 12.0
 	terrain_clearance_grade = 0.3
 	fill_grade = 0.2
 	embankment_width = 30.0
 	embankment_most = 50.0
-	upland_rise = 10.0
+	upland_rise = 0.0
 	upland_reach = Vector2(60.0,240.0)
 	upland_grade = 0.25
 	upland_seed = 1999
-	grass_color = Color("#6c8a4a")
-	verge_color = Color("#77944f")
-	# Wide asphalt run-off, edged with gravel only in places.
-	runoff_paved = true
+	# Lush tropical Malaysian turf and Sepang's iconic crimson-red and white kerbs.
+	grass_color = Color("#587d3b")
+	verge_color = Color("#648844")
+	curb_light = Color("#f2f0e6")
+	curb_dark = Color("#c82b2b")
+	# Mixed gravel traps and paved asphalt run-off via runoff_paved_at(s).
+	runoff_paved = false
 
+func build_rolling_heights() -> void:
+	super.build_rolling_heights()
+	apply_dem_hills()
+
+# Blends the surrounding terrain (beyond 55 m from any part of the road) into the real-world
+# Selangor SRTM 30 m heightfield from sepang_map.gd, while preserving road clearance and smooth
+# embankments. Zero runtime cost: bakes directly into the existing 12 m terrain grid.
+func apply_dem_hills() -> void:
+	var count := hill_heights.size()
+	var road_dist := PackedFloat32Array()
+	road_dist.resize(count)
+	road_dist.fill(180.0)
+	var ceiling := PackedFloat32Array()
+	ceiling.resize(count)
+	ceiling.fill(INF)
+	var radius := ceili(180.0/grid_spacing)
+	var stride := maxi(1,floori(grid_spacing/STEP))
+	for i in range(0,centres.size()-1,stride):
+		var p := centres[i]
+		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
+		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
+		var clearance := verge+grid_spacing*sqrt(2.0)
+		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
+			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
+				var d := cell.distance_to(Vector2(x,z))*grid_spacing
+				if d>180.0: continue
+				var k := z*hill_columns+x
+				if d<road_dist[k]: road_dist[k] = d
+				var lim := p.y+maxf(0.0,d-clearance)*terrain_clearance_grade-0.35
+				if lim<ceiling[k]: ceiling[k] = lim
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var k := z*hill_columns+x
+			var w := smoothstep(55.0,165.0,road_dist[k])
+			if w<=0.0: continue
+			var at := hill_origin+Vector2(x,z)*grid_spacing
+			var dem_y := sample_dem(at/plan_scale)
+			var blended := lerpf(hill_heights[k],dem_y,w)
+			hill_heights[k] = minf(blended,ceiling[k])
+
+func sample_dem(plan_pos: Vector2) -> float:
+	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
+	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
+	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
+	var fx := clampf(uv.x-x,0.0,1.0)
+	var fz := clampf(uv.y-z,0.0,1.0)
+	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
+	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
+	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
+	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
+	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
+
+# Outside run-off at the braking zones and fast sweepers: gravel traps at T1, T4, T7/T8, T9,
+# T14 and T15, and paved asphalt run-off at T2, T5/T6 and T11/T12.
+const RUNOFF_BENDS := [0, 1, 3, 4, 5, 6, 7, 8, 10, 11, 13, 14]
+const PAVED_RUNOFF_BENDS := [1, 4, 5, 10, 11]
 func has_outside_runoff(s: float) -> bool:
-	for i in BRAKING:
-		if s>=bends[i].x-12 and s<bends[i].y+10: return true
+	for i in RUNOFF_BENDS:
+		if s>=bends[i].x-14 and s<=bends[i].y+12: return true
 	return false
+
+func runoff_paved_at(s: float) -> bool:
+	var at := fposmod(s,length_m)
+	for i in PAVED_RUNOFF_BENDS:
+		if at>=bends[i].x-16 and at<=bends[i].y+14: return true
+	return false
+
+# Dark asphalt aprons at paved run-off bends, with crimson-and-white painted stripes along the
+# fast Turn 5/6 sweepers.
+const APRON_RED := Color("#b82c2c")
+const APRON_WHITE := Color("#e8e6dc")
+const APRON_ASPHALT := Color("#4c5056")
+func runoff_color_at(s: float) -> Color:
+	var at := fposmod(s,length_m)
+	if at>=bends[4].x-16 and at<=bends[5].y+14:
+		return APRON_RED if posmod(floori(at/10.0),2)==0 else APRON_WHITE
+	if runoff_paved_at(at):
+		return APRON_ASPHALT
+	return super.runoff_color_at(s)
 
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+220 or s>length_m-300 or in_landmark_zone(s,side)
@@ -157,6 +250,7 @@ func build_scenery() -> void:
 	stands(bends[0].x+40.0,bends[2].x+60.0,-1.0,70.0,10,STAND_YELLOW)
 	stands(bends[6].x-130.0,bends[6].x,-1.0,42.0,10,STAND_BLUE)
 	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
+	build_landmarks()
 	build_dressing()
 	# Tall covered stands round the rest of the lap, after the hillstands have taken their slopes.
 	gather_boxes(self)
@@ -168,12 +262,77 @@ func build_scenery() -> void:
 	gather_boxes(self)
 	var belts := Dressing.new(self)
 	belts.mark_taken()
-	belts.tree_belts(2002,[Vector2(25.0,45.0),Vector2(60.0,95.0),Vector2(115.0,150.0)],{"broadleaf":0.6,"palm":0.4},tree_allowed,20.0)
+	belts.tree_belts(2002,[Vector2(25.0,45.0),Vector2(60.0,95.0),Vector2(115.0,150.0)],{"broadleaf":0.55,"palm":0.45},tree_allowed,20.0)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1999
-	# Rainforest trees and oil palms.
-	tree_mix = {"broadleaf":0.55,"palm":0.45}
-	build_forest(rng,700)
+	# Tropical Malaysian rainforest trees and Selangor oil palms.
+	tree_mix = {"broadleaf":0.52,"palm":0.48}
+	build_forest(rng,750)
+
+# Signature batched Sepang landmarks (zero extra draw calls via SceneryBatch):
+# - Race Control / Pit Timing Tower beside the start/finish straight and pit exit
+# - Lotus/hibiscus-petal canopy masts and ridge accents along the double-sided Main Grandstand
+# - Overhead sponsor bridges across the back straight (T14->T15) and approaching Turn 4
+const PETRONAS_TEAL := Color("#00a19c")
+func build_landmarks() -> void:
+	var paint := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var flat := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Race Control / Pit Timing Tower on the pit side near the northern end of the pit complex.
+	var ts := LINE+355.0
+	var tf := forest_floor(road(ts,28.0))
+	if clear_of_road(tf,22.0):
+		var tb := Basis(Vector3.UP,atan2(-direction(ts).x,-direction(ts).z))
+		scenery.add_box(Vector3(7.4,15.0,7.4),Transform3D(tb,tf+Vector3.UP*7.5),paint,shade,true,Color("#ebe9e1"))
+		scenery.add_box(Vector3(10.2,3.6,10.2),Transform3D(tb,tf+Vector3.UP*16.2),paint,shade,false,Color("#2f3e4a"))
+		scenery.add_box(Vector3(11.6,0.75,11.6),Transform3D(tb,tf+Vector3.UP*18.4),paint,shade,false,GRANDSTAND_ROOF)
+		scenery.add_box(Vector3(7.8,0.85,7.8),Transform3D(tb,tf+Vector3.UP*11.0),paint,flat,false,APRON_RED)
+		scenery.add_box(Vector3(7.8,0.55,7.8),Transform3D(tb,tf+Vector3.UP*12.0),paint,flat,false,STAND_YELLOW)
+	# Lotus/hibiscus-petal canopy masts and peaked ribs along the double-sided Main Grandstand
+	# spine and its circular Turn 15 dome (preserving the OSM GRANDSTAND_ROOF below).
+	var spine_z := -290.0
+	while spine_z<=225.0:
+		var t := (spine_z+290.0)/515.0
+		var spine_x := lerpf(-72.0,-36.0,t)*plan_scale
+		var world_p := Vector3(spine_x,0.0,spine_z*plan_scale)
+		var base_y := forest_floor(world_p).y+17.2
+		var mast := Vector3(world_p.x,base_y+3.2,world_p.z)
+		scenery.add_box(Vector3(0.75,6.4,0.75),Transform3D(Basis.IDENTITY,mast),paint,shade,false,GRANDSTAND_ROOF)
+		for side: float in [-1.0,1.0]:
+			var tilt := Basis(Vector3.FORWARD,side*0.24)
+			var rib_pos := Vector3(world_p.x+side*10.5,base_y+1.8,world_p.z)
+			scenery.add_box(Vector3(21.0,0.45,2.2),Transform3D(tilt,rib_pos),paint,shade,false,GRANDSTAND_ROOF)
+		spine_z += 52.0
+	# Hibiscus petal crown above the circular Turn 15 end of the Main Grandstand.
+	var dome_c := Vector3(-36.0*plan_scale,0.0,298.0*plan_scale)
+	var dome_y := forest_floor(dome_c).y+17.5
+	scenery.add_box(Vector3(1.1,7.5,1.1),Transform3D(Basis.IDENTITY,Vector3(dome_c.x,dome_y+3.75,dome_c.z)),paint,shade,false,GRANDSTAND_ROOF)
+	for k in range(6):
+		var ang := k*TAU/6.0
+		var petal_b := Basis(Vector3.UP,ang)*Basis(Vector3.BACK,0.22)
+		var offset := Vector3(cos(ang),0.0,sin(ang))*13.5
+		scenery.add_box(Vector3(24.0,0.5,3.2),Transform3D(petal_b,Vector3(dome_c.x+offset.x,dome_y+2.2,dome_c.z+offset.z)),paint,shade,false,GRANDSTAND_ROOF)
+	# Overhead sponsor bridges across the back straight (T14->T15) and approaching Turn 4.
+	for site: Array in [[bends[13].y+380.0,Color("#e8ecee"),PETRONAS_TEAL],[bends[3].x-210.0,Color("#2d3944"),APRON_RED]]:
+		var bs: float = site[0]
+		var span_c: Color = site[1]
+		var stripe_c: Color = site[2]
+		var mid := road(bs)
+		var right := across(bs)
+		var along := direction(bs)
+		along.y = 0.0
+		along = along.normalized()
+		var basis := Basis(right,Vector3.UP,-along)
+		var deck_y := mid.y+6.8
+		var half_span := BARRIER+2.5
+		for side: float in [-1.0,1.0]:
+			var foot := forest_floor(mid+right*side*half_span)
+			var ph := maxf(2.0,deck_y+1.4-foot.y)
+			scenery.add_box(Vector3(1.6,ph,2.4),Transform3D(basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#c9c6bd"))
+		var span_len := half_span*2.0+1.6
+		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
+		for face: float in [-1.34,1.34]:
+			scenery.add_box(Vector3(span_len-2.0,0.68,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat,false,stripe_c)
 
 # Covered grandstands every 30 m from station from to station to, on a side (-1 left, 1 right),
 # lane metres from the centreline, where the road, the pits and the buildings leave room.
@@ -210,8 +369,9 @@ func build_main_grandstand() -> void:
 		add_child(mesh)
 
 # Race-weekend dressing (dressing.gd), not from the map: fans on the grass hillstands where
-# OpenStreetMap puts them, walls with boards down the straights, crowds on the way into the braking
-# corners, and villages of tents, low buildings and parked cars round the lap.
+# OpenStreetMap puts them, walls with boards down the straights, and crowds on the way into the
+# braking corners. The infield stays wooded with tropical broadleaf trees and oil palms rather
+# than filled with generic lots.
 const Dressing := preload("res://src/tracks/dressing.gd")
 const STAND_YELLOW := Color("#f2c12e")
 const STAND_BLUE := Color("#1f4fa0")
@@ -234,8 +394,6 @@ func build_dressing() -> void:
 		if i>0: from = maxf(bends[i-1].y+20.0,from)
 		for side: float in [-1.0,1.0]:
 			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
-	dressing.villages(rng,town_allowed,Color("#f3efe6"),STAND_BLUE)
-	dressing.fill_infield(2001,town_allowed,Color("#f3efe6"),STAND_BLUE)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:
