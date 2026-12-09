@@ -32,6 +32,7 @@ const FOV_STILL := 44.0
 const STILL_HALF_WIDTH := 4.6
 const STILL_RISE := 3.2
 const STILL_AIM := 0.0
+const STILL_MAX_REACH := 15.0
 
 var playing := false
 var clock := 0.0
@@ -49,6 +50,16 @@ var cheer: AudioStreamPlayer
 var cheer_gain := 1.0
 var fade: ColorRect
 var fade_layer: CanvasLayer
+# Saving a clean picture while the podium plays: F12 or controller Y. The hint in the corner
+# names the keys and is hidden for the picture; pad picks the controller's names.
+var pad := false
+var hint_layer: CanvasLayer
+var hint: Label
+var note_until := -1.0
+var taking := false
+# Where pictures go (empty: a Formula Racer folder in Pictures), and the file name's start.
+var picture_dir := ""
+var picture_name := "podium"
 var second_burst := false
 var third_burst := false
 # Whether this show is the championship finale, and its length.
@@ -194,6 +205,24 @@ func build() -> void:
 	fade_layer.add_child(fade)
 	fade_layer.visible = false
 	add_child(fade_layer)
+	hint_layer = CanvasLayer.new()
+	hint_layer.layer = 2
+	hint = Label.new()
+	hint.add_theme_font_override("font",font)
+	hint.add_theme_font_size_override("font_size",17)
+	hint.add_theme_color_override("font_color",Color("#fff2d2"))
+	hint.add_theme_color_override("font_outline_color",Color("#132c30"))
+	hint.add_theme_constant_override("outline_size",6)
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	hint.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	hint.offset_right = -28
+	hint.offset_bottom = -22
+	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hint_layer.add_child(hint)
+	hint_layer.visible = false
+	add_child(hint_layer)
 
 func material(colour: Color, roughness: float) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
@@ -216,6 +245,12 @@ func play(entries: Array, view: Camera3D, heading: String, note: String, cheer_s
 	build()
 	clear_field()
 	finale = is_finale
+	picture_name = heading.to_lower().validate_filename().replace(" ","-")
+	note_until = -1.0
+	taking = false
+	hint.text = keys_hint()
+	hint_layer.visible = true
+	confetti.preprocess = 0.0
 	duration = FINALE_DURATION if finale else DURATION
 	board_mat.albedo_color = Color("#191712") if finale else Color("#14262c")
 	for strip in strips: strip.material_override = gold_strip if finale else null
@@ -399,16 +434,75 @@ func _input(event: InputEvent) -> void:
 	var pressed: bool = (event is InputEventKey and event.pressed and not event.echo) or (event is InputEventJoypadButton and event.pressed) or (event is InputEventMouseButton and event.pressed)
 	if not pressed: return
 	get_viewport().set_input_as_handled()
-	if clock>=SKIP_AFTER: finish()
+	if is_picture_key(event):
+		take_picture()
+	elif clock>=SKIP_AFTER: finish()
+
+static func is_picture_key(event: InputEvent) -> bool:
+	return (event is InputEventKey and event.physical_keycode==KEY_F12) or (event is InputEventJoypadButton and event.button_index==JOY_BUTTON_Y)
+
+func keys_hint() -> String:
+	return "Y  Save picture      Any other button  Skip" if pad else "F12  Save picture      Any other key  Skip"
+
+# Hides the hint, waits for a frame drawn without it, then saves that frame.
+func take_picture() -> void:
+	if taking: return
+	taking = true
+	hint_layer.visible = false
+	await RenderingServer.frame_post_draw
+	var path := save_picture(get_viewport().get_texture().get_image())
+	taking = false
+	hint.text = ("Saved to "+path if path!="" else "The picture could not be saved")
+	note_until = clock+3.0
+	hint_layer.visible = playing
+
+# Saves a picture as a PNG named after the show and the time; returns its path, or "" when it
+# could not be saved.
+func save_picture(img: Image) -> String:
+	if img==null or img.is_empty(): return ""
+	var folder := picture_dir
+	if folder=="":
+		folder = OS.get_system_dir(OS.SYSTEM_DIR_PICTURES)
+		if folder=="": folder = OS.get_user_data_dir()
+		folder = folder.path_join("Formula Racer")
+	if not DirAccess.dir_exists_absolute(folder) and DirAccess.make_dir_recursive_absolute(folder)!=OK: return ""
+	var stamp := Time.get_datetime_string_from_system().replace("-","").replace(":","").replace("T","-")
+	var path := folder.path_join("%s-%s.png" % [picture_name,stamp])
+	var copy := 2
+	while FileAccess.file_exists(path):
+		path = folder.path_join("%s-%s-%d.png" % [picture_name,stamp,copy])
+		copy += 1
+	var picture := img.duplicate() as Image
+	picture.convert(Image.FORMAT_RGB8)
+	if picture.save_png(path)!=OK: return ""
+	return ProjectSettings.globalize_path(path)
 
 func finish() -> void:
 	if not playing: return
 	playing = false
+	hint_layer.visible = false
 	done.emit()
+
+# The moment kept for Save podium picture: every driver up, the winner's arms and trophy
+# raised, confetti in the air, the camera where the show ends, and no hint or fade.
+func pose_for_picture() -> void:
+	hint_layer.visible = false
+	fade_layer.visible = false
+	if not cheer_started:
+		# Skipped before the cheer: the confetti starts part-way through its fall, silently.
+		cheer_started = true
+		confetti.preprocess = 1.4
+		confetti.restart()
+		confetti.emitting = true
+	second_burst = true
+	third_burst = true
+	animate(CHEER_AT+1.15)
+	aim_camera(duration)
 
 # Hides the podium and stops its sound; the caller shows what comes next first.
 func stop() -> void:
 	playing = false
+	if hint_layer!=null: hint_layer.visible = false
 	if camera!=null: camera.projection = Camera3D.PROJECTION_PERSPECTIVE
 	if cheer!=null: cheer.stop()
 	if confetti!=null: confetti.emitting = false
@@ -416,6 +510,9 @@ func stop() -> void:
 	hide()
 
 func animate(t: float) -> void:
+	if note_until>=0.0 and t>=note_until and playing:
+		note_until = -1.0
+		hint.text = keys_hint()
 	fade.modulate.a = clampf(1.0-t/0.35,0.0,1.0)
 	if fade.modulate.a<=0.0: fade_layer.visible = false
 	for place in range(figures.size()):
@@ -486,8 +583,14 @@ func frame_beside(covered: float) -> void:
 	var half_height := tan(deg_to_rad(FOV_STILL)*0.5)
 	# Back far enough that the steps and the name tags fit the width left beside the results;
 	# the finale's tags carry points and are wider.
-	var room := maxf(1.0-covered,0.2)*half_height*aspect
-	var reach := clampf((STILL_HALF_WIDTH+(0.5 if finale else 0.0))/room,9.0,22.0)
+	var share := maxf(1.0-covered,0.2)*aspect
+	var half_width := STILL_HALF_WIDTH+(0.5 if finale else 0.0)
+	var reach := maxf(half_width/(share*half_height),9.0)
+	# The bay's front wall is 16 m from the focus; past STILL_MAX_REACH a wider table or a narrow
+	# window widens the lens instead of backing the camera through it.
+	if reach>STILL_MAX_REACH:
+		reach = STILL_MAX_REACH
+		half_height = half_width/(share*reach)
 	camera.global_position = to_global(FOCUS+Vector3(0,STILL_RISE,reach))
 	camera.look_at(to_global(FOCUS+Vector3.UP*STILL_AIM))
 	var size := 2.0*camera.near*half_height

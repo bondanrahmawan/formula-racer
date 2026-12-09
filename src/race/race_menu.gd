@@ -18,7 +18,7 @@ const STANDINGS_WIDTH := 760
 const RESULTS_WIDTH := 640
 # Breaks a report's table cell into lines, as a line break would end the table row.
 const CELL_BREAK := " "
-const TITLES := {"home":"Race weekend","history":"Championship history","standings":"Championship standings","pause":"Paused","settings":"Settings","controls":"Controls","results":"Results","credits":"Credits","school":"Driving school","driver":"Driver","circuits":"Circuit","teams":"Team car","pit_tyres":"Choose pit tyres","setup":"Car setup","race_options":"Race options","new_season":"Championship"}
+const TITLES := {"home":"Race weekend","history":"Championship history","standings":"Championship standings","pause":"Paused","settings":"Settings","controls":"Controls","results":"Results","season_final":"Championship","credits":"Credits","school":"Driving school","driver":"Driver","circuits":"Circuit","teams":"Team car","pit_tyres":"Choose pit tyres","setup":"Car setup","race_options":"Race options","new_season":"Championship"}
 # Each saved option's row title and the help shown while it has focus.
 const OPTIONS := {
 	"grid_size":["Cars including you","Cars in a Quick Race, sprint or new championship, yours included. Each team enters once. A championship in progress keeps the field and team it started with; continuing it after a change offers a new one."],
@@ -90,6 +90,13 @@ var championship := false
 var replay_ready := func() -> bool: return false
 var crash_ready := func() -> bool: return false
 var season_next := ""
+# Set by the race after a podium: the championship finale can follow (last round), a clean
+# picture of the podium can be saved, and where the last one went. season_report is the
+# championship table after the finale.
+var finale_ready := false
+var picture_ready := false
+var picture_note := ""
+var season_report := ""
 var history_return := "home"
 var history_index := 0
 # Whether the selected circuit is a night race, for the Time of day row.
@@ -455,7 +462,7 @@ func build(which: String, restore_scroll := -1) -> void:
 	capture = ""
 	visible = true
 	# Results tables need more room than the menu column.
-	pane.offset_right = 900 if which=="history" else (RESULTS_WIDTH if which=="results" else (STANDINGS_WIDTH if which=="standings" else WIDTH))
+	pane.offset_right = 900 if which=="history" else (RESULTS_WIDTH if which=="results" else (STANDINGS_WIDTH if which in ["standings","season_final"] else WIDTH))
 	if not new_page:
 		var focused := column.get_viewport().gui_get_focus_owner()
 		if focus_key=="" and focused!=null and column.is_ancestor_of(focused): focus_key = focused.get_meta("key","")
@@ -567,6 +574,7 @@ func build(which: String, restore_scroll := -1) -> void:
 			column.add_child(entry)
 			button("Back",back,"back")
 		"results": build_results()
+		"season_final": build_season_final()
 		"history": draw_history()
 		"standings": draw_standings()
 		"credits":
@@ -746,15 +754,34 @@ func build_results() -> void:
 	elif championship and mode=="race" and awaiting!="":
 		awaiting_row = text_row(awaiting,17,GOLD)
 	elif championship:
+		if finale_ready: command("Championship finale   ›","finale","","The season's top three on the podium, then the championship table.")
 		if season_next!="": command("Next round   ·   "+season_next,"championship")
 		if not profile.championship_history.is_empty(): button("Championship history",open_history,"history")
 	elif guest and mode=="race":
 		text_row("The next race starts when the host starts it.",17,GOLD)
 	else:
 		command("Race again" if mode!="trial" else "Drive again","restart")
+	picture_row()
 	if mode!="school" and replay_ready.call() and not live.call(): command("Watch replay","replay","","The last 30 seconds again from beside the track.")
 	if mode!="school" and crash_ready.call() and not live.call(): command("Replay the last crash","replay_crash")
 	if not (championship and mode=="race" and awaiting!=""): command("Main menu","home")
+
+# Save podium picture, while a clean picture of the last podium is kept, and where it went.
+func picture_row() -> void:
+	if not picture_ready: return
+	command("Save podium picture","podium_picture","","Saves the podium without the menu as a PNG in your Pictures folder.")
+	if picture_note!="": text_row(picture_note,15,CREAM)
+
+# The championship table after the finale: each round's top three and the final standings.
+func build_season_final() -> void:
+	summary_row = text_row(summary,22,GOLD)
+	details = VBoxContainer.new()
+	details.add_theme_constant_override("separation",4)
+	column.add_child(details)
+	draw_report(season_report)
+	picture_row()
+	if not profile.championship_history.is_empty(): button("Championship history",open_history,"history")
+	command("Main menu","home")
 
 func play_ui(kind: String) -> void:
 	if building or not visible or DisplayServer.get_name()=="headless": return
@@ -991,6 +1018,7 @@ func back() -> void:
 		"pause","pit_tyres": requested.emit("resume")
 		"results":
 			if not (championship and mode=="race" and awaiting!=""): requested.emit("home")
+		"season_final": requested.emit("home")
 		_:
 			if page=="driver": profile.save_driver()
 			close_page()

@@ -343,6 +343,8 @@ var cached_qualifying_start := NAN
 var pause_layer := CanvasLayer.new()
 var pause_shot := TextureRect.new()
 var results_backdrop: Texture2D = null
+# A clean picture of the latest podium, without the menu or hints, for Save podium picture.
+var podium_picture: Image = null
 # The podium still beside the results is shown at full brightness, without the menu's tint.
 const PODIUM_TINT := Color("#10282e00")
 var world_frozen := false
@@ -795,7 +797,10 @@ func start_podium() -> bool:
 		if entries.size()==3: break
 		if clocks[i].retired.is_empty(): entries.append({"team":team_ids[i],"name":driver_name(i)})
 	if entries.is_empty() and not finale_due: return false
+	podium_picture = null
+	menu.picture_note = ""
 	podium.playing = true
+	podium.pad = hud.using_pad
 	freeze_world(false)
 	menu.hide()
 	hud.hide()
@@ -815,6 +820,24 @@ func start_podium() -> bool:
 func season_complete() -> bool:
 	return championship and mode=="race" and awarded and current_round>=Profile.SEASON.size()
 
+# Championship finale on the results of the last round: back to the bay for the season's
+# top three, then the championship table.
+func play_finale() -> void:
+	if not finale_due or not podium_on: return
+	podium_picture = null
+	menu.picture_note = ""
+	podium.playing = true
+	podium.pad = hud.using_pad
+	menu.hide()
+	hud.hide()
+	pause_layer.visible = false
+	bay.show()
+	camera.environment = bay.lighting
+	camera.near = 0.05
+	if crowd_stream==null: crowd_stream = Sound.crowd_sample()
+	start_finale()
+	apply_frame_limit()
+
 # The season's top three by the final standings, with their points, and the champion named.
 func start_finale() -> void:
 	finale_due = false
@@ -825,13 +848,26 @@ func start_finale() -> void:
 	var note := "%d rounds   ·   Champion %s" % [Profile.SEASON.size(),entries[0].name]
 	podium.play(entries,camera,"Championship",note,crowd_stream,float(profile.options.effects),true)
 
+# After the race podium come the race results, which offer the finale after the last round;
+# after the finale comes the championship table.
 func end_podium() -> void:
-	if finale_due:
-		start_finale()
-		return
-	# The still behind the results is the podium again, framed in the space right of the table.
+	var was_finale := podium.finale
+	var page := "season_final" if was_finale else "results"
+	if was_finale:
+		menu.season_report = season_report()
+		var table := standings()
+		menu.summary = "Champion %s   ·   %d points" % [driver_name(table[0]),int(profile.season_points[table[0]])]
+		if table[0]!=0: menu.summary += "    ·    You P%d, %d points" % [table.find(0)+1,int(profile.season_points[0])]
 	if DisplayServer.get_name()!="headless":
-		podium.frame_beside(float(menu.RESULTS_WIDTH)/get_viewport().get_visible_rect().size.x)
+		# A clean picture first: the drivers up, the trophy raised and no hints.
+		podium.pose_for_picture()
+		await RenderingServer.frame_post_draw
+		if not finished or not world_frozen: return
+		var shot := get_viewport().get_texture().get_image()
+		if shot!=null and not shot.is_empty(): podium_picture = shot
+		# The still behind the table is the podium again, framed in the space right of it.
+		var width: int = menu.STANDINGS_WIDTH if was_finale else menu.RESULTS_WIDTH
+		podium.frame_beside(float(width)/get_viewport().get_visible_rect().size.x)
 		await RenderingServer.frame_post_draw
 		if not finished or not world_frozen: return
 	capture_backdrop()
@@ -840,8 +876,43 @@ func end_podium() -> void:
 	bay.hide()
 	camera.environment = null
 	menu.backdrop.color = PODIUM_TINT
-	menu.show_page("results")
+	menu.finale_ready = finale_due
+	menu.picture_ready = podium_picture!=null
+	menu.show_page(page)
 	apply_frame_limit()
+
+# Saves the clean podium picture from the results or the championship table.
+func save_podium_picture() -> void:
+	var path := podium.save_picture(podium_picture)
+	menu.picture_note = "Saved to "+path if path!="" else "The picture could not be saved."
+	menu.focus_key = "podium_picture"
+	menu.show_page(menu.page)
+
+# The championship table after the finale: each round's top three, then the final standings.
+func season_report() -> String:
+	var rows := PackedStringArray(["Round	Circuit	P1	P2	P3"])
+	var rounds: Array = profile.championship_history[-1] if not profile.championship_history.is_empty() else []
+	for row: Dictionary in rounds:
+		var names := PackedStringArray()
+		var top: Array = row.get("podium",[])
+		for k in range(3): names.append(podium_name(top[k],row.team) if k<top.size() else "—")
+		rows.append("%d	%s	%s" % [row.round,Profile.CIRCUITS[row.circuit],"	".join(names)])
+	rows.append("")
+	rows.append("Final standings")
+	rows.append("Pos	Driver	Points	Wins	Podiums")
+	var table := standings()
+	for place in range(table.size()):
+		var i := table[place]
+		var finishes: Array = profile.season_places[i]
+		var podiums := 0
+		for k in range(mini(3,finishes.size())): podiums += int(finishes[k])
+		rows.append("%d	%s	%d	%d	%d" % [place+1,driver_name(i),int(profile.season_points[i]),int(finishes[0]) if not finishes.is_empty() else 0,podiums])
+	return "
+".join(rows)
+
+# A team in a round's top three: the player's name for the player's team, else the team.
+func podium_name(team: int, player_team: int) -> String:
+	return profile.shown_name() if team==player_team else str(Teams.NAMES[team])
 
 func unfreeze_world() -> void:
 	if not world_frozen: return
@@ -863,6 +934,9 @@ func unfreeze_world() -> void:
 func open_home() -> void:
 	podium.stop()
 	finale_due = false
+	menu.finale_ready = false
+	menu.picture_ready = false
+	podium_picture = null
 	results_backdrop = null
 	unfreeze_world()
 	flush_race_log()
@@ -1011,6 +1085,9 @@ func reset_trackside() -> void:
 func start_session(kind: String) -> void:
 	podium.stop()
 	finale_due = false
+	menu.finale_ready = false
+	menu.picture_ready = false
+	podium_picture = null
 	results_backdrop = null
 	unfreeze_world()
 	flush_race_log()
@@ -1943,6 +2020,8 @@ func menu_command(action: String) -> void:
 			get_tree().paused = false
 			if action=="recover": recover(0)
 		"end_trial": finish_session()
+		"finale": play_finale()
+		"podium_picture": save_podium_picture()
 		"replay","replay_crash":
 			unfreeze_world()
 			replay_page = menu.page
@@ -2711,13 +2790,20 @@ func score_round(round: int, finish_order: Array, retired: bool, out := [], deta
 		profile.season_points[i] += Profile.POINTS[place] if place<Profile.POINTS.size() else 0
 		profile.season_places[i][place] += 1
 	profile.season_last_order = order.duplicate()
+	# The round's top three by team, for the championship table; retired cars are left off.
+	var podium_teams := []
+	for i: int in order:
+		if podium_teams.size()==3: break
+		if (retired and i==0) or out.has(i): continue
+		podium_teams.append(int(profile.season_teams[i]))
 	if profile.championship_history.is_empty(): profile.championship_history.append([])
 	profile.championship_history[-1].append({
 		"round":round, "circuit":Profile.SEASON[round-1], "team":profile.season_teams[0],
 		"start":details.get("start",-1), "finish":0 if retired or out.has(0) else order.find(0)+1,
 		"stops":details.get("stops",-1), "penalty":details.get("penalty",-1.0),
 		"points":profile.season_points[0]-previous_points, "total":profile.season_points[0],
-		"previous":previous_leader, "leader":profile.season_teams[standings()[0]]
+		"previous":previous_leader, "leader":profile.season_teams[standings()[0]],
+		"podium":podium_teams
 	})
 	profile.running_details.clear()
 	if round>=Profile.SEASON.size():

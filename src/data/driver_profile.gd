@@ -170,6 +170,8 @@ func load_driver() -> void:
 				if not ["start","finish","stops","points","total","previous"].all(func(k): return row.get(k) is int): continue
 				if not (row.get("penalty") is float or row.get("penalty") is int): continue
 				if row.previous < -1 or row.previous>=Teams.NAMES.size(): continue
+				# The round's top three by team; rounds saved before it was kept have none.
+				if row.has("podium") and not (row.podium is Array and row.podium.size()<=3 and row.podium.all(func(t): return t is int and t>=0 and t<Teams.NAMES.size())): row.erase("podium")
 				rows.append(row)
 			championship_history.append(rows)
 	running_details.clear()
