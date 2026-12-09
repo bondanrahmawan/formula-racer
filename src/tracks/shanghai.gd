@@ -69,13 +69,16 @@ const STEEL := 7
 func build_layout() -> void:
 	# True north on the game plane, from the map's own longitude and latitude.
 	north = Vector2(0.973,0.231)
-	land_tint = Color("#6f7a5e")
+	land_tint = Color("#637552")
 	city_tint = Color("#8c9098")
 	# Typical air temperature at the race, on an April afternoon, in °C.
 	usual_temp_c = 19.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
 	setup_wing = 1
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	# Real Formula 1 sectors: Sector 1 ends exiting Turn 6 toward Turn 7,
+	# Sector 2 ends exiting Turn 13 onto the long back straight.
+	sector_splits = Vector2(bends[5].y+120.0-LINE,bends[12].y+40.0-LINE)/length_m
 	# The pit lane runs on the right of the start straight, between the track and the pit
 	# building. As OpenStreetMap shows it, it leaves the road after Turn 16 and rejoins before
 	# Turn 1.
@@ -84,6 +87,14 @@ func build_layout() -> void:
 	pit_box_from = -150.0
 	pit_side = 1.0
 	apply_profile([Vector2(0,HEIGHT),Vector2(LAP_METRES*0.5,HEIGHT),Vector2(LAP_METRES,HEIGHT)],LAP_METRES)
+	# Subtle real-life corner camber: positive camber through the Turn 1/2 snail, the fast
+	# Turn 7/8 sweepers, and the signature banked Turn 13 launching onto the back straight.
+	apply_banking([
+		[bends[0].x,bends[1].y,2.8],
+		[bends[6].x,bends[6].y,3.2],
+		[bends[7].x,bends[7].y,3.0],
+		[bends[12].x,bends[12].y,4.0]
+	],40.0)
 	# The sprint ends after the Turn 6 hairpin.
 	sprint_finish = bends[5].y+50
 	for flat_points: Array in Map.WATER:
@@ -93,18 +104,19 @@ func build_layout() -> void:
 	index_shore()
 
 func _init() -> void:
-	# Mown grass between the circuit's roads and buildings.
-	grass_color = Color("#7f9a5a")
-	verge_color = Color("#8ba465")
-	# Level ground at the road's height, sloping down into the lakes and ponds
-	# (build_rolling_heights).
+	# Authentic Jiangnan/Shanghai parkland grass and Shanghai's crisp white-and-red kerbs.
+	grass_color = Color("#6f8d50")
+	verge_color = Color("#7d985c")
+	curb_light = Color("#f2f0e6")
+	curb_dark = Color("#cc2929")
+	# Level ground at the road's height, blending into regional Jiading SRTM terrain away from
+	# the road and sloping down into the lakes and ponds (build_rolling_heights).
 	hillside_grade = 0.0
+	terrain_clearance_grade = 0.25
 	rolling_terrain = true
 	grid_spacing = 12.0
 	embankment_width = 28.0
 	embankment_most = 34.0
-	# The escape roads are asphalt.
-	runoff_paved = true
 
 var water_rings: Array[PackedVector2Array] = []
 # The water's edges, each as [a, b], filed by the SHORE_CELL square of ground each crosses, for
@@ -154,12 +166,15 @@ func water_level() -> float:
 func build_rolling_heights() -> void:
 	var level := water_level()
 	var land := centres[0].y-GROUND_BELOW
+	hill_heights.fill(land)
+	apply_dem_hills()
 	for z in range(hill_rows):
 		for x in range(hill_columns):
 			var at := hill_origin+Vector2(x,z)*grid_spacing
 			var distance := shore_distance(at)
 			var shore := -distance if in_water(at) else distance
-			hill_heights[z*hill_columns+x] = minf(land,level+maxf(shore*SHORE_GRADE,WATER_BED))
+			var k := z*hill_columns+x
+			hill_heights[k] = minf(hill_heights[k],level+maxf(shore*SHORE_GRADE,WATER_BED))
 	var radius := ceili((QUAY+grid_spacing)/grid_spacing)
 	for i in range(0,centres.size()-1,3):
 		var p := centres[i]
@@ -169,11 +184,79 @@ func build_rolling_heights() -> void:
 				if (hill_origin+Vector2(x,z)*grid_spacing).distance_to(Vector2(p.x,p.z))<QUAY:
 					hill_heights[z*hill_columns+x] = land
 
-# Paved escape roads beyond the heavy braking zones of Turns 1, 6, 11 and 14.
+# Blends the surrounding terrain (beyond 55 m from any part of the road) into the real-world
+# SRTM 30 m Jiading/Shanghai heightfield from shanghai_map.gd, before water_rings are carved.
+# Zero runtime cost: bakes directly into the existing 12 m terrain grid.
+func apply_dem_hills() -> void:
+	var count := hill_heights.size()
+	var road_dist := PackedFloat32Array()
+	road_dist.resize(count)
+	road_dist.fill(180.0)
+	var ceiling := PackedFloat32Array()
+	ceiling.resize(count)
+	ceiling.fill(INF)
+	var radius := ceili(180.0/grid_spacing)
+	var stride := maxi(1,floori(grid_spacing/STEP))
+	for i in range(0,centres.size()-1,stride):
+		var p := centres[i]
+		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
+		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
+		var clearance := verge+grid_spacing*sqrt(2.0)
+		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
+			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
+				var d := cell.distance_to(Vector2(x,z))*grid_spacing
+				if d>180.0: continue
+				var k := z*hill_columns+x
+				if d<road_dist[k]: road_dist[k] = d
+				var lim := p.y+maxf(0.0,d-clearance)*terrain_clearance_grade-GROUND_BELOW
+				if lim<ceiling[k]: ceiling[k] = lim
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var k := z*hill_columns+x
+			var w := smoothstep(55.0,165.0,road_dist[k])
+			if w<=0.0: continue
+			var at := hill_origin+Vector2(x,z)*grid_spacing
+			var dem_y := sample_dem(at/plan_scale)
+			var blended := lerpf(hill_heights[k],dem_y,w)
+			hill_heights[k] = minf(blended,ceiling[k])
+
+func sample_dem(plan_pos: Vector2) -> float:
+	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
+	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
+	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
+	var fx := clampf(uv.x-x,0.0,1.0)
+	var fz := clampf(uv.y-z,0.0,1.0)
+	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
+	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
+	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
+	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
+	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
+
+# Outside run-off at Shanghai's major braking zones and sweeping corners: paved tarmac aprons
+# at T1/T2, T6, T11/T12, T14 and T16, mixed with gravel traps at outer T3/T4, T7/T8 and T13.
 func has_outside_runoff(s: float) -> bool:
-	for i in BRAKING:
-		if s>=bends[i].x-12 and s<bends[i].y+10: return true
+	for i in [0,1,2,3,5,6,7,10,11,12,13,15]:
+		if s>=bends[i].x-14 and s<=bends[i].y+10: return true
 	return false
+
+func runoff_paved_at(s: float) -> bool:
+	var at := fposmod(s,length_m)
+	for i in [0,1,5,10,11,13,15]:
+		if at>=bends[i].x-14 and at<=bends[i].y+10: return true
+	return false
+
+const APRON_RED := Color("#b52e2a")
+const APRON_BLUE := Color("#3a526e")
+const APRON_SLATE := Color("#545b64")
+func runoff_color_at(s: float) -> Color:
+	var at := fposmod(s,length_m)
+	if at>=bends[0].x-14 and at<=bends[1].y+10:
+		return APRON_RED if posmod(floori(at/10.0),2)==0 else APRON_SLATE
+	if (at>=bends[5].x-14 and at<=bends[5].y+10) or (at>=bends[13].x-14 and at<=bends[13].y+10):
+		return APRON_BLUE if posmod(floori(at/10.0),2)==0 else APRON_RED
+	if (at>=bends[10].x-14 and at<=bends[11].y+10) or (at>=bends[15].x-14 and at<=bends[15].y+10):
+		return APRON_SLATE
+	return super.runoff_color_at(s)
 
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+270 or s>length_m-490 or in_landmark_zone(s,side)
@@ -215,6 +298,7 @@ func build_scenery() -> void:
 	stands(LINE+4690,LINE+4940,-1.0,32.0,10,Color("#eef0f2"))
 	crowd_spots.append(road(LINE+4510,-36)+Vector3.UP*3.0)
 	build_big_screen(bends[13].x-40.0,outside_of(bends[13])*44.0)
+	build_landmarks()
 	# Race-weekend dressing goes on the ground near the road first, so the town keeps behind it.
 	build_dressing()
 	# The towns of Anting and Jiading round the circuit: low blocks and the tall housing towers of
@@ -228,11 +312,63 @@ func build_scenery() -> void:
 	town.tall_floors = Vector2i(10,20)
 	town.build()
 	town.skyline(0.0,360.0,1400.0,3500.0,60,25.0,85.0)
-	# Rows of plane trees and camphors along the roads and round the lakes.
+	# East Asian deciduous and conifer mix: camphors, plane trees, poplars and Chinese cedars.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2004
-	tree_mix = {"broadleaf":0.75,"poplar":0.15,"conifer":0.1}
+	tree_mix = {"broadleaf":0.65,"conifer":0.22,"poplar":0.13}
 	build_forest(rng,900)
+
+# Signature batched Shanghai landmarks (zero extra draw calls via SceneryBatch):
+# - Race Control / Pit Timing Tower beside the pit exit and Turn 1 approach
+# - Lotus-style white/silver canopy accents crowning the Jiangnan water-garden paddock pavilions
+# - Overhead sponsor bridges across the Turn 5-6 straight and the 1.17 km back straight
+func build_landmarks() -> void:
+	var paint := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var flat := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Race Control / Pit Timing Tower on the inside right beyond the pit exit.
+	var ts := LINE+252.0
+	var tf := forest_floor(road(ts,23.5))
+	if clear_of_road(tf,18.0) and not in_water(flat(tf)):
+		var tb := Basis(Vector3.UP,atan2(-direction(ts).x,-direction(ts).z))
+		scenery.add_box(Vector3(6.8,16.5,6.8),Transform3D(tb,tf+Vector3.UP*8.25),paint,shade,true,Color("#e6e4de"))
+		scenery.add_box(Vector3(9.6,3.8,9.6),Transform3D(tb,tf+Vector3.UP*17.8),paint,shade,false,Color("#3c4d5c"))
+		scenery.add_box(Vector3(10.6,0.7,10.6),Transform3D(tb,tf+Vector3.UP*20.1),paint,shade,false,Color("#cc2929"))
+		scenery.add_box(Vector3(7.2,0.8,7.2),Transform3D(tb,tf+Vector3.UP*11.4),paint,flat,false,Color("#cc2929"))
+	# Lotus-style overhanging pavilion canopies across the central paddock islands (plan metres).
+	for pad: Vector2 in [Vector2(105,-161),Vector2(105,-123),Vector2(146,-178),Vector2(146,-121),
+			Vector2(143,-247),Vector2(166,-221),Vector2(168,-147),Vector2(154,-90)]:
+		var wp := Vector3(pad.x*plan_scale,0.0,pad.y*plan_scale)
+		var pf := forest_floor(wp)
+		if in_water(flat(pf)): continue
+		scenery.add_box(Vector3(21.0,0.45,18.0),Transform3D(Basis.IDENTITY,pf+Vector3.UP*6.15),paint,shade,false,Color("#f0eee8"))
+		scenery.add_box(Vector3(16.0,0.35,13.0),Transform3D(Basis.IDENTITY,pf+Vector3.UP*6.55),paint,flat,false,Color("#d5d8dc"))
+		scenery.add_box(Vector3(21.4,0.22,0.4),Transform3D(Basis.IDENTITY,pf+Vector3.UP*6.05+Vector3(0,0,8.8)),paint,flat,false,Color("#cc2929"))
+		scenery.add_box(Vector3(21.4,0.22,0.4),Transform3D(Basis.IDENTITY,pf+Vector3.UP*6.05+Vector3(0,0,-8.8)),paint,flat,false,Color("#cc2929"))
+	# Overhead sponsor bridges: approaching Turn 6 and two spanning the long back straight (T13-T14).
+	for site: Array in [
+			[bends[5].x-210.0,Color("#eceae4"),Color("#cc2929")],
+			[bends[12].y+320.0,Color("#3c5f8c"),Color("#f2f0e6")],
+			[bends[13].x-280.0,Color("#eceae4"),Color("#cc2929")]]:
+		var bs: float = site[0]
+		var span_c: Color = site[1]
+		var stripe_c: Color = site[2]
+		var mid := road(bs)
+		var right := across(bs)
+		var along := direction(bs)
+		along.y = 0.0
+		along = along.normalized()
+		var basis := Basis(right,Vector3.UP,-along)
+		var deck_y := mid.y+6.8
+		var half_span := BARRIER+2.5
+		for side: float in [-1.0,1.0]:
+			var foot := forest_floor(mid+right*side*half_span)
+			var ph := maxf(2.0,deck_y+1.4-foot.y)
+			scenery.add_box(Vector3(1.6,ph,2.4),Transform3D(basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#c9c7c0"))
+		var span_len := half_span*2.0+1.6
+		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
+		for face: float in [-1.34,1.34]:
+			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat,false,stripe_c)
 
 # Race-weekend dressing (dressing.gd), not from the map: stands outside the Turn 6 and Turn 11
 # braking zones, walls with boards down the straights, crowds on the way into the heavy braking
@@ -267,8 +403,8 @@ func build_dressing() -> void:
 		if i>0: from = maxf(bends[i-1].y+20.0,from)
 		for side: float in [-1.0,1.0]:
 			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
-	dressing.villages(rng,town_allowed,Color("#eceae4"),STAND_BLUE)
-	dressing.fill_infield(2006,town_allowed,Color("#eceae4"),STAND_BLUE)
+	# Keep the Jiangnan parkland infield and lake shores open around the mapped OSM buildings
+	# and lotus paddock pavilions rather than filling lawns with generic lots/villages.
 
 # Covered grandstands every 30 m from station from to station to, on a side (-1 left, 1 right),
 # lane metres from the centreline, where the road, the pits, the buildings and the water leave
