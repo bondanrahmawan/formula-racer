@@ -4,7 +4,7 @@ The owner requires playability on a Windows PC with **8 GB of installed system R
 
 | Test configuration | Proposed target |
 |---|---|
-| Owner's Acer Swift 3 SF314, eighth-generation Core i5 hard-capped at 2 GHz, 20 GB RAM, GeForce MX150 | 1280 × 720 at 60 frames per second during six-car racing, approximately 16.7 milliseconds per frame. Keep the CPU cap in place. |
+| Owner's Acer Swift 3 SF314, eighth-generation Core i5 hard-capped at 1.6 GHz, 20 GB RAM, dedicated GeForce MX150 | 1280 × 720 at 60 frames per second during six-car racing, approximately 16.7 milliseconds per frame. Keep the CPU cap in place. |
 | Physical 8 GB Windows laptop, candidate Core i5-8250U and Intel UHD 620 integrated graphics | 1280 × 720 on low settings at a stable 30 frames per second, approximately 33.3 milliseconds per frame. Higher frame rates are desirable. Record memory channel configuration because integrated graphics shares system memory. |
 | Game process on both machines | Aim for at most 2 GB of peak private committed memory across launch, loading, racing and restarting. Also record available physical RAM and graphics memory usage. Lower memory use leaves more room for the system. |
 
