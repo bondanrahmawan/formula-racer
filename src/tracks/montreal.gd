@@ -1,4 +1,4 @@
-extends "res://src/tracks/hill_track.gd"
+extends "res://src/tracks/mapped_city.gd"
 
 # Circuit Gilles-Villeneuve, Île Notre-Dame, Montreal: projected longitude/latitude in metres, rotated to put the start/finish straight along -Z.
 # https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/ca-1978.geojson
@@ -156,6 +156,11 @@ const CASINO := [
 # The Biosphère, the Expo 67 geodesic dome: centre and radius in plan metres; OpenStreetMap gives it 62 m high.
 const BIOSPHERE := Vector3(422.2,1664.5,37.6)
 
+const Map := preload("res://src/tracks/montreal_map.gd")
+# Wall colours of the mapped buildings: Expo 67 light concrete, modern pit/paddock steel-concrete,
+# dark glass/slate (Quebec pavilion & towers), and warm Quebec brick park pavilions.
+const FACADES := [Color("#d8dad4"),Color("#c6cacd"),Color("#485d6a"),Color("#9c6048")]
+
 var land_outlines: Array[PackedVector2Array] = []
 var lake_outlines: Array[PackedVector2Array] = []
 var casino_outlines: Array[PackedVector2Array] = []
@@ -170,6 +175,9 @@ func build_layout() -> void:
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
 	setup_wing = 1
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	# Real Formula 1 sectors: Sector 1 ends exiting Turn 4/5 approaching Turn 6,
+	# Sector 2 ends exiting the Turn 10 hairpin onto the Casino Straight.
+	sector_splits = Vector2((bends[4].y+bends[5].x)*0.5-LINE,bends[9].y+60.0-LINE)/length_m
 	# The pit lane leaves the road after the last chicane and rejoins before Turn 1, on the left of
 	# the start straight, as OpenStreetMap shows it.
 	pit_from = -400.0
@@ -177,6 +185,11 @@ func build_layout() -> void:
 	pit_box_from = -120.0
 	pit_side = -1.0
 	apply_profile([Vector2(0,HEIGHT),Vector2(LAP_METRES*0.5,HEIGHT),Vector2(LAP_METRES,HEIGHT)],LAP_METRES)
+	# Subtle localized corner camber at Turn 2 (Senna S) and the Turn 10 hairpin.
+	apply_banking([
+		[bends[1].x,bends[1].y,2.5],
+		[bends[9].x,bends[9].y,3.0]
+	],35.0)
 	# The sprint ends after Turn 7.
 	sprint_finish = bends[6].y+50
 	for outline: Array in LAND: land_outlines.append(world_outline(outline))
@@ -184,18 +197,21 @@ func build_layout() -> void:
 	for outline: Array in CASINO: casino_outlines.append(world_outline(outline))
 
 func _init() -> void:
-	# Mown parkland.
-	grass_color = Color("#6f9150")
-	verge_color = Color("#79985a")
+	# Lush summer island parkland and Montreal's iconic Canadian white-and-crimson kerbs.
+	grass_color = Color("#638547")
+	verge_color = Color("#6f8f53")
+	curb_light = Color("#f2f0e6")
+	curb_dark = Color("#cc2929")
 	# Level ground around the circuit, not a hillside: the island lies just below the road
 	# (build_rolling_heights), not a step below it, and shelves under the river at its shore.
 	hillside_grade = 0.0
 	rolling_terrain = true
 	grid_spacing = 12.0
+	terrain_clearance_grade = 0.3
 	embankment_width = 28.0
 	embankment_most = 34.0
-	# Grass and asphalt escape roads.
-	runoff_paved = true
+	# Mixed gravel traps and paved asphalt escape roads via runoff_paved_at().
+	runoff_paved = false
 
 # The island is level, just below the road. Under the river and the lakes the ground drops to a
 # bed below the water, through a shallow shelf at the shore so the water meets the bank.
@@ -223,6 +239,9 @@ func build_rolling_heights() -> void:
 				var nz := z+step.y
 				if nx>=0 and nx<hill_columns and nz>=0 and nz<hill_rows and wet[nz*hill_columns+nx]==0: shore = true
 			hill_heights[k] = level+(SHELF if shore else RIVER_BED)
+	# Bake regional SRTM 30 m terrain (Ile Sainte-Helene's Mont Boulle & shore rises) onto land
+	# cells beyond 55 m from the road while keeping the St. Lawrence River and lakes flat.
+	apply_dem_hills(wet,level)
 	# Within its verge and a little beyond, the ground keeps clear below every part of the road.
 	var clearance := VERGE+grid_spacing*sqrt(2.0)
 	var radius := ceili((clearance+30.0)/grid_spacing)
@@ -235,11 +254,80 @@ func build_rolling_heights() -> void:
 				var k := z*hill_columns+x
 				hill_heights[k] = minf(hill_heights[k],p.y-GROUND_BELOW+maxf(0.0,distance-clearance)*0.3)
 
-# Escape roads beyond Turns 1 and 2, Turn 8, the hairpin and the last chicane.
+# Blends land cells beyond 55 m from the road into the real-world SRTM 30 m heightfield from
+# montreal_map.gd, keeping land above the water plane and preserving flat river/lake beds.
+func apply_dem_hills(wet: PackedByteArray, level: float) -> void:
+	var count := hill_heights.size()
+	var road_dist := PackedFloat32Array()
+	road_dist.resize(count)
+	road_dist.fill(180.0)
+	var ceiling := PackedFloat32Array()
+	ceiling.resize(count)
+	ceiling.fill(INF)
+	var radius := ceili(180.0/grid_spacing)
+	var stride := maxi(1,floori(grid_spacing/STEP))
+	for i in range(0,centres.size()-1,stride):
+		var p := centres[i]
+		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
+		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
+		var clearance := verge+grid_spacing*sqrt(2.0)
+		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
+			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
+				var d := cell.distance_to(Vector2(x,z))*grid_spacing
+				if d>180.0: continue
+				var k := z*hill_columns+x
+				if d<road_dist[k]: road_dist[k] = d
+				var lim := p.y+maxf(0.0,d-clearance)*terrain_clearance_grade-GROUND_BELOW
+				if lim<ceiling[k]: ceiling[k] = lim
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var k := z*hill_columns+x
+			if wet[k]!=0: continue
+			var w := smoothstep(55.0,165.0,road_dist[k])
+			if w<=0.0: continue
+			var at := hill_origin+Vector2(x,z)*grid_spacing
+			var dem_y := maxf(level-GROUND_BELOW,sample_dem(at/plan_scale))
+			var blended := lerpf(hill_heights[k],dem_y,w)
+			hill_heights[k] = minf(blended,ceiling[k])
+
+func sample_dem(plan_pos: Vector2) -> float:
+	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
+	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
+	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
+	var fx := clampf(uv.x-x,0.0,1.0)
+	var fz := clampf(uv.y-z,0.0,1.0)
+	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
+	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
+	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
+	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
+	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
+
+# Run-off zones at Turns 1-2, 3-4, 6-7, 8-9, the Turn 10 hairpin, and the Wall of Champions chicane.
 func has_outside_runoff(s: float) -> bool:
-	for i in [0, 1, 7, 9, 12]:
+	for i in [0, 1, 2, 3, 5, 6, 7, 8, 9, 12]:
 		if s>=bends[i].x-12 and s<bends[i].y+10: return true
 	return false
+
+# Real-life Circuit Gilles-Villeneuve mixes paved asphalt run-off (Turns 3-4, 6-7, and the
+# Wall of Champions T13-T14 chicane) with gravel traps at T1-T2, T8-T9, and the T10 hairpin.
+func runoff_paved_at(s: float) -> bool:
+	var at := fposmod(s,length_m)
+	for i in [2, 3, 5, 6, 12]:
+		if at>=bends[i].x-14 and at<=bends[i].y+12: return true
+	return false
+
+# Authentic red-and-white striped safety apron at the Wall of Champions chicane; darker tarmac
+# on the other paved escape roads, and warm gravel in the traps.
+const APRON_RED := Color("#c8322b")
+const APRON_WHITE := Color("#e8e4da")
+const ESCAPE_TARMAC := Color("#4c5054")
+func runoff_color_at(s: float) -> Color:
+	var at := fposmod(s,length_m)
+	if at>=bends[12].x-14 and at<=bends[12].y+12:
+		return APRON_RED if posmod(floori(at/7.0),2)==0 else APRON_WHITE
+	if runoff_paved_at(at):
+		return ESCAPE_TARMAC
+	return super.runoff_color_at(s)
 
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+230 or s>length_m-260 or in_landmark_zone(s,side)
@@ -256,6 +344,7 @@ func on_land(location: Vector3) -> bool:
 
 func tree_allowed(location: Vector3) -> bool:
 	if not on_land(location): return false
+	if in_building(flat(location),4.0): return false
 	var at := Vector2(location.x,location.z)
 	return not casino_outlines.any(func(outline: PackedVector2Array) -> bool: return Geometry2D.is_point_in_polygon(at,outline))
 
@@ -295,8 +384,6 @@ func build_dressing() -> void:
 		if i>0: from = maxf(bends[i-1].y+20.0,from)
 		for side: float in [-1.0,1.0]:
 			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,island_open)
-	dressing.villages(rng,island_open,Color("#ece7dc"),STAND_RED)
-	dressing.fill_infield(1979,island_open,Color("#ece7dc"),STAND_RED)
 
 # Whether a ground point is free for dressing: on the island's lawns, off the casino's ground and
 # more than SHORE_GAP metres from any shore. The shores' edges are filed once by the SHORE_CELL
@@ -331,6 +418,8 @@ func build_scenery() -> void:
 	build_corner_boards(BENDS,BRAKING)
 	build_concrete_walls(WALL,FENCE_HEIGHT)
 	build_water()
+	build_buildings(Map.FOOTPRINTS,FACADES)
+	taken_ground.append_array(building_rects)
 	build_basin()
 	build_sailboats()
 	# Pit garages on the left of the start straight and the main grandstand on the right.
@@ -347,7 +436,7 @@ func build_scenery() -> void:
 		grandstand(middle,outside*32,30,5,Color("#2f5f9a"))
 		crowd_spots.append(road(middle,outside*36)+Vector3.UP*3.0)
 	build_wall_of_champions()
-	build_casino()
+	build_landmarks()
 	build_biosphere()
 	# Tall covered stands round the lap, before the rest of the dressing takes the ground.
 	gather_boxes(self)
@@ -355,22 +444,22 @@ func build_scenery() -> void:
 	stands.mark_taken()
 	stands.tall_stands(island_open,[STAND_RED,STAND_BLUE])
 	build_dressing()
-	# Belts of the island park's maples, ashes and willows close behind the walls and farther
-	# out, so trees stand over the walls' catch fences all round the lap. Unlike the rest of the
-	# dressing they may stand by the shore, where the strip of land between road and water is narrow.
+	# Belts of the island park's Quebec maples, birches and pines close behind the walls and
+	# farther out, so trees stand over the walls' catch fences all round the lap.
 	gather_boxes(self)
 	var belts := Dressing.new(self)
 	belts.mark_taken()
-	belts.tree_belts(1980,[Vector2(18.0,30.0),Vector2(45.0,70.0),Vector2(85.0,110.0)],{"broadleaf":0.85,"conifer":0.15},tree_allowed,16.0)
+	belts.tree_belts(1980,[Vector2(18.0,30.0),Vector2(45.0,70.0),Vector2(85.0,110.0)],{"broadleaf":0.82,"conifer":0.18},tree_allowed,16.0)
 	# Downtown's towers across the river to the north-west, the tallest about 200 m, and the low
 	# blocks of the south shore.
 	var city := Town.new(self,1967)
-	city.skyline(285.0,335.0,300.0,1200.0,45,40.0,200.0)
-	city.skyline(70.0,220.0,600.0,1600.0,25,12.0,40.0)
-	# Maple, ash and willow across the island park.
+	city.skyline(285.0,335.0,300.0,1200.0,36,40.0,200.0)
+	city.skyline(70.0,220.0,600.0,1600.0,20,12.0,40.0)
+	# Authentic Quebec maple, birch and pine parkland across the island.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1978
-	build_forest(rng,700)
+	tree_mix = {"broadleaf":0.82,"conifer":0.18}
+	build_forest(rng,680)
 
 # The St. Lawrence around the islands, and the lakes on them, a little below the level ground.
 func build_water() -> void:
@@ -410,39 +499,12 @@ func add_water(surface: SurfaceTool, outline: PackedVector2Array, level: float) 
 		surface.set_normal(Vector3.UP)
 		surface.add_vertex(Vector3(outline[index].x,level,outline[index].y))
 
-# A footprint raised as straight walls under a flat roof.
-func extrude(outline: PackedVector2Array, base: float, height: float, color: Color) -> MeshInstance3D:
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	surface.set_material(material(color))
-	for k in range(outline.size()):
-		var a := outline[k]
-		var b := outline[(k+1)%outline.size()]
-		var low_a := Vector3(a.x,base,a.y)
-		var low_b := Vector3(b.x,base,b.y)
-		for v in [low_a,low_b,low_a+Vector3.UP*height,low_b,low_b+Vector3.UP*height,low_a+Vector3.UP*height]:
-			surface.add_vertex(v)
-	for index in Geometry2D.triangulate_polygon(outline):
-		surface.add_vertex(Vector3(outline[index].x,base+height,outline[index].y))
-	surface.generate_normals()
-	var item := MeshInstance3D.new()
-	item.mesh = surface.commit()
-	add_child(item)
-	return item
-
-# The casino's two pavilions, from their mapped footprints. Their heights are estimates: the former
-# French pavilion about 24 m, the Quebec pavilion beside it about 16 m.
-func build_casino() -> void:
-	var base := forest_floor(road(LINE)).y
-	extrude(casino_outlines[0],base,24.0,Color("#d9dcd8")).name = "CasinoFrenchPavilion"
-	extrude(casino_outlines[1],base,16.0,Color("#3f5560")).name = "CasinoQuebecPavilion"
-
 # The Biosphère: a steel-lattice sphere 76 m across and 62 m high on Île Sainte-Hélène, seen
 # across the channel from the hairpin.
 func build_biosphere() -> void:
 	var radius := BIOSPHERE.z*plan_scale
 	var centre := plan_point(Vector2(BIOSPHERE.x,BIOSPHERE.y))
-	centre.y = forest_floor(road(LINE)).y+62.0-radius
+	centre.y = forest_floor(centre).y+62.0-radius
 	var sphere := SphereMesh.new()
 	sphere.radius = radius
 	sphere.height = radius*2.0
@@ -462,11 +524,18 @@ func build_biosphere() -> void:
 	add_child(dome)
 
 # The wall on the outside of the exit of the last chicane, which has caught many champions, with
-# its painted welcome.
+# its painted welcome and batched Quebec blue-and-white backing panel.
 func build_wall_of_champions() -> void:
 	var s := bends[13].y+12.0
 	var outward := across(s)
 	var face := road(s,WALL-0.08)+Vector3.UP*0.6
+	var toward_road := -outward
+	var wall_basis := Basis(Vector3.UP.cross(toward_road),Vector3.UP,toward_road)
+	var paint := material(Color.WHITE)
+	var flat_shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	scenery.add_box(Vector3(16.0,1.05,0.06),Transform3D(wall_basis,face+outward*0.03),paint,flat_shadow,false,Color("#f4f2ec"))
+	scenery.add_box(Vector3(16.0,0.14,0.07),Transform3D(wall_basis,face+outward*0.025+Vector3.UP*0.46),paint,flat_shadow,false,Color("#1f4e9c"))
+	scenery.add_box(Vector3(16.0,0.14,0.07),Transform3D(wall_basis,face+outward*0.025-Vector3.UP*0.46),paint,flat_shadow,false,Color("#1f4e9c"))
 	var label := Label3D.new()
 	label.text = "BIENVENUE AU QUÉBEC"
 	label.font_size = 64
@@ -474,9 +543,50 @@ func build_wall_of_champions() -> void:
 	label.modulate = Color("#1f4e9c")
 	label.outline_size = 0
 	label.double_sided = false
-	var toward_road := -outward
-	label.transform = Transform3D(Basis(Vector3.UP.cross(toward_road),Vector3.UP,toward_road),face)
+	label.transform = Transform3D(wall_basis,face)
 	add_child(label)
+
+# Signature batched Montreal landmarks (zero extra draw calls via SceneryBatch):
+# - Pit Control / Paddock Tower beside the pit exit / start-finish straight
+# - Overhead pedestrian & sponsor bridges approaching Turn 10 hairpin and along the Casino Straight
+func build_landmarks() -> void:
+	var paint := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var flat_shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Modern Pit Control / Paddock Tower on the pit-building side near the start line.
+	var ts := LINE+85.0
+	var tf := forest_floor(road(ts,-28.0))
+	if on_land(tf) and clear_of_road(tf,20.0):
+		var tb := Basis(Vector3.UP,atan2(-direction(ts).x,-direction(ts).z))
+		scenery.add_box(Vector3(7.5,15.5,7.5),Transform3D(tb,tf+Vector3.UP*7.75),paint,shade,true,Color("#dce0e2"))
+		scenery.add_box(Vector3(9.8,3.6,9.8),Transform3D(tb,tf+Vector3.UP*16.8),paint,shade,false,Color("#354856"))
+		scenery.add_box(Vector3(10.2,0.65,10.2),Transform3D(tb,tf+Vector3.UP*18.9),paint,shade,false,STAND_RED)
+		scenery.add_box(Vector3(7.9,0.75,7.9),Transform3D(tb,tf+Vector3.UP*11.2),paint,flat_shadow,false,STAND_RED)
+	# Overhead pedestrian / sponsor bridges approaching the Turn 10 hairpin and on the Casino Straight.
+	for site: Array in [[bends[9].x-190.0,Color("#2c3c4a"),STAND_RED],[bends[11].y+220.0,Color("#2c3c4a"),Color("#f2f0e6")]]:
+		var bs: float = site[0]
+		var span_c: Color = site[1]
+		var stripe_c: Color = site[2]
+		var mid := road(bs)
+		var right := across(bs)
+		var along := direction(bs)
+		along.y = 0.0
+		along = along.normalized()
+		var basis := Basis(right,Vector3.UP,-along)
+		var deck_y := mid.y+6.8
+		var half_span := WALL+2.2
+		var ok := true
+		for side: float in [-1.0,1.0]:
+			if not on_land(mid+right*side*half_span): ok = false
+		if not ok: continue
+		for side: float in [-1.0,1.0]:
+			var foot := forest_floor(mid+right*side*half_span)
+			var ph := maxf(2.0,deck_y+1.4-foot.y)
+			scenery.add_box(Vector3(1.6,ph,2.4),Transform3D(basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#c7c4bc"))
+		var span_len := half_span*2.0+1.6
+		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
+		for face: float in [-1.34,1.34]:
+			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat_shadow,false,stripe_c)
 
 # The Olympic Basin beside the back straight: lines of lane buoys down its length, crews out on
 # the water, and the finish tower and a boathouse on its far bank.
@@ -524,14 +634,14 @@ func build_basin() -> void:
 		if water: crossed = true
 		elif crossed:
 			var bank := road(middle,-float(lane+16))
-			if not on_land(bank) or not clear_of_road(bank,40.0): break
+			if not on_land(bank) or not clear_of_road(bank,40.0) or in_building(flat(bank),8.0): break
 			var foot := forest_floor(bank)
 			var ahead := direction(middle)
 			var turn := Basis.looking_at(Vector3(ahead.x,0,ahead.z).normalized(),Vector3.UP)
 			scenery.add_box(Vector3(6.0,16.0,6.0),Transform3D(turn,foot+Vector3.UP*8.0),look,shade,true,Color("#e8e4da"))
 			scenery.add_box(Vector3(7.4,3.2,7.4),Transform3D(turn,foot+Vector3.UP*17.6),look,shade,false,Color("#2f5f9a"))
 			var house := road(middle+70.0,-float(lane+18))
-			if on_land(house) and clear_of_road(house,40.0):
+			if on_land(house) and clear_of_road(house,40.0) and not in_building(flat(house),8.0):
 				var base := forest_floor(house)
 				scenery.add_box(Vector3(14.0,7.0,36.0),Transform3D(turn,base+Vector3.UP*3.5),look,shade,true,Color("#b5583d"))
 				scenery.add_box(Vector3(15.0,0.6,37.0),Transform3D(turn,base+Vector3.UP*7.3),look,shade,false,Color("#e6e1d4"))
