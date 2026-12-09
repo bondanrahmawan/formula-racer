@@ -1,4 +1,4 @@
-extends "res://src/tracks/hill_track.gd"
+extends "res://src/tracks/mapped_city.gd"
 
 # Albert Park Circuit, Melbourne: projected longitude/latitude in metres, rotated to put the start/finish straight along -Z.
 # https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/au-1953.geojson
@@ -128,19 +128,27 @@ const EASED := [[39,20.0], [49,10.0], [116,8.0]]
 func adjust_centreline(count: int) -> void:
 	ease_points(count,POINTS,EASED)
 
+const Map := preload("res://src/tracks/melbourne_map.gd")
+# Wall colours of the mapped buildings: cream/sandstone Victorian & park pavilions, modern white
+# concrete pit & sports centres, dark blue-grey glass St Kilda Road towers, and Melbourne brick.
+const FACADES := [Color("#e4dccb"),Color("#cfd3d6"),Color("#4e6272"),Color("#b56c54")]
+
 var lake_outline := PackedVector2Array()
 var island_outlines: Array[PackedVector2Array] = []
 
 func build_layout() -> void:
 	# True north on the game plane, from fitting the map to its surveyed route.
 	north = Vector2(0.710,-0.704)
-	land_tint = Color("#5f6d4a")
+	land_tint = Color("#587042")
 	city_tint = Color("#7f8894")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 22.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
 	setup_wing = 9
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	# Real Formula 1 2022+ sectors: Sector 1 ends exiting Turn 6 onto the lakeside fast section,
+	# Sector 2 ends exiting the Turn 9/10 chicane approaching Turn 11.
+	sector_splits = Vector2(bends[5].y+30.0-LINE,bends[9].y+50.0-LINE)/length_m
 	# The pit lane leaves the road before Turn 14 and rejoins after the line, on the right of the
 	# start straight, as OpenStreetMap shows it: it is about 14 m from the centreline along the
 	# straight and about 730 m long in all.
@@ -149,22 +157,35 @@ func build_layout() -> void:
 	pit_taper = 100.0
 	pit_box_from = -150.0
 	apply_profile(PROFILE,LAP_METRES)
+	# Subtle localized corner camber at Albert Park's key loaded bends (T3, T6, T9/10, T11, T14).
+	apply_banking([
+		[bends[2].x,bends[2].y,2.5],
+		[bends[5].x,bends[5].y,3.0],
+		[bends[8].x,bends[8].y,1.0],
+		[bends[9].x,bends[9].y,2.5],
+		[bends[10].x,bends[10].y,3.0],
+		[bends[13].x,bends[13].y,2.0]
+	],30.0)
 	# The sprint ends after Turn 5.
 	sprint_finish = bends[4].y+50
 	lake_outline = world_outline(LAKE)
 	for outline: Array in ISLANDS: island_outlines.append(world_outline(outline))
 
 func _init() -> void:
-	# Mown parkland.
-	grass_color = Color("#728f4f")
-	verge_color = Color("#7c995a")
-	# Level park around the lake: the ground eases between the road's own heights
-	# (build_rolling_heights) and shelves under the lake at its shore.
+	# Lush mown Albert Park grass and classic Australian white-and-red kerbs.
+	grass_color = Color("#638443")
+	verge_color = Color("#6f904e")
+	curb_light = Color("#f2f0e8")
+	curb_dark = Color("#cc2f28")
+	# Level park around the lake: the ground eases between the road's own heights, blends into the
+	# regional SRTM 30 m DEM beyond 55 m, and shelves under the lake at its shore.
 	hillside_grade = 0.0
 	rolling_terrain = true
 	grid_spacing = 12.0
+	terrain_clearance_grade = 0.3
 	embankment_width = 28.0
 	embankment_most = 34.0
+	upland_rise = 0.0
 
 # The park lies just below the road, following its heights. At the lake the ground slopes through
 # the water's level at the mapped shore, so the waterline follows the outline rather than the grid,
@@ -223,9 +244,15 @@ func build_rolling_heights() -> void:
 			var f := floori(v)*columns+floori(u)
 			var a := lerpf(field[f],field[f+1],u-floorf(u))
 			var b := lerpf(field[f+columns],field[f+columns+1],u-floorf(u))
-			var land := lerpf(a,b,v-floorf(v))-GROUND_BELOW
+			hill_heights[k] = lerpf(a,b,v-floorf(v))-GROUND_BELOW
+	# Blend the surrounding parkland and suburbs beyond 55 m from the road into the regional
+	# SRTM 30 m heightfield before carving Albert Park Lake so the lake bed and islands stay intact.
+	apply_dem_hills()
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var k := z*hill_columns+x
 			var bank := shore[k]*(SHORE_RISE if shore[k]>0.0 else SHORE_GRADE)
-			hill_heights[k] = minf(land,level+maxf(bank,LAKE_BED))
+			hill_heights[k] = minf(hill_heights[k],level+maxf(bank,LAKE_BED))
 	# Within its verge and a little beyond, the ground keeps clear below every part of the road.
 	var clearance := VERGE+grid_spacing*sqrt(2.0)
 	var radius := ceili((clearance+30.0)/grid_spacing)
@@ -238,11 +265,77 @@ func build_rolling_heights() -> void:
 				var k := z*hill_columns+x
 				hill_heights[k] = minf(hill_heights[k],p.y-GROUND_BELOW+maxf(0.0,distance-clearance)*0.3)
 
-# Gravel beyond Turns 1, 3, 6, 9, 10, 11 and 13.
+# Blends surrounding terrain (beyond 55 m from the road) into the real-world SRTM 30 m heightfield
+# from melbourne_map.gd while preserving road clearance. Bakes directly into the 12 m terrain grid.
+func apply_dem_hills() -> void:
+	var count := hill_heights.size()
+	var road_dist := PackedFloat32Array()
+	road_dist.resize(count)
+	road_dist.fill(180.0)
+	var ceiling := PackedFloat32Array()
+	ceiling.resize(count)
+	ceiling.fill(INF)
+	var radius := ceili(180.0/grid_spacing)
+	var stride := maxi(1,floori(grid_spacing/STEP))
+	for i in range(0,centres.size()-1,stride):
+		var p := centres[i]
+		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
+		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
+		var clearance := verge+grid_spacing*sqrt(2.0)
+		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
+			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
+				var d := cell.distance_to(Vector2(x,z))*grid_spacing
+				if d>180.0: continue
+				var k := z*hill_columns+x
+				if d<road_dist[k]: road_dist[k] = d
+				var lim := p.y+maxf(0.0,d-clearance)*terrain_clearance_grade-GROUND_BELOW
+				if lim<ceiling[k]: ceiling[k] = lim
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var k := z*hill_columns+x
+			var w := smoothstep(55.0,165.0,road_dist[k])
+			if w<=0.0: continue
+			var at := hill_origin+Vector2(x,z)*grid_spacing
+			var dem_y := sample_dem(at/plan_scale)
+			var blended := lerpf(hill_heights[k],dem_y,w)
+			hill_heights[k] = minf(blended,ceiling[k])
+
+func sample_dem(plan_pos: Vector2) -> float:
+	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
+	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
+	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
+	var fx := clampf(uv.x-x,0.0,1.0)
+	var fz := clampf(uv.y-z,0.0,1.0)
+	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
+	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
+	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
+	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
+	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
+
+# Run-off beyond Turns 1, 2, 3, 4, 6, 9, 10, 11, 12, 13 and 14.
 func has_outside_runoff(s: float) -> bool:
-	for i in [0, 2, 5, 8, 9, 10, 12]:
+	for i in [0, 1, 2, 3, 5, 8, 9, 10, 11, 12, 13]:
 		if s>=bends[i].x-12 and s<bends[i].y+10: return true
 	return false
+
+# Real-life Albert Park mixes gravel traps (T1, T3, T6, T11/T12, T13) with paved asphalt run-off
+# (T2, T4, T9/T10 chicane, T14).
+func runoff_paved_at(s: float) -> bool:
+	var at := fposmod(s,length_m)
+	for i in [1, 3, 8, 9, 13]:
+		if at>=bends[i].x-14 and at<=bends[i].y+12: return true
+	return false
+
+const APRON_GREEN := Color("#3d6b47")
+const APRON_TARMAC := Color("#4e5359")
+func runoff_color_at(s: float) -> Color:
+	var at := fposmod(s,length_m)
+	if runoff_paved_at(at):
+		# Painted green astroturf/apron stripes through the Turn 9/10 chicane, dark tarmac elsewhere.
+		if at>=bends[8].x-14 and at<=bends[9].y+12:
+			return APRON_GREEN if posmod(floori(at/9.0),2)==0 else APRON_TARMAC
+		return APRON_TARMAC
+	return super.runoff_color_at(s)
 
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+230 or s>length_m-260 or in_landmark_zone(s,side)
@@ -260,14 +353,8 @@ func on_land(location: Vector3) -> bool:
 	return not in_lake(Vector2(location.x,location.z))
 
 func tree_allowed(location: Vector3) -> bool:
-	return on_land(location) and not Dressing.in_crowd(crowd_ground,Vector2(location.x,location.z))
-
-# Suburbs stand on land between SUBURB_GAP and SUBURB_REACH metres from the road: past the park,
-# and no farther than the view from the road reaches them.
-const SUBURB_GAP := 200.0
-const SUBURB_REACH := 600.0
-func town_allowed(location: Vector3) -> bool:
-	return on_land(location) and clear_of_road(location,SUBURB_GAP) and not clear_of_road(location,SUBURB_REACH)
+	var at := flat(location)
+	return on_land(location) and not in_building(at,4.0) and not Dressing.in_crowd(crowd_ground,at)
 
 # Concrete walls stand where the tyre walls would on a permanent circuit.
 func build_barriers() -> void:
@@ -279,56 +366,132 @@ func build_scenery() -> void:
 	build_concrete_walls(WALL,FENCE_HEIGHT)
 	build_lake()
 	build_sailboats()
+	build_buildings(Map.FOOTPRINTS,FACADES)
+	taken_ground.append_array(building_rects)
 	# Pit garages on the right of the start straight and the main grandstand on the left.
 	build_pit_garages(Color("#1f4e9c"))
 	for section in range(6):
 		grandstand(LINE-110+section*29,-18,27.5,6,Color("#1f4e9c"),true)
 	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
-	# Stands outside Turns 1, 3, 6, 9, 11 and 13, where they stand on land.
+	# Stands outside Turns 1, 3, 6, 9, 11 and 13, where they stand on land and clear of buildings.
 	for bend_index in [0, 2, 5, 8, 10, 12]:
 		var corner: Vector2 = bends[bend_index]
 		var middle := (corner.x+corner.y)*0.5
 		var outside := outside_of(corner)
-		if not on_land(road(middle,outside*40)) or in_pits(road(middle,outside*32),12.0): continue
+		var spot := road(middle,outside*32)
+		if not on_land(road(middle,outside*40)) or in_pits(spot,12.0) or in_building(flat(spot),8.0): continue
 		grandstand(middle,outside*32,30,5,Color("#e0a526"))
 		crowd_spots.append(road(middle,outside*36)+Vector3.UP*3.0)
 	# A large screen beyond the outside of Turn 1 marks the end of the main straight.
 	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
+	# Batched Albert Park landmarks: Race Control tower, Lakeside pedestrian overpasses, and
+	# the Melbourne CBD skyline beyond the north end of the lake.
+	build_landmarks()
+	build_cbd_skyline()
 	# Tall covered stands round the lap, before the rest of the dressing takes the ground.
 	gather_boxes(self)
 	var stands := Dressing.new(self)
 	stands.mark_taken()
 	stands.tall_stands(park_open,[STAND_BLUE,STAND_GOLD])
 	build_dressing()
-	# Belts of the park's elms and gums close behind the walls and farther out, so trees stand
-	# over the walls' catch fences all round the lap.
+	# Belts of the park's elms, river red gums, cypresses and palms close behind the walls and
+	# farther out, so trees stand over the walls' catch fences all round the lap.
 	gather_boxes(self)
 	var belts := Dressing.new(self)
 	belts.mark_taken()
-	belts.tree_belts(1954,[Vector2(28.0,45.0),Vector2(65.0,95.0)],{"broadleaf":0.8,"conifer":0.12,"palm":0.08},tree_allowed,22.0)
-	# The houses and apartment blocks of Middle Park, Albert Park, South Melbourne and St Kilda
-	# round the park's edge, kept back from the road so the parkland stays open in front of them.
-	var suburbs := Town.new(self,1995)
-	suburbs.wall_colours = [Color("#e8dfd0"),Color("#d9c7b0"),Color("#c98f72"),Color("#efe9df"),Color("#b7a48e"),Color("#d6d1c8")]
-	suburbs.pitched_share = 0.5
-	suburbs.roof_colour = Color("#7a5546")
-	suburbs.empty_share = 0.2
-	suburbs.floors = Vector2i(2,4)
-	suburbs.tall_share = 0.15
-	suburbs.tall_floors = Vector2i(8,20)
-	suburbs.build()
-	# The towers of the city centre about 3 km to the north, the tallest about 300 m; the office
-	# and apartment towers along St Kilda Road beyond the park's eastern edge; and the low blocks
-	# of South Melbourne and St Kilda to the west and south.
-	var city := Town.new(self,1996)
-	city.skyline(330.0,25.0,1300.0,2600.0,50,45.0,300.0)
-	city.skyline(25.0,110.0,150.0,700.0,30,25.0,90.0)
-	city.skyline(200.0,300.0,150.0,800.0,20,10.0,35.0)
-	# Elms, river red gums and Canary Island palms across the park.
+	belts.tree_belts(1954,[Vector2(28.0,45.0),Vector2(65.0,95.0)],{"broadleaf":0.72,"conifer":0.18,"palm":0.10},tree_allowed,22.0)
+	# Elms, river red gums, cypresses and Canary Island palms across the park.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1953
-	tree_mix = {"broadleaf":0.8,"palm":0.08,"conifer":0.12}
-	build_forest(rng,700)
+	tree_mix = {"broadleaf":0.72,"conifer":0.18,"palm":0.10}
+	build_forest(rng,680)
+
+# Batched signature Melbourne landmarks (zero extra draw calls via SceneryBatch):
+# - Albert Park Race Control / Pit Complex Tower beside the pit exit
+# - Lakeside pedestrian overpasses / sponsor bridges approaching T1, on Lakeside Drive, and before T13
+func build_landmarks() -> void:
+	var paint := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var flat_shade := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Albert Park Race Control tower on the pit side approaching Turn 1.
+	var ts := LINE+175.0
+	var tf := forest_floor(road(ts,28.0))
+	if on_land(tf) and clear_of_road(tf,22.0) and not in_building(flat(tf),4.0):
+		var tb := Basis(Vector3.UP,atan2(-direction(ts).x,-direction(ts).z))
+		scenery.add_box(Vector3(7.6,15.0,7.6),Transform3D(tb,tf+Vector3.UP*7.5),paint,shade,true,Color("#e6e4de"))
+		scenery.add_box(Vector3(10.2,3.4,10.2),Transform3D(tb,tf+Vector3.UP*16.2),paint,shade,false,Color("#314658"))
+		scenery.add_box(Vector3(10.8,0.65,10.8),Transform3D(tb,tf+Vector3.UP*18.2),paint,shade,false,STAND_BLUE)
+		scenery.add_box(Vector3(8.0,0.75,8.0),Transform3D(tb,tf+Vector3.UP*11.0),paint,flat_shade,false,STAND_GOLD)
+	# Lakeside pedestrian overpasses / sponsor bridges (approaching T1, Lakeside Drive, before T13).
+	var bridge_sites := [
+		[bends[0].x-105.0,STAND_BLUE,STAND_GOLD],
+		[bends[7].y+260.0,Color("#243952"),Color("#e6e4de")],
+		[(bends[11].y+bends[12].x)*0.5,STAND_BLUE,Color("#cc2f28")]
+	]
+	for site: Array in bridge_sites:
+		var bs: float = site[0]
+		var span_c: Color = site[1]
+		var stripe_c: Color = site[2]
+		var mid := road(bs)
+		var right := across(bs)
+		var along := direction(bs)
+		along.y = 0.0
+		along = along.normalized()
+		var basis := Basis(right,Vector3.UP,-along)
+		var deck_y := mid.y+6.6
+		var half_span := WALL+2.8
+		for side: float in [-1.0,1.0]:
+			var foot := forest_floor(mid+right*side*half_span)
+			var ph := maxf(2.0,deck_y+1.4-foot.y)
+			scenery.add_box(Vector3(1.5,ph,2.2),Transform3D(basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#d0cec7"))
+		var span_len := half_span*2.0+1.6
+		scenery.add_box(Vector3(span_len,2.1,2.6),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
+		for face: float in [-1.34,1.34]:
+			scenery.add_box(Vector3(span_len-2.0,0.6,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat_shade,false,stripe_c)
+
+# Batched Melbourne CBD skyline towers beyond the north end of Albert Park Lake (Eureka Tower,
+# Australia 108, Rialto Towers and surrounding Docklands/CBD glass towers), all in SceneryBatch.
+func build_cbd_skyline() -> void:
+	var paint := material(Color.WHITE)
+	var flat_shade := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var n_dir := Vector3(north.x,0.0,north.y).normalized()
+	var e_dir := Vector3(-n_dir.z,0.0,n_dir.x)
+	var pivot := Vector3(450.0,0.0,-250.0)*plan_scale
+	var base_y := water_level()+3.0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1996
+	# [east_offset, north_dist, width, depth, height, colour, gold_crown]
+	var heroes := [
+		[-120.0,1880.0,52.0,52.0,297.0,Color("#3d5368"),true],   # Eureka Tower
+		[35.0,1830.0,58.0,54.0,317.0,Color("#465d73"),true],     # Australia 108
+		[-340.0,2100.0,62.0,46.0,251.0,Color("#394b5c"),false],  # Rialto Towers
+		[260.0,2150.0,54.0,54.0,260.0,Color("#5c6b78"),false],   # 101 Collins
+		[150.0,1980.0,48.0,48.0,235.0,Color("#4d6272"),false],
+		[-220.0,2020.0,50.0,46.0,220.0,Color("#566673"),false]
+	]
+	for h: Array in heroes:
+		var eo: float = h[0]
+		var nd: float = h[1]
+		var w: float = h[2]
+		var d: float = h[3]
+		var ht: float = h[4]
+		var col: Color = h[5]
+		var pos := pivot+e_dir*eo+n_dir*nd+Vector3.UP*(base_y+ht*0.5)
+		var basis := Basis(Vector3.UP,atan2(e_dir.x,e_dir.z))
+		scenery.add_box(Vector3(w,ht,d),Transform3D(basis,pos),paint,flat_shade,false,col)
+		if h[6]:
+			var crown_pos := pivot+e_dir*eo+n_dir*nd+Vector3.UP*(base_y+ht*0.86)
+			scenery.add_box(Vector3(w+4.0,18.0,d+4.0),Transform3D(basis,crown_pos),paint,flat_shade,false,STAND_GOLD)
+	var shades := [Color("#546473"),Color("#62717e"),Color("#465564"),Color("#727d87"),Color("#5e6a73")]
+	for i in range(26):
+		var eo := rng.randf_range(-950.0,950.0)
+		var nd := rng.randf_range(1650.0,2500.0)
+		var w := rng.randf_range(34.0,66.0)
+		var d := rng.randf_range(34.0,62.0)
+		var ht := rng.randf_range(85.0,215.0)
+		var pos := pivot+e_dir*eo+n_dir*nd+Vector3.UP*(base_y+ht*0.5)
+		var basis := Basis(Vector3.UP,rng.randf_range(0.0,TAU))
+		scenery.add_box(Vector3(w,ht,d),Transform3D(basis,pos),paint,flat_shade,false,shades[i%shades.size()])
 
 # Race-weekend dressing (dressing.gd), not from the map: runs of stands round the outside of the
 # braking corners and five others beside the single stands already there, fans on the lawns
@@ -374,17 +537,15 @@ func build_dressing() -> void:
 		if i>0: from = maxf(bends[i-1].y+20.0,from)
 		for side: float in [-1.0,1.0]:
 			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,park_open)
-	dressing.villages(rng,park_open,Color("#eef0f2"),STAND_BLUE)
-	dressing.fill_infield(1997,park_open,Color("#eef0f2"),STAND_BLUE)
 
-# Whether a ground point is parkland well back from the lake's shore and its islands' shores. The
-# shore's edges are filed once by the SHORE_CELL square of ground each reaches within SHORE_GAP
-# of, so a point is measured only against the edges near it.
+# Whether a ground point is parkland well back from the lake's shore and its islands' shores, and
+# clear of mapped buildings. The shore's edges are filed once by the SHORE_CELL square of ground
+# each reaches within SHORE_GAP of, so a point is measured only against the edges near it.
 const SHORE_CELL := 32.0
 var shore_cells := {}
 func park_open(location: Vector3) -> bool:
 	var at := Vector2(location.x,location.z)
-	if in_lake(at): return false
+	if in_lake(at) or in_building(at,6.0): return false
 	if shore_cells.is_empty():
 		for outline in [lake_outline]+island_outlines:
 			for k in range(outline.size()):
