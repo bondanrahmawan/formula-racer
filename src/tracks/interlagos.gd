@@ -1,4 +1,4 @@
-extends "res://src/tracks/hill_track.gd"
+extends "res://src/tracks/mapped_city.gd"
 
 # Interlagos, Autodromo Jose Carlos Pace: projected longitude/latitude in metres, rotated to put the start/finish straight along -Z.
 # https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/br-1940.geojson
@@ -49,18 +49,31 @@ const POINTS := [
 	Vector2(-12.94,306.86), Vector2(-6.7,277), Vector2(-4.25,254.09), Vector2(-3.12,226.94),
 	Vector2(-3.11,187.43), Vector2(-0.68,62.87)
 ]
-# Lap distance and altitude in metres: SRTM 30 m elevation sampled every 20 m along the
-# mapped trace through OpenTopoData, smoothed over about 50 m and kept every 100 m.
+# Lap distance and altitude in metres: SRTM 30 m elevation sampled every 20 m along the mapped
+# trace through OpenTopoData, gently smoothed and kept every 40 m. Preserves the drop through
+# the Senna S and Curva do Sol down to the 745 m bowl at Descida do Lago, the infield climb
+# through Ferradura and dip into Pinheirinho/Mergulho, and the steep climb up Subida dos Boxes.
 # https://www.opentopodata.org/datasets/srtm/
 const PROFILE := [
-	Vector2(0,786.8), Vector2(100,786.4), Vector2(200,787.5), Vector2(300,785.7), Vector2(400,780.4), Vector2(500,775.7),
-	Vector2(600,773.1), Vector2(700,769.7), Vector2(800,766.4), Vector2(900,761.8), Vector2(1000,761.4), Vector2(1100,757),
-	Vector2(1200,755.7), Vector2(1300,753.5), Vector2(1400,749.9), Vector2(1500,745.7), Vector2(1600,745.6), Vector2(1700,746),
-	Vector2(1800,750.2), Vector2(1900,755.8), Vector2(2000,761.9), Vector2(2100,768), Vector2(2200,771.5), Vector2(2300,769.3),
-	Vector2(2400,764.1), Vector2(2500,762.4), Vector2(2600,767.4), Vector2(2700,772.8), Vector2(2800,769.4), Vector2(2900,761.6),
-	Vector2(3000,755.1), Vector2(3100,751.6), Vector2(3200,753.6), Vector2(3300,757.8), Vector2(3400,762.7), Vector2(3500,771.5),
-	Vector2(3600,779.2), Vector2(3700,782.2), Vector2(3800,784.8), Vector2(3900,782.5), Vector2(4000,781.4), Vector2(4100,782.6),
-	Vector2(4200,782.5), Vector2(4300,786.7), Vector2(4309,786.8)
+	Vector2(0,787.4), Vector2(40,786.8), Vector2(80,786.1), Vector2(120,786.5), Vector2(160,787.4), Vector2(200,787.7),
+	Vector2(240,787.4), Vector2(280,786.5), Vector2(320,784.9), Vector2(360,782.7), Vector2(400,780.4), Vector2(440,778.0),
+	Vector2(480,776.1), Vector2(520,774.8), Vector2(560,774.1), Vector2(600,773.3), Vector2(640,771.7), Vector2(680,770.1),
+	Vector2(720,769.2), Vector2(760,768.3), Vector2(800,766.6), Vector2(840,764.4), Vector2(880,762.3), Vector2(920,761.4),
+	Vector2(960,761.7), Vector2(1000,761.7), Vector2(1040,760.0), Vector2(1080,757.5), Vector2(1120,756.0), Vector2(1160,755.6),
+	Vector2(1200,755.7), Vector2(1240,755.5), Vector2(1280,754.4), Vector2(1320,752.6), Vector2(1360,751.4), Vector2(1400,750.2),
+	Vector2(1440,747.9), Vector2(1480,745.9), Vector2(1520,745.2), Vector2(1560,745.2), Vector2(1600,745.6), Vector2(1640,745.7),
+	Vector2(1680,745.8), Vector2(1720,746.1), Vector2(1760,747.3), Vector2(1800,750.2), Vector2(1840,753.6), Vector2(1880,755.5),
+	Vector2(1920,756.3), Vector2(1960,758.4), Vector2(2000,762.1), Vector2(2040,765.5), Vector2(2080,767.4), Vector2(2120,768.9),
+	Vector2(2160,770.4), Vector2(2200,771.5), Vector2(2240,771.2), Vector2(2280,770.3), Vector2(2320,768.8), Vector2(2360,766.5),
+	Vector2(2400,763.9), Vector2(2440,761.9), Vector2(2480,761.3), Vector2(2520,762.7), Vector2(2560,765.0), Vector2(2600,767.5),
+	Vector2(2640,770.2), Vector2(2680,772.5), Vector2(2720,773.6), Vector2(2760,772.3), Vector2(2800,769.4), Vector2(2840,766.2),
+	Vector2(2880,763.1), Vector2(2920,759.8), Vector2(2960,757.0), Vector2(3000,754.9), Vector2(3040,753.1), Vector2(3080,751.7),
+	Vector2(3120,751.1), Vector2(3160,751.7), Vector2(3200,753.3), Vector2(3240,755.2), Vector2(3280,756.9), Vector2(3320,758.5),
+	Vector2(3360,760.2), Vector2(3400,762.5), Vector2(3440,765.9), Vector2(3480,769.6), Vector2(3520,773.3), Vector2(3560,776.9),
+	Vector2(3600,779.4), Vector2(3640,780.8), Vector2(3680,781.7), Vector2(3720,782.6), Vector2(3760,783.9), Vector2(3800,785.4),
+	Vector2(3840,785.2), Vector2(3880,783.3), Vector2(3920,781.3), Vector2(3960,780.5), Vector2(4000,781.3), Vector2(4040,782.6),
+	Vector2(4080,783.1), Vector2(4120,782.3), Vector2(4160,781.3), Vector2(4200,781.9), Vector2(4240,784.4), Vector2(4280,786.7),
+	Vector2(4309,787.4)
 ]
 # Entry and exit point indices on the mapped trace, in driving order.
 const BENDS := [
@@ -69,22 +82,41 @@ const BENDS := [
 	[107,114,"BICO DE PATO"], [116,127,"MERGULHO"], [132,138,"JUNÇÃO"]
 ]
 
+const Map := preload("res://src/tracks/interlagos_map.gd")
+# Wall colours of the mapped buildings: São Paulo warm plaster, pit/paddock concrete,
+# terracotta brick, apartment tower concrete/glass, and ochre/pastel hillside facades.
+const FACADES := [Color("#e2d8c5"),Color("#d5d8dc"),Color("#c47758"),Color("#a6b3ba"),Color("#e6be7a")]
+
+const BRAZIL_GREEN := Color("#1d8a46")
+const BRAZIL_YELLOW := Color("#f0c419")
+
 func build_layout() -> void:
 	# True north on the game plane, from fitting the map to its surveyed route.
 	north = Vector2(-0.25,0.968)
-	land_tint = Color("#5a6b4c")
+	land_tint = Color("#4d623b")
 	city_tint = Color("#8b929a")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 24.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
 	setup_wing = 9
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	# Real Formula 1 sectors: Sector 1 ends exiting Curva do Sol onto the Reta Oposta,
+	# Sector 2 ends exiting Junção onto Subida dos Boxes.
+	sector_splits = Vector2(bends[1].y+60.0-LINE,bends[8].y+40.0-LINE)/length_m
 	pit_from = -220.0
 	pit_to = 150.0
 	pit_box_from = -100.0
 	# The pit lane runs on the left of the start straight, inside the lap.
 	pit_side = -1.0
 	apply_profile(PROFILE,LAP_METRES)
+	# Subtle real-life corner camber: positive camber at Curva do Sol, Ferradura, Laranjinha,
+	# and Junção so the car loads naturally through Interlagos's bowl corners.
+	apply_banking([
+		[bends[1].x,bends[1].y,3.5],
+		[bends[3].x,bends[3].y,3.0],
+		[bends[4].x,bends[4].y,3.0],
+		[bends[8].x,bends[8].y,4.0]
+	],40.0)
 	# The sprint ends after the Senna S and Curva do Sol.
 	sprint_finish = bends[1].y+50
 
@@ -97,56 +129,118 @@ func _init() -> void:
 	fill_grade = 0.2
 	embankment_width = 30.0
 	embankment_most = 46.0
-	upland_rise = 12.0
+	upland_rise = 0.0
 	upland_reach = Vector2(60.0,230.0)
 	upland_seed = 1940
-	grass_color = Color("#939b66")
-	verge_color = Color("#8f9862")
+	# Lush subtropical São Paulo hillside grass and Interlagos's iconic green-and-yellow kerbs.
+	grass_color = Color("#6a7f46")
+	verge_color = Color("#748a4e")
+	curb_light = BRAZIL_YELLOW
+	curb_dark = BRAZIL_GREEN
 
 func has_outside_runoff(s: float) -> bool:
-	# Runoff on the outside of the heavy braking zones.
-	for i in [0, 2, 5, 6, 8]:
+	# Runoff on the outside of Senna S, Curva do Sol, Descida do Lago, Ferradura,
+	# Pinheirinho, Bico de Pato and Junção.
+	for i in [0, 1, 2, 3, 5, 6, 8]:
 		if s>=bends[i].x-12 and s<bends[i].y+10: return true
 	return false
+
+# Real-life Interlagos mixes paved tarmac run-off (Senna S, Curva do Sol, Junção) with
+# gravel traps at Descida do Lago, Ferradura, Pinheirinho and Bico de Pato.
+func runoff_paved_at(s: float) -> bool:
+	var at := fposmod(s,length_m)
+	for i in [0, 1, 8]:
+		if at>=bends[i].x-14 and at<=bends[i].y+12: return true
+	return false
+
+# Signature Brazilian green-and-yellow striped tarmac run-off aprons at Senna S and Junção.
+func runoff_color_at(s: float) -> Color:
+	var at := fposmod(s,length_m)
+	for i in [0, 8]:
+		if at>=bends[i].x-14 and at<=bends[i].y+12:
+			return BRAZIL_GREEN if posmod(floori(at/8.0),2)==0 else BRAZIL_YELLOW
+	return super.runoff_color_at(s)
 
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+220 or s>length_m-260 or in_landmark_zone(s,side)
 
-# At the end of the Reta Oposta, a cluster of city tower blocks rises beyond the outside of
-# Descida do Lago, in line with the braking zone.
+# Signature batched Interlagos landmarks (zero extra draw calls via SceneryBatch):
+# - São Paulo apartment tower cluster rising beyond the outside of Descida do Lago
+# - Interlagos Race Control / Paddock tower on the inside of the pit straight
+# - Overhead sponsor bridges across the Reta Oposta and Subida dos Boxes
 func build_landmarks() -> void:
+	var paint := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var flat_sh := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var lago := bends[2]
 	var side := outside_of(lago)
 	var towers := [[-70.0,85.0,44.0,"#d9c7a3"],[-40.0,120.0,58.0,"#a9b8b4"],[-10.0,95.0,36.0,"#c98f6b"],[25.0,135.0,52.0,"#e3ddd0"],[55.0,105.0,40.0,"#8fa3ad"]]
 	for spec: Array in towers:
 		var at: float = lago.x+float(spec[0])
-		var tower := landmark_block(Vector3(16,spec[2],16),at,side*float(spec[1]),0.0,Color(spec[3]),20.0)
-		if tower==null: continue
-		# A darker band of windows near the top of each block.
-		var band := block(Vector3(16.4,3.0,16.4),tower.position+Vector3.UP*(float(spec[2])*0.5-5.0),Color("#3b4a52"))
-		band.rotation.y = tower.rotation.y
+		var h: float = float(spec[2])
+		var foot := forest_floor(road(at,side*float(spec[1])))
+		if not clear_of_road(foot,22.0) or in_building(flat(foot),10.0): continue
+		var tb := Basis(Vector3.UP,atan2(-direction(at).x,-direction(at).z))
+		var centre := foot+Vector3.UP*(h*0.5-1.5)
+		scenery.add_box(Vector3(16.0,h+3.0,16.0),Transform3D(tb,centre),paint,shade,true,Color(spec[3]))
+		scenery.add_box(Vector3(16.4,3.0,16.4),Transform3D(tb,centre+Vector3.UP*(h*0.5-5.0)),paint,flat_sh,false,Color("#3b4a52"))
 		for floor_row in range(3):
-			var glazing := block(Vector3(16.2,1.2,16.2),tower.position+Vector3.UP*(floor_row*4.0),Color("#82969a"))
-			glazing.basis = band.basis
+			scenery.add_box(Vector3(16.2,1.2,16.2),Transform3D(tb,centre+Vector3.UP*(floor_row*4.0)),paint,flat_sh,false,Color("#82969a"))
 	landmark_zones.append(Vector3(lago.x-110.0,lago.x+90.0,side))
+	# Interlagos Race Control / Paddock tower on the inside left of the start straight.
+	var ts := LINE-20.0
+	var tf := forest_floor(road(ts,pit_side*34.0))
+	if clear_of_road(tf,20.0):
+		var tb := Basis(Vector3.UP,atan2(-direction(ts).x,-direction(ts).z))
+		scenery.add_box(Vector3(7.5,16.0,7.5),Transform3D(tb,tf+Vector3.UP*8.0),paint,shade,true,Color("#e4e2da"))
+		scenery.add_box(Vector3(10.0,3.6,10.0),Transform3D(tb,tf+Vector3.UP*17.2),paint,shade,false,Color("#2f404c"))
+		scenery.add_box(Vector3(10.4,0.7,10.4),Transform3D(tb,tf+Vector3.UP*19.3),paint,shade,false,BRAZIL_GREEN)
+		scenery.add_box(Vector3(7.9,0.8,7.9),Transform3D(tb,tf+Vector3.UP*11.5),paint,flat_sh,false,BRAZIL_YELLOW)
+	# Overhead sponsor bridges across the Reta Oposta and Subida dos Boxes.
+	for site: Array in [[bends[1].y+240.0,Color("#245e3b"),BRAZIL_YELLOW],[bends[8].y+320.0,Color("#2c3f4d"),BRAZIL_GREEN]]:
+		var bs: float = site[0]
+		var span_c: Color = site[1]
+		var stripe_c: Color = site[2]
+		var mid := road(bs)
+		var right := across(bs)
+		var along := direction(bs)
+		along.y = 0.0
+		along = along.normalized()
+		var basis := Basis(right,Vector3.UP,-along)
+		var deck_y := mid.y+6.8
+		var half_span := BARRIER+2.5
+		for bside: float in [-1.0,1.0]:
+			var pfoot := forest_floor(mid+right*bside*half_span)
+			var ph := maxf(2.0,deck_y+1.4-pfoot.y)
+			scenery.add_box(Vector3(1.6,ph,2.4),Transform3D(basis,pfoot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#c7c4bc"))
+		var span_len := half_span*2.0+1.6
+		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
+		for face: float in [-1.34,1.34]:
+			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat_sh,false,stripe_c)
 
 func build_scenery() -> void:
 	build_start_bridge("I N T E R L A G O S")
 	build_corner_boards(BENDS,[0, 2, 3, 5, 6, 8])
+	build_buildings(Map.FOOTPRINTS,FACADES)
+	taken_ground.append_array(building_rects)
 	# Pit garages on the left of the start straight and a grandstand on the right.
 	build_pit_garages(Color("#2f7a5a"))
 	for section in range(4):
-		grandstand(LINE-60+section*29,18,27.5,5,Color("#488369"),true)
+		var gs := LINE-60+section*29
+		if not in_building(flat(road(gs,18)),6.0):
+			grandstand(gs,18,27.5,5,Color("#488369"),true)
 	crowd_spots.append(road(LINE-15,26)+Vector3.UP*3.0)
 	# A second stand on the outside of the Senna S, standing on the ground.
 	var corner := bends[0]
 	var middle := (corner.x+corner.y)*0.5
 	var outside := 1.0 if Vector2(direction(corner.x).x,direction(corner.x).z).cross(Vector2(direction(corner.y).x,direction(corner.y).z))<0 else -1.0
-	grandstand(middle,outside*30,24,4,Color("#488369"),false,true)
+	if not in_building(flat(verge_floor(middle,outside*30)),6.0):
+		grandstand(middle,outside*30,24,4,Color("#488369"),false,true)
 	crowd_spots.append(verge_floor(middle,outside*34)+Vector3.UP*3.0)
 	# Stands along the climb to the line, on the slope outside the pits.
 	for s: float in [length_m-470.0,length_m-440.0,length_m-410.0,length_m-380.0]:
-		grandstand(s,30,28,6,Color("#e0b23a"),false,true)
+		if not in_building(flat(verge_floor(s,30)),6.0):
+			grandstand(s,30,28,6,Color("#e0b23a"),false,true)
 	crowd_spots.append(verge_floor(length_m-425.0,34)+Vector3.UP*3.0)
 	build_landmarks()
 	build_lake()
@@ -156,28 +250,26 @@ func build_scenery() -> void:
 	dressing.mark_taken()
 	build_climb(dressing)
 	build_corner_stands()
-	build_neighbourhoods()
-	# Tall stands round the bends and along the straights, off the crowded banks.
+	# Tall stands round the bends and along the straights, off the crowded banks and mapped buildings.
 	keep_banks_clear()
 	gather_boxes(self)
 	var stands := Dressing.new(self)
 	stands.mark_taken()
 	stands.tall_stands(dressing_open,[Color("#e0b23a"),Color("#488369")])
-	# Taken again, so the crowds and the infield keep off the new stands and houses.
+	# Taken again, so the crowds keep off the new stands and mapped buildings.
 	gather_boxes(self)
 	dressing = Dressing.new(self)
 	dressing.mark_taken()
 	build_bank_crowds(dressing)
-	dressing.fill_infield(1944,func(at: Vector3) -> bool: return lake_reach(Vector2(at.x,at.z))>=1.7)
-	# Belts of trees behind the stands and the infield, last, so they find the ground left.
+	# Belts of subtropical trees behind the stands and infield, last, so they find the ground left.
 	gather_boxes(self)
 	var belts := Dressing.new(self)
 	belts.mark_taken()
-	belts.tree_belts(1940,[Vector2(30.0,50.0),Vector2(70.0,100.0)],{"broadleaf":0.7,"palm":0.15,"conifer":0.15},dressing_open,25.0)
+	belts.tree_belts(1940,[Vector2(30.0,50.0),Vector2(70.0,100.0)],{"broadleaf":0.68,"palm":0.22,"conifer":0.10},dressing_open,25.0)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1940
-	tree_mix = {"broadleaf":0.7,"palm":0.2,"conifer":0.1}
-	build_forest(rng,560)
+	tree_mix = {"broadleaf":0.68,"palm":0.22,"conifer":0.10}
+	build_forest(rng,520)
 
 # A lake in the infield inside Descida do Lago, which the corner is named for: the ground is
 # carved into a shallow basin under a level sheet of water, with a gentle shore round it.
@@ -187,6 +279,7 @@ var lake_heading := 0.0
 var lake_level := 0.0
 func build_rolling_heights() -> void:
 	super.build_rolling_heights()
+	apply_dem_hills()
 	var lago: Vector2 = bends[2]
 	var inside := -outside_of(lago)
 	for offset: float in [0.0,-60.0,60.0,-120.0,120.0]:
@@ -199,6 +292,54 @@ func build_rolling_heights() -> void:
 			lake_heading = atan2(ahead.x,ahead.z)
 			carve_lake()
 			return
+
+# Blends the surrounding terrain (beyond 55 m from any part of the road) into the real-world
+# SRTM 30 m São Paulo / Interlagos heightfield from interlagos_map.gd, while preserving road
+# clearance and smooth embankments. Zero runtime cost: bakes directly into the 12 m terrain grid.
+func apply_dem_hills() -> void:
+	var count := hill_heights.size()
+	var road_dist := PackedFloat32Array()
+	road_dist.resize(count)
+	road_dist.fill(180.0)
+	var ceiling := PackedFloat32Array()
+	ceiling.resize(count)
+	ceiling.fill(INF)
+	var radius := ceili(180.0/grid_spacing)
+	var stride := maxi(1,floori(grid_spacing/STEP))
+	for i in range(0,centres.size()-1,stride):
+		var p := centres[i]
+		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
+		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
+		var clearance := verge+grid_spacing*sqrt(2.0)
+		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
+			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
+				var d := cell.distance_to(Vector2(x,z))*grid_spacing
+				if d>180.0: continue
+				var k := z*hill_columns+x
+				if d<road_dist[k]: road_dist[k] = d
+				var lim := p.y+maxf(0.0,d-clearance)*terrain_clearance_grade-0.35
+				if lim<ceiling[k]: ceiling[k] = lim
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var k := z*hill_columns+x
+			var w := smoothstep(55.0,165.0,road_dist[k])
+			if w<=0.0: continue
+			var at := hill_origin+Vector2(x,z)*grid_spacing
+			var dem_y := sample_dem(at/plan_scale)
+			var blended := lerpf(hill_heights[k],dem_y,w)
+			hill_heights[k] = minf(blended,ceiling[k])
+
+func sample_dem(plan_pos: Vector2) -> float:
+	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
+	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
+	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
+	var fx := clampf(uv.x-x,0.0,1.0)
+	var fz := clampf(uv.y-z,0.0,1.0)
+	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
+	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
+	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
+	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
+	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
 
 # Where a ground point lies in the lake's ellipse: 1 on its shore, less inside it.
 func lake_reach(at: Vector2) -> float:
@@ -242,7 +383,7 @@ func build_lake() -> void:
 	add_child(item)
 
 func tree_allowed(location: Vector3) -> bool:
-	return lake_reach(Vector2(location.x,location.z))>1.25
+	return lake_reach(Vector2(location.x,location.z))>1.25 and not in_building(flat(location),4.0)
 
 # The crowds on the grass banks are instanced people the dressing cannot see, so the ground they
 # stand on is noted here, filed by KEEP_CELL square, and the tall stands and tree belts keep off it.
@@ -274,26 +415,30 @@ func dressing_open(location: Vector3) -> bool:
 	return true
 
 # The climb from Junção to the pits: a concrete wall with a catch fence and boards on the
-# outside, a run of stands behind it and houses up the slope beyond them.
+# outside, and a run of stands behind it with the mapped Cidade Dutra neighbourhood beyond.
 const Dressing := preload("res://src/tracks/dressing.gd")
 const CLIMB := Vector2(3420.0,3820.0)
 func build_climb(dressing: Dressing) -> void:
 	var side := -pit_side
 	dressing.wall_run(CLIMB.x,CLIMB.y,side)
 	for k in range(11):
-		grandstand(CLIMB.x+22.0+k*35.0,side*28.0,31,8 if k%3==0 else 6,Color("#e0b23a") if k%2==0 else Color("#488369"),k%4==1,true)
+		var gs := CLIMB.x+22.0+k*35.0
+		if not in_building(flat(verge_floor(gs,side*28.0)),6.0):
+			grandstand(gs,side*28.0,31,8 if k%3==0 else 6,Color("#e0b23a") if k%2==0 else Color("#488369"),k%4==1,true)
 	crowd_spots.append(verge_floor(CLIMB.x+200.0,side*32.0)+Vector3.UP*3.0)
 
 # Stands on the left of the run down to the Senna S and round the outside of Curva do Sol.
 func build_corner_stands() -> void:
 	for at: float in [236.0,268.0]:
-		grandstand(at,-30.0,28,5,Color("#488369"),true,true)
+		if not in_building(flat(verge_floor(at,-30.0)),6.0):
+			grandstand(at,-30.0,28,5,Color("#488369"),true,true)
 	var sol: Vector2 = bends[1]
 	var side := outside_of(sol)
 	var s := sol.x+20.0
 	var k := 0
 	while s<sol.y-10.0:
-		grandstand(s,side*28.0,26,5,Color("#e0b23a") if k%2==0 else Color("#3d6fa5"),false,true)
+		if not in_building(flat(verge_floor(s,side*28.0)),6.0):
+			grandstand(s,side*28.0,26,5,Color("#e0b23a") if k%2==0 else Color("#3d6fa5"),false,true)
 		s += 36.0
 		k += 1
 	crowd_spots.append(verge_floor((sol.x+sol.y)*0.5,side*32.0)+Vector3.UP*3.0)
@@ -301,7 +446,7 @@ func build_corner_stands() -> void:
 # A bank spot only has to be behind every barrier: the road along the top of the bank is nearer
 # than trackside.gd allows for its own pieces.
 func bank_free(dressing: Dressing, place: Transform3D, half: Vector2) -> bool:
-	return clear_of_road(place.origin,BARRIER+1.5) and not in_pits(place.origin,1.0) and dressing.room_for(place.origin,half,place.basis)
+	return clear_of_road(place.origin,BARRIER+1.5) and not in_pits(place.origin,1.0) and not in_building(flat(place.origin),2.0) and dressing.room_for(place.origin,half,place.basis)
 
 # The height of the ground that shows at a point beside station s. Where another part of the lap
 # runs above, its embankment covers the ground trackside.gd would stand pieces on.
@@ -376,47 +521,6 @@ func plant_banks(dressing: Dressing, rng: RandomNumberGenerator) -> void:
 			scenery.add(wood.models[kind],Transform3D(Basis(Vector3.UP,rng.randf_range(0,TAU)).scaled(Vector3(width,height,width)),spot.origin+Vector3.DOWN*0.3),
 				tree_material,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,Color(light,light,light*0.94),0.0,400.0,kind=="bush")
 		s += 5.0
-
-# Hillside neighbourhoods of São Paulo pressed up to the circuit's edge: small houses of two
-# and three storeys, packed close in bright paint and bare brick with flat roofs, climbing the
-# slopes beyond Curva do Sol and outside Ferradura and Laranjinha.
-const HOUSE_COLOURS := [Color("#e07a5f"),Color("#f2cc8f"),Color("#81b29a"),Color("#3d85c6"),Color("#e9e4d8"),
-	Color("#b5654a"),Color("#a85544"),Color("#f4a259"),Color("#d16ba5"),Color("#c9c2b2")]
-func build_neighbourhoods() -> void:
-	var houses := Town.new(self,1941)
-	# Houses keep off the stands already built.
-	var built := Trackside.new(self)
-	gather_boxes(self)
-	built.mark_taken()
-	for rects: Array in built.taken.values():
-		for rect: Rect2 in rects: houses.claim(rect)
-	houses.wall_colours = HOUSE_COLOURS
-	houses.pitched_share = 0.0
-	houses.floors = Vector2i(1,3)
-	houses.tall_share = 0.0
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 1942
-	# [from, to, side, nearest lane]
-	for patch: Array in [[bends[1].y-40.0,bends[2].x-160.0,outside_of(bends[1]),62.0],
-			[bends[3].x-60.0,bends[4].y+40.0,outside_of(bends[3]),62.0],
-			[CLIMB.x,CLIMB.y,-pit_side,52.0]]:
-		var s: float = patch[0]
-		var column := 0
-		while s<patch[1]:
-			var lane: float = patch[3]+rng.randf_range(0.0,10.0)
-			var row := 0
-			while lane<210.0:
-				# Plots stray from their rows and turn this way and that, with gaps for yards.
-				var p := road(s+rng.randf_range(-4.0,4.0),float(patch[2])*(lane+rng.randf_range(-4.0,4.0)))
-				if rng.randf()>0.12:
-					houses.plot(Vector2(p.x,p.z),rng.randf_range(6.0,12.0),rng.randf_range(7.0,13.0),atan2(-direction(s).x,-direction(s).z)+rng.randf_range(-0.45,0.45))
-				lane += rng.randf_range(10.0,15.0)
-				# A street every few houses up the slope.
-				row += 1
-				if row%4==0: lane += 8.0
-			# And streets running up it.
-			column += 1
-			s += rng.randf_range(10.0,14.0)+(9.0 if column%5==0 else 0.0)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:
