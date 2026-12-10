@@ -78,14 +78,17 @@ const Map := preload("res://src/tracks/portimao_map.gd")
 const FACADES := [Color("#f1efe9"),Color("#e8dcc4"),Color("#cfd0cc"),Color("#6f8fa8")]
 
 func build_layout() -> void:
-	# True north on the game plane, from the map's own longitude and latitude.
-	north = Vector2(0.28,-0.96)
-	land_tint = Color("#6f6a4c")
+	# True north on the game plane, from fitting the map to its surveyed route.
+	north = Vector2(0.281,-0.960)
+	land_tint = Color("#6d6747")
 	# Typical air temperature at the race, on an autumn afternoon in the Algarve, in °C.
 	usual_temp_c = 22.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
 	setup_wing = 9
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	# Real Formula 1 sectors: Sector 1 ends exiting Turn 4 on the run to the Turn 5 hairpin,
+	# Sector 2 ends exiting Turn 11 approaching Turn 12.
+	sector_splits = Vector2(bends[3].y+120.0-LINE,bends[10].y+40.0-LINE)/length_m
 	# The pit lane runs on the right of the start straight, in front of the pit building. On the
 	# map it leaves the road inside Turn 15 and rejoins just before Turn 1; here it runs the length
 	# of the straight between them.
@@ -94,40 +97,123 @@ func build_layout() -> void:
 	pit_box_from = -200.0
 	pit_side = 1.0
 	apply_profile(PROFILE,LAP_METRES)
+	# Subtle real-life corner camber: positive camber at Turn 1, the Turn 5 hairpin, Turn 8,
+	# Turn 14, and the sweeping downhill Turn 15 onto the main straight.
+	apply_banking([
+		[bends[0].x,bends[0].y,3.0],
+		[bends[4].x,bends[4].y,3.5],
+		[bends[7].x,bends[7].y,3.0],
+		[bends[13].x,bends[13].y,2.5],
+		[bends[14].x,bends[14].y,4.0]
+	],45.0)
 	# The sprint ends after the Turn 5 hairpin.
 	sprint_finish = bends[4].y+50
 
 func _init() -> void:
 	# The circuit sits on rolling Algarve hills: dry grass and scrub that rise and fall with the
-	# road and on into wooded slopes beyond it.
+	# road and on into Mediterranean hillside slopes beyond it.
 	rolling_terrain = true
+	service_vehicles = true
 	grid_spacing = 12.0
 	terrain_clearance_grade = 0.3
 	fill_grade = 0.2
 	embankment_width = 30.0
 	embankment_most = 50.0
-	upland_rise = 18.0
+	upland_rise = 0.0
 	upland_reach = Vector2(55.0,240.0)
 	upland_grade = 0.3
 	upland_seed = 2008
-	grass_color = Color("#8c8f5e")
-	verge_color = Color("#959864")
-	# Wide asphalt run-off, edged with gravel only in places.
-	runoff_paved = true
+	# Dry Algarve golden-olive scrub hillsides and crisp Portuguese red-and-white kerbs.
+	grass_color = Color("#8f8a58")
+	verge_color = Color("#9b9662")
+	curb_light = Color("#f2f0e6")
+	curb_dark = Color("#c8322b")
 
+func build_rolling_heights() -> void:
+	super.build_rolling_heights()
+	apply_dem_hills()
+
+# Blends the surrounding terrain (beyond 55 m from any part of the road) into the real-world
+# EU-DEM 25 m Algarve heightfield from portimao_map.gd, while preserving road clearance and smooth
+# embankments. Zero runtime cost: bakes directly into the existing 12 m terrain grid.
+func apply_dem_hills() -> void:
+	var count := hill_heights.size()
+	var road_dist := PackedFloat32Array()
+	road_dist.resize(count)
+	road_dist.fill(180.0)
+	var ceiling := PackedFloat32Array()
+	ceiling.resize(count)
+	ceiling.fill(INF)
+	var radius := ceili(180.0/grid_spacing)
+	var stride := maxi(1,floori(grid_spacing/STEP))
+	for i in range(0,centres.size()-1,stride):
+		var p := centres[i]
+		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
+		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
+		var clearance := verge+grid_spacing*sqrt(2.0)
+		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
+			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
+				var d := cell.distance_to(Vector2(x,z))*grid_spacing
+				if d>180.0: continue
+				var k := z*hill_columns+x
+				if d<road_dist[k]: road_dist[k] = d
+				var lim := p.y+maxf(0.0,d-clearance)*terrain_clearance_grade-0.35
+				if lim<ceiling[k]: ceiling[k] = lim
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var k := z*hill_columns+x
+			var w := smoothstep(55.0,165.0,road_dist[k])
+			if w<=0.0: continue
+			var at := hill_origin+Vector2(x,z)*grid_spacing
+			var dem_y := sample_dem(at/plan_scale)
+			var blended := lerpf(hill_heights[k],dem_y,w)
+			hill_heights[k] = minf(blended,ceiling[k])
+
+func sample_dem(plan_pos: Vector2) -> float:
+	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
+	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
+	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
+	var fx := clampf(uv.x-x,0.0,1.0)
+	var fz := clampf(uv.y-z,0.0,1.0)
+	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
+	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
+	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
+	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
+	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
+
+# Outside run-off at Turn 1, Turn 3, Turn 4, Turn 5, Turn 8, Turns 10-11, and Turns 13-15.
 func has_outside_runoff(s: float) -> bool:
-	for i in BRAKING:
-		if s>=bends[i].x-12 and s<bends[i].y+10: return true
+	for i in [0,2,3,4,7,9,10,12,13,14]:
+		if s>=bends[i].x-14 and s<=bends[i].y+10: return true
 	return false
+
+# Real-life Portimão mixes wide paved tarmac run-off (T1, T3, T5, T11, T13, T14/T15) with
+# gravel traps at outer T4, T8 and T10.
+func runoff_paved_at(s: float) -> bool:
+	var at := fposmod(s,length_m)
+	for i in [0,2,4,10,12,13,14]:
+		if at>=bends[i].x-16 and at<=bends[i].y+12: return true
+	return false
+
+# Iconic Portuguese red/green and Algarve blue painted tarmac run-off aprons.
+const APRON_RED := Color("#b8332a")
+const APRON_GREEN := Color("#2d7a47")
+const APRON_BLUE := Color("#235a9c")
+func runoff_color_at(s: float) -> Color:
+	var at := fposmod(s,length_m)
+	for i in [0,4,13,14]:
+		if at>=bends[i].x-16 and at<=bends[i].y+12:
+			return APRON_RED if posmod(floori(at/8.0),2)==0 else APRON_GREEN
+	for i in [2,10,12]:
+		if at>=bends[i].x-16 and at<=bends[i].y+12:
+			return APRON_BLUE if posmod(floori(at/8.0),2)==0 else APRON_RED
+	return super.runoff_color_at(s)
 
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+220 or s>length_m-300 or in_landmark_zone(s,side)
 
 func tree_allowed(location: Vector3) -> bool:
 	return not in_building(flat(location),4.0) and not Dressing.in_crowd(crowd_ground,flat(location))
-
-func town_allowed(location: Vector3) -> bool:
-	return not in_building(flat(location),8.0) and not Dressing.in_crowd(crowd_ground,flat(location))
 
 func build_scenery() -> void:
 	build_start_bridge("P O R T I M Ã O")
@@ -141,6 +227,7 @@ func build_scenery() -> void:
 		grandstand(LINE-290+section*29,-18,27.5,6 if section%3==1 else 5,Color("#d2232a") if section%2==0 else Color("#1f5aa6"),true)
 	crowd_spots.append(road(LINE-120,-26)+Vector3.UP*3.0)
 	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
+	build_landmarks()
 	# Tall covered stands round the lap, before the rest of the dressing takes the ground.
 	gather_boxes(self)
 	var stands := Dressing.new(self)
@@ -152,16 +239,65 @@ func build_scenery() -> void:
 	gather_boxes(self)
 	var belts := Dressing.new(self)
 	belts.mark_taken()
-	belts.tree_belts(2011,[Vector2(30.0,50.0),Vector2(70.0,100.0)],{"stone_pine":0.45,"broadleaf":0.55},tree_allowed,25.0)
+	belts.tree_belts(2011,[Vector2(30.0,52.0),Vector2(72.0,108.0)],{"stone_pine":0.55,"broadleaf":0.45},tree_allowed,28.0)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2008
-	# Umbrella pines, cork oaks and eucalyptus on the dry hills.
-	tree_mix = {"conifer":0.45,"broadleaf":0.5,"poplar":0.05}
+	# Mediterranean umbrella pines, cork oaks and olive scrub on the dry Algarve hills.
+	tree_mix = {"stone_pine":0.55,"broadleaf":0.45}
 	build_forest(rng,620)
 
+# Signature batched Portimão landmarks (zero extra draw calls via SceneryBatch):
+# - Torre VIP blue-glass crown and observation deck accents on the infield tower
+# - Race Control tower overlooking the start/finish straight and pit exit
+# - Overhead pedestrian / sponsor bridges across the start/finish crest and before Turn 5
+func build_landmarks() -> void:
+	var paint := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var flat_s := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Torre VIP glass crown and red roof trim above the cylindrical tower at plan (205.3, 60.1).
+	var vip_pos := Vector3(205.3*plan_scale,0.0,60.1*plan_scale)
+	var vip_floor := forest_floor(vip_pos)
+	for k in range(3):
+		var rot := Basis(Vector3.UP,k*PI/3.0)
+		scenery.add_box(Vector3(38.0,2.8,16.0),Transform3D(rot,vip_floor+Vector3.UP*18.9),paint,shade,false,Color("#4c7596"))
+		scenery.add_box(Vector3(41.0,0.65,17.2),Transform3D(rot,vip_floor+Vector3.UP*20.6),paint,shade,false,STAND_RED)
+	scenery.add_box(Vector3(14.0,3.2,14.0),Transform3D(Basis.IDENTITY,vip_floor+Vector3.UP*22.2),paint,shade,false,Color("#e8e4da"))
+	scenery.add_box(Vector3(15.2,0.5,15.2),Transform3D(Basis.IDENTITY,vip_floor+Vector3.UP*24.0),paint,flat_s,false,STAND_BLUE)
+	# Race Control tower on the inside right of the start/finish straight near pit exit.
+	var ts := LINE+90.0
+	var tf := forest_floor(road(ts,34.0))
+	if clear_of_road(tf,24.0):
+		var tb := Basis(Vector3.UP,atan2(-direction(ts).x,-direction(ts).z))
+		scenery.add_box(Vector3(8.0,15.0,8.0),Transform3D(tb,tf+Vector3.UP*7.5),paint,shade,true,Color("#f1efe9"))
+		scenery.add_box(Vector3(10.8,3.4,10.8),Transform3D(tb,tf+Vector3.UP*16.2),paint,shade,false,Color("#3c5a72"))
+		scenery.add_box(Vector3(11.4,0.65,11.4),Transform3D(tb,tf+Vector3.UP*18.2),paint,shade,false,STAND_RED)
+		scenery.add_box(Vector3(8.4,0.75,8.4),Transform3D(tb,tf+Vector3.UP*10.5),paint,flat_s,false,STAND_BLUE)
+	# Overhead pedestrian / sponsor bridges across the start/finish crest and approaching Turn 5.
+	for site: Array in [[LINE+190.0,Color("#e6e4dc"),STAND_RED],[bends[4].x-180.0,Color("#394854"),STAND_BLUE]]:
+		var bs: float = site[0]
+		var span_c: Color = site[1]
+		var stripe_c: Color = site[2]
+		var mid := road(bs)
+		var right := across(bs)
+		var along := direction(bs)
+		along.y = 0.0
+		along = along.normalized()
+		var basis := Basis(right,Vector3.UP,-along)
+		var deck_y := mid.y+6.8
+		var half_span := BARRIER+2.5
+		for side: float in [-1.0,1.0]:
+			var foot := forest_floor(mid+right*side*half_span)
+			var ph := maxf(2.0,deck_y+1.4-foot.y)
+			scenery.add_box(Vector3(1.6,ph,2.4),Transform3D(basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#c7c4bc"))
+		var span_len := half_span*2.0+1.6
+		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
+		for face: float in [-1.34,1.34]:
+			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat_s,false,stripe_c)
+
 # Race-weekend dressing (dressing.gd), not from the map: stands outside the heavy braking corners,
-# fans on the grass slopes, walls with boards down the straights, crowds on the way into the
-# braking corners, and villages of tents, low buildings and parked cars round the lap.
+# fans on the grass slopes, walls with boards down the straights, and crowds on the way into the
+# braking corners. The Algarve hillsides and infield stay open and authentic rather than filled
+# with generic lots.
 const Dressing := preload("res://src/tracks/dressing.gd")
 const STAND_RED := Color("#d2232a")
 const STAND_BLUE := Color("#1f5aa6")
@@ -194,8 +330,6 @@ func build_dressing() -> void:
 		if i>0: from = maxf(bends[i-1].y+20.0,from)
 		for side: float in [-1.0,1.0]:
 			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
-	dressing.villages(rng,town_allowed,Color("#f3efe6"),STAND_RED)
-	dressing.fill_infield(2010,town_allowed,Color("#f3efe6"),STAND_RED)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:
