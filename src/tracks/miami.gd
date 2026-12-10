@@ -103,13 +103,16 @@ const RAMP_CONCRETE := Color("#c9c5bc")
 func build_layout() -> void:
 	# True north on the game plane, from the map's own longitude and latitude.
 	north = Vector2(-0.848,0.530)
-	land_tint = Color("#7d8a62")
+	land_tint = Color("#6f8654")
 	city_tint = Color("#8f8b82")
 	# Typical air temperature at the race, on a May afternoon in south Florida, in °C.
 	usual_temp_c = 29.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
 	setup_wing = 3
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	# Real Formula 1 sectors: Sector 1 ends after Turn 8 onto the long curved back straight,
+	# Sector 2 ends on the back straight approaching the Turn 17 hairpin.
+	sector_splits = Vector2(bends[7].y+85.0-LINE,bends[16].x-160.0-LINE)/length_m
 	# The pit lane runs on the right of the start straight, in front of the paddock and garage
 	# building. As OpenStreetMap shows it, it leaves the road between Turns 18 and 19 and rejoins
 	# after Turn 1; here it runs beside the straight between them.
@@ -118,21 +121,31 @@ func build_layout() -> void:
 	pit_box_from = -130.0
 	pit_side = 1.0
 	apply_profile(PROFILE,LAP_METRES)
+	# Subtle localized corner camber on the sweeping stadium esses/Marina section, Turn 17 hairpin,
+	# and Turn 19; the chicane under the Turnpike ramps (Turns 14-16) stays level.
+	apply_banking([
+		[bends[3].x,bends[4].y,2.2],
+		[bends[5].x,bends[7].y,2.5],
+		[bends[16].x,bends[16].y,2.5],
+		[bends[18].x,bends[18].y,2.0]
+	],35.0)
 	# The sprint ends after Turn 4.
 	sprint_finish = bends[3].y+50
 
 func _init() -> void:
-	# Car parks and lawns round the stadium, level with the road.
-	grass_color = Color("#7e9160")
-	verge_color = Color("#8a9a6a")
+	# Sunlit south Florida Bermuda grass and Miami's crisp white-and-turquoise kerbs.
+	grass_color = Color("#6f8d4e")
+	verge_color = Color("#7d985c")
+	curb_light = Color("#f4f6f7")
+	curb_dark = Color("#16a6a3")
 	# Level ground around the circuit, not a hillside: it eases between the road's own heights
-	# (build_rolling_heights).
+	# and the regional USGS 3DEP / NED 10 m heightfield (build_rolling_heights).
 	hillside_grade = 0.0
 	rolling_terrain = true
 	grid_spacing = 12.0
 	embankment_width = 28.0
 	embankment_most = 34.0
-	# The escape roads are asphalt.
+	# The escape roads and run-off aprons are paved street-circuit asphalt.
 	runoff_paved = true
 
 # The ground lies just below the road, following its heights, which are eased across the ground
@@ -173,25 +186,92 @@ func build_rolling_heights() -> void:
 				var distance := (hill_origin+Vector2(x,z)*grid_spacing).distance_to(Vector2(p.x,p.z))
 				var k := z*hill_columns+x
 				hill_heights[k] = minf(hill_heights[k],p.y-GROUND_BELOW+maxf(0.0,distance-clearance)*0.3)
+	apply_dem_hills()
 
-# Paved escape roads beyond the heavy braking zones of Turn 1, Turn 11, the Turn 14 chicane and
-# Turn 17; their real extent was not checked.
+# Blends the surrounding terrain (beyond 55 m from any part of the road) into the real-world
+# USGS 3DEP / NED 10 m heightfield from miami_map.gd, while preserving road clearance and smooth
+# embankments. Zero runtime cost: bakes directly into the existing 12 m terrain grid.
+func apply_dem_hills() -> void:
+	var count := hill_heights.size()
+	var road_dist := PackedFloat32Array()
+	road_dist.resize(count)
+	road_dist.fill(180.0)
+	var ceiling := PackedFloat32Array()
+	ceiling.resize(count)
+	ceiling.fill(INF)
+	var radius := ceili(180.0/grid_spacing)
+	var stride := maxi(1,floori(grid_spacing/STEP))
+	for i in range(0,centres.size()-1,stride):
+		var p := centres[i]
+		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
+		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
+		var clearance := verge+grid_spacing*sqrt(2.0)
+		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
+			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
+				var d := cell.distance_to(Vector2(x,z))*grid_spacing
+				if d>180.0: continue
+				var k := z*hill_columns+x
+				if d<road_dist[k]: road_dist[k] = d
+				var lim := p.y-GROUND_BELOW+maxf(0.0,d-clearance)*0.3
+				if lim<ceiling[k]: ceiling[k] = lim
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var k := z*hill_columns+x
+			var w := smoothstep(55.0,165.0,road_dist[k])
+			if w<=0.0: continue
+			var at := hill_origin+Vector2(x,z)*grid_spacing
+			var dem_y := sample_dem(at/plan_scale)-GROUND_BELOW
+			var blended := lerpf(hill_heights[k],dem_y,w)
+			hill_heights[k] = minf(blended,ceiling[k])
+
+func sample_dem(plan_pos: Vector2) -> float:
+	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
+	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
+	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
+	var fx := clampf(uv.x-x,0.0,1.0)
+	var fz := clampf(uv.y-z,0.0,1.0)
+	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
+	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
+	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
+	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
+	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
+
+# Paved street-circuit escape roads and run-off aprons at the heavy braking zones (Turn 1,
+# Turn 11, Turn 14 chicane, Turn 17 hairpin), the Marina sweeper (Turn 7), and Turn 19.
+const RUNOFF_BENDS := [0, 6, 10, 13, 16, 18]
 func has_outside_runoff(s: float) -> bool:
-	for i in BRAKING:
+	for i in RUNOFF_BENDS:
 		if s>=bends[i].x-12 and s<bends[i].y+10: return true
 	return false
+
+func runoff_paved_at(_s: float) -> bool:
+	return true
+
+# Iconic Miami painted turquoise-teal, ocean-blue and flamingo-pink street-circuit run-off aprons.
+const APRON_TEAL := Color("#22a9b5")
+const APRON_BLUE := Color("#2a82c9")
+const APRON_PINK := Color("#e45b8c")
+func runoff_color_at(s: float) -> Color:
+	var at := fposmod(s,length_m)
+	# Vibrant turquoise & ocean-blue painted aprons around the Marina sweeper (Turns 6-8).
+	if at>=bends[5].x-14 and at<=bends[7].y+14:
+		return APRON_TEAL if posmod(floori(at/12.0),2)==0 else APRON_BLUE
+	# Turquoise & flamingo-pink accent stripes in the heavy braking zones (Turn 1, Turn 17).
+	if (at>=bends[0].x-14 and at<=bends[0].y+12) or (at>=bends[16].x-14 and at<=bends[16].y+12):
+		return APRON_PINK if posmod(floori(at/12.0),3)==0 else APRON_TEAL
+	return APRON_TEAL if posmod(floori(at/14.0),2)==0 else APRON_BLUE
 
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+230 or s>length_m-260 or in_landmark_zone(s,side)
 
 func tree_allowed(location: Vector3) -> bool:
 	var at := flat(location)
-	return not in_building(at,4.0) and not under_ramp(at,4.0) and not Dressing.in_crowd(crowd_ground,at)
+	return not in_building(at,4.0) and not under_ramp(at,4.0) and not in_marina(at,6.0) and not Dressing.in_crowd(crowd_ground,at)
 
 # The suburbs stand between SUBURB_GAP and SUBURB_REACH metres from the road, past the stadium's
 # lots, and clear of every mapped building and ramp.
-const SUBURB_GAP := 220.0
-const SUBURB_REACH := 700.0
+const SUBURB_GAP := 260.0
+const SUBURB_REACH := 560.0
 func town_allowed(location: Vector3) -> bool:
 	var at := flat(location)
 	return not in_building(at,8.0) and not under_ramp(at,8.0) and clear_of_road(location,SUBURB_GAP) and not clear_of_road(location,SUBURB_REACH)
@@ -208,6 +288,7 @@ func build_scenery() -> void:
 	build_stadium()
 	taken_ground.append_array(building_rects)
 	build_ramps()
+	build_landmarks()
 	# Pit garages on the right of the start straight, in front of the paddock building, and the
 	# start and finish grandstand on the left.
 	build_pit_garages(Color("#ff5a8a"))
@@ -222,28 +303,27 @@ func build_scenery() -> void:
 	stands.mark_taken()
 	stands.tall_stands(lot_open,[STAND_TEAL,STAND_PINK])
 	build_dressing()
-	# Belts of royal palms and shade trees along the lots' edges, close behind the walls and
-	# farther out, so trees stand over the walls' catch fences all round the lap.
+	# Belts of South Florida royal palms and tropical shade trees along the campus edges, standing
+	# over the catch fences around the lap.
 	gather_boxes(self)
 	var belts := Dressing.new(self)
 	belts.mark_taken()
-	belts.tree_belts(2025,[Vector2(24.0,40.0),Vector2(60.0,90.0)],{"palm":0.5,"broadleaf":0.5},tree_allowed,18.0)
-	# The low sprawl of Miami Gardens beyond the stadium's lots: houses, warehouses and offices,
-	# with the odd apartment block over them.
+	belts.tree_belts(2025,[Vector2(26.0,42.0),Vector2(64.0,96.0)],{"palm":0.72,"broadleaf":0.28},tree_allowed,26.0)
+	# Sparse procedural infill beyond the stadium lots to complement the 1,000+ real OSM buildings.
 	var suburbs := Town.new(self,2026)
 	suburbs.wall_colours = FACADES+[Color("#f2e3c6"),Color("#d8e4e0"),Color("#efd4cf")]
 	suburbs.pitched_share = 0.25
 	suburbs.roof_colour = Color("#9a6a52")
-	suburbs.empty_share = 0.2
+	suburbs.empty_share = 0.55
 	suburbs.floors = Vector2i(1,3)
-	suburbs.tall_share = 0.12
-	suburbs.tall_floors = Vector2i(6,14)
+	suburbs.tall_share = 0.10
+	suburbs.tall_floors = Vector2i(6,12)
 	suburbs.build()
-	# Palms along the walks and round the stadium, and a few shade trees.
+	# Royal palms along the walks and round the stadium, with tropical shade trees.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2022
-	tree_mix = {"palm":0.8,"broadleaf":0.2}
-	build_forest(rng,400)
+	tree_mix = {"palm":0.82,"broadleaf":0.18}
+	build_forest(rng,260)
 
 # Hard Rock Stadium: the bowl on its mapped outline and the canopy round the top of it, in pieces
 # between the outline drawn CANOPY_OUT metres out and CANOPY_IN metres in toward its middle.
@@ -334,73 +414,176 @@ func under_ramp(at: Vector2, margin: float) -> bool:
 		if at.distance_to(Geometry2D.get_closest_point_to_segment(at,a,b))<piece[2]+margin: return true
 	return false
 
-# The race weekend on the stadium's car parks: stands outside the bends and in pairs down the
-# straights, fans on open ground outside the slower bends and along the walls into every bend,
-# and tents, team buildings and car parks beside the lap and inside it. None of it stands on a
-# building or under a ramp.
+# Signature batched Miami landmarks (zero extra draw calls via SceneryBatch):
+# - Hard Rock Stadium's 4 iconic angled white corner cable-stayed roof masts & tension stays
+# - The MIA "Fake Marina" turquoise water deck, white piers, and luxury yachts inside Turns 6-8
+# - Branded F1 Paddock Club / Race Control tower beside the pit straight
+# - Overhead pedestrian/sponsor track bridges with Miami turquoise & flamingo-pink stripes
+var marina_bounds := Rect2()
+func in_marina(at: Vector2, margin: float) -> bool:
+	return marina_bounds.size.x>0.0 and marina_bounds.grow(margin).has_point(at)
+
+func build_landmarks() -> void:
+	var paint := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var flat_sh := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# 1. Hard Rock Stadium's 4 angled white cable-stayed corner roof spires + tension cables.
+	var st_centre := Vector2(188.5,76.5)*plan_scale
+	var st_corners := [Vector2(311.3,-61.2),Vector2(63.7,-59.3),Vector2(66.3,214.3),Vector2(312.7,212.4)]
+	for corner_plan: Vector2 in st_corners:
+		var c2 := corner_plan*plan_scale
+		var out2 := (c2-st_centre).normalized()
+		var foot := forest_floor(Vector3(c2.x,0.0,c2.y))
+		var base := foot+Vector3(out2.x,0.0,out2.y)*4.0
+		var mast_h := 66.0
+		var up_dir := (Vector3.UP+Vector3(out2.x,0.0,out2.y)*0.22).normalized()
+		var side_dir := Vector3(-out2.y,0.0,out2.x)
+		var fwd_dir := side_dir.cross(up_dir).normalized()
+		var mast_basis := Basis(side_dir,up_dir,fwd_dir)
+		var mast_mid := base+up_dir*(mast_h*0.5)
+		scenery.add_box(Vector3(2.4,mast_h,2.4),Transform3D(mast_basis,mast_mid),paint,shade,false,STADIUM_ROOF)
+		# Sleek upper spire taper
+		var tip := base+up_dir*mast_h
+		scenery.add_box(Vector3(1.1,10.0,1.1),Transform3D(mast_basis,tip+up_dir*4.5),paint,flat_sh,false,STADIUM_ROOF)
+		# Two tension stays from near the mast peak down to the canopy edges.
+		var peak := base+up_dir*(mast_h-3.0)
+		var tangents := [Vector2(-out2.y,out2.x),Vector2(out2.y,-out2.x)]
+		for t2: Vector2 in tangents:
+			var anchor2 := c2-out2*24.0+t2*52.0
+			var anchor := Vector3(anchor2.x,foot.y+STADIUM_BOWL+STADIUM_CANOPY,anchor2.y)
+			var delta := anchor-peak
+			var cable_len := delta.length()
+			var cable_up := delta/cable_len
+			var cable_right := cable_up.cross(Vector3.UP)
+			if cable_right.length_squared()<0.001: cable_right = Vector3.RIGHT
+			cable_right = cable_right.normalized()
+			var cable_fwd := cable_right.cross(cable_up).normalized()
+			scenery.add_box(Vector3(0.32,cable_len,0.32),Transform3D(Basis(cable_right,cable_up,cable_fwd),(peak+anchor)*0.5),
+				paint,flat_sh,false,Color("#d8dde2"))
+	# 2. The iconic MIA "Fake Marina" inside Turns 6-8: turquoise deck, white piers, and yachts.
+	var m_centre := Vector2(560.0,442.0)*plan_scale
+	var m_floor := forest_floor(Vector3(m_centre.x,0.0,m_centre.y))
+	var m_yaw := -0.22
+	var m_basis := Basis(Vector3.UP,m_yaw)
+	var m_w := 86.0
+	var m_d := 46.0
+	marina_bounds = Rect2(m_centre-Vector2(54.0,36.0),Vector2(108.0,72.0))
+	taken_ground.append(marina_bounds)
+	# Painted turquoise "water" deck slab + crisp white boardwalk perimeter + two finger piers.
+	scenery.add_box(Vector3(m_w,0.22,m_d),Transform3D(m_basis,m_floor+Vector3.UP*0.11),paint,flat_sh,false,Color("#1ba5c4"))
+	scenery.add_box(Vector3(m_w+4.4,0.34,2.4),Transform3D(m_basis,m_floor+Vector3.UP*0.17+m_basis*Vector3(0,0,-m_d*0.5-1.0)),paint,flat_sh,false,Color("#f0ece4"))
+	scenery.add_box(Vector3(m_w+4.4,0.34,2.4),Transform3D(m_basis,m_floor+Vector3.UP*0.17+m_basis*Vector3(0,0,m_d*0.5+1.0)),paint,flat_sh,false,Color("#f0ece4"))
+	scenery.add_box(Vector3(2.4,0.34,m_d),Transform3D(m_basis,m_floor+Vector3.UP*0.17+m_basis*Vector3(-m_w*0.5-1.0,0,0)),paint,flat_sh,false,Color("#f0ece4"))
+	scenery.add_box(Vector3(2.4,0.34,m_d),Transform3D(m_basis,m_floor+Vector3.UP*0.17+m_basis*Vector3(m_w*0.5+1.0,0,0)),paint,flat_sh,false,Color("#f0ece4"))
+	# Central spine pier running lengthwise between two rows of moored yachts.
+	scenery.add_box(Vector3(m_w-8.0,0.42,3.4),Transform3D(m_basis,m_floor+Vector3.UP*0.21),paint,flat_sh,false,Color("#e6dfd2"))
+	# 8 sleek white yachts moored in two rows along the central pier.
+	for row: float in [-1.0,1.0]:
+		for k in range(4):
+			var lx := -30.0+k*20.0+(2.5 if row>0 else -2.5)
+			var lz := row*11.5
+			var y_pos := m_floor+Vector3.UP*0.22+m_basis*Vector3(lx,0.0,lz)
+			var y_turn := m_basis*Basis(Vector3.UP,(0.12 if row>0 else PI-0.12)+float(k%2)*0.08)
+			var hull_l := 13.5+float((k+int(row+2))%3)*2.2
+			var hull_w := 4.0+float(k%2)*0.4
+			var stripe := STAND_TEAL if (k+int(row+2))%2==0 else STAND_PINK
+			scenery.add_box(Vector3(hull_w,1.6,hull_l),Transform3D(y_turn,y_pos+Vector3.UP*0.8),paint,shade,false,Color("#f7f8fa"))
+			scenery.add_box(Vector3(hull_w+0.08,0.28,hull_l-1.2),Transform3D(y_turn,y_pos+Vector3.UP*1.15),paint,flat_sh,false,stripe)
+			scenery.add_box(Vector3(hull_w*0.78,1.25,hull_l*0.58),Transform3D(y_turn,y_pos+Vector3.UP*2.15+y_turn*Vector3(0,0,0.6)),paint,shade,false,Color("#273542"))
+			scenery.add_box(Vector3(hull_w*0.66,0.95,hull_l*0.40),Transform3D(y_turn,y_pos+Vector3.UP*3.15+y_turn*Vector3(0,0,1.1)),paint,flat_sh,false,Color("#eef1f4"))
+	# 3. Branded F1 Paddock Club / Race Control Tower beside the pit straight / pit exit.
+	var ts := bends[0].x-48.0
+	var tf := forest_floor(road(ts,32.0))
+	if clear_of_road(tf,24.0) and not in_building(flat(tf),3.0):
+		var tb := Basis(Vector3.UP,atan2(-direction(ts).x,-direction(ts).z))
+		scenery.add_box(Vector3(7.4,16.5,7.4),Transform3D(tb,tf+Vector3.UP*8.25),paint,shade,true,Color("#f4f3ef"))
+		scenery.add_box(Vector3(9.8,3.8,9.8),Transform3D(tb,tf+Vector3.UP*17.6),paint,shade,false,Color("#243340"))
+		scenery.add_box(Vector3(10.4,0.75,10.4),Transform3D(tb,tf+Vector3.UP*19.8),paint,shade,false,STAND_PINK)
+		scenery.add_box(Vector3(7.8,0.85,7.8),Transform3D(tb,tf+Vector3.UP*11.8),paint,flat_sh,false,STAND_TEAL)
+		scenery.add_box(Vector3(7.8,0.65,7.8),Transform3D(tb,tf+Vector3.UP*6.2),paint,flat_sh,false,STAND_PINK)
+	# 4. Overhead pedestrian/sponsor track bridges with Miami turquoise & flamingo-pink stripes.
+	for site: Array in [
+		[bends[2].y+120.0,Color("#eceae4"),STAND_TEAL,STAND_PINK],
+		[bends[7].y+260.0,Color("#2c3a47"),STAND_TEAL,STAND_TEAL],
+		[bends[15].y+340.0,Color("#eceae4"),STAND_PINK,STAND_TEAL]
+	]:
+		var bs: float = site[0]
+		var span_c: Color = site[1]
+		var top_stripe: Color = site[2]
+		var bot_stripe: Color = site[3]
+		var mid := road(bs)
+		var right := across(bs)
+		var along := direction(bs)
+		along.y = 0.0
+		along = along.normalized()
+		var basis := Basis(right,Vector3.UP,-along)
+		var deck_y := mid.y+7.0
+		var half_span := WALL+3.2
+		for side: float in [-1.0,1.0]:
+			var foot := forest_floor(mid+right*side*half_span)
+			var ph := maxf(2.0,deck_y+1.4-foot.y)
+			scenery.add_box(Vector3(1.6,ph,2.4),Transform3D(basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#d4d1ca"))
+		var span_len := half_span*2.0+1.6
+		scenery.add_box(Vector3(span_len,2.3,2.6),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
+		for face: float in [-1.34,1.34]:
+			scenery.add_box(Vector3(span_len-2.0,0.48,0.08),Transform3D(basis,Vector3(mid.x,deck_y+0.42,mid.z)+along*face),paint,flat_sh,false,top_stripe)
+			scenery.add_box(Vector3(span_len-2.0,0.48,0.08),Transform3D(basis,Vector3(mid.x,deck_y-0.42,mid.z)+along*face),paint,flat_sh,false,bot_stripe)
+
+# The race weekend on the stadium's car parks: grandstands concentrated at Miami's real spectator
+# hubs (Turn 1, Turn 4, Marina Turns 6-8, Turns 11-12, Turn 17 hairpin, Turns 18-19), fans along
+# the key viewing corners, and paddock/hospitality villages. None of it stands on a building,
+# under a ramp, or inside the Marina.
 const Dressing := preload("res://src/tracks/dressing.gd")
 const STAND_TEAL := Color("#1fb5ad")
 const STAND_PINK := Color("#ff5a8a")
+const STAND_BENDS := [0, 3, 5, 6, 7, 10, 11, 16, 17, 18]
+const CROWD_SLOPE_BENDS := [3, 5, 6, 7, 11, 17]
+const CROWD_LINE_BENDS := [0, 3, 5, 7, 10, 13, 16, 18]
 var crowd_ground: Array = []
 func build_dressing() -> void:
 	gather_boxes(self)
 	var dressing := Dressing.new(self)
 	dressing.mark_taken()
 	var k := 0
-	for i in range(bends.size()):
+	for i in STAND_BENDS:
 		var bend: Vector2 = bends[i]
 		var side := outside_of(bend)
-		var s := bend.x-60.0
-		while s<bend.y+20.0:
+		var s := bend.x-48.0
+		while s<bend.y+12.0:
 			if stand_fits(dressing,s,side):
 				grandstand(s,side*30.0,27,5 if k%3!=1 else 6,STAND_TEAL if k%2==0 else STAND_PINK,k%3==1,true)
 				dressing.claim(dressing.frame(s,side*34.5),Vector2(5.0,14.0))
 				k += 1
-			s += 30.0
-	# A pair of stands about every 400 m down the straights, on whichever side has room.
-	for i in range(bends.size()):
-		var to: float = bends[i+1].x-120.0 if i+1<bends.size() else length_m-400.0
-		var s: float = bends[i].y+80.0
-		while s<to:
-			for side: float in [-1.0,1.0]:
-				if stand_fits(dressing,s,side) and stand_fits(dressing,s+30.0,side):
-					for step in range(2):
-						grandstand(s+step*30.0,side*30.0,27,5,STAND_TEAL if k%2==0 else STAND_PINK,step==0,true)
-						dressing.claim(dressing.frame(s+step*30.0,side*34.5),Vector2(5.0,14.0))
-						k += 1
-					break
-			s += 400.0
+			s += 32.0
 	gather_boxes(self)
 	dressing = Dressing.new(self)
 	dressing.mark_taken()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2023
-	# Fans on the open lots outside the slower bends, on the first 200 m of each at most.
-	for i in range(bends.size()):
-		if BRAKING.has(i): continue
+	# Fans on the open lots outside the main non-braking viewing bends.
+	for i in CROWD_SLOPE_BENDS:
 		var bend: Vector2 = bends[i]
-		var slope := dressing.hillside_crowd(bend.x-60.0,minf(bend.y+20.0,bend.x+140.0),outside_of(bend),rng,lot_open)
+		var slope := dressing.hillside_crowd(bend.x-50.0,minf(bend.y+15.0,bend.x+130.0),outside_of(bend),rng,lot_open)
 		if not slope.is_empty(): crowd_ground.append(slope)
-	# Crowds along both walls on the way into every bend.
-	for i in range(bends.size()):
-		var from := bends[i].x-150.0
+	# Crowds along both walls approaching the main braking and viewing bends.
+	for i in CROWD_LINE_BENDS:
+		var from := bends[i].x-140.0
 		if i>0: from = maxf(bends[i-1].y+20.0,from)
 		if bends[i].x-from<=50.0: continue
 		for side: float in [-1.0,1.0]:
 			dressing.crowd_line(from,bends[i].x-10.0,side,rng,lot_open)
 	dressing.villages(rng,lot_open,Color("#f1ede4"),STAND_TEAL)
-	dressing.fill_infield(2024,lot_open,Color("#f1ede4"),STAND_TEAL)
 
 # Whether a stand with its front lane 30 m out at station s on a side has room and level ground.
 func stand_fits(dressing: Dressing, s: float, side: float) -> bool:
 	var place := dressing.frame(s,side*34.5)
 	return lot_open(place.origin) and dressing.allowed(s,side*34.5,place,Vector2(5.0,14.0)) and dressing.level_enough(s,side*30.0,12.0)
 
-# Whether a piece of the dressing may stand at this ground point: clear of every building and
-# every ramp.
+# Whether a piece of the dressing may stand at this ground point: clear of every building, ramp,
+# and the MIA Marina.
 func lot_open(location: Vector3) -> bool:
 	var at := flat(location)
-	return not in_building(at,6.0) and not under_ramp(at,6.0)
+	return not in_building(at,6.0) and not under_ramp(at,6.0) and not in_marina(at,8.0)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:
