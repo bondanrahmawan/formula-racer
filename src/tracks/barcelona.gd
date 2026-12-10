@@ -1,4 +1,4 @@
-extends "res://src/tracks/hill_track.gd"
+extends "res://src/tracks/mapped_city.gd"
 
 # Circuit de Barcelona-Catalunya, Montmeló: projected longitude/latitude in metres, rotated to put the start/finish straight along -Z.
 # https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/es-1991.geojson
@@ -82,15 +82,24 @@ const BENDS := [
 ]
 const BRAKING := [0, 3, 4, 6, 9, 11]
 
+const Map := preload("res://src/tracks/barcelona_map.gd")
+# Wall colours of the mapped buildings: warm Catalan stucco/cream, concrete pit & industrial halls,
+# dark glass hospitality lounges (VIP Rooftop, Pit Lane Lounge, Panorama Village), and Catalan
+# terracotta-red grandstand structures.
+const FACADES := [Color("#e4dcc8"),Color("#cbc7be"),Color("#4b5863"),Color("#b84738")]
+
 func build_layout() -> void:
 	# True north on the game plane, from fitting the map to its surveyed route.
 	north = Vector2(0.533,0.846)
-	land_tint = Color("#6a7050")
+	land_tint = Color("#717552")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 25.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
 	setup_wing = 9
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	# Real 2023+ Formula 1 sectors: Sector 1 ends after Turn 3 approaching Turn 4,
+	# Sector 2 ends on the back straight entering Turn 10 (La Caixa).
+	sector_splits = Vector2(bends[3].x-50.0-LINE,bends[9].x-60.0-LINE)/length_m
 	# The pit lane leaves the road before Turn 14 and rejoins before Turn 1, on the right of the
 	# start straight, as OpenStreetMap shows it. Its entry road runs about 270 m before the lane
 	# proper, where the speed limit starts.
@@ -100,6 +109,14 @@ func build_layout() -> void:
 	pit_box_from = -150.0
 	# The profile's mean height, about 127 m, thins the air.
 	apply_profile(PROFILE,LAP_METRES)
+	# Localized real-life corner camber on Barcelona's high-speed right-handers: Turn 3 sweeping
+	# arc, Turn 9 (Campsa), Turn 12 Stadium sweep, and Turn 14 onto the main straight.
+	apply_banking([
+		[bends[2].x,bends[2].y,3.5],
+		[bends[8].x,bends[8].y,3.5],
+		[bends[11].x,bends[11].y,3.0],
+		[bends[13].x,bends[13].y,2.5]
+	],40.0)
 	# The sprint ends after Turn 4, where the first timing sector ends.
 	sprint_finish = bends[3].y+50
 
@@ -111,15 +128,88 @@ func _init() -> void:
 	terrain_margin = 5.0
 	embankment_width = 32.0
 	embankment_most = 36.0
-	# Dry Mediterranean grass.
-	grass_color = Color("#a29665")
-	verge_color = Color("#929758")
+	upland_rise = 0.0
+	# Dry Mediterranean / Catalan hillside grass and Barcelona's iconic red-and-yellow kerbs.
+	grass_color = Color("#a49764")
+	verge_color = Color("#94985a")
+	curb_light = Color("#e8c52c")
+	curb_dark = Color("#c82e29")
 
-# Gravel outside Turns 1, 3, 4, 5, 9 and 10.
+func build_rolling_heights() -> void:
+	super.build_rolling_heights()
+	apply_dem_hills()
+
+# Blends the surrounding terrain (beyond 55 m from any part of the road) into the real-world
+# EU-DEM 25 m Montmeló / Vallès heightfield from barcelona_map.gd, while preserving road
+# clearance and smooth embankments. Zero runtime cost: bakes directly into the terrain grid.
+func apply_dem_hills() -> void:
+	var count := hill_heights.size()
+	var road_dist := PackedFloat32Array()
+	road_dist.resize(count)
+	road_dist.fill(180.0)
+	var ceiling := PackedFloat32Array()
+	ceiling.resize(count)
+	ceiling.fill(INF)
+	var radius := ceili(180.0/grid_spacing)
+	var stride := maxi(1,floori(grid_spacing/STEP))
+	for i in range(0,centres.size()-1,stride):
+		var p := centres[i]
+		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
+		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
+		var clearance := verge+grid_spacing*sqrt(2.0)
+		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
+			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
+				var d := cell.distance_to(Vector2(x,z))*grid_spacing
+				if d>180.0: continue
+				var k := z*hill_columns+x
+				if d<road_dist[k]: road_dist[k] = d
+				var lim := p.y+maxf(0.0,d-clearance)*terrain_clearance_grade-0.35
+				if lim<ceiling[k]: ceiling[k] = lim
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var k := z*hill_columns+x
+			var w := smoothstep(55.0,165.0,road_dist[k])
+			if w<=0.0: continue
+			var at := hill_origin+Vector2(x,z)*grid_spacing
+			var dem_y := sample_dem(at/plan_scale)
+			var blended := lerpf(hill_heights[k],dem_y,w)
+			hill_heights[k] = minf(blended,ceiling[k])
+
+func sample_dem(plan_pos: Vector2) -> float:
+	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
+	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
+	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
+	var fx := clampf(uv.x-x,0.0,1.0)
+	var fz := clampf(uv.y-z,0.0,1.0)
+	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
+	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
+	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
+	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
+	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
+
+# Outside run-off at Turns 1, 2, 3, 4, 5, 9, 10, 12 and 14.
 func has_outside_runoff(s: float) -> bool:
-	for i in [0, 2, 3, 4, 8, 9]:
+	for i in [0, 1, 2, 3, 4, 8, 9, 11, 13]:
 		if s>=bends[i].x-12 and s<bends[i].y+10: return true
 	return false
+
+# Barcelona mixes deep gravel traps (Turns 1, 3, 4, 5, 9, 12) with paved asphalt run-off at
+# the Turn 1/2 chicane exit, Turn 10 (La Caixa) hairpin, and Turn 14 final corner.
+func runoff_paved_at(s: float) -> bool:
+	var at := fposmod(s,length_m)
+	for i in [1, 9, 13]:
+		if at>=bends[i].x-14 and at<=bends[i].y+12: return true
+	return false
+
+# Catalan red-and-yellow striped tarmac run-off aprons on the paved zones.
+const APRON_RED := Color("#b8322b")
+const APRON_YELLOW := Color("#d8b228")
+func runoff_color_at(s: float) -> Color:
+	var at := fposmod(s,length_m)
+	for i in [1, 9, 13]:
+		if at>=bends[i].x-14 and at<=bends[i].y+12:
+			return APRON_RED if posmod(floori(at/9.0),2)==0 else APRON_YELLOW
+	return super.runoff_color_at(s)
 
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+260 or s>length_m-320 or in_landmark_zone(s,side)
@@ -127,6 +217,8 @@ func tree_excluded(s: float,side: float) -> bool:
 func build_scenery() -> void:
 	build_start_bridge("C A T A L U N Y A")
 	build_corner_boards(BENDS,BRAKING)
+	build_buildings(Map.FOOTPRINTS,FACADES)
+	taken_ground.append_array(building_rects)
 	# Pit garages on the right of the start straight and the main grandstand on the left.
 	build_pit_garages(Color("#b3302c"))
 	# A large screen beyond the outside of Turn 1 marks the end of the main straight.
@@ -134,19 +226,17 @@ func build_scenery() -> void:
 	for section in range(7):
 		grandstand(LINE-130+section*29,-18,27.5,7,Color("#c9a13a"),true)
 	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
-	# Stands outside Turn 1, Turn 4, Turn 5 and Turn 10.
+	# Stands outside Turn 1, Turn 4, Turn 5 and Turn 10 (skipping any spot occupied by OSM buildings).
 	for bend_index in [0, 3, 4, 9]:
 		var corner: Vector2 = bends[bend_index]
 		var middle := (corner.x+corner.y)*0.5
 		var outside := outside_of(corner)
-		grandstand(middle,outside*32,30,5,Color("#b3302c"),false,true)
+		var front := verge_floor(middle,outside*32)
+		if not in_building(flat(front),6.0):
+			grandstand(middle,outside*32,30,5,Color("#b3302c"),false,true)
 		crowd_spots.append(verge_floor(middle,outside*36)+Vector3.UP*3.0)
+	build_landmarks()
 	build_hillsides()
-	# Tall covered stands round the lap, before the rest of the dressing takes the ground.
-	gather_boxes(self)
-	var stands := Dressing.new(self)
-	stands.mark_taken()
-	stands.tall_stands(dressing_open,[STAND_RED,STAND_GOLD])
 	build_dressing()
 	# Belts of stone pine and holm oak behind the tyre walls and farther out on the slopes, so
 	# trees stand against the sky all round the lap.
@@ -154,11 +244,64 @@ func build_scenery() -> void:
 	var belts := Dressing.new(self)
 	belts.mark_taken()
 	belts.tree_belts(1995,[Vector2(35.0,55.0),Vector2(75.0,105.0)],{"stone_pine":0.6,"broadleaf":0.4},dressing_open,28.0)
-	# Stone pine and holm oak on the slopes around the circuit.
+	# Stone pine, holm oak and Mediterranean palms on the slopes around the circuit.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1991
 	tree_mix = {"stone_pine":0.58,"broadleaf":0.36,"palm":0.06}
 	build_forest(rng,545)
+
+# Signature batched Circuit de Barcelona-Catalunya landmarks (zero extra draw calls via SceneryBatch):
+# - Race Control Tower beside the Pit Building on the start/finish straight
+# - Iconic red-and-white Catalunya timing / position scoreboard totem near Turn 1 / pit exit
+# - Overhead pedestrian / sponsor bridges across the main straight and the back straight
+func build_landmarks() -> void:
+	var paint := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var flat_shade := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Race Control Tower overlooking the start/finish line and pit lane.
+	var cs := LINE+18.0
+	var cf := forest_floor(road(cs,31.0))
+	if clear_of_road(cf,22.0):
+		var cb := Basis(Vector3.UP,atan2(-direction(cs).x,-direction(cs).z))
+		scenery.add_box(Vector3(7.5,14.0,9.0),Transform3D(cb,cf+Vector3.UP*7.0),paint,shade,true,Color("#e4dfd2"))
+		scenery.add_box(Vector3(10.2,3.6,11.0),Transform3D(cb,cf+Vector3.UP*15.2),paint,shade,false,Color("#394854"))
+		scenery.add_box(Vector3(10.8,0.65,11.6),Transform3D(cb,cf+Vector3.UP*17.3),paint,shade,false,STAND_RED)
+		scenery.add_box(Vector3(8.0,0.6,9.5),Transform3D(cb,cf+Vector3.UP*10.4),paint,flat_shade,false,STAND_GOLD)
+		scenery.add_box(Vector3(0.35,6.5,0.35),Transform3D(cb,cf+Vector3.UP*20.8),paint,flat_shade,false,Color("#d0cdc4"))
+	# Iconic red-and-white Catalunya timing scoreboard tower on the inside right approaching Turn 1.
+	var ts := bends[0].x-85.0
+	var tf := forest_floor(road(ts,27.0))
+	if clear_of_road(tf,20.0):
+		var tb := Basis(Vector3.UP,atan2(-direction(ts).x,-direction(ts).z))
+		scenery.add_box(Vector3(3.4,18.0,3.4),Transform3D(tb,tf+Vector3.UP*9.0),paint,shade,true,Color("#eceae2"))
+		for band in range(3):
+			scenery.add_box(Vector3(3.6,2.2,3.6),Transform3D(tb,tf+Vector3.UP*(4.0+band*5.4)),paint,flat_shade,false,STAND_RED)
+		for face: float in [-1.75,1.75]:
+			scenery.add_box(Vector3(2.4,13.5,0.1),Transform3D(tb,tf+Vector3.UP*10.5+tb*Vector3(0,0,face)),paint,flat_shade,false,Color("#1e2328"))
+		scenery.add_box(Vector3(4.0,0.8,4.0),Transform3D(tb,tf+Vector3.UP*18.4),paint,shade,false,STAND_RED)
+		scenery.add_box(Vector3(0.28,5.0,0.28),Transform3D(tb,tf+Vector3.UP*21.3),paint,flat_shade,false,Color("#eceae2"))
+	# Overhead pedestrian / sponsor bridges across the main straight (before Turn 1) and back
+	# straight (between Turn 9 Campsa and Turn 10 La Caixa).
+	for site: Array in [[bends[0].x-240.0,Color("#e8e4da"),STAND_RED],[bends[9].x-240.0,Color("#3c4b57"),STAND_GOLD]]:
+		var bs: float = site[0]
+		var span_c: Color = site[1]
+		var stripe_c: Color = site[2]
+		var mid := road(bs)
+		var right := across(bs)
+		var along := direction(bs)
+		along.y = 0.0
+		along = along.normalized()
+		var basis := Basis(right,Vector3.UP,-along)
+		var deck_y := mid.y+6.8
+		var half_span := BARRIER+2.5
+		for side: float in [-1.0,1.0]:
+			var foot := forest_floor(mid+right*side*half_span)
+			var ph := maxf(2.0,deck_y+1.4-foot.y)
+			scenery.add_box(Vector3(1.6,ph,2.4),Transform3D(basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#c7c4bc"))
+		var span_len := half_span*2.0+1.6
+		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
+		for face: float in [-1.34,1.34]:
+			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat_shade,false,stripe_c)
 
 func build_hillsides() -> void:
 	# Separate banks of seats follow the approach to the braking zones.
@@ -168,22 +311,10 @@ func build_hillsides() -> void:
 		for offset: float in [-72.0,-41.0]:
 			var s := bend.x+offset
 			var lane := side*34.0
-			if not clear_of_road(road(s,lane),29.0) or in_pits(road(s,lane),12.0): continue
+			var p := road(s,lane)
+			if not clear_of_road(p,29.0) or in_pits(p,12.0) or in_building(flat(p),8.0): continue
 			grandstand(s,lane,26,5,Color("#d6a338"),index==9,true)
 			crowd_spots.append(verge_floor(s,lane)+Vector3.UP*3.0)
-	# Flat-roofed hospitality suites beyond the stands, with the ridge at Turn 9 left open.
-	var suites := Town.new(self,1992)
-	suites.wall_colours = [Color("#e9e3d4"),Color("#d4c6ae"),Color("#f0eee2")]
-	suites.floors = Vector2i(2,3)
-	suites.pitched_share = 0.0
-	suites.tall_share = 0.0
-	for index: int in [0,3,9]:
-		var bend := bends[index]
-		for offset: float in [-91.0,-49.0,-7.0]:
-			var s := bend.x+offset
-			var p := road(s,outside_of(bend)*78.0)
-			if not in_pits(p,20.0):
-				suites.plot(Vector2(p.x,p.z),14.0,22.0,atan2(-direction(s).x,-direction(s).z))
 	for index: int in [2,5,8,11]:
 		var bend := bends[index]
 		var side := outside_of(bend)
@@ -195,10 +326,9 @@ func build_hillsides() -> void:
 	build_outcrops()
 
 # Race-weekend dressing (dressing.gd), not from the map: more stands round the outside of the
-# braking corners, fans on the grass banks, walls with boards down the main straight, crowds on
-# the way into the braking corners, and villages of tents, low buildings and parked cars. The
-# banks with planted hedges and limestone shelves (Turns 3, 6, 9 and 13) get no fans: the shelves
-# are drawn as instances, which mark_taken() does not see.
+# braking corners, fans on the grass banks, walls with boards down the main straight, and crowds
+# on the way into the braking corners. Generic infield lots and villages are omitted now that real
+# OSM paddock, grandstand and Montmeló buildings populate the terrain.
 const Dressing := preload("res://src/tracks/dressing.gd")
 const STAND_GOLD := Color("#c9a13a")
 const STAND_RED := Color("#b3302c")
@@ -213,9 +343,9 @@ func build_dressing() -> void:
 		var s := bend.x-60.0
 		var k := 0
 		while s<bend.y+20.0:
-			# Each stand's footprint: rows reaching about 9 m back from 30 m out, 27 m long.
+			var front := verge_floor(s,side*30.0)
 			var place := dressing.frame(s,side*34.5)
-			if dressing.allowed(s,side*34.5,place,Vector2(5.0,14.0)) and dressing.level_enough(s,side*30.0,12.0):
+			if not in_building(flat(front),8.0) and dressing.allowed(s,side*34.5,place,Vector2(5.0,14.0)) and dressing.level_enough(s,side*30.0,12.0):
 				grandstand(s,side*30.0,27,6 if k%3==1 else 5,STAND_RED if k%2==0 else STAND_GOLD,k%3==1,true)
 				dressing.claim(place,Vector2(5.0,14.0))
 			s += 30.0
@@ -234,17 +364,15 @@ func build_dressing() -> void:
 	# The long straights have walls on both sides.
 	for straight: Array in dressing.wall_straights():
 		if straight[1]-straight[0]>600.0: dressing.wall_run(straight[0],straight[1],-straight[2])
-	# Crowds along both sides on the way into each braking corner and the last chicane.
+	# Crowds along both sides on the way into each braking corner and the last corner approach.
 	for i: int in BRAKING+[12]:
 		var from := bends[i].x-150.0
 		if i>0: from = maxf(bends[i-1].y+20.0,from)
 		for side: float in [-1.0,1.0]:
 			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
-	dressing.villages(rng,tree_allowed,Color("#e9e3d4"),STAND_RED)
-	dressing.fill_infield(1994,tree_allowed,Color("#e9e3d4"),STAND_RED)
 
 func tree_allowed(location: Vector3) -> bool:
-	return not Dressing.in_crowd(crowd_ground,Vector2(location.x,location.z))
+	return not in_building(flat(location),4.0) and not Dressing.in_crowd(crowd_ground,flat(location))
 
 # Ground the hedges, the stone pines planted with them and the limestone outcrops keep: the
 # outcrops are drawn as instances and the planted rows are planted last, so the dressing cannot
@@ -258,7 +386,7 @@ func keep_clear(at: Vector3) -> void:
 	kept[key].append(Vector2(at.x,at.z))
 
 # Whether a piece of the dressing may stand at this ground point: off the fans' banks and clear
-# of the hedges, planted pines and outcrops.
+# of the hedges, planted pines, mapped buildings and outcrops.
 func dressing_open(location: Vector3) -> bool:
 	if not tree_allowed(location): return false
 	var at := Vector2(location.x,location.z)
@@ -283,7 +411,7 @@ func build_outcrops() -> void:
 			var s := bend.x+floorf(k/6.0)*24.0+rng.randf_range(0.0,13.0)
 			var lane := side*rng.randf_range(35.0,39.0)
 			var p := verge_floor(s,lane)
-			if not clear_of_road(p,33.0) or in_pits(p,10.0): continue
+			if not clear_of_road(p,33.0) or in_pits(p,10.0) or in_building(flat(p),6.0): continue
 			var size := Vector3(rng.randf_range(3,6),rng.randf_range(1,3),rng.randf_range(2,4))
 			var turn := Basis(Vector3.UP,rng.randf_range(0,PI))*Basis(Vector3.RIGHT,rng.randf_range(-0.25,0.25))
 			var tint := Color("#ae906b").lerp(Color("#dac49d"),rng.randf())
