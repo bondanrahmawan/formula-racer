@@ -1,4 +1,4 @@
-extends "res://src/tracks/hill_track.gd"
+extends "res://src/tracks/mapped_city.gd"
 
 # Circuit of the Americas, Austin: projected longitude/latitude in metres, rotated to put the start/finish straight along -Z.
 # https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/us-2012.geojson
@@ -93,9 +93,14 @@ const BENDS := [
 ]
 const BRAKING := [0, 10, 11, 14, 19]
 
+const Map := preload("res://src/tracks/austin_map.gd")
+# Wall colours of the mapped buildings: Central Texas limestone/cream, modern silver-concrete
+# pit & paddock complex, dark glass/slate hospitality & amphitheater, and COTA red metal accents.
+const FACADES := [Color("#ddd4c2"),Color("#c8c9c4"),Color("#4b5968"),Color("#a83b2e")]
+
 func build_layout() -> void:
 	# True north on the game plane, from fitting the map to its surveyed route.
-	north = Vector2(-0.78,0.626)
+	north = Vector2(-0.781,0.624)
 	land_tint = Color("#7d8455")
 	city_tint = Color("#8a8f96")
 	# Typical air temperature on race day, in °C.
@@ -103,18 +108,29 @@ func build_layout() -> void:
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
 	setup_wing = 1
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	# Real Formula 1 sectors: Sector 1 ends exiting the Esses after Turn 6,
+	# Sector 2 ends exiting Turn 12 at the end of the 1 km back straight.
+	sector_splits = Vector2(bends[5].y+45.0-LINE,bends[11].y+45.0-LINE)/length_m
 	pit_from = -280.0
 	pit_to = 190.0
 	pit_box_from = -120.0
 	# The pit lane runs on the left of the start straight, inside the lap.
 	pit_side = -1.0
 	apply_profile(PROFILE,LAP_METRES)
+	# Subtle localized corner camber: positive camber at the Turn 1 crest, Turn 11 hairpin,
+	# the Turn 16-18 multi-apex sweeper, and Turn 20.
+	apply_banking([
+		[bends[0].x,bends[0].y,3.5],
+		[bends[10].x,bends[10].y,3.0],
+		[bends[15].x,bends[17].y,4.0],
+		[bends[19].x,bends[19].y,3.0]
+	],45.0)
 	# The sprint ends after the esses, beyond Turn 6.
 	sprint_finish = bends[5].y+50
 
 func _init() -> void:
-	# Rolling prairie that rises with the road to the hill at Turn 1 and eases into low hills
-	# away from it, rather than a plain below the road.
+	# Rolling Central Texas prairie that rises with the road to the hill at Turn 1 and blends
+	# into the real-world USGS 3DEP heightfield away from the track.
 	rolling_terrain = true
 	service_vehicles = true
 	grid_spacing = 12.0
@@ -122,53 +138,187 @@ func _init() -> void:
 	fill_grade = 0.2
 	embankment_width = 30.0
 	embankment_most = 44.0
-	upland_rise = 9.0
+	upland_rise = 0.0
 	upland_reach = Vector2(60.0,240.0)
 	upland_seed = 2012
-	# Dry Texas grass.
-	grass_color = Color("#8f9560")
-	verge_color = Color("#959a63")
-	# Wide asphalt run-off outside the heavy braking zones.
-	runoff_paved = true
+	# Authentic Central Texas dry prairie grass and COTA's iconic red-and-white kerbs.
+	grass_color = Color("#878f58")
+	verge_color = Color("#919860")
+	curb_light = Color("#f2f0e6")
+	curb_dark = Color("#c8282b")
 
+func build_rolling_heights() -> void:
+	super.build_rolling_heights()
+	apply_dem_hills()
+
+# Blends the surrounding terrain (beyond 55 m from any part of the road) into the real-world
+# USGS 3DEP (ned10m) Central Texas heightfield from austin_map.gd, while preserving road
+# clearance and smooth embankments. Zero runtime cost: bakes into the existing 12 m terrain grid.
+func apply_dem_hills() -> void:
+	var count := hill_heights.size()
+	var road_dist := PackedFloat32Array()
+	road_dist.resize(count)
+	road_dist.fill(180.0)
+	var ceiling := PackedFloat32Array()
+	ceiling.resize(count)
+	ceiling.fill(INF)
+	var radius := ceili(180.0/grid_spacing)
+	var stride := maxi(1,floori(grid_spacing/STEP))
+	for i in range(0,centres.size()-1,stride):
+		var p := centres[i]
+		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
+		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
+		var clearance := verge+grid_spacing*sqrt(2.0)
+		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
+			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
+				var d := cell.distance_to(Vector2(x,z))*grid_spacing
+				if d>180.0: continue
+				var k := z*hill_columns+x
+				if d<road_dist[k]: road_dist[k] = d
+				var lim := p.y+maxf(0.0,d-clearance)*terrain_clearance_grade-0.35
+				if lim<ceiling[k]: ceiling[k] = lim
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var k := z*hill_columns+x
+			var w := smoothstep(55.0,165.0,road_dist[k])
+			if w<=0.0: continue
+			var at := hill_origin+Vector2(x,z)*grid_spacing
+			var dem_y := sample_dem(at/plan_scale)
+			var blended := lerpf(hill_heights[k],dem_y,w)
+			hill_heights[k] = minf(blended,ceiling[k])
+
+func sample_dem(plan_pos: Vector2) -> float:
+	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
+	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
+	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
+	var fx := clampf(uv.x-x,0.0,1.0)
+	var fz := clampf(uv.y-z,0.0,1.0)
+	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
+	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
+	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
+	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
+	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
+
+# Outside run-off at Turn 1, the Esses, Turns 7-9, Turn 11, Turn 12, Turn 15, the Turn 17-18
+# sweeper, Turn 19 and Turn 20.
 func has_outside_runoff(s: float) -> bool:
-	for i in [0, 10, 11, 14, 18, 19]:
-		if s>=bends[i].x-12 and s<bends[i].y+10: return true
+	for i in [0, 2, 3, 4, 5, 6, 7, 8, 10, 11, 14, 16, 17, 18, 19]:
+		if s>=bends[i].x-14 and s<=bends[i].y+10: return true
 	return false
+
+# Real-life COTA mixes wide painted tarmac run-off aprons (Turn 1, the Esses, Turn 11, Turn 12,
+# Turn 15, Turn 19, Turn 20) with gravel traps at Turns 7-9 and the outer stadium sweeper.
+func runoff_paved_at(s: float) -> bool:
+	var at := fposmod(s,length_m)
+	for i in [0, 2, 3, 4, 5, 10, 11, 14, 18, 19]:
+		if at>=bends[i].x-16 and at<=bends[i].y+12: return true
+	return false
+
+# Iconic red-white-and-blue striped painted tarmac run-off aprons at COTA's signature corners.
+const APRON_RED := Color("#c8282b")
+const APRON_WHITE := Color("#f0ede4")
+const APRON_BLUE := Color("#285496")
+const APRON_COLORS := [APRON_RED, APRON_WHITE, APRON_BLUE]
+func runoff_color_at(s: float) -> Color:
+	var at := fposmod(s,length_m)
+	for i in [0, 2, 3, 4, 5, 10, 11, 14, 18, 19]:
+		if at>=bends[i].x-16 and at<=bends[i].y+12:
+			return APRON_COLORS[posmod(floori(at/7.0),3)]
+	return super.runoff_color_at(s)
 
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+220 or s>length_m-260 or in_landmark_zone(s,side)
 
-# The observation tower stands in the infield beside Turns 16 to 18: a slim core, a deck near
-# the top and a red canopy of steel tubes falling from its crown to the ground.
+# COTA's iconic 77 m Observation Tower in the infield beside Turns 16-18: batched via SceneryBatch
+# at its real-life location, with a steel elevator core, glass-and-white observation deck, and a
+# dramatic red canopy of 18 sculptural steel ribs sweeping from its crown to the ground.
 var tower_at := Vector3.INF
 func build_tower() -> void:
+	var paint := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var flat_sh := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var middle := (bends[16].x+bends[16].y)*0.5
 	var inside := -outside_of(bends[16])
-	for lane: float in [90.0,120.0,150.0,70.0]:
-		var core := landmark_block(Vector3(6,77,6),middle,inside*lane,0.0,Color("#c9ccca"),40.0)
-		if core==null: continue
-		tower_at = core.position
-		var crown := core.position+Vector3.UP*38.5
-		var deck := block(Vector3(15,4.5,15),crown-Vector3.UP*4.0,Color("#eef0ee"))
-		deck.rotation.y = core.rotation.y
-		var red := Color("#c8321f")
-		for k in range(14):
-			var angle := TAU*k/14.0
-			var foot := core.position+Vector3(cos(angle)*24.0,-38.5,sin(angle)*24.0)
-			var length := crown.distance_to(foot)
-			var tube := block(Vector3(0.7,0.7,length),(crown+foot)*0.5,red)
-			tube.look_at(foot)
-		landmark_zones.append(Vector3(middle-120.0,middle+120.0,inside))
-		return
+	# Real-life OSM tower location (-323.0, 55.0) in plan metres, right beside the Amphitheater.
+	var real_spot := Vector3(-323.0*plan_scale,0.0,55.0*plan_scale)
+	var foot := forest_floor(real_spot)
+	if not clear_of_road(foot,36.0):
+		for lane: float in [90.0,120.0,150.0,70.0]:
+			var alt := forest_floor(road(middle,inside*lane))
+			if clear_of_road(alt,36.0):
+				foot = alt
+				break
+	tower_at = foot+Vector3.UP*38.5
+	var yaw := atan2(-direction(middle).x,-direction(middle).z)
+	var tb := Basis(Vector3.UP,yaw)
+	# Plinth, slim 77 m elevator shaft, glass-and-white observation deck, and red sculptural ribs.
+	scenery.add_box(Vector3(11.0,2.4,11.0),Transform3D(tb,foot+Vector3.UP*1.2),paint,shade,true,Color("#c5c7c4"))
+	scenery.add_box(Vector3(5.8,77.0,5.8),Transform3D(tb,foot+Vector3.UP*38.5),paint,shade,true,Color("#c9ccca"))
+	var crown := foot+Vector3.UP*77.0
+	scenery.add_box(Vector3(15.5,2.2,15.5),Transform3D(tb,crown-Vector3.UP*6.0),paint,shade,false,Color("#eef0ee"))
+	scenery.add_box(Vector3(15.0,2.8,15.0),Transform3D(tb,crown-Vector3.UP*3.6),paint,flat_sh,false,Color("#364452"))
+	scenery.add_box(Vector3(16.2,1.1,16.2),Transform3D(tb,crown-Vector3.UP*1.7),paint,shade,false,Color("#f2f0e6"))
+	var red := Color("#c8282b")
+	for k in range(18):
+		var angle := TAU*k/18.0
+		var rib_foot := foot+Vector3(cos(angle)*25.0,0.0,sin(angle)*25.0)
+		var span := crown.distance_to(rib_foot)
+		var rib_basis := Basis.looking_at((rib_foot-crown).normalized(),Vector3.UP)
+		scenery.add_box(Vector3(0.68,0.68,span),Transform3D(rib_basis,(crown+rib_foot)*0.5),paint,shade,false,red)
+	landmark_zones.append(Vector3(middle-120.0,middle+120.0,inside))
+
+# Signature batched COTA landmarks (zero extra draw calls via SceneryBatch):
+# - Pit Control / Race Control Tower on pit_side (-1.0, inside left of the start straight)
+# - Iconic overhead pedestrian / sponsor bridges spanning the Esses, the 1 km back straight,
+#   and the stadium exit approaching Turn 19.
+func build_landmarks() -> void:
+	var paint := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var flat_sh := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Pit Control Tower on the pit side (left / inside of the start straight near pit exit).
+	var ts := LINE+165.0
+	var tf := forest_floor(road(ts,pit_side*34.0))
+	if clear_of_road(tf,24.0) and not in_building(flat(tf),4.0):
+		var tb := Basis(Vector3.UP,atan2(-direction(ts).x,-direction(ts).z))
+		scenery.add_box(Vector3(7.4,15.0,7.4),Transform3D(tb,tf+Vector3.UP*7.5),paint,shade,true,Color("#e4e2dc"))
+		scenery.add_box(Vector3(10.2,3.6,10.2),Transform3D(tb,tf+Vector3.UP*16.2),paint,shade,false,Color("#364452"))
+		scenery.add_box(Vector3(10.8,0.65,10.8),Transform3D(tb,tf+Vector3.UP*18.3),paint,shade,false,APRON_RED)
+		scenery.add_box(Vector3(7.8,0.75,7.8),Transform3D(tb,tf+Vector3.UP*10.5),paint,flat_sh,false,APRON_BLUE)
+	# Overhead pedestrian and sponsor bridges across the Esses, the back straight, and Turn 19.
+	for site: Array in [
+		[bends[2].y+15.0,Color("#e8e6df"),APRON_RED],
+		[bends[10].y+380.0,STAND_BLUE,APRON_RED],
+		[bends[18].x-75.0,Color("#394854"),APRON_WHITE]
+	]:
+		var bs: float = site[0]
+		var span_c: Color = site[1]
+		var stripe_c: Color = site[2]
+		var mid := road(bs)
+		var right := across(bs)
+		var along := direction(bs)
+		along.y = 0.0
+		along = along.normalized()
+		var basis := Basis(right,Vector3.UP,-along)
+		var deck_y := mid.y+6.9
+		var half_span := BARRIER+2.6
+		for side: float in [-1.0,1.0]:
+			var pfoot := forest_floor(mid+right*side*half_span)
+			var ph := maxf(2.0,deck_y+1.4-pfoot.y)
+			scenery.add_box(Vector3(1.6,ph,2.4),Transform3D(basis,pfoot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#c7c6c0"))
+		var span_len := half_span*2.0+1.6
+		scenery.add_box(Vector3(span_len,2.3,2.7),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
+		for face: float in [-1.39,1.39]:
+			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat_sh,false,stripe_c)
 
 func build_scenery() -> void:
 	build_start_bridge("A U S T I N")
 	build_corner_boards(BENDS,BRAKING)
-	# Pit garages on the left of the start straight and a grandstand on the right.
+	build_buildings(Map.FOOTPRINTS,FACADES)
+	taken_ground.append_array(building_rects)
+	# Pit garages on the left of the start straight and the covered Main Grandstand on the right.
 	build_pit_garages(Color("#2c4f8f"))
-	for section in range(5):
-		grandstand(LINE-90+section*29,18,27.5,6,Color("#a33b32"),true)
+	for section in range(6):
+		grandstand(LINE-105+section*29,18,27.5,6,STAND_RED if section%2==0 else STAND_BLUE,true)
 	crowd_spots.append(road(LINE-15,26)+Vector3.UP*3.0)
 	# Stands on the hill outside Turn 1 and around the stadium section, standing on the ground
 	# rather than at the road's height.
@@ -176,11 +326,13 @@ func build_scenery() -> void:
 		var corner: Vector2 = bends[bend_index]
 		var middle := (corner.x+corner.y)*0.5
 		var outside := outside_of(corner)
-		grandstand(middle,outside*32,32,6,Color("#2c4f8f"),false,true)
+		var spot := verge_floor(middle,outside*32)
+		if not in_building(flat(spot),8.0):
+			grandstand(middle,outside*32,32,6,STAND_BLUE,false,true)
 		crowd_spots.append(verge_floor(middle,outside*36)+Vector3.UP*3.0)
 	build_tower()
+	build_landmarks()
 	build_hillside_crowd()
-	build_amphitheatre()
 	# Tall covered stands round the lap, before the rest of the dressing takes the ground.
 	gather_boxes(self)
 	var stands := Dressing.new(self)
@@ -199,10 +351,10 @@ func build_scenery() -> void:
 	tree_mix = {"broadleaf":0.62,"conifer":0.33,"poplar":0.05}
 	build_forest(rng,250)
 
-# Race-weekend dressing (dressing.gd), not from the map: more stands round the outside of the
-# braking corners and the Esses, fans on the prairie slopes through the Esses and the stadium
-# section, walls with boards down the back straight, crowds on the way into the braking corners,
-# and villages of tents, low buildings and parked cars.
+# Race-weekend dressing (dressing.gd), not from the map: stands round the outside of the braking
+# corners and the Esses, fans on the prairie slopes through the Esses and the stadium section,
+# walls with boards down the back straight, and crowds on the way into the braking corners.
+# Generic villages and infield clutter are omitted now that real OSM buildings fill the circuit.
 const Dressing := preload("res://src/tracks/dressing.gd")
 const STAND_RED := Color("#a33b32")
 const STAND_BLUE := Color("#2c4f8f")
@@ -219,7 +371,8 @@ func build_dressing() -> void:
 		while s<bend.y+20.0:
 			# Each stand's footprint: rows reaching about 9 m back from 30 m out, 27 m long.
 			var place := dressing.frame(s,side*34.5)
-			if dressing.allowed(s,side*34.5,place,Vector2(5.0,14.0)) and dressing.level_enough(s,side*30.0,12.0):
+			var front := verge_floor(s,side*30.0)
+			if not in_building(flat(front),8.0) and dressing.allowed(s,side*34.5,place,Vector2(5.0,14.0)) and dressing.level_enough(s,side*30.0,12.0):
 				grandstand(s,side*30.0,27,6 if k%3==1 else 5,STAND_RED if k%2==0 else STAND_BLUE,k%3==1,true)
 				dressing.claim(place,Vector2(5.0,14.0))
 			s += 30.0
@@ -244,11 +397,9 @@ func build_dressing() -> void:
 		if i>0: from = maxf(bends[i-1].y+20.0,from)
 		for side: float in [-1.0,1.0]:
 			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
-	dressing.villages(rng,tree_allowed,Color("#ece5d6"),STAND_BLUE)
-	dressing.fill_infield(2014,tree_allowed,Color("#ece5d6"),STAND_BLUE)
 
 func tree_allowed(location: Vector3) -> bool:
-	return not Dressing.in_crowd(crowd_ground,Vector2(location.x,location.z))
+	return not in_building(flat(location),4.0) and not Dressing.in_crowd(crowd_ground,flat(location))
 
 const SHIRTS := [Color("#d24a3a"),Color("#f0eee6"),Color("#2f5d9c"),Color("#f2a33a"),Color("#3b3b3f"),
 	Color("#5aa06a"),Color("#e7d36b"),Color("#9c4f8e")]
@@ -262,7 +413,7 @@ func build_hillside_crowd() -> void:
 	rng.seed = 1999
 	var canvas := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	var flat := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var flat_sh := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var hairpin: Vector2 = bends[0]
 	var middle := (hairpin.x+hairpin.y)*0.5
 	var outside := outside_of(hairpin)
@@ -271,10 +422,10 @@ func build_hillside_crowd() -> void:
 			var s := middle-120.0+k*5.6+rng.randf_range(-1.8,1.8)
 			var lane := outside*(54.0+row*5.6+rng.randf_range(-1.8,1.8))
 			var foot := forest_floor(road(s,lane))
-			if not clear_of_road(foot,46.0) or rng.randf()<0.2: continue
+			if not clear_of_road(foot,46.0) or in_building(flat(foot),4.0) or rng.randf()<0.2: continue
 			var turn := Basis(Vector3.UP,atan2(-direction(s).x,-direction(s).z)+rng.randf_range(-0.4,0.4))
 			var blanket: Color = BLANKETS[rng.randi_range(0,BLANKETS.size()-1)]
-			scenery.add_box(Vector3(2.0,0.06,2.6),Transform3D(turn,foot+Vector3.UP*0.04),canvas,flat,false,blanket,true)
+			scenery.add_box(Vector3(2.0,0.06,2.6),Transform3D(turn,foot+Vector3.UP*0.04),canvas,flat_sh,false,blanket,true)
 			for person in range(rng.randi_range(2,4)):
 				var standing := rng.randf()<0.25
 				var height := 1.7 if standing else 0.95
@@ -287,69 +438,8 @@ func build_hillside_crowd() -> void:
 				scenery.add_box(Vector3(3.2,0.12,3.2),Transform3D(turn,foot+Vector3.UP*2.7+turn*Vector3(0,0,-2.4)),canvas,shade,false,top)
 				for corner: Vector2 in [Vector2(-1.5,-1.5),Vector2(1.5,-1.5),Vector2(-1.5,1.5),Vector2(1.5,1.5)]:
 					var leg := foot+turn*Vector3(corner.x,0,corner.y-2.4)
-					scenery.add_box(Vector3(0.07,2.7,0.07),Transform3D(Basis.IDENTITY,leg+Vector3.UP*1.35),canvas,flat,false,Color("#bfc3c4"))
+					scenery.add_box(Vector3(0.07,2.7,0.07),Transform3D(Basis.IDENTITY,leg+Vector3.UP*1.35),canvas,flat_sh,false,Color("#bfc3c4"))
 	landmark_zones.append(Vector3(middle-130.0,middle+60.0,outside))
-
-# The amphitheatre in the infield near the tower: a white sail of a canopy over the stage and a
-# bowl of terraced seats rising away from it, its back to the nearest road.
-func build_amphitheatre() -> void:
-	var sweep: Vector2 = bends[16]
-	var middle := (sweep.x+sweep.y)*0.5
-	var inside := -outside_of(bends[16])
-	for offset: float in [-190.0,190.0,-260.0,260.0,-130.0]:
-		for lane: float in [150.0,190.0,120.0,230.0]:
-			var s := middle+offset
-			var centre := forest_floor(road(s,inside*lane))
-			if not clear_of_road(centre,72.0): continue
-			if tower_at!=Vector3.INF and Vector2(tower_at.x-centre.x,tower_at.z-centre.z).length()<95.0: continue
-			lay_amphitheatre(s,centre,inside)
-			landmark_zones.append(Vector3(s-90.0,s+90.0,inside))
-			return
-
-var amphitheatre_at := Vector3.INF
-func lay_amphitheatre(s: float, centre: Vector3, inside: float) -> void:
-	amphitheatre_at = centre
-	var canvas := material(Color.WHITE)
-	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	var flat := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# The bowl opens toward the road: the stage's back is to it.
-	var away := across(s)*inside
-	away = Vector3(away.x,0,away.z).normalized()
-	var facing := Basis.looking_at(-away,Vector3.UP)
-	var floor := centre.y
-	# Stage, back wall and a canopy tilted up toward the seats on four masts.
-	scenery.add_box(Vector3(24,1.6,12),Transform3D(facing,centre+Vector3.UP*0.8),canvas,shade,true,Color("#4a4c50"))
-	scenery.add_box(Vector3(26,9,0.8),Transform3D(facing,centre+Vector3.UP*4.5-away*6.4),canvas,shade,true,Color("#2b2d31"))
-	scenery.add_box(Vector3(34,0.5,24),Transform3D(facing*Basis(Vector3.RIGHT,-0.16),centre+Vector3.UP*15.0+away*3.0),canvas,shade,false,Color("#f4f4f1"))
-	for corner: Vector2 in [Vector2(-15,-8),Vector2(15,-8),Vector2(-15,13),Vector2(15,13)]:
-		var mast := centre+facing.x*corner.x+away*corner.y
-		var height := 13.6+corner.y*0.16
-		scenery.add_box(Vector3(0.6,height,0.6),Transform3D(Basis.IDENTITY,mast+Vector3.UP*height*0.5),canvas,shade,true,Color("#d9dcdc"))
-	# Grassed terraces in arcs round the stage, each one stepping up from the last and resting on
-	# the ground, with a coloured lip of seats, and a grass bank behind the last.
-	var turf := grass_color.lightened(0.08)
-	for row in range(11):
-		var radius := 24.0+row*3.2
-		var segments := ceili(radius*2.4/4.0)
-		for k in range(segments+1):
-			var angle := lerpf(-1.2,1.2,float(k)/segments)
-			var outward := away.rotated(Vector3.UP,angle)
-			var spot := centre+outward*radius
-			var ground := forest_floor(spot).y
-			var top := maxf(floor+0.6+minf(row,9)*0.55,ground+0.4)
-			var turn := Basis.looking_at(-outward,Vector3.UP)
-			var width := radius*2.4/segments
-			if row==10:
-				# The bank falls from the top terrace to the ground at about 1 in 2.5.
-				var rise := maxf(top-ground,0.5)
-				var tilt := atan2(rise,rise*2.5)
-				var run := rise*2.5
-				var middle_bank := Vector3(spot.x,top-rise*0.5,spot.z)+outward*(run*0.5-1.6)
-				scenery.add_box(Vector3(width+0.6,0.8,sqrt(rise*rise+run*run)),Transform3D(turn*Basis(Vector3.RIGHT,tilt),middle_bank),canvas,shade,false,turf)
-				continue
-			var depth := top-ground+1.0
-			scenery.add_box(Vector3(width+0.3,depth,3.2),Transform3D(turn,Vector3(spot.x,top-depth*0.5,spot.z)),canvas,shade,true,turf)
-			scenery.add_box(Vector3(width,0.45,0.8),Transform3D(turn,Vector3(spot.x,top+0.22,spot.z)-outward*0.6),canvas,flat,false,Color("#a33b32") if row%3!=1 else Color("#2c4f8f"),true)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:
