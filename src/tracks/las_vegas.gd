@@ -71,21 +71,23 @@ const BRAKING := [0, 4, 6, 8, 11, 13]
 # Concrete walls line the streets this far from the centreline, with catch fences this tall.
 const WALL := 12.0
 const FENCE_HEIGHT := 3.5
-const Buildings := preload("res://src/tracks/las_vegas_buildings.gd")
+const Map := preload("res://src/tracks/las_vegas_map.gd")
 const SPHERE_SHADER := preload("res://src/tracks/sphere_display.gdshader")
-# Wall colours of the buildings, which Buildings.FOOTPRINTS index: cream, sand, white and grey
+# Wall colours of the buildings, which Map.FOOTPRINTS index: cream, sand, white and grey
 # stucco; the gold glass of Wynn, Encore, the Mirage and Trump; the blue glass of the
 # Cosmopolitan and its neighbours; the green glass of the MGM Grand; the pink and coral of the
 # Flamingo and Treasure Island; and dark glass.
 const FACADES := [Color("#e3d7c1"),Color("#cdbb98"),Color("#ece8df"),Color("#b4b0a8"),Color("#a98450"),
 	Color("#5d7d98"),Color("#4a7f66"),Color("#d39a84"),Color("#3f4a55")]
-# The Sphere, the Eiffel Tower of the Paris resort at half the real one's size, and the Paris
-# resort's balloon sign, in the same plan metres as POINTS.
+# The Sphere, the Eiffel Tower of the Paris resort at half the real one's size, the Paris
+# resort's balloon sign, Bellagio Fountains lake and the High Roller wheel, in plan metres.
 const SPHERE_AT := Vector2(-894.8,-942.8)
 const SPHERE_RADIUS := 78.5
 const SPHERE_HEIGHT := 112.0
 const EIFFEL_AT := Vector2(-922.2,390.7)
 const BALLOON_AT := Vector2(-872.4,496.9)
+const BELLAGIO_AT := Vector2(-1058.0,468.0)
+const HIGH_ROLLER_AT := Vector2(-1039.0,-291.0)
 
 func build_layout() -> void:
 	# True north on the game plane, from fitting the map to its surveyed route.
@@ -97,6 +99,9 @@ func build_layout() -> void:
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
 	setup_wing = 1
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	# Real Formula 1 sectors: Sector 1 ends exiting Turn 5 onto Koval Lane; Sector 2 ends on the
+	# Las Vegas Strip entering the Turn 14-16 chicane.
+	sector_splits = Vector2(bends[4].y+60.0-LINE,bends[13].x-80.0-LINE)/length_m
 	# The pit lane leaves the road at Turn 17 and runs on the left of the start straight, in front
 	# of the Grand Prix Plaza, as OpenStreetMap shows it: it is about 12 m from the centreline along
 	# the straight. The real lane rejoins after Turn 1, but a lane beside the road cannot follow
@@ -106,6 +111,12 @@ func build_layout() -> void:
 	pit_box_from = -130.0
 	pit_side = -1.0
 	apply_profile(PROFILE,LAP_METRES)
+	# Subtle localized corner camber on the fast sweeping bends without lifting street walls.
+	apply_banking([
+		[bends[2].x,bends[3].y,2.0],
+		[bends[11].x,bends[11].y,2.2],
+		[bends[16].x,bends[16].y,1.8]
+	],40.0)
 	# The Grand Prix runs late at night under floodlights and the lights of the Strip.
 	night_race = true
 	# The sprint ends after Turn 5.
@@ -115,11 +126,15 @@ func _init() -> void:
 	# Car parks, paving and desert dust between the resorts.
 	grass_color = Color("#8a857c")
 	verge_color = Color("#938e86")
+	# Authentic Las Vegas night-race high-contrast white and crimson-red kerbs.
+	curb_light = Color("#f0ece4")
+	curb_dark = Color("#c8102e")
 	# Level city ground around the circuit, not a hillside: it eases between the road's own
-	# heights (build_rolling_heights).
+	# heights (build_rolling_heights) and blends into the Las Vegas Valley USGS NED 10 m DEM.
 	hillside_grade = 0.0
 	rolling_terrain = true
 	grid_spacing = 12.0
+	terrain_clearance_grade = 0.3
 	embankment_width = 28.0
 	embankment_most = 34.0
 	# The escape roads are asphalt.
@@ -163,23 +178,96 @@ func build_rolling_heights() -> void:
 				var distance := (hill_origin+Vector2(x,z)*grid_spacing).distance_to(Vector2(p.x,p.z))
 				var k := z*hill_columns+x
 				hill_heights[k] = minf(hill_heights[k],p.y-GROUND_BELOW+maxf(0.0,distance-clearance)*0.3)
+	apply_dem_hills()
 
-# Paved escape roads beyond the heavy braking zones of Turn 1, Turn 5, Turn 12 and Turn 14; their
-# real extent was not checked.
+# Blends the surrounding Las Vegas Valley ground (beyond 55 m from any part of the road) into the
+# real-world USGS NED 10 m heightfield from las_vegas_map.gd while preserving road clearance.
+func apply_dem_hills() -> void:
+	var count := hill_heights.size()
+	var road_dist := PackedFloat32Array()
+	road_dist.resize(count)
+	road_dist.fill(180.0)
+	var ceiling := PackedFloat32Array()
+	ceiling.resize(count)
+	ceiling.fill(INF)
+	var radius := ceili(180.0/grid_spacing)
+	var stride := maxi(1,floori(grid_spacing/STEP))
+	for i in range(0,centres.size()-1,stride):
+		var p := centres[i]
+		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
+		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
+		var clearance := verge+grid_spacing*sqrt(2.0)
+		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
+			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
+				var d := cell.distance_to(Vector2(x,z))*grid_spacing
+				if d>180.0: continue
+				var k := z*hill_columns+x
+				if d<road_dist[k]: road_dist[k] = d
+				var lim := p.y+maxf(0.0,d-clearance)*terrain_clearance_grade-GROUND_BELOW
+				if lim<ceiling[k]: ceiling[k] = lim
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var k := z*hill_columns+x
+			var w := smoothstep(55.0,165.0,road_dist[k])
+			if w<=0.0: continue
+			var at := hill_origin+Vector2(x,z)*grid_spacing
+			var dem_y := sample_dem(at/plan_scale)-GROUND_BELOW
+			var blended := lerpf(hill_heights[k],dem_y,w)
+			hill_heights[k] = minf(blended,ceiling[k])
+
+func sample_dem(plan_pos: Vector2) -> float:
+	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
+	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
+	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
+	var fx := clampf(uv.x-x,0.0,1.0)
+	var fz := clampf(uv.y-z,0.0,1.0)
+	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
+	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
+	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
+	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
+	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
+
+# Paved escape roads beyond the heavy braking zones of Turn 1, Turn 5, Turn 12 and Turn 14.
 func has_outside_runoff(s: float) -> bool:
 	for i in [0, 4, 11, 13]:
 		if s>=bends[i].x-12 and s<bends[i].y+10: return true
 	return false
+
+func runoff_paved_at(_s: float) -> bool:
+	return true
+
+# Signature Las Vegas street-circuit painted tarmac run-off aprons at heavy braking zones.
+const APRON_RED := Color("#c8102e")
+const APRON_GOLD := Color("#d4a017")
+const APRON_SLATE := Color("#303540")
+func runoff_color_at(s: float) -> Color:
+	var at := fposmod(s,length_m)
+	var stripe := posmod(floori(at/7.5),2)==0
+	if at>=bends[0].x-14 and at<=bends[0].y+12:
+		return APRON_RED if stripe else APRON_SLATE
+	if at>=bends[4].x-14 and at<=bends[4].y+12:
+		return APRON_GOLD if stripe else APRON_SLATE
+	if at>=bends[11].x-14 and at<=bends[11].y+12:
+		return APRON_RED if stripe else APRON_GOLD
+	if at>=bends[13].x-14 and at<=bends[15].y+12:
+		return APRON_RED if stripe else APRON_SLATE
+	return APRON_SLATE
 
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+230 or s>length_m-260 or in_landmark_zone(s,side)
 
 func tree_allowed(location: Vector3) -> bool:
 	var at := Vector2(location.x,location.z)
-	return not in_building(at,4.0) and not Dressing.in_crowd(crowd_ground,at)
+	if in_building(at,4.0) or Dressing.in_crowd(crowd_ground,at): return false
+	# Keep palms along the Strip, Koval Lane and resort boulevards rather than empty outer desert.
+	return not clear_of_road(location,180.0)
 
 func town_allowed(location: Vector3) -> bool:
-	return not in_building(Vector2(location.x,location.z),8.0)
+	var at := Vector2(location.x,location.z)
+	if in_building(at,12.0): return false
+	# Keep generic low-rise filler strictly in trackside gaps between resorts; the 260 OSM
+	# resort footprints and city.skyline carry the mid-range and distant Las Vegas skyline.
+	return not clear_of_road(location,280.0)
 
 # Concrete walls stand where the tyre walls would on a permanent circuit.
 func build_barriers() -> void:
@@ -189,10 +277,11 @@ func build_scenery() -> void:
 	build_start_bridge("L A S   V E G A S")
 	build_corner_boards(BENDS,BRAKING)
 	build_concrete_walls(WALL,FENCE_HEIGHT)
-	build_buildings(Buildings.FOOTPRINTS,FACADES)
+	build_buildings(Map.FOOTPRINTS,FACADES)
 	build_sphere()
 	build_eiffel_tower()
 	build_balloon()
+	build_landmarks()
 	taken_ground.append_array(building_rects)
 	# Pit garages on the left of the start straight, in front of the Grand Prix Plaza, and the
 	# main grandstand on the right.
@@ -211,24 +300,24 @@ func build_scenery() -> void:
 		grandstand(middle,outside*32,30,5,Color("#d4a017"))
 		crowd_spots.append(road(middle,outside*36)+Vector3.UP*3.0)
 	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
-	# Low blocks fill the ground between the resorts, and the towers of downtown stand about 6 km
-	# to the north.
+	# Sparse low blocks fill open ground between the mapped resorts, and distant towers frame
+	# the valley horizon without bloating MultiMesh node count.
 	var city := Town.new(self,2023)
 	city.wall_colours = [Color("#e2d6c0"),Color("#d3c3a5"),Color("#c9b99b"),Color("#e9e2d4"),Color("#b9ad98"),Color("#d8cbb4")]
 	city.pitched_share = 0.0
-	city.empty_share = 0.55
-	city.floors = Vector2i(1,4)
-	city.tall_share = 0.04
-	city.tall_floors = Vector2i(8,16)
+	city.empty_share = 0.88
+	city.floors = Vector2i(1,3)
+	city.tall_share = 0.06
+	city.tall_floors = Vector2i(8,15)
 	city.build()
-	city.skyline(330.0,30.0,2500.0,4500.0,40,30.0,130.0)
-	city.skyline(30.0,330.0,200.0,1500.0,40,10.0,40.0)
+	city.skyline(330.0,30.0,2500.0,4500.0,32,30.0,130.0)
+	city.skyline(30.0,330.0,200.0,1500.0,24,10.0,40.0)
 	build_dressing()
 	# Palms beside the streets and around the resorts.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2023
 	tree_mix = {"palm":0.85,"broadleaf":0.15}
-	build_forest(rng,350)
+	build_forest(rng,140)
 
 # The race weekend on the open lots between the resorts: stands outside the bends and in pairs
 # down the straights, fans on open ground outside the slower bends and along the walls into every
@@ -243,49 +332,45 @@ func build_dressing() -> void:
 	var dressing := Dressing.new(self)
 	dressing.mark_taken()
 	var k := 0
-	for i in range(bends.size()):
+	for i in [0, 2, 4, 6, 8, 11, 13, 16]:
 		var bend: Vector2 = bends[i]
 		var side := outside_of(bend)
-		var s := bend.x-60.0
-		while s<bend.y+20.0:
+		var s := bend.x-48.0
+		while s<bend.y+15.0:
 			if stand_fits(dressing,s,side):
 				grandstand(s,side*30.0,27,5 if k%3!=1 else 6,STAND_RED if k%2==0 else STAND_GOLD,k%3==1,true)
 				dressing.claim(dressing.frame(s,side*34.5),Vector2(5.0,14.0))
 				k += 1
-			s += 30.0
-	# A pair of stands about every 400 m down the straights, on whichever side has room.
-	for i in range(bends.size()):
-		var to: float = bends[i+1].x-120.0 if i+1<bends.size() else length_m-400.0
-		var s: float = bends[i].y+80.0
+			s += 36.0
+	# Occasional stands down the long straights where open lots allow.
+	for i in [4, 11, 15]:
+		var to: float = bends[i+1].x-140.0 if i+1<bends.size() else length_m-400.0
+		var s: float = bends[i].y+120.0
 		while s<to:
 			for side: float in [-1.0,1.0]:
-				if stand_fits(dressing,s,side) and stand_fits(dressing,s+30.0,side):
-					for step in range(2):
-						grandstand(s+step*30.0,side*30.0,27,5,STAND_RED if k%2==0 else STAND_GOLD,step==0,true)
-						dressing.claim(dressing.frame(s+step*30.0,side*34.5),Vector2(5.0,14.0))
-						k += 1
+				if stand_fits(dressing,s,side):
+					grandstand(s,side*30.0,27,5,STAND_RED if k%2==0 else STAND_GOLD,k%2==0,true)
+					dressing.claim(dressing.frame(s,side*34.5),Vector2(5.0,14.0))
+					k += 1
 					break
-			s += 400.0
+			s += 550.0
 	gather_boxes(self)
 	dressing = Dressing.new(self)
 	dressing.mark_taken()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2024
-	# Fans on the open lots outside the slower bends, on the first 200 m of each at most.
-	for i in range(bends.size()):
-		if BRAKING.has(i): continue
+	# Fans on the open lots outside key sweeping bends, on the first 160 m of each at most.
+	for i in [2, 5, 7, 9, 14]:
 		var bend: Vector2 = bends[i]
-		var slope := dressing.hillside_crowd(bend.x-60.0,minf(bend.y+20.0,bend.x+140.0),outside_of(bend),rng,lot_open)
+		var slope := dressing.hillside_crowd(bend.x-50.0,minf(bend.y+15.0,bend.x+110.0),outside_of(bend),rng,lot_open)
 		if not slope.is_empty(): crowd_ground.append(slope)
-	# Crowds along both walls on the way into every bend.
-	for i in range(bends.size()):
-		var from := bends[i].x-150.0
+	# Crowds along both walls on the way into each heavy braking zone.
+	for i in BRAKING:
+		var from := bends[i].x-140.0
 		if i>0: from = maxf(bends[i-1].y+20.0,from)
 		if bends[i].x-from<=50.0: continue
 		for side: float in [-1.0,1.0]:
 			dressing.crowd_line(from,bends[i].x-10.0,side,rng,lot_open)
-	dressing.villages(rng,lot_open,Color("#e2d6c0"),STAND_RED)
-	dressing.fill_infield(2025,lot_open,Color("#e2d6c0"),STAND_RED)
 
 # Whether a stand with its front lane 30 m out at station s on a side has room and level ground.
 func stand_fits(dressing: Dressing, s: float, side: float) -> bool:
@@ -372,6 +457,131 @@ func build_balloon() -> void:
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	scenery.add_box(Vector3(5,18,5),Transform3D(Basis.IDENTITY,at+Vector3.UP*9.0),material(Color("#d9cdb6")),shade,true)
 	scenery.add_box(Vector3(9,3,9),Transform3D(Basis.IDENTITY,at+Vector3.UP*18.5),material(Color("#b8343f")),shade,false)
+
+# Signature batched Las Vegas night-race landmarks (zero extra draw calls via SceneryBatch):
+# - Grand Prix Plaza / F1 Pit Building neon roof trim & Race Control tower on Harmon Ave / start straight
+# - Bellagio Fountains glowing blue lake basin & illuminated vertical water jets beside the Strip
+# - High Roller 167 m illuminated observation wheel rising behind the LINQ / Koval Lane
+# - Illuminated neon overhead pedestrian/sponsor bridges across the Las Vegas Strip and Koval Lane
+func build_landmarks() -> void:
+	var paint := material(Color.WHITE)
+	var neon_red := night_material(Color("#d81b38"),Color("#ff2442"))
+	var neon_cyan := night_material(Color("#7ad8ff"),Color("#4fd4ff"))
+	var neon_gold := night_material(Color("#f2c249"),Color("#ffbe3b"))
+	var water_glow := night_material(Color("#12527c"),Color("#1d88c8"))
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var flat_sh := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# 1. Grand Prix Plaza / F1 Pit Building neon roofline & Race Control tower.
+	for k in range(3):
+		var s := LINE-125.0+k*44.0
+		var mid := road(s,-22.5)
+		var b := Basis(Vector3.UP,atan2(-direction(s).x,-direction(s).z))
+		var foot := forest_floor(mid)
+		scenery.add_box(Vector3(1.2,0.45,42.0),Transform3D(b,foot+Vector3.UP*6.1),neon_red,flat_sh,false)
+		scenery.add_box(Vector3(0.9,0.28,40.0),Transform3D(b,foot+Vector3.UP*5.6),neon_gold,flat_sh,false)
+	var ts := bends[0].x-42.0
+	var tf := forest_floor(road(ts,-28.0))
+	if clear_of_road(tf,20.0):
+		var tb := Basis(Vector3.UP,atan2(-direction(ts).x,-direction(ts).z))
+		scenery.add_box(Vector3(7.5,16.0,7.5),Transform3D(tb,tf+Vector3.UP*8.0),paint,shade,true,Color("#2c323b"))
+		scenery.add_box(Vector3(10.0,3.6,10.0),Transform3D(tb,tf+Vector3.UP*17.4),neon_cyan,flat_sh,false)
+		scenery.add_box(Vector3(10.6,0.75,10.6),Transform3D(tb,tf+Vector3.UP*19.7),neon_red,flat_sh,false)
+		scenery.add_box(Vector3(8.0,0.55,8.0),Transform3D(tb,tf+Vector3.UP*11.5),neon_red,flat_sh,false)
+	# 2. Bellagio Fountains: glowing blue lake basin & illuminated arched water jets beside the Strip.
+	var lake_at := forest_floor(plan_point(BELLAGIO_AT))
+	var strip_ahead := Vector3(0.636,0.0,0.772).normalized()
+	var strip_right := Vector3(-0.772,0.0,0.636).normalized()
+	var lake_basis := Basis(strip_right,Vector3.UP,strip_ahead)
+	var lake_w := 68.0
+	var lake_l := 204.0
+	scenery.add_box(Vector3(lake_w,0.45,lake_l),Transform3D(lake_basis,lake_at+Vector3.UP*0.18),water_glow,flat_sh,false)
+	# Low sandstone coping border around the lake promenade.
+	for side: float in [-1.0,1.0]:
+		scenery.add_box(Vector3(2.2,1.1,lake_l+2.4),Transform3D(lake_basis,lake_at+strip_right*(side*(lake_w*0.5+0.9))+Vector3.UP*0.5),paint,shade,true,Color("#d8cbb4"))
+		scenery.add_box(Vector3(lake_w+4.0,1.1,2.2),Transform3D(lake_basis,lake_at+strip_ahead*(side*(lake_l*0.5+0.9))+Vector3.UP*0.5),paint,shade,true,Color("#d8cbb4"))
+	# Choreographed vertical illuminated fountain plumes in three graceful arcs.
+	for j in range(25):
+		var u := (float(j)/24.0-0.5)*2.0
+		var z_off := u*(lake_l*0.42)
+		var arc := 1.0-u*u
+		var h := 14.0+34.0*arc+8.0*absf(sin(float(j)*1.35))
+		var x_off := -10.0+12.0*sin(u*PI)
+		var pos := lake_at+strip_right*x_off+strip_ahead*z_off+Vector3.UP*(h*0.5+0.35)
+		scenery.add_box(Vector3(1.15,h,1.15),Transform3D(lake_basis,pos),neon_cyan,flat_sh,false)
+		if j%3==0:
+			var sub_h := h*0.55
+			scenery.add_box(Vector3(0.85,sub_h,0.85),Transform3D(lake_basis,lake_at+strip_right*(x_off+14.0)+strip_ahead*z_off+Vector3.UP*(sub_h*0.5+0.35)),neon_gold,flat_sh,false)
+	var lake_poly := PackedVector2Array()
+	for corner: Vector2 in [Vector2(-lake_w*0.55,-lake_l*0.55),Vector2(lake_w*0.55,-lake_l*0.55),Vector2(lake_w*0.55,lake_l*0.55),Vector2(-lake_w*0.55,lake_l*0.55)]:
+		var wp := lake_at+strip_right*corner.x+strip_ahead*corner.y
+		lake_poly.append(flat(wp))
+	var lake_rect := Rect2(lake_poly[0],Vector2.ZERO)
+	for pt in lake_poly: lake_rect = lake_rect.expand(pt)
+	building_outlines.append(lake_poly)
+	building_rects.append(lake_rect)
+	# 3. High Roller: 167 m illuminated observation wheel rising behind the LINQ / Koval Lane.
+	var wheel_at := forest_floor(plan_point(HIGH_ROLLER_AT))
+	var wheel_r := 74.0
+	var hub_y := 92.0
+	var hub := wheel_at+Vector3.UP*hub_y
+	var wheel_yaw := Basis(Vector3.UP,0.72)
+	# Four angled A-frame steel legs supporting the central axle.
+	for sx: float in [-1.0,1.0]:
+		for sz: float in [-1.0,1.0]:
+			var foot := wheel_at+wheel_yaw*Vector3(sx*34.0,0.0,sz*22.0)
+			var top := hub+wheel_yaw*Vector3(0.0,0.0,sz*7.0)
+			var up_v := (top-foot).normalized()
+			var side_v := up_v.cross(Vector3.UP).normalized()
+			if side_v.length_squared()<0.01: side_v = Vector3.RIGHT
+			var leg_b := Basis(side_v,up_v,side_v.cross(up_v))
+			scenery.add_box(Vector3(3.2,foot.distance_to(top),3.2),Transform3D(leg_b,(foot+top)*0.5),paint,shade,true,Color("#c8ccd2"))
+	scenery.add_box(Vector3(7.0,7.0,18.0),Transform3D(wheel_yaw,hub),neon_gold,flat_sh,false)
+	# 16-segment illuminated neon rim, spokes, and passenger cabins.
+	const WHEEL_SEGS := 16
+	var chord := 2.0*wheel_r*sin(PI/WHEEL_SEGS)+1.2
+	for k in range(WHEEL_SEGS):
+		var a0 := TAU*k/WHEEL_SEGS
+		var a1 := TAU*(k+1)/WHEEL_SEGS
+		var am := (a0+a1)*0.5
+		var rim_pos := hub+wheel_yaw*Vector3(cos(am)*wheel_r,sin(am)*wheel_r,0.0)
+		var rim_b := wheel_yaw*Basis(Vector3.BACK,am)
+		var rim_mat := neon_cyan if k%3==0 else (neon_red if k%3==1 else neon_gold)
+		scenery.add_box(Vector3(3.2,chord,4.2),Transform3D(rim_b,rim_pos),rim_mat,flat_sh,false)
+		# Passenger pod on outer rim.
+		var pod_pos := hub+wheel_yaw*Vector3(cos(a0)*(wheel_r+4.2),sin(a0)*(wheel_r+4.2),0.0)
+		scenery.add_box(Vector3(5.0,4.8,5.6),Transform3D(wheel_yaw,pod_pos),neon_gold if k%2==0 else neon_cyan,flat_sh,false)
+		# Radial spoke (every other segment to stay lean).
+		if k%2==0:
+			var spoke_pos := hub+wheel_yaw*Vector3(cos(a0)*wheel_r*0.5,sin(a0)*wheel_r*0.5,0.0)
+			scenery.add_box(Vector3(wheel_r,0.9,0.9),Transform3D(wheel_yaw*Basis(Vector3.BACK,a0),spoke_pos),paint,flat_sh,false,Color("#bfc5ce"))
+	var wheel_rect := Rect2(flat(wheel_at)-Vector2(40,40),Vector2(80,80))
+	building_outlines.append(PackedVector2Array([flat(wheel_at)+Vector2(-40,-40),flat(wheel_at)+Vector2(40,-40),flat(wheel_at)+Vector2(40,40),flat(wheel_at)+Vector2(-40,40)]))
+	building_rects.append(wheel_rect)
+	# 4. Illuminated neon overhead pedestrian/sponsor bridges across the Strip and Koval Lane.
+	for site: Array in [
+		[bends[4].y+280.0,neon_red],
+		[bends[11].y+380.0,neon_cyan],
+		[bends[13].x-340.0,neon_gold]
+	]:
+		var bs: float = site[0]
+		var trim_mat: StandardMaterial3D = site[1]
+		var mid := road(bs)
+		var right := across(bs)
+		var along := direction(bs)
+		along.y = 0.0
+		along = along.normalized()
+		var basis := Basis(right,Vector3.UP,-along)
+		var deck_y := mid.y+6.8
+		var half_span := WALL+2.2
+		for side: float in [-1.0,1.0]:
+			var foot := forest_floor(mid+right*side*half_span)
+			var ph := maxf(2.0,deck_y+1.4-foot.y)
+			scenery.add_box(Vector3(1.6,ph,2.6),Transform3D(basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#303640"))
+		var span_len := half_span*2.0+1.6
+		scenery.add_box(Vector3(span_len,2.4,2.8),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,Color("#252a34"))
+		for face: float in [-1.45,1.45]:
+			scenery.add_box(Vector3(span_len-2.0,0.65,0.12),Transform3D(basis,Vector3(mid.x,deck_y+0.55,mid.z)+along*face),trim_mat,flat_sh,false)
+			scenery.add_box(Vector3(span_len-2.0,0.35,0.12),Transform3D(basis,Vector3(mid.x,deck_y-0.55,mid.z)+along*face),neon_red if trim_mat!=neon_red else neon_gold,flat_sh,false)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:
