@@ -1,4 +1,4 @@
-extends "res://src/tracks/hill_track.gd"
+extends "res://src/tracks/mapped_city.gd"
 
 # Hungaroring, Mogyoród near Budapest: projected longitude/latitude in metres, rotated to put the start/finish straight along -Z.
 # https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/hu-1986.geojson
@@ -77,16 +77,22 @@ const BENDS := [
 	[113,125,"TURN 13"], [126,139,"TURN 14"]
 ]
 const BRAKING := [0, 1, 2, 5, 11, 12]
+const Map := preload("res://src/tracks/hungaroring_map.gd")
+# Wall colours of the mapped buildings: Hungarian warm plaster/ochre, concrete pit/paddock
+# complex, dark glass hospitality/VIP, and Hungarian red grandstand/accent structures.
+const FACADES := [Color("#ebe3d0"),Color("#cfd2d4"),Color("#4a5866"),Color("#b04238")]
 
 func build_layout() -> void:
 	# True north on the game plane, from fitting the map to its surveyed route.
 	north = Vector2(0.779,-0.627)
-	land_tint = Color("#5b6b45")
+	land_tint = Color("#5f6e44")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 28.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
 	setup_wing = 9
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	# Real Formula 1 sectors: Sector 1 ends after Turn 3, Sector 2 ends after Turn 11.
+	sector_splits = Vector2(bends[2].y+50.0-LINE,bends[10].y+50.0-LINE)/length_m
 	# The pit lane leaves the road inside Turn 14 and rejoins before Turn 1, on the right of the
 	# start straight, as OpenStreetMap shows it.
 	pit_from = -480.0
@@ -94,30 +100,113 @@ func build_layout() -> void:
 	pit_box_from = -150.0
 	# The profile's mean height, about 228 m, thins the air.
 	apply_profile(PROFILE,LAP_METRES)
+	# Localized corner camber: subtle positive camber at Turn 1, Turn 4 (Mansell), Turn 11, Turn 13
+	# and Turn 14, plus the signature downhill off-camber drop through Turn 2.
+	apply_banking([
+		[bends[0].x,bends[0].y,2.5],
+		[bends[1].x,bends[1].y,-2.5],
+		[bends[3].x,bends[3].y,3.0],
+		[bends[10].x,bends[10].y,3.5],
+		[bends[12].x,bends[12].y,3.0],
+		[bends[13].x,bends[13].y,3.0]
+	],40.0)
 	# The sprint ends after Turn 3, where the first timing sector ends.
 	sprint_finish = bends[2].y+50
 
 func _init() -> void:
-	# The circuit lies in a valley: rolling ground that follows the road down from the start and up
-	# the far side, with the valley sides rising beyond it, rather than a plain far below.
+	# The circuit lies in a natural Mogyoród amphitheatre valley: rolling ground driven by the
+	# regional EU-DEM 25 m heightfield beyond the road embankments.
 	rolling_terrain = true
+	service_vehicles = true
 	grid_spacing = 12.0
 	terrain_clearance_grade = 0.3
 	fill_grade = 0.2
 	embankment_width = 30.0
 	embankment_most = 48.0
-	upland_rise = 20.0
+	upland_rise = 0.0
 	upland_reach = Vector2(60.0,240.0)
 	upland_seed = 1986
-	# Dry summer grass on the valley sides.
-	grass_color = Color("#8f9a5c")
-	verge_color = Color("#94a062")
+	# Sun-baked dry Hungarian summer grass and authentic red-and-white kerbs.
+	grass_color = Color("#949c5e")
+	verge_color = Color("#9aa366")
+	curb_light = Color("#f0ece2")
+	curb_dark = Color("#c4332b")
 
-# Run-off outside the heavy braking zones and the fast bends, gravel in the game.
+func build_rolling_heights() -> void:
+	super.build_rolling_heights()
+	apply_dem_hills()
+
+# Blends the surrounding terrain (beyond 55 m from any part of the road) into the real-world
+# EU-DEM 25 m Mogyoród / Gödöllő Hills heightfield from hungaroring_map.gd, while preserving
+# road clearance and smooth embankments. Zero runtime cost: bakes into the 12 m terrain grid.
+func apply_dem_hills() -> void:
+	var count := hill_heights.size()
+	var road_dist := PackedFloat32Array()
+	road_dist.resize(count)
+	road_dist.fill(180.0)
+	var ceiling := PackedFloat32Array()
+	ceiling.resize(count)
+	ceiling.fill(INF)
+	var radius := ceili(180.0/grid_spacing)
+	var stride := maxi(1,floori(grid_spacing/STEP))
+	for i in range(0,centres.size()-1,stride):
+		var p := centres[i]
+		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
+		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
+		var clearance := verge+grid_spacing*sqrt(2.0)
+		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
+			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
+				var d := cell.distance_to(Vector2(x,z))*grid_spacing
+				if d>180.0: continue
+				var k := z*hill_columns+x
+				if d<road_dist[k]: road_dist[k] = d
+				var lim := p.y+maxf(0.0,d-clearance)*terrain_clearance_grade-0.35
+				if lim<ceiling[k]: ceiling[k] = lim
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var k := z*hill_columns+x
+			var w := smoothstep(55.0,165.0,road_dist[k])
+			if w<=0.0: continue
+			var at := hill_origin+Vector2(x,z)*grid_spacing
+			var dem_y := sample_dem(at/plan_scale)
+			var blended := lerpf(hill_heights[k],dem_y,w)
+			hill_heights[k] = minf(blended,ceiling[k])
+
+func sample_dem(plan_pos: Vector2) -> float:
+	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
+	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
+	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
+	var fx := clampf(uv.x-x,0.0,1.0)
+	var fz := clampf(uv.y-z,0.0,1.0)
+	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
+	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
+	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
+	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
+	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
+
+# Run-off outside the heavy braking zones and fast sweeping bends.
 func has_outside_runoff(s: float) -> bool:
-	for i in [0, 1, 3, 4, 10, 11, 12]:
+	for i in [0, 1, 3, 4, 10, 11, 12, 13]:
 		if s>=bends[i].x-12 and s<bends[i].y+10: return true
 	return false
+
+# Real-life Hungaroring has extensive paved tarmac run-off at Turn 1, Turn 2, Turn 4, Turn 12 and
+# Turn 14, paired with gravel traps at Turn 5, Turn 11 and Turn 13.
+func runoff_paved_at(s: float) -> bool:
+	var at := fposmod(s,length_m)
+	for i in [0, 1, 3, 11, 13]:
+		if at>=bends[i].x-14 and at<=bends[i].y+12: return true
+	return false
+
+# Signature Hungarian red-and-green striped tarmac run-off aprons at Turn 1 and Turn 14.
+const APRON_RED := Color("#b63930")
+const APRON_GREEN := Color("#367245")
+func runoff_color_at(s: float) -> Color:
+	var at := fposmod(s,length_m)
+	for i in [0, 13]:
+		if at>=bends[i].x-14 and at<=bends[i].y+12:
+			return APRON_RED if posmod(floori(at/9.0),2)==0 else APRON_GREEN
+	return super.runoff_color_at(s)
 
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+260 or s>length_m-300 or in_landmark_zone(s,side)
@@ -125,12 +214,14 @@ func tree_excluded(s: float,side: float) -> bool:
 func build_scenery() -> void:
 	build_start_bridge("H U N G A R O R I N G")
 	build_corner_boards(BENDS,BRAKING)
-	# Pit garages on the right of the start straight and the main grandstand on the left.
+	build_buildings(Map.FOOTPRINTS,FACADES)
+	taken_ground.append_array(building_rects)
+	# Pit garages on the right of the start straight and the Super Gold main grandstand on the left.
 	build_pit_garages(Color("#3c7a4a"))
 	# A large screen beyond the outside of Turn 1 marks the end of the main straight.
 	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
 	for section in range(6):
-		grandstand(LINE-110+section*29,-18,27.5,6,Color("#b8463c"),true)
+		grandstand(LINE-110+section*29,-18,27.5,6,STAND_RED if section%2==0 else STAND_GREEN,true)
 	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
 	# Spectators fill the valley sides: stands outside Turn 1, Turn 2, Turn 4 and Turn 6, standing
 	# on the slope.
@@ -138,15 +229,72 @@ func build_scenery() -> void:
 		var corner: Vector2 = bends[bend_index]
 		var middle := (corner.x+corner.y)*0.5
 		var outside := outside_of(corner)
-		grandstand(middle,outside*32,30,5,Color("#3c7a4a"),false,true)
-		crowd_spots.append(verge_floor(middle,outside*36)+Vector3.UP*3.0)
+		var front := verge_floor(middle,outside*32)
+		if not in_building(flat(front),8.0):
+			grandstand(middle,outside*32,30,5,STAND_GREEN,false,true)
+			crowd_spots.append(verge_floor(middle,outside*36)+Vector3.UP*3.0)
+	build_landmarks()
 	build_fields()
 	build_village()
 	build_dressing()
 	# Oak and acacia woods on the hills around the valley.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1986
+	tree_mix = {"broadleaf":0.82,"conifer":0.18}
 	build_forest(rng,520)
+
+# Signature batched Hungaroring landmarks (zero extra draw calls via SceneryBatch):
+# - Race Control / Paddock Tower beside the F1 pit complex on the start/finish straight
+# - Iconic overhead pedestrian / sponsor bridges across the start straight, Turn 3->4, and Turn 11->12
+# - Super Gold grandstand Hungarian tricolour fascia accents along the main straight
+func build_landmarks() -> void:
+	var paint := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var flat_sh := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var white := Color("#f0ece2")
+	# Hungaroring Race Control / Paddock Tower on the inside right near pit exit.
+	var ts := LINE+118.0
+	var tf := forest_floor(road(ts,29.0))
+	if clear_of_road(tf,20.0):
+		var tb := Basis(Vector3.UP,atan2(-direction(ts).x,-direction(ts).z))
+		scenery.add_box(Vector3(6.8,14.0,6.8),Transform3D(tb,tf+Vector3.UP*7.0),paint,shade,true,Color("#e8e4da"))
+		scenery.add_box(Vector3(9.2,3.4,9.2),Transform3D(tb,tf+Vector3.UP*15.2),paint,shade,false,Color("#394854"))
+		scenery.add_box(Vector3(9.6,0.55,9.6),Transform3D(tb,tf+Vector3.UP*17.2),paint,shade,false,STAND_RED)
+		scenery.add_box(Vector3(7.2,0.5,7.2),Transform3D(tb,tf+Vector3.UP*11.4),paint,flat_sh,false,STAND_RED)
+		scenery.add_box(Vector3(7.2,0.5,7.2),Transform3D(tb,tf+Vector3.UP*10.9),paint,flat_sh,false,white)
+		scenery.add_box(Vector3(7.2,0.5,7.2),Transform3D(tb,tf+Vector3.UP*10.4),paint,flat_sh,false,STAND_GREEN)
+	# Overhead pedestrian / sponsor bridges across the start straight, approach to Turn 4, and Turn 11->12.
+	for site: Array in [
+		[bends[0].x-165.0,Color("#3e4d59"),STAND_RED],
+		[bends[3].x-135.0,Color("#3e4d59"),STAND_GREEN],
+		[bends[11].x-115.0,Color("#3e4d59"),STAND_RED]
+	]:
+		var bs: float = site[0]
+		var span_c: Color = site[1]
+		var stripe_c: Color = site[2]
+		var mid := road(bs)
+		var right := across(bs)
+		var along := direction(bs)
+		along.y = 0.0
+		along = along.normalized()
+		var basis := Basis(right,Vector3.UP,-along)
+		var deck_y := mid.y+6.8
+		var half_span := BARRIER+2.5
+		for side: float in [-1.0,1.0]:
+			var foot := forest_floor(mid+right*side*half_span)
+			var ph := maxf(2.0,deck_y+1.4-foot.y)
+			scenery.add_box(Vector3(1.6,ph,2.4),Transform3D(basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#c9c6be"))
+		var span_len := half_span*2.0+1.6
+		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
+		for face: float in [-1.34,1.34]:
+			scenery.add_box(Vector3(span_len-2.0,0.45,0.08),Transform3D(basis,Vector3(mid.x,deck_y+0.35,mid.z)+along*face),paint,flat_sh,false,stripe_c)
+			scenery.add_box(Vector3(span_len-2.0,0.35,0.08),Transform3D(basis,Vector3(mid.x,deck_y-0.25,mid.z)+along*face),paint,flat_sh,false,white)
+	# Super Gold grandstand roof fascia trim along the main straight.
+	var sg_mid := road(LINE-37.5,-21.5)
+	var sg_b := Basis(Vector3.UP,atan2(-direction(LINE-37.5).x,-direction(LINE-37.5).z))
+	scenery.add_box(Vector3(0.35,0.45,172.0),Transform3D(sg_b,sg_mid+Vector3.UP*8.4),paint,flat_sh,false,STAND_RED)
+	scenery.add_box(Vector3(0.35,0.35,172.0),Transform3D(sg_b,sg_mid+Vector3.UP*8.0),paint,flat_sh,false,white)
+	scenery.add_box(Vector3(0.35,0.45,172.0),Transform3D(sg_b,sg_mid+Vector3.UP*7.6),paint,flat_sh,false,STAND_GREEN)
 
 # Sunflower fields and vineyards on the valley sides, away from the corners: a field is a sheet of
 # yellow rows between strips of green leaves laid over the ground, and a vineyard rows of low
@@ -246,13 +394,12 @@ func build_dressing() -> void:
 		if i>0: from = maxf(bends[i-1].y+20.0,from)
 		for side: float in [-1.0,1.0]:
 			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
-	dressing.villages(rng,tree_allowed,Color("#f2ede2"),Color("#c4643f"))
-	dressing.fill_infield(1989,tree_allowed,Color("#f2ede2"),Color("#c4643f"))
 
-# Whether a tree, or a piece of the dressing, may stand at this ground point: off the fields and
-# vineyards and off the slopes the fans stand on.
+# Whether a tree, or a piece of the dressing, may stand at this ground point: off mapped buildings,
+# off the fields and vineyards, and off the slopes the fans stand on.
 func tree_allowed(location: Vector3) -> bool:
-	if Dressing.in_crowd(crowd_ground,Vector2(location.x,location.z)): return false
+	if in_building(flat(location),4.0): return false
+	if Dressing.in_crowd(crowd_ground,flat(location)): return false
 	for spot: Transform3D in field_spots:
 		var local := spot.affine_inverse()*location
 		if absf(local.x)<FIELD_SIZE.y*0.5+6.0 and absf(local.z)<FIELD_SIZE.x*0.5+6.0: return false
@@ -274,7 +421,8 @@ func build_village() -> void:
 		var lane := 110.0
 		while lane<230.0:
 			var p := road(s,side*(lane+rng.randf_range(-3.0,3.0)))
-			village.plot(Vector2(p.x,p.z),rng.randf_range(9.0,12.0),rng.randf_range(12.0,16.0),atan2(-direction(s).x,-direction(s).z)+rng.randf_range(-0.2,0.2))
+			if not in_building(flat(p),10.0):
+				village.plot(Vector2(p.x,p.z),rng.randf_range(9.0,12.0),rng.randf_range(12.0,16.0),atan2(-direction(s).x,-direction(s).z)+rng.randf_range(-0.2,0.2))
 			lane += rng.randf_range(18.0,24.0)
 		s += rng.randf_range(18.0,24.0)
 	landmark_zones.append(Vector3(bends[3].x-140.0,bends[4].y+100.0,side))
