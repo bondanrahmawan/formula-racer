@@ -18,6 +18,7 @@ const TIME_NAMES := ["Circuit","Day","Night"]
 const LINE_NAMES := ["Off","Braking","Full"]
 # Frame pacing: wait for the display, cap at 30 or 60 frames per second, or run uncapped.
 const FRAME_NAMES := ["VSync","30 FPS","60 FPS","Unlimited"]
+const DETAIL_NAMES := ["Low","Standard","High"]
 const NAME_LENGTH := 12
 # Championship rounds in order, and points by finishing place.
 const SEASON := ["monza","spa","suzuka","imola","interlagos","silverstone","monaco","zandvoort","mexico","bahrain","jeddah","spielberg","austin","hungaroring","barcelona","montreal","melbourne","las_vegas","baku","singapore","abu_dhabi","shanghai","portimao","sepang","miami"]
@@ -121,7 +122,7 @@ func load_driver() -> void:
 			"sensitivity": options[key] = clampf(value,0.5,1.5)
 			"dead_zone": options[key] = clampf(value,0.05,0.30)
 			"engine","effects","radio_volume": options[key] = clampf(value,0,1)
-			"detail": options[key] = clampi(value,0,1)
+			"detail": options[key] = clampi(value,0,DETAIL_NAMES.size()-1)
 			"rival_skill": options[key] = clampi(value,0,SKILL_NAMES.size()-1)
 			"start_tyre": options[key] = clampi(value,Tyres.SOFT,Tyres.WET)
 			"laps": if LAP_CHOICES.has(value): options[key] = value

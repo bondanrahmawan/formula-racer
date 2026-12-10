@@ -157,6 +157,7 @@ var _shared_box_matte: StandardMaterial3D
 var _shared_box_gloss: StandardMaterial3D
 # Materials that glow at night, as [material, glow colour].
 var night_materials := {}
+var water_materials: Array[ShaderMaterial] = []
 var night := false
 # Cloud shadows over the ground and road: how much they darken it, and their drift in m/s.
 var cloud_shadow := 0.0
@@ -747,6 +748,8 @@ func water_material(color: Color) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = WATER_SHADER
 	m.set_shader_parameter("water_color",color)
+	m.set_shader_parameter("night",night)
+	water_materials.append(m)
 	return m
 
 func set_wet(value: bool) -> void:
@@ -799,6 +802,7 @@ func ribbon(s: float, end: float, left: float, right: float, height: float, colo
 				m.set_shader_parameter("cloud_shadow",cloud_shadow)
 				m.set_shader_parameter("cloud_drift",cloud_drift)
 				m.set_shader_parameter("kerb",pavement==Pavement.KERB)
+				m.set_shader_parameter("night",night)
 				pavement_materials[pavement] = m
 			surface.set_material(pavement_materials[pavement])
 		batches[key] = surface
@@ -1584,9 +1588,9 @@ func build_barriers() -> void:
 			var toward: Vector3 = -across((s+end)*0.5)*side
 			var depth: Vector3 = -toward*0.7
 			if tyres_at((s+end)*0.5):
-				wall_face(belts[0 if i%4<2 else 1],a,b,a+rise,b+rise,toward)
+				wall_face(belts[0 if i%4<2 else 1],a,b,a+rise,b+rise,toward,true)
 				wall_face(belts[2],a+rise,b+rise,a+rise+depth,b+rise+depth,Vector3.UP)
-				wall_face(belts[2],a+depth,b+depth,a+rise+depth,b+rise+depth,-toward)
+				wall_face(belts[2],a+depth,b+depth,a+rise+depth,b+rise+depth,-toward,true)
 			else:
 				build_guardrail(belts[3],belts[4],a+Vector3.UP*0.4,b+Vector3.UP*0.4,toward)
 			faces.append_array(PackedVector3Array([a,b,a+rise,b,b+rise,a+rise]))
@@ -1630,10 +1634,15 @@ func build_guardrail(rails: SurfaceTool, posts: SurfaceTool, a: Vector3, b: Vect
 	for edge: Vector3 in [-along,along]:
 		wall_face(posts,front+edge,back+edge,front+edge+rise,back+edge+rise,edge.normalized())
 
-func wall_face(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, normal: Vector3) -> void:
-	for point in [a,b,c,b,d,c]:
+func wall_face(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, normal: Vector3, grounded := false) -> void:
+	var foot := Color(0.76,0.77,0.79) if grounded else Color.WHITE
+	var top := Color.WHITE
+	var pts := [a,b,c,b,d,c]
+	var cols := [foot,foot,top,foot,top,top]
+	for idx in range(6):
+		surface.set_color(cols[idx])
 		surface.set_normal(normal)
-		surface.add_vertex(point)
+		surface.add_vertex(pts[idx])
 
 func curb_collision(start: int, end: int, side: float) -> void:
 	# The bevel rises 4 cm across the painted strip. One mesh covers each
@@ -1780,6 +1789,8 @@ func build_start_bridge(caption: String) -> void:
 func set_night(value: bool) -> void:
 	night = value
 	for m: StandardMaterial3D in night_materials.values(): m.emission_enabled = value
+	for m: ShaderMaterial in pavement_materials.values(): m.set_shader_parameter("night",value)
+	for m: ShaderMaterial in water_materials: m.set_shader_parameter("night",value)
 	if value and floodlights==null: build_floodlights()
 	if floodlights!=null: floodlights.visible = value
 	if not value: hide_wet_lights()

@@ -40,7 +40,7 @@ const OPTIONS := {
 	"radio_volume":["Engineer voice","Your race engineer on the radio."],
 	"effects":["Effects volume","Tyres, impacts, rain, the crowd and menu sounds."],
 	"music":["Menu music","The music on the menus."],
-	"detail":["Graphics","Standard casts real shadows. Low turns them off and lowers the 3D resolution, keeping the dashboard sharp."],
+	"detail":["Graphics","Low lowers the 3D resolution and turns off shadows. Standard casts real shadows. High adds anti-aliasing, filmic tone mapping and light glow."],
 	"fullscreen":["Fullscreen","Fill the screen, or play in a window."],
 	"frame_limit":["Frame limit","VSync waits for the display. 30 and 60 FPS cap the frame rate; Unlimited does not."],
 	"fps_counter":["Frame counter","Frames per second, with the average and slowest frame time over the last two seconds."],
@@ -1015,7 +1015,7 @@ func option_values(key: String) -> Array:
 		"rival_skill": return range(Profile.SKILL_NAMES.size())
 		"racing_line": return range(Profile.LINE_NAMES.size())
 		"frame_limit": return range(Profile.FRAME_NAMES.size())
-		"detail": return [0,1]
+		"detail": return range(Profile.DETAIL_NAMES.size())
 		"sensitivity": return [0.5,0.75,1.0,1.25,1.5]
 		"dead_zone": return [0.05,0.12,0.20,0.30]
 		"engine","radio_volume","effects","music": return [0.0,0.2,0.4,0.6,0.8,1.0]
@@ -1027,7 +1027,7 @@ func shown_value(key: String) -> String:
 	var val: Variant = profile.options[key]
 	match key:
 		"start_tyre": return Profile.Tyres.description(int(val))
-		"detail": return "Standard" if val else "Low"
+		"detail": return str(Profile.DETAIL_NAMES[int(val)])
 		"rival_skill": return str(Profile.SKILL_NAMES[int(val)])
 		"fullscreen","steering_aid","traction_aid","abs","stability_aid","vibration","camera_shake","name_tags","ghost","fps_counter","qualifying": return "On" if val else "Off"
 		"frame_limit": return str(Profile.FRAME_NAMES[int(val)])

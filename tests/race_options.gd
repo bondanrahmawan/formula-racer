@@ -242,9 +242,13 @@ func begin() -> void:
 	check(visible==1,"only the player drives in qualifying")
 	check(race.cars[0].s<Track.LINE-40,"the qualifying run starts before the line")
 	check(race.sun.shadow_enabled and not race.shadow_pads[0].visible,"Standard graphics uses real shadows")
+	check(not race.env.glow_enabled and race.get_viewport().msaa_3d==Viewport.MSAA_DISABLED,"Standard graphics keeps MSAA and glow off")
+	race.profile.options.detail = 2
+	race.apply_options()
+	check(race.sun.shadow_enabled and race.env.glow_enabled and race.env.tonemap_mode==Environment.TONE_MAPPER_FILMIC and race.get_viewport().msaa_3d==Viewport.MSAA_2X,"High graphics adds MSAA, filmic tone mapping and glow")
 	race.profile.options.detail = 0
 	race.apply_options()
-	check(not race.sun.shadow_enabled and race.shadow_pads[0].visible,"Low graphics uses the shadow pad")
+	check(not race.sun.shadow_enabled and race.shadow_pads[0].visible and not race.env.glow_enabled,"Low graphics uses the shadow pad")
 	race.profile.options.detail = 1
 	race.apply_options()
 	check(race.camera.global_position.distance_to(race.cars[0].global_position)>5,"the chase camera starts behind the car")

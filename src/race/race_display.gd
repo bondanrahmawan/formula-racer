@@ -5,7 +5,7 @@ const INK := Color("#132c30ed")
 const GOLD := Color("#ffcb64")
 var speed_label := Label.new()
 var gear_label := Label.new()
-var message_panel: ColorRect
+var message_panel: Control
 var race_label := Label.new()
 var circuit_label := Label.new()
 var signal_label := Label.new()
@@ -25,12 +25,13 @@ var lights: Array[ColorRect] = []
 var flash := 0
 # Tyres, fuel and penalties during a race.
 var condition_label := Label.new()
-var condition_panel: ColorRect
+var condition_panel: Control
 # Start lights: five red lamps light one by one and all go out at the start.
-var start_panel := ColorRect.new()
+var start_panel := Panel.new()
 var start_lamps: Array[Panel] = []
 var lamp_on := StyleBoxFlat.new()
 var lamp_off := StyleBoxFlat.new()
+var card_style: StyleBoxFlat
 # Lamps lit when the styles were last set; -1 before the first time. Setting a style override
 # makes the panel redraw, so it is set only when the count changes.
 var lamps_shown := -1
@@ -38,12 +39,12 @@ var lamps_shown := -1
 var gap_label := Label.new()
 # The gap text's colour last set, null before the first time; a colour override reshapes the label.
 var gap_color: Variant = null
-var gap_panel: ColorRect
-var inputs_panel: ColorRect
+var gap_panel: Control
+var inputs_panel: Control
 # Frame counter: frames per second, average and slowest frame time over the last 2 seconds.
 var fps_enabled := false
 var fps_label := Label.new()
-var fps_panel: ColorRect
+var fps_panel: Control
 const FPS_RING_SIZE := 512
 var fps_ring := PackedFloat32Array()
 var fps_head := 0
@@ -57,8 +58,10 @@ const BEHIND_RED := Color("#ff8a7a")
 class CourseMap extends Control:
 	var outline := PackedVector2Array()
 	var markers := PackedVector2Array()
+	var marker_colors := PackedColorArray()
 	var origin := Vector2.ZERO
 	var scale_factor := 1.0
+	var bg_style: StyleBoxFlat
 
 	func set_course(points: PackedVector3Array) -> void:
 		outline.clear()
@@ -77,10 +80,20 @@ class CourseMap extends Control:
 
 	func _draw() -> void:
 		if outline.size()<2: return
-		draw_rect(Rect2(Vector2.ZERO,size),Color("#132c30dc"))
-		draw_polyline(outline,Color("#a5c1b4"),3,true)
+		if bg_style!=null: draw_style_box(bg_style,Rect2(Vector2.ZERO,size))
+		else: draw_rect(Rect2(Vector2.ZERO,size),Color("#132c30dc"))
+		draw_polyline(outline,Color("#091618d0"),5.5,true)
+		draw_polyline(outline,Color("#a5c1b4"),2.8,true)
+		# Crisp start/finish tick mark perpendicular to the first segment.
+		var tangent := (outline[1]-outline[0]).normalized()
+		var across := Vector2(-tangent.y,tangent.x)*5.5
+		draw_line(outline[0]-across,outline[0]+across,Color("#ffcb64"),2.2,true)
 		for i in range(markers.size()-1,-1,-1):
-			draw_circle(markers[i],4.5 if i==0 else 2.8,Color("#ffcb64") if i==0 else Color("#fff2d2"))
+			var col := marker_colors[i] if i<marker_colors.size() else (Color("#ffcb64") if i==0 else Color("#fff2d2"))
+			var r := 4.8 if i==0 else 3.2
+			draw_circle(markers[i],r+1.3,Color("#091618e0"))
+			draw_circle(markers[i],r,col)
+			if i==0: draw_arc(markers[i],r+1.6,0.0,TAU,16,Color("#ffcb64"),1.3,true)
 
 var map := CourseMap.new()
 var map_time := -1.0
@@ -105,6 +118,7 @@ var side_right := SideMarker.new()
 func set_course(points: PackedVector3Array,title: String) -> void:
 	map_time = -1.0
 	map.markers.clear()
+	map.marker_colors.clear()
 	map.set_course(points)
 	circuit_label.text = title.to_upper()
 
@@ -112,11 +126,17 @@ func update_map(cars: Array,time: float) -> void:
 	if time>=map_time and time-map_time<0.10: return
 	map_time = time
 	map.markers.clear()
-	for car in cars:
-		if car.visible: map.markers.append(map.project_point(car.position))
+	map.marker_colors.clear()
+	for i in range(cars.size()):
+		var car = cars[i]
+		if car.visible:
+			map.markers.append(map.project_point(car.position))
+			map.marker_colors.append(Color("#ffcb64") if i==0 else car.paint_material.albedo_color.lightened(0.22))
 	map.queue_redraw()
 
 func _ready() -> void:
+	card_style = make_card_style(INK)
+	map.bg_style = make_card_style(Color("#132c30dc"))
 	for marker: SideMarker in [side_left,side_right]:
 		marker.size = Vector2(46,132)
 		marker.position = Vector2(18 if marker==side_left else 1216,292)
@@ -159,7 +179,7 @@ func _ready() -> void:
 	place_label(gap_label,Vector2(1004,110),16,CREAM)
 	start_panel.position = Vector2(500,24)
 	start_panel.size = Vector2(280,64)
-	start_panel.color = INK
+	start_panel.add_theme_stylebox_override("panel",card_style)
 	start_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(start_panel)
 	for style in [lamp_on,lamp_off]:
@@ -264,13 +284,27 @@ func show_hints(text: String) -> void:
 	inputs_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	inputs_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
+static func make_card_style(color: Color) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = color
+	s.set_corner_radius_all(8)
+	s.border_width_left = 1
+	s.border_width_right = 1
+	s.border_width_bottom = 1
+	s.border_width_top = 2
+	s.border_color = Color("#3d6870aa")
+	s.shadow_color = Color(0,0,0,0.34)
+	s.shadow_size = 5
+	s.shadow_offset = Vector2(0,2)
+	return s
+
 func panel(pos: Vector2, dimensions: Vector2, color: Color) -> void:
-	var rect := ColorRect.new()
-	rect.position = pos
-	rect.size = dimensions
-	rect.color = color
-	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(rect)
+	var box := Panel.new()
+	box.position = pos
+	box.size = dimensions
+	box.add_theme_stylebox_override("panel",card_style if color==INK else make_card_style(color))
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(box)
 
 func place_label(item: Label, pos: Vector2, pixels: int, color: Color) -> void:
 	item.position = pos

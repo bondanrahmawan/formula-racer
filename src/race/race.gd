@@ -320,6 +320,8 @@ var telemetry := Telemetry.new()
 var telemetry_reference := {}
 # Camera: the view widens with speed; curbs, grass and impacts shake it.
 var fov_now := 65.0
+var cam_roll := 0.0
+var cam_surge := 0.0
 var shake_time := 0.0
 var shake_offset := Vector3.ZERO
 # Driving school: the challenges on the selected circuit and the one being driven. A target
@@ -379,13 +381,21 @@ func _ready() -> void:
 	# Ambient light is part sky, part plain colour: faces that look up take the sky's blue,
 	# faces that look out or down take the horizon and the land's colour.
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	# A linear curve keeps each team's colour true; a little less exposure keeps sunlit pale
-	# walls from burning out, and the grade lifts colour and contrast.
-	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
-	env.tonemap_exposure = GRADE_EXPOSURE
 	env.adjustment_enabled = true
-	env.adjustment_contrast = GRADE_CONTRAST
-	env.adjustment_saturation = GRADE_SATURATION
+	env.glow_normalized = true
+	env.glow_intensity = 0.40
+	env.glow_strength = 0.80
+	env.glow_bloom = 0.08
+	env.glow_hdr_threshold = 1.22
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
+	env.set_glow_level(0,0.0)
+	env.set_glow_level(1,0.8)
+	env.set_glow_level(2,1.0)
+	env.set_glow_level(3,0.4)
+	env.set_glow_level(4,0.0)
+	env.set_glow_level(5,0.0)
+	env.set_glow_level(6,0.0)
+	apply_grade()
 	build_rain()
 	var world := WorldEnvironment.new()
 	world.environment = env
@@ -530,7 +540,7 @@ func configure_grid() -> void:
 		car.set_team(teams[i])
 		car.engine_gain = float(profile.options.engine)
 		car.effects_gain = float(profile.options.effects)
-		shadow_pads[i].visible = profile.options.detail!=1
+		shadow_pads[i].visible = not sun.shadow_enabled
 		if i>0:
 			name_tags[i-1].text = Teams.NAMES[teams[i]].to_upper()
 			car.hide()
@@ -574,7 +584,7 @@ func load_course(script: GDScript) -> void:
 	track.wetness = wetness
 	track.line_wetness = line_wetness
 	add_child(track)
-	track.scenery.extras.visible = profile.options.detail==1
+	track.scenery.extras.visible = profile.options.detail>=1
 	track.set_setup(track.default_setup())
 	apply_air()
 	if env!=null: refresh_night()
@@ -714,13 +724,16 @@ func select_circuit(id: String, save: bool) -> void:
 
 func apply_options() -> void:
 	profile.bind_controls()
-	get_viewport().scaling_3d_scale = 1.0 if profile.options.detail else 0.72
-	# Standard graphics casts real shadows; Low keeps a dark pad under each car instead.
+	var detail := int(profile.options.detail)
+	get_viewport().scaling_3d_scale = 1.0 if detail>=1 else 0.72
+	get_viewport().msaa_3d = Viewport.MSAA_2X if detail>=2 else Viewport.MSAA_DISABLED
+	apply_grade()
+	# Standard and High graphics cast real shadows on dry days; Low, night and wet keep a contact pad under each car.
 	sun.shadow_enabled = sun_shadows()
-	for pad in shadow_pads: pad.visible = profile.options.detail!=1
+	for pad in shadow_pads: pad.visible = not sun.shadow_enabled
 	# Low graphics leaves out the extra scenery: most of the trees, the crowds, the paddock and the
 	# far part of a town.
-	if is_instance_valid(track): track.scenery.extras.visible = profile.options.detail==1
+	if is_instance_valid(track): track.scenery.extras.visible = detail>=1
 	if not profile.options.vibration: stop_rumble()
 	# Frame pacing: wait for the display, or cap the frame rate with the display not waited for.
 	apply_frame_limit()
@@ -970,7 +983,7 @@ func show_showroom() -> void:
 	sun.show()
 	camera.environment = null
 	camera.near = 0.05
-	shadow_pads[0].visible = profile.options.detail!=1
+	shadow_pads[0].visible = not sun.shadow_enabled
 	for i in range(1,cars.size()): cars[i].visible = false
 	for tag in name_tags: tag.visible = false
 	var car := cars[0]
@@ -993,7 +1006,7 @@ func showroom_frame() -> void:
 		bay.visible = in_bay
 		sun.visible = not in_bay
 		camera.environment = bay.lighting if in_bay else null
-		shadow_pads[0].visible = not in_bay and profile.options.detail!=1
+		shadow_pads[0].visible = not in_bay and not sun.shadow_enabled
 		if in_bay:
 			cars[0].place(bay.position,Vector3.BACK,0,0)
 		else:
@@ -1096,7 +1109,7 @@ func start_session(kind: String) -> void:
 	bay.hide()
 	sun.show()
 	camera.environment = null
-	shadow_pads[0].visible = profile.options.detail!=1
+	shadow_pads[0].visible = not sun.shadow_enabled
 	reset_trackside()
 	configure_grid()
 	mode = kind
@@ -1806,25 +1819,48 @@ func refresh_night() -> void:
 	if is_instance_valid(track): track.set_night(night)
 	apply_sky()
 
-# Sun shadows need Standard graphics, a dry day and the sun itself.
+# Sun shadows need Standard or High graphics, a dry day and the sun itself.
 func sun_shadows() -> bool:
-	return profile.options.detail==1 and not wet and not night
+	return profile.options.detail>=1 and not wet and not night
 
 # The dry day's sky colour at the horizon, and the haze's distances in metres: none nearer than
 # HAZE_BEGIN, all of it at HAZE_END.
 const DAY_HORIZON := Color("#f0d6ad")
 const HAZE_BEGIN := 150.0
 const HAZE_END := 3600.0
-# The picture's grade: exposure, then contrast and colour.
+# The picture's grade: Linear on Low/Standard, Filmic + selective Glow on High.
 const GRADE_EXPOSURE := 0.85
 const GRADE_CONTRAST := 1.05
 const GRADE_SATURATION := 1.15
+const GRADE_EXPOSURE_HIGH := 0.88
+const GRADE_CONTRAST_HIGH := 1.07
+const GRADE_SATURATION_HIGH := 1.18
+
+func apply_grade() -> void:
+	if env==null: return
+	var high := int(profile.options.detail)>=2
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC if high else Environment.TONE_MAPPER_LINEAR
+	env.tonemap_exposure = GRADE_EXPOSURE_HIGH if high else GRADE_EXPOSURE
+	env.adjustment_contrast = GRADE_CONTRAST_HIGH if high else GRADE_CONTRAST
+	env.adjustment_saturation = GRADE_SATURATION_HIGH if high else GRADE_SATURATION
+	env.glow_enabled = high
+# Daytime circuit lighting moods: golden late afternoon, crisp coastal, or cooler temperate sky.
+const GOLDEN_CIRCUITS := ["monza","austin","interlagos","mexico","portimao","imola","hungaroring"]
+const COASTAL_CIRCUITS := ["monaco","barcelona","miami","melbourne","abu_dhabi","baku","jeddah","bahrain","las_vegas"]
+
+func day_mood() -> Dictionary:
+	if profile.circuit in GOLDEN_CIRCUITS:
+		return {"zenith":Color("#4578a8"),"horizon":Color("#f4cfa0"),"sun_rot":Vector3(-25,-48,0),"sun_col":Color("#ffdfa8"),"cloud":Color("#fce6c7")}
+	if profile.circuit in COASTAL_CIRCUITS:
+		return {"zenith":Color("#3c79b5"),"horizon":Color("#eedcc2"),"sun_rot":Vector3(-38,-36,0),"sun_col":Color("#ffedd2"),"cloud":Color("#faf2e4")}
+	return {"zenith":Color("#4c7fa8"),"horizon":Color("#e4decb"),"sun_rot":Vector3(-30,-40,0),"sun_col":Color("#ffe8c8"),"cloud":Color("#f5eee2")}
 
 # Sky, ambient light, mist and the main light for the weather and time of day. At night the
 # main light stands in for the floodlights: high overhead, warm white, with no single shadow,
 # and dark mist hides what lies beyond their reach.
 func apply_sky() -> void:
 	if env==null: return
+	var mood := day_mood()
 	if night:
 		air.set_shader_parameter("zenith",Color("#080e20"))
 		air.set_shader_parameter("horizon",Color("#403e43") if wet else Color("#29364b"))
@@ -1841,8 +1877,9 @@ func apply_sky() -> void:
 		sun.light_energy = 0.55 if wet else 0.8
 		sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 	else:
-		air.set_shader_parameter("zenith",Color("#606e83") if wet else Color("#477eaf"))
-		air.set_shader_parameter("horizon",Color("#b6bdc4") if wet else DAY_HORIZON)
+		var horizon_col: Color = mood.horizon
+		air.set_shader_parameter("zenith",Color("#606e83") if wet else mood.zenith)
+		air.set_shader_parameter("horizon",Color("#b6bdc4") if wet else horizon_col)
 		env.ambient_light_color = Color("#c3cbcf") if wet else Color("#ebeee2")
 		env.ambient_light_energy = 0.62 if wet else 0.75
 		env.ambient_light_sky_contribution = 0.5
@@ -1857,18 +1894,18 @@ func apply_sky() -> void:
 		else:
 			env.fog_mode = Environment.FOG_MODE_DEPTH
 			# The haze takes on a little of the land's colour, as the hazed hills in the sky do.
-			var land: Color = track.land_tint if is_instance_valid(track) else DAY_HORIZON
-			env.fog_light_color = DAY_HORIZON.lerp(land.darkened(0.18),0.3)
+			var land: Color = track.land_tint if is_instance_valid(track) else horizon_col
+			env.fog_light_color = horizon_col.lerp(land.darkened(0.18),0.3)
 			env.fog_density = 1.0
 			env.fog_depth_begin = HAZE_BEGIN
 			env.fog_depth_end = HAZE_END
 			env.fog_depth_curve = 0.8
 			env.fog_sky_affect = 0.0
-		sun.rotation_degrees = Vector3(-32,-42,0)
-		sun.light_color = Color("#dbe2ec") if wet else Color("#ffe7c6")
+		sun.rotation_degrees = mood.sun_rot
+		sun.light_color = Color("#dbe2ec") if wet else mood.sun_col
 		sun.light_energy = 0.32 if wet else 1.05
 		sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_AND_SKY
-	air.set_shader_parameter("cloud_tint",Color("#303543") if night else (Color("#a6abb4") if wet else Color("#faebd4")))
+	air.set_shader_parameter("cloud_tint",Color("#303543") if night else (Color("#a6abb4") if wet else mood.cloud))
 	air.set_shader_parameter("cover",0.52 if wet else 0.20)
 	air.set_shader_parameter("daylight",not night)
 	if is_instance_valid(track):
@@ -1881,6 +1918,8 @@ func apply_sky() -> void:
 		# Clouds cast drifting shadows on a dry day; an overcast sky or the night has none.
 		track.set_cloud_shadow(0.0 if night or wet else 0.2)
 	sun.shadow_enabled = sun_shadows()
+	for pad in shadow_pads:
+		if not bay.visible: pad.visible = not sun.shadow_enabled
 
 # Falling streaks in a box around the camera, drawn as thin quads that turn to face it.
 func build_rain() -> void:
@@ -3462,8 +3501,17 @@ func update_camera(dt: float, snap: bool) -> void:
 	if heading.length_squared()>0.1:
 		var blend := 1.0 if snap else 1.0-exp(-8.0*dt)
 		camera_direction = camera_direction.lerp(heading.normalized(),blend).normalized()
-	camera.global_position = pose.origin-camera_direction*7.6+Vector3.UP*3.1
+	var target_roll := clampf(-car.lateral_accel*0.0012,-0.028,0.028)
+	var target_surge := clampf(car.long_accel*0.012,-0.22,0.22)
+	var feel_blend := 1.0 if snap else 1.0-exp(-6.0*dt)
+	cam_roll = lerpf(cam_roll,target_roll,feel_blend)
+	cam_surge = lerpf(cam_surge,target_surge,feel_blend)
+	var chase_dist := 7.6+cam_surge
+	var chase_height := 3.1-cam_surge*0.18
+	camera.global_position = pose.origin-camera_direction*chase_dist+Vector3.UP*chase_height
 	camera.look_at(pose.origin+camera_direction*10.0+Vector3.UP*0.75)
+	if absf(cam_roll)>0.0005:
+		camera.rotate_object_local(Vector3.BACK,cam_roll)
 	camera.global_position += camera.global_transform.basis*shake_offset
 
 # The car the camera moves to from the one watched, step places on in the running order,

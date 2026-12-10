@@ -35,6 +35,7 @@ var debris: Array[GPUParticles3D] = []
 var next_burst := 0
 var bursts := 0
 var debris_bursts := 0
+var floor_spark_at := {}
 var active_layer := 1
 
 func set_active_layer(layer: int) -> void:
@@ -54,6 +55,7 @@ func _ready() -> void:
 	quad.orientation = PlaneMesh.FACE_Y
 	var paint := StandardMaterial3D.new()
 	paint.albedo_color = Color(0.07,0.07,0.08)
+	paint.albedo_texture = skid_texture()
 	paint.vertex_color_use_as_albedo = true
 	paint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -95,6 +97,7 @@ func clear() -> void:
 		mark_pool_lru[p] = 0
 	last_points.clear()
 	hold.clear()
+	floor_spark_at.clear()
 	for puff: GPUParticles3D in dust.values()+spray.values():
 		puff.emitting = false
 		puff.restart()
@@ -125,6 +128,37 @@ static func ramp_texture(gradient: Gradient) -> GradientTexture1D:
 	texture.gradient = gradient
 	return texture
 
+# Soft-edged tyre track texture: opaque across the tread centre, feathered at both shoulders.
+static func skid_texture() -> GradientTexture2D:
+	var grad := Gradient.new()
+	grad.set_color(0,Color(1,1,1,0.0))
+	grad.set_color(1,Color(1,1,1,0.0))
+	grad.add_point(0.22,Color(1,1,1,0.92))
+	grad.add_point(0.78,Color(1,1,1,0.92))
+	var tex := GradientTexture2D.new()
+	tex.gradient = grad
+	tex.fill = GradientTexture2D.FILL_LINEAR
+	tex.fill_from = Vector2(0.0,0.5)
+	tex.fill_to = Vector2(1.0,0.5)
+	tex.width = 32
+	tex.height = 8
+	return tex
+
+# Soft glowing core texture for sparks so they bloom smoothly rather than rendering as hard squares.
+static func spark_texture() -> GradientTexture2D:
+	var grad := Gradient.new()
+	grad.set_color(0,Color(1,1,1,1.0))
+	grad.set_color(1,Color(1,0.6,0.2,0.0))
+	grad.add_point(0.35,Color(1,0.92,0.65,0.85))
+	var tex := GradientTexture2D.new()
+	tex.gradient = grad
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5,0.5)
+	tex.fill_to = Vector2(1.0,0.5)
+	tex.width = 32
+	tex.height = 32
+	return tex
+
 func new_sparks() -> GPUParticles3D:
 	var flash := emitter(56,0.45,Vector3(12,12,12))
 	flash.one_shot = true
@@ -139,14 +173,16 @@ func new_sparks() -> GPUParticles3D:
 	throw.scale_min = 0.5
 	throw.scale_max = 1.5
 	var heat := Gradient.new()
-	heat.set_color(0,Color(1.0,0.95,0.6,1.0))
-	heat.set_color(1,Color(0.9,0.25,0.08,0.0))
-	heat.add_point(0.4,Color(1.0,0.62,0.18,1.0))
+	heat.set_color(0,Color(2.4,2.0,1.0,1.0))
+	heat.set_color(1,Color(0.95,0.22,0.05,0.0))
+	heat.add_point(0.4,Color(2.0,0.88,0.24,1.0))
 	throw.color_ramp = ramp_texture(heat)
 	var dot := QuadMesh.new()
-	dot.size = Vector2(0.11,0.11)
+	dot.size = Vector2(0.16,0.16)
 	var look := StandardMaterial3D.new()
+	look.albedo_texture = spark_texture()
 	look.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	look.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	look.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	look.billboard_keep_scale = true
 	look.vertex_color_use_as_albedo = true
@@ -200,6 +236,17 @@ func burst(at: Vector3, travel: Vector3, strength: float) -> void:
 		pieces.restart()
 		pieces.emitting = true
 		debris_bursts += 1
+
+# Light titanium plank sparks when bottoming over a high-speed kerb (does not count as a contact hit).
+func floor_sparks(at: Vector3, travel: Vector3) -> void:
+	var flash := sparks[next_burst]
+	next_burst = (next_burst+1)%BURST_POOL
+	var back := (-travel.normalized()*0.85+Vector3.UP*0.35).normalized()
+	flash.global_position = at
+	motion(flash).direction = back
+	motion(flash).initial_velocity_max = 9.0
+	flash.restart()
+	flash.emitting = true
 
 func _mark_pool_for(pos: Vector3) -> int:
 	var cell := Vector2i(floori(pos.x/MARK_CELL),floori(pos.z/MARK_CELL))
@@ -338,18 +385,33 @@ func update_car(car: Car,view := Vector3.INF) -> void:
 		else:
 			points[i] = Vector3(NAN,0,0)
 	var far_from_view := view.is_finite() and not car.player_audio and car.global_position.distance_squared_to(view)>220.0*220.0
-	var stirring := car.visible and not far_from_view and (gravel>0 or (not wet and (grass>0 or (curb>0 and car.speed>15))))
+	var lockup := false
+	if not wet and car.brake_pedal>0.55 and car.speed>18.0:
+		for i in range(4):
+			if car.wheel_grounded[i] and car.wheel_surface[i]<2 and car.wheel_slide[i]>MARK_SLIP*1.15:
+				lockup = true
+				break
+	if car.visible and not far_from_view and curb>0 and car.speed>44.0:
+		var now_ms := Time.get_ticks_msec()
+		if now_ms-int(floor_spark_at.get(car,0))>380:
+			floor_spark_at[car] = now_ms
+			floor_sparks(car.global_transform*Vector3(0,0.08,-0.8),car.linear_velocity)
+	var stirring := car.visible and not far_from_view and (gravel>0 or (not wet and (grass>0 or lockup or (curb>0 and car.speed>15))))
 	if stirring or dust.has(car):
 		var puff := dust_for(car)
 		if stirring:
 			puff.visible = true
-			puff.global_position = car.global_transform*Vector3(0,0.1,-1.4)
-			# Thicker dust at speed, and much lighter from curbs than from grass.
-			# Gravel throws stones even in the rain.
-			var tint := Color("#9a8a62") if grass>0 else Color("#cfc9bd")
-			if gravel>0: tint = Color("#a8977a")
-			tint.a = clampf(car.speed/30.0,0.3,1.0)*(1.0 if grass>0 or gravel>0 else 0.35)
-			motion(puff).color = tint
+			if lockup and grass==0 and gravel==0:
+				puff.global_position = car.global_transform*Vector3(0,0.14,1.05)
+				motion(puff).color = Color(0.86,0.87,0.90,clampf(car.speed/42.0,0.32,0.72))
+			else:
+				puff.global_position = car.global_transform*Vector3(0,0.1,-1.4)
+				# Thicker dust at speed, and much lighter from curbs than from grass.
+				# Gravel throws stones even in the rain.
+				var tint := Color("#9a8a62") if grass>0 else Color("#cfc9bd")
+				if gravel>0: tint = Color("#a8977a")
+				tint.a = clampf(car.speed/30.0,0.3,1.0)*(1.0 if grass>0 or gravel>0 else 0.35)
+				motion(puff).color = tint
 		elif far_from_view:
 			puff.visible = false
 		puff.emitting = stirring

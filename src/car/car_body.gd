@@ -53,12 +53,24 @@ static func get_mesh(team := 0) -> ArrayMesh:
 	box_part(Vector3(1.81,0.10,0.42),Vector3(0,0.25,1.8)-FRONT_WING_AT,nose_carbon)
 	box_part(Vector3(trim.x,0.16,0.46),Vector3(0,1.03,-1.67)-REAR_WING_AT,tail_stripe)
 	box_part(Vector3(0.63,0.19,0.66),Vector3(0,0.77,0.06),carbon)
+	# Airbox intake opening above the driver's head.
+	box_part(Vector3(0.24,0.15,0.10),Vector3(0,0.92,-0.27),carbon)
+	# Cockpit halo: central front pillar and curved twin hoop arms.
+	strut_part(Vector3(0,0.76,0.46),Vector3(0,0.99,0.28),0.042,carbon)
+	for side in [-1.0,1.0]:
+		strut_part(Vector3(0,0.99,0.28),Vector3(side*0.25,0.98,0.06),0.044,carbon)
+		strut_part(Vector3(side*0.25,0.98,0.06),Vector3(side*0.28,0.82,-0.22),0.044,carbon)
+		# Wing mirror stalk and housing.
+		strut_part(Vector3(side*0.31,0.68,0.34),Vector3(side*0.46,0.75,0.35),0.022,carbon)
+		box_part(Vector3(0.13,0.065,0.08),Vector3(side*0.48,0.76,0.35),body)
 	var helmet := SphereMesh.new()
 	helmet.radius = 0.19
 	helmet.height = 0.35
 	helmet.radial_segments = 12
 	helmet.rings = 5
 	stripe.append_from(helmet,0,Transform3D(Basis.IDENTITY,Vector3(0,0.88,0.02)))
+	# Dark visor across the front of the helmet.
+	box_part(Vector3(0.26,0.075,0.11),Vector3(0,0.90,0.155),carbon)
 	tapered_body(Vector3(0,0.82,-0.75),0.12,0.38,0.99,shape.z,body)
 	tapered_body(Vector3(0,0.90,-1.07),0.055,0.09,0.69,trim.w+0.16,stripe)
 	for x in [-0.48,-0.24,0,0.24,0.48]:
@@ -104,3 +116,14 @@ static func box_part(size: Vector3, at: Vector3, surface: SurfaceTool) -> void:
 	var box := BoxMesh.new()
 	box.size = size
 	surface.append_from(box,0,Transform3D(Basis.IDENTITY,at))
+
+static func strut_part(from: Vector3, to: Vector3, width: float, surface: SurfaceTool) -> void:
+	var span := to-from
+	var length := span.length()
+	if length<0.001: return
+	var box := BoxMesh.new()
+	box.size = Vector3(width,width,length)
+	var dir := span/length
+	var up := Vector3.UP if absf(dir.y)<0.95 else Vector3.FORWARD
+	var basis := Basis.looking_at(-dir,up)
+	surface.append_from(box,0,Transform3D(basis,(from+to)*0.5))

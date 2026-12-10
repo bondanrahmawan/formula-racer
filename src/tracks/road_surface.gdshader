@@ -5,6 +5,7 @@ render_mode cull_disabled;
 uniform float wetness = 0.0;
 uniform float line_wetness = 0.0;
 uniform bool kerb;
+uniform bool night = false;
 // Cloud shadows drifting over the road, matching the ground's (trackside_ground.gdshader).
 uniform float cloud_shadow = 0.0;
 uniform vec2 cloud_drift = vec2(3.0, 1.0);
@@ -69,8 +70,40 @@ void fragment() {
 	float water = mix(line_wetness, wetness, smoothstep(1.5, 4.0, distance_to_line));
 	float sheen = smoothstep(0.05, 0.6, water) * (0.85 + 0.3 * variation);
 	sheen = clamp(sheen, 0.0, 1.0);
+	// Fine anti-aliased asphalt aggregate grain + subtle normal micro-bump for speed cue and sparkle.
+	vec2 agg_uv = road_metres * 14.0;
+	float agg_fw = max(fwidth(agg_uv.x), fwidth(agg_uv.y));
+	float agg_fade = 1.0 - smoothstep(0.25, 1.0, agg_fw);
+	float agg = 0.0;
+	if (agg_fade > 0.01 && !kerb) {
+		float a0 = (mottling(agg_uv) * 0.65 + mottling(agg_uv * 2.3 + 4.1) * 0.35) - 0.5;
+		agg = a0 * agg_fade;
+		// Subtle screen-space normal perturbation from smooth metre-scale + aggregate height.
+		float h = (detail - 0.5) * 0.45 + agg * 0.55;
+		vec3 dpdx = dFdx(VERTEX);
+		vec3 dpdy = dFdy(VERTEX);
+		float dhdx = dFdx(h);
+		float dhdy = dFdy(h);
+		vec3 bump = normalize(NORMAL - (dpdx * dhdx + dpdy * dhdy) * (0.045 * agg_fade * (1.0 - 0.65 * sheen)));
+		if (dot(bump, NORMAL) > 0.5) {
+			NORMAL = bump;
+		}
+	}
+	// At night, periodic warm floodlight pools along the track match MAST_SPACING (46 m).
+	float flood_pool = 0.0;
+	if (night) {
+		float phase = (UV.y - 11.0) * (6.2831853 / 46.0);
+		float along = 0.5 + 0.5 * cos(phase);
+		// Alternating left/right mast bias across the road width.
+		float side_bias = clamp(1.0 - abs(UV.x - sin(phase * 0.5) * 5.0) * 0.035, 0.65, 1.0);
+		flood_pool = pow(along, 1.6) * side_bias;
+	}
 	float shade = cloud_shadow > 0.001 ? (1.0 - cloud_shadow * cloud_cover_at(road_metres)) : 1.0;
-	ALBEDO = paint * (0.96 + 0.08 * variation) * (1.0 - rubber) * mix(1.0, 0.78, sheen) * shade;
-	ROUGHNESS = mix(0.88 - rubber * 0.19, mix(0.13, 0.33, variation), sheen);
+	float night_lift = night ? (0.84 + 0.34 * flood_pool) : 1.0;
+	ALBEDO = paint * (0.96 + 0.08 * variation + agg * 0.09) * (1.0 - rubber) * mix(1.0, 0.78, sheen) * shade * night_lift;
+	ROUGHNESS = clamp(mix(0.88 - rubber * 0.19 - agg * 0.08, mix(0.13, 0.33, variation), sheen), 0.08, 0.98);
 	SPECULAR = mix(0.33, 0.78, sheen);
+	if (night && flood_pool > 0.01) {
+		EMISSION = vec3(0.055, 0.047, 0.036) * flood_pool * (0.35 + 0.65 * sheen) * (1.0 - 0.35 * rubber);
+	}
 }

@@ -361,11 +361,11 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 	add_child(chassis)
 	var body := paint_material
 	body.albedo_color = paint
-	body.metallic = 0.27
-	body.roughness = 0.23
+	body.metallic = 0.34
+	body.roughness = 0.20
 	body.clearcoat_enabled = true
-	body.clearcoat = 0.7
-	body.clearcoat_roughness = 0.24
+	body.clearcoat = 0.85
+	body.clearcoat_roughness = 0.16
 	var carbon := StandardMaterial3D.new()
 	carbon.albedo_color = Color("#1c2228")
 	var rubber := ShaderMaterial.new()
@@ -385,6 +385,7 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 	lamp_on.albedo_color = Color("#ff472f")
 	lamp_on.emission_enabled = true
 	lamp_on.emission = Color("#fa3928")
+	lamp_on.emission_energy_multiplier = 2.4
 	lamp_off.albedo_color = Color("#66302a")
 	rear_lamp = part(Vector3(0.28,0.19,0.08),Vector3(0,0.53,-1.88),lamp_off)
 	rear_lamp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -396,17 +397,15 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 	tire.radial_segments = 16
 	tire.rings = 0
 	tire.material = rubber
-	var hub := CylinderMesh.new()
-	hub.top_radius = 0.17
-	hub.bottom_radius = 0.17
-	hub.height = 0.025
-	hub.rings = 0
-	hub.radial_segments = 12
 	discs.albedo_color = carbon.albedo_color
 	discs.emission = Color("#ff6a1f")
 	discs.emission_enabled = true
 	discs.emission_energy_multiplier = 0.0
-	hub.material = discs
+	var alloy := StandardMaterial3D.new()
+	alloy.albedo_color = Color("#9aa3ad")
+	alloy.metallic = 0.72
+	alloy.roughness = 0.28
+	var hub := build_rim_mesh(discs,alloy)
 	var stripe := TorusMesh.new()
 	stripe.inner_radius = WHEEL_RADIUS*0.79
 	stripe.outer_radius = WHEEL_RADIUS*0.87
@@ -699,6 +698,44 @@ func part(size: Vector3, at: Vector3, mat: StandardMaterial3D) -> MeshInstance3D
 	node.position = at
 	add_child(node)
 	return node
+
+# Inner brake disc + 5-spoke metallic alloy rim and centre lock nut, in one mesh.
+static func build_rim_mesh(disc_mat: StandardMaterial3D, alloy_mat: StandardMaterial3D) -> ArrayMesh:
+	var rotor_st := SurfaceTool.new()
+	rotor_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var disc := CylinderMesh.new()
+	disc.top_radius = 0.165
+	disc.bottom_radius = 0.165
+	disc.height = 0.022
+	disc.radial_segments = 12
+	disc.rings = 0
+	rotor_st.append_from(disc,0,Transform3D.IDENTITY)
+	rotor_st.set_material(disc_mat)
+	var mesh := rotor_st.commit()
+	var alloy_st := SurfaceTool.new()
+	alloy_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var lip := TorusMesh.new()
+	lip.inner_radius = 0.175
+	lip.outer_radius = 0.215
+	lip.rings = 14
+	lip.ring_segments = 4
+	alloy_st.append_from(lip,0,Transform3D.IDENTITY)
+	var spoke := BoxMesh.new()
+	spoke.size = Vector3(0.032,0.026,0.19)
+	for k in range(5):
+		var angle := k*TAU/5.0
+		var basis := Basis(Vector3.UP,angle)
+		alloy_st.append_from(spoke,0,Transform3D(basis,basis*Vector3(0,0,0.095)))
+	var nut := CylinderMesh.new()
+	nut.top_radius = 0.052
+	nut.bottom_radius = 0.052
+	nut.height = 0.034
+	nut.radial_segments = 6
+	nut.rings = 0
+	alloy_st.append_from(nut,0,Transform3D.IDENTITY)
+	alloy_st.set_material(alloy_mat)
+	alloy_st.commit(mesh)
+	return mesh
 
 # up is the road surface's upward direction, so a car set down on a banked bend sits level with it.
 func place(at: Vector3, ahead: Vector3, station: float, offset: float, up := Vector3.UP) -> void:

@@ -63,12 +63,27 @@ void fragment() {
 		} else {
 			grain = 0.0;
 		}
-		tint = vec3(1.0);
+		// Subtle raked gravel ridges along the trap.
+		float rake_coord = UV.x * 1.8;
+		float rake_fw = fwidth(rake_coord);
+		float rake_fade = 1.0 - smoothstep(0.25, 0.85, rake_fw);
+		float ridge = sin(rake_coord * 6.2831853) * rake_fade;
+		if (rake_fade > 0.02) {
+			vec3 dpdx = dFdx(VERTEX);
+			vec3 dpdy = dFdy(VERTEX);
+			vec3 bump = normalize(NORMAL - (dpdx * dFdx(ridge) + dpdy * dFdy(ridge)) * 0.14);
+			if (dot(bump, NORMAL) > 0.5) {
+				NORMAL = bump;
+			}
+		}
+		tint = vec3(1.0 + ridge * 0.045);
 	} else {
-		// Patches of grass in a few flat shades, tens of metres across.
+		// Patches of grass in a few flat shades, tens of metres across, plus broad macro variation.
 		vec2 cover_uv = ground_metres * 0.05;
 		float cover = stepped(mottling(cover_uv) * 0.7 + mottling(cover_uv * 2.7) * 0.3, 4.0);
+		float macro = mottling(ground_metres * 0.012 + vec2(3.7, 1.9));
 		tint = mix(vec3(0.88, 0.91, 0.86), vec3(1.05, 1.03, 0.97), cover);
+		tint *= mix(vec3(0.93, 0.95, 0.90), vec3(1.06, 1.02, 0.94), smoothstep(0.25, 0.78, macro));
 		if (dune_sand) {
 			vec2 drift = vec2(ground_metres.x + ground_metres.y * 0.55, ground_metres.y);
 			float sand = mottling(drift * vec2(0.045, 0.018)) + 0.15 * mottling(cover_uv * 1.7);

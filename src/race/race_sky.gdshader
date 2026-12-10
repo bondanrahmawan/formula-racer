@@ -33,14 +33,21 @@ float cloud_noise(vec2 p) {
 void sky() {
 	float altitude = max(EYEDIR.y, 0.0);
 	vec3 light = mix(horizon.rgb, zenith.rgb, pow(altitude, 0.53));
-	vec2 p = EYEDIR.xz / (0.12 + altitude) * vec2(1.8, 2.8);
+	vec2 p = EYEDIR.xz / (0.12 + altitude) * vec2(1.8, 2.8) + vec2(0.010, 0.004) * TIME;
 	float shape = 0.60*cloud_noise(p)+0.28*cloud_noise(p*2.1)+0.12*cloud_noise(p*4.3);
 	float clouds = smoothstep(0.73-cover, 0.96-cover, shape)*smoothstep(0.0,0.11,altitude);
+	float sun_facing = 0.0;
 	if (daylight && LIGHT0_ENABLED) {
-		float facing = max(dot(EYEDIR,LIGHT0_DIRECTION),0.0);
-		light += LIGHT0_COLOR*(0.15*pow(facing,28.0)+smoothstep(0.99990,0.99998,facing))*(1.0-cover);
+		sun_facing = max(dot(EYEDIR,LIGHT0_DIRECTION),0.0);
+		light += LIGHT0_COLOR*(0.15*pow(sun_facing,28.0)+smoothstep(0.99990,0.99998,sun_facing))*(1.0-cover);
 	}
-	vec3 color = mix(light, cloud_tint.rgb*(0.82+0.24*shape), clouds);
+	// Cloud volume: darker undersides near the base, warm silver-lining toward the sun.
+	vec3 cloud_col = cloud_tint.rgb * (0.76 + 0.30 * shape);
+	if (daylight && LIGHT0_ENABLED) {
+		float rim = pow(sun_facing, 6.0) * (1.0 - 0.55 * cover);
+		cloud_col += LIGHT0_COLOR * rim * (0.28 * (1.0 - shape * 0.4));
+	}
+	vec3 color = mix(light, cloud_col, clouds);
 	if (has_backdrop) {
 		vec4 scene = texture(backdrop, vec2(atan(EYEDIR.x, -EYEDIR.z) / 6.2831853 + 0.5, 0.5));
 		float elevation = asin(clamp(EYEDIR.y, -1.0, 1.0));
