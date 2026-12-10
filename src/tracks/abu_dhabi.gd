@@ -43,7 +43,6 @@ const POINTS := [
 # The circuit stands on level reclaimed land on Yas Island, a few metres above the sea, with a
 # gentle rise through the sweeping Turns 2-4 climb before returning to marina quay level (4.0 m)
 # along the back straight, W Hotel bridge and marina basin.
-const HEIGHT := 4.0
 const PROFILE := [
 	Vector2(0,4.0), Vector2(200,4.0), Vector2(400,4.2), Vector2(600,4.9), Vector2(800,5.5),
 	Vector2(1000,5.8), Vector2(1200,5.4), Vector2(1400,4.8), Vector2(1600,4.4), Vector2(1800,4.2),
@@ -102,7 +101,7 @@ func build_layout() -> void:
 	pit_box_from = -130.0
 	pit_side = 1.0
 	apply_profile(PROFILE,LAP_METRES)
-	# Localized corner camber: the famous banked Turn 9 (Marsa corner, ~4.5 deg) plus subtle
+	# Localized corner camber: the banked Turn 9 (Marsa corner, ~4.5 deg) plus subtle
 	# positive camber at the Turn 5 hairpin and Turn 16.
 	apply_banking([
 		[bends[4].x,bends[4].y,2.5],
@@ -123,7 +122,7 @@ func _init() -> void:
 	# Warm UAE desert sand, paving and landscaped lawns between the circuit's buildings.
 	grass_color = Color("#cbb389")
 	verge_color = Color("#bfa77e")
-	# Authentic Yas Marina white and Abu Dhabi blue kerbs.
+	# Yas Marina white and Abu Dhabi blue kerbs.
 	curb_light = Color("#f0f0ec")
 	curb_dark = Color("#1e7bb8")
 	# Level ground at the road's height, sloping down to the water (build_rolling_heights).
@@ -204,9 +203,8 @@ func build_rolling_heights() -> void:
 					hill_heights[z*hill_columns+x] = p.y-GROUND_BELOW
 	apply_dem_hills()
 
-# Blends dry terrain beyond 55 m from any part of the road (and outside water_rings) into the
-# real-world SRTM 30 m Yas Island heightfield from abu_dhabi_map.gd. Zero runtime cost: bakes
-# directly into the existing 12 m terrain grid.
+# The shared terrain blend, measured from the land's level, with 30% banks; it leaves the water
+# alone and fades out within 60 m of the shore.
 func apply_dem_hills() -> void:
 	var count := hill_heights.size()
 	var road_dist := PackedFloat32Array()
@@ -244,25 +242,13 @@ func apply_dem_hills() -> void:
 			var blended := lerpf(hill_heights[k],dem_y,rw*sw)
 			hill_heights[k] = minf(blended,ceiling[k])
 
-func sample_dem(plan_pos: Vector2) -> float:
-	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
-	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
-	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
-	var fx := clampf(uv.x-x,0.0,1.0)
-	var fz := clampf(uv.y-z,0.0,1.0)
-	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
-	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
-	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
-	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
-	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
-
 # Paved escape roads beyond the heavy braking zones of Turns 1, 5, 6, 9, 12 and 14.
 func has_outside_runoff(s: float) -> bool:
 	for i in BRAKING:
 		if s>=bends[i].x-12 and s<bends[i].y+10: return true
 	return false
 
-# Iconic Yas Marina cyan-blue painted asphalt run-off aprons.
+# Yas Marina cyan-blue painted asphalt run-off aprons.
 const YAS_BLUE := Color("#2c8fc9")
 const YAS_BLUE_DEEP := Color("#237eb5")
 func runoff_paved_at(_s: float) -> bool:
@@ -333,10 +319,6 @@ func build_scenery() -> void:
 	tree_mix = {"palm":0.92,"broadleaf":0.08}
 	build_forest(rng,340)
 
-# Signature batched Yas Marina landmarks (zero extra draw calls via SceneryBatch):
-# - Shams Tower (Sun Tower): iconic curved/conical VIP tower overlooking Turn 1
-# - Illuminated Race Control tower beside the start/finish pit exit
-# - Overhead illuminated twilight/night sponsor bridges across the back straight and approach
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var glow_blue := night_material(YAS_BLUE,Color("#38b6ff"))
@@ -502,22 +484,6 @@ func build_yachts() -> void:
 		scenery.add_box(Vector3(2.4,0.9,3.0)*size,Transform3D(turn,at+Vector3.UP*2.6*size+turn*Vector3(0,0,1.0)*size),white,shade,false,Color("#e9e9e4"))
 		if size>=1.25:
 			scenery.add_box(Vector3(0.22,1.6,0.22)*size,Transform3D(turn,at+Vector3.UP*3.8*size+turn*Vector3(0,0,0.8)*size),mast_light,no_shade)
-
-func yacht_hull() -> ArrayMesh:
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var outline := PackedVector2Array([Vector2(0,-6),Vector2(1.65,-3.4),Vector2(2,0),
-		Vector2(1.8,5.2),Vector2(-1.8,5.2),Vector2(-2,0),Vector2(-1.65,-3.4)])
-	for i in range(outline.size()):
-		var a := outline[i]
-		var b := outline[(i+1)%outline.size()]
-		var top := Vector3(a.x,0.62,a.y)
-		var next := Vector3(b.x,0.62,b.y)
-		add_quad(surface,top,next,Vector3(a.x*0.62,-0.75,a.y*0.85),Vector3(b.x*0.62,-0.75,b.y*0.85))
-		for vertex: Vector3 in [Vector3.UP*0.62,top,next]:
-			surface.set_normal(Vector3.UP)
-			surface.add_vertex(vertex)
-	return surface.commit()
 
 var gridshell_material: ShaderMaterial
 

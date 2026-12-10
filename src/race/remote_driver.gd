@@ -61,9 +61,6 @@ func push(state: Dictionary) -> void:
 func is_empty() -> bool:
 	return states.is_empty()
 
-func newest_time() -> float:
-	return float(states[-1].time) if not states.is_empty() else -INF
-
 # The car's state at this session time: blended between received states, carried on from the
 # last one when none is that recent yet, or the first one before any is that old.
 func sample(time: float) -> Dictionary:

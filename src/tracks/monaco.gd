@@ -369,22 +369,6 @@ func build_dressing() -> void:
 				at += 1.0
 			s += BLOCK
 
-func yacht_hull() -> ArrayMesh:
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var outline := PackedVector2Array([Vector2(0,-6),Vector2(1.65,-3.4),Vector2(2,0),
-		Vector2(1.8,5.2),Vector2(-1.8,5.2),Vector2(-2,0),Vector2(-1.65,-3.4)])
-	for i in range(outline.size()):
-		var a := outline[i]
-		var b := outline[(i+1)%outline.size()]
-		var top := Vector3(a.x,0.62,a.y)
-		var next := Vector3(b.x,0.62,b.y)
-		add_quad(surface,top,next,Vector3(a.x*0.62,-0.75,a.y*0.85),Vector3(b.x*0.62,-0.75,b.y*0.85))
-		for vertex: Vector3 in [Vector3.UP*0.62,top,next]:
-			surface.set_normal(Vector3.UP)
-			surface.add_vertex(vertex)
-	return surface.commit()
-
 # Lamps follow the pavement up Beau Rivage and around Casino Square. A tight
 # switchback can put a different street or the pit lane behind the first rail.
 func build_street_lamps() -> void:

@@ -110,10 +110,9 @@ const FOOTPRINTS := [
 	[29.8,0,6,[-54,-354,-52,-350,-54,-345,-58,-344,-62,-345,-64,-350,-62,-354,-58,-356]],
 	[29.8,0,6,[-56,5,-54,9,-56,13,-60,15,-64,13,-66,9,-64,5,-60,3]]
 ]
-# Grandstand A, on the left of the start straight: the block of its stands, the roof over them, and
-# the two bridges across the straight at its ends, from the stands to the towers beside the pit
-# building. Each is [height, height of the underside, outline].
-const GRANDSTAND_A := [24.5,0,[-12,-329,-14,31,-51,30,-51,0,-49,-360,-12,-360]]
+# Grandstand A, on the left of the start straight: the roof over its stands, and the two bridges
+# across the straight at its ends, from the stands to the towers beside the pit building. Each is
+# [height, height of the underside, outline].
 const GRANDSTAND_A_ROOF := [35,29.75,[-14,0,-66,-1,-65,-330,-12,-329]]
 const GRANDSTAND_A_BRIDGES := [
 	[35,24.5,[-64,-361,73,-360,73,-329,-65,-330]],

@@ -104,63 +104,11 @@ func _init() -> void:
 	embankment_width = 30.0
 	embankment_most = 45.0
 	upland_rise = 0.0
-	# Warm Emilia-Romagna hillside grass and Imola's iconic Italian green-and-red kerbs.
+	# Warm Emilia-Romagna hillside grass and Imola's Italian green-and-red kerbs.
 	grass_color = Color("#7e8a54")
 	verge_color = Color("#87925b")
 	curb_light = Color("#2d8a4e")
 	curb_dark = Color("#c9332b")
-
-func build_rolling_heights() -> void:
-	super.build_rolling_heights()
-	apply_dem_hills()
-
-# Blends the surrounding terrain (beyond 55 m from any part of the road) into the real-world
-# EU-DEM 25 m Emilia-Romagna heightfield from imola_map.gd, while preserving road clearance and
-# smooth embankments. Zero runtime cost: bakes directly into the existing 12 m terrain grid.
-func apply_dem_hills() -> void:
-	var count := hill_heights.size()
-	var road_dist := PackedFloat32Array()
-	road_dist.resize(count)
-	road_dist.fill(180.0)
-	var ceiling := PackedFloat32Array()
-	ceiling.resize(count)
-	ceiling.fill(INF)
-	var radius := ceili(180.0/grid_spacing)
-	var stride := maxi(1,floori(grid_spacing/STEP))
-	for i in range(0,centres.size()-1,stride):
-		var p := centres[i]
-		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
-		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
-		var clearance := verge+grid_spacing*sqrt(2.0)
-		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
-			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
-				var d := cell.distance_to(Vector2(x,z))*grid_spacing
-				if d>180.0: continue
-				var k := z*hill_columns+x
-				if d<road_dist[k]: road_dist[k] = d
-				var lim := p.y+maxf(0.0,d-clearance)*terrain_clearance_grade-0.35
-				if lim<ceiling[k]: ceiling[k] = lim
-	for z in range(hill_rows):
-		for x in range(hill_columns):
-			var k := z*hill_columns+x
-			var w := smoothstep(55.0,165.0,road_dist[k])
-			if w<=0.0: continue
-			var at := hill_origin+Vector2(x,z)*grid_spacing
-			var dem_y := sample_dem(at/plan_scale)
-			var blended := lerpf(hill_heights[k],dem_y,w)
-			hill_heights[k] = minf(blended,ceiling[k])
-
-func sample_dem(plan_pos: Vector2) -> float:
-	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
-	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
-	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
-	var fx := clampf(uv.x-x,0.0,1.0)
-	var fz := clampf(uv.y-z,0.0,1.0)
-	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
-	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
-	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
-	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
-	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
 
 # Outside run-off at Tamburello, Villeneuve, Tosa, Piratella, Acque Minerali, Variante Alta,
 # and Rivazza 1 & 2.
@@ -169,7 +117,7 @@ func has_outside_runoff(s: float) -> bool:
 		if s>=bends[i].x-14 and s<=bends[i].y+10: return true
 	return false
 
-# Real Imola is famous for gravel traps at Tamburello, Villeneuve, Tosa, Piratella, Acque Minerali,
+# Imola has gravel traps at Tamburello, Villeneuve, Tosa, Piratella, Acque Minerali,
 # and Rivazza 1/2, with paved tarmac run-off at Variante Alta.
 func runoff_paved_at(s: float) -> bool:
 	var at := fposmod(s,length_m)
@@ -187,15 +135,11 @@ func runoff_color_at(s: float) -> Color:
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+220 or s>length_m-260 or in_landmark_zone(s,side)
 
-# Signature batched Imola landmarks (zero extra draw calls via SceneryBatch):
-# - Race Control / Timing Tower on the pit straight beside pit exit
-# - Yellow TOSA footbridge 170 m before Tosa and brick bell tower on the outside
-# - Overhead pedestrian / sponsor bridge on the descent toward Rivazza
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var flat_s := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# Iconic Imola Control / Timing Tower on the inside right of the pit straight.
+	# Imola Control / Timing Tower on the inside right of the pit straight.
 	var ts := LINE+90.0
 	var tf := forest_floor(road(ts,34.0))
 	if clear_of_road(tf,24.0):
@@ -230,7 +174,7 @@ func build_landmarks() -> void:
 		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(bbasis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,Color("#2f4f45"))
 		for face: float in [-1.34,1.34]:
 			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(bbasis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat_s,false,Color("#c9332b"))
-	# Brick bell tower on the outside approaching Tosa (batched boxes + clean spire).
+	# Brick bell tower on the outside approaching Tosa.
 	var tower_at := tosa.x-95.0
 	var lane := side*40.0
 	var t_foot := forest_floor(road(tower_at,lane))

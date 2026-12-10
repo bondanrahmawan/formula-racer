@@ -113,63 +113,11 @@ func _init() -> void:
 	upland_reach = Vector2(55.0,240.0)
 	upland_grade = 0.32
 	upland_seed = 1969
-	# Lush Styrian alpine meadow and authentic Austrian red-and-white kerbs.
+	# Styrian alpine meadow and Austrian red-and-white kerbs.
 	grass_color = Color("#6a8444")
 	verge_color = Color("#748c4e")
 	curb_light = Color("#f0eee8")
 	curb_dark = Color("#c82c26")
-
-func build_rolling_heights() -> void:
-	super.build_rolling_heights()
-	apply_dem_hills()
-
-# Blends the surrounding terrain (beyond 55 m from any part of the road) into the real-world
-# EU-DEM 25 m Styrian heightfield from spielberg_map.gd, while preserving road clearance and
-# smooth embankments. Zero runtime cost: bakes directly into the existing 12 m terrain grid.
-func apply_dem_hills() -> void:
-	var count := hill_heights.size()
-	var road_dist := PackedFloat32Array()
-	road_dist.resize(count)
-	road_dist.fill(180.0)
-	var ceiling := PackedFloat32Array()
-	ceiling.resize(count)
-	ceiling.fill(INF)
-	var radius := ceili(180.0/grid_spacing)
-	var stride := maxi(1,floori(grid_spacing/STEP))
-	for i in range(0,centres.size()-1,stride):
-		var p := centres[i]
-		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
-		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
-		var clearance := verge+grid_spacing*sqrt(2.0)
-		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
-			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
-				var d := cell.distance_to(Vector2(x,z))*grid_spacing
-				if d>180.0: continue
-				var k := z*hill_columns+x
-				if d<road_dist[k]: road_dist[k] = d
-				var lim := p.y+maxf(0.0,d-clearance)*terrain_clearance_grade-0.35
-				if lim<ceiling[k]: ceiling[k] = lim
-	for z in range(hill_rows):
-		for x in range(hill_columns):
-			var k := z*hill_columns+x
-			var w := smoothstep(55.0,165.0,road_dist[k])
-			if w<=0.0: continue
-			var at := hill_origin+Vector2(x,z)*grid_spacing
-			var dem_y := sample_dem(at/plan_scale)
-			var blended := lerpf(hill_heights[k],dem_y,w)
-			hill_heights[k] = minf(blended,ceiling[k])
-
-func sample_dem(plan_pos: Vector2) -> float:
-	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
-	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
-	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
-	var fx := clampf(uv.x-x,0.0,1.0)
-	var fz := clampf(uv.y-z,0.0,1.0)
-	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
-	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
-	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
-	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
-	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
 
 func has_outside_runoff(s: float) -> bool:
 	for i in [0, 2, 3, 5, 6, 8, 9]:
@@ -184,7 +132,7 @@ func runoff_paved_at(s: float) -> bool:
 		if at>=bends[i].x-14 and at<=bends[i].y+12: return true
 	return false
 
-# Iconic Austrian red-white-red painted tarmac aprons at Turns 1, 9 and 10, and Red Bull blue
+# Austrian red-white-red painted tarmac aprons at Turns 1, 9 and 10, and Red Bull blue
 # and crimson/white aprons at Turn 3.
 const APRON_RED := Color("#c4302b")
 const APRON_WHITE := Color("#e8e6df")
@@ -241,17 +189,11 @@ func build_scenery() -> void:
 	tree_mix = {"conifer":0.72,"broadleaf":0.23,"poplar":0.05}
 	build_forest(rng,640)
 
-# Signature batched Red Bull Ring landmarks (zero extra draw calls via SceneryBatch):
-# - Iconic bronze/metallic Red Bull sculpture on a stepped stone plinth on the infield hillside
-#   overlooking Turns 6–7
-# - Sweeping Voestalpine Wing architectural silver/glass cantilevered roof pavilion beside the paddock
-# - Race Control tower beside the pit exit and overhead Red Bull pedestrian bridges across the
-#   uphill straight (Turn 1 -> Turn 3) and the run toward Turn 9
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var flat := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# 1. Iconic Red Bull bronze/metallic bull sculpture on a stepped stone plinth perched on the
+	# 1. Red Bull bronze/metallic bull sculpture on a stepped stone plinth perched on the
 	#    infield hillside overlooking Turns 6–7.
 	var bull_pos := Vector3(478.0,0.0,-196.0)*plan_scale
 	if clear_of_road(bull_pos,38.0) and not in_building(flat(bull_pos),8.0):

@@ -130,7 +130,7 @@ func build_layout() -> void:
 
 func _init() -> void:
 	# Rolling Central Texas prairie that rises with the road to the hill at Turn 1 and blends
-	# into the real-world USGS 3DEP heightfield away from the track.
+	# into the USGS 3DEP heightfield away from the track.
 	rolling_terrain = true
 	service_vehicles = true
 	grid_spacing = 12.0
@@ -141,63 +141,11 @@ func _init() -> void:
 	upland_rise = 0.0
 	upland_reach = Vector2(60.0,240.0)
 	upland_seed = 2012
-	# Authentic Central Texas dry prairie grass and COTA's iconic red-and-white kerbs.
+	# Central Texas dry prairie grass and COTA's red-and-white kerbs.
 	grass_color = Color("#878f58")
 	verge_color = Color("#919860")
 	curb_light = Color("#f2f0e6")
 	curb_dark = Color("#c8282b")
-
-func build_rolling_heights() -> void:
-	super.build_rolling_heights()
-	apply_dem_hills()
-
-# Blends the surrounding terrain (beyond 55 m from any part of the road) into the real-world
-# USGS 3DEP (ned10m) Central Texas heightfield from austin_map.gd, while preserving road
-# clearance and smooth embankments. Zero runtime cost: bakes into the existing 12 m terrain grid.
-func apply_dem_hills() -> void:
-	var count := hill_heights.size()
-	var road_dist := PackedFloat32Array()
-	road_dist.resize(count)
-	road_dist.fill(180.0)
-	var ceiling := PackedFloat32Array()
-	ceiling.resize(count)
-	ceiling.fill(INF)
-	var radius := ceili(180.0/grid_spacing)
-	var stride := maxi(1,floori(grid_spacing/STEP))
-	for i in range(0,centres.size()-1,stride):
-		var p := centres[i]
-		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
-		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
-		var clearance := verge+grid_spacing*sqrt(2.0)
-		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
-			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
-				var d := cell.distance_to(Vector2(x,z))*grid_spacing
-				if d>180.0: continue
-				var k := z*hill_columns+x
-				if d<road_dist[k]: road_dist[k] = d
-				var lim := p.y+maxf(0.0,d-clearance)*terrain_clearance_grade-0.35
-				if lim<ceiling[k]: ceiling[k] = lim
-	for z in range(hill_rows):
-		for x in range(hill_columns):
-			var k := z*hill_columns+x
-			var w := smoothstep(55.0,165.0,road_dist[k])
-			if w<=0.0: continue
-			var at := hill_origin+Vector2(x,z)*grid_spacing
-			var dem_y := sample_dem(at/plan_scale)
-			var blended := lerpf(hill_heights[k],dem_y,w)
-			hill_heights[k] = minf(blended,ceiling[k])
-
-func sample_dem(plan_pos: Vector2) -> float:
-	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
-	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
-	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
-	var fx := clampf(uv.x-x,0.0,1.0)
-	var fz := clampf(uv.y-z,0.0,1.0)
-	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
-	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
-	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
-	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
-	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
 
 # Outside run-off at Turn 1, the Esses, Turns 7-9, Turn 11, Turn 12, Turn 15, the Turn 17-18
 # sweeper, Turn 19 and Turn 20.
@@ -214,7 +162,7 @@ func runoff_paved_at(s: float) -> bool:
 		if at>=bends[i].x-16 and at<=bends[i].y+12: return true
 	return false
 
-# Iconic red-white-and-blue striped painted tarmac run-off aprons at COTA's signature corners.
+# Red-white-and-blue striped painted tarmac run-off aprons at COTA's corners.
 const APRON_RED := Color("#c8282b")
 const APRON_WHITE := Color("#f0ede4")
 const APRON_BLUE := Color("#285496")
@@ -229,9 +177,8 @@ func runoff_color_at(s: float) -> Color:
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+220 or s>length_m-260 or in_landmark_zone(s,side)
 
-# COTA's iconic 77 m Observation Tower in the infield beside Turns 16-18: batched via SceneryBatch
-# at its real-life location, with a steel elevator core, glass-and-white observation deck, and a
-# dramatic red canopy of 18 sculptural steel ribs sweeping from its crown to the ground.
+# COTA's 77 m Observation Tower in the infield beside Turns 16-18: a steel elevator core, a
+# glass-and-white observation deck, and a red canopy of 18 steel ribs from its crown to the ground.
 var tower_at := Vector3.INF
 func build_tower() -> void:
 	var paint := material(Color.WHITE)
@@ -251,7 +198,7 @@ func build_tower() -> void:
 	tower_at = foot+Vector3.UP*38.5
 	var yaw := atan2(-direction(middle).x,-direction(middle).z)
 	var tb := Basis(Vector3.UP,yaw)
-	# Plinth, slim 77 m elevator shaft, glass-and-white observation deck, and red sculptural ribs.
+	# Plinth, slim 77 m elevator shaft, glass-and-white observation deck, and red ribs.
 	scenery.add_box(Vector3(11.0,2.4,11.0),Transform3D(tb,foot+Vector3.UP*1.2),paint,shade,true,Color("#c5c7c4"))
 	scenery.add_box(Vector3(5.8,77.0,5.8),Transform3D(tb,foot+Vector3.UP*38.5),paint,shade,true,Color("#c9ccca"))
 	var crown := foot+Vector3.UP*77.0
@@ -267,10 +214,6 @@ func build_tower() -> void:
 		scenery.add_box(Vector3(0.68,0.68,span),Transform3D(rib_basis,(crown+rib_foot)*0.5),paint,shade,false,red)
 	landmark_zones.append(Vector3(middle-120.0,middle+120.0,inside))
 
-# Signature batched COTA landmarks (zero extra draw calls via SceneryBatch):
-# - Pit Control / Race Control Tower on pit_side (-1.0, inside left of the start straight)
-# - Iconic overhead pedestrian / sponsor bridges spanning the Esses, the 1 km back straight,
-#   and the stadium exit approaching Turn 19.
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON

@@ -596,6 +596,23 @@ func add_quad(surface: SurfaceTool,a: Vector3,b: Vector3,c: Vector3,d: Vector3,s
 		surface.set_normal(normal)
 		surface.add_vertex(vertices[k])
 
+# A yacht's hull and deck, about 12 m long, for the moored boats beside a harbour.
+func yacht_hull() -> ArrayMesh:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var outline := PackedVector2Array([Vector2(0,-6),Vector2(1.65,-3.4),Vector2(2,0),
+		Vector2(1.8,5.2),Vector2(-1.8,5.2),Vector2(-2,0),Vector2(-1.65,-3.4)])
+	for i in range(outline.size()):
+		var a := outline[i]
+		var b := outline[(i+1)%outline.size()]
+		var top := Vector3(a.x,0.62,a.y)
+		var next := Vector3(b.x,0.62,b.y)
+		add_quad(surface,top,next,Vector3(a.x*0.62,-0.75,a.y*0.85),Vector3(b.x*0.62,-0.75,b.y*0.85))
+		for vertex: Vector3 in [Vector3.UP*0.62,top,next]:
+			surface.set_normal(Vector3.UP)
+			surface.add_vertex(vertex)
+	return surface.commit()
+
 func add_ground_mesh(surface: SurfaceTool) -> void:
 	surface.index()
 	var mesh := MeshInstance3D.new()

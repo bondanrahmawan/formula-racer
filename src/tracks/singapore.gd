@@ -77,9 +77,7 @@ const WATER := [
 const FLYER_AT := Vector2(-139.3,272.1)
 # The ground reaches across the bay to this point, in plan metres, to take in Marina Bay Sands.
 const BAY_FAR_SIDE := Vector2(-540.0,1060.0)
-# The colours in FACADES of Marina Bay Sands and of the Esplanade's two domes, which are built as
-# domes rather than as walls.
-const SANDS := 9
+# The colour in FACADES of the Esplanade's two domes, which are built as domes rather than as walls.
 const ESPLANADE := 10
 
 func build_layout() -> void:
@@ -126,7 +124,7 @@ func build_layout() -> void:
 	find_bridges()
 
 func _init() -> void:
-	# Lush tropical lawns and paving between the city's blocks, with Singapore's white-and-red kerbs.
+	# Tropical lawns and paving between the city's blocks, with Singapore's white-and-red kerbs.
 	grass_color = Color("#4d7342")
 	verge_color = Color("#5a7d4c")
 	curb_light = Color("#f2f0ea")
@@ -229,8 +227,8 @@ func build_rolling_heights() -> void:
 			hill_heights[z*hill_columns+x] = minf(land,level+maxf(shore*SHORE_GRADE,WATER_BED))
 	apply_dem_hills()
 
-# Blends inland ground beyond 55 m from the road and well clear of Marina Bay water into the
-# filtered SRTM 30 m heightfield from singapore_map.gd, keeping water and reclaimed bayside flat.
+# The shared terrain blend, measured from the land's level, for inland ground well clear of Marina
+# Bay: water and the reclaimed bayside stay flat.
 func apply_dem_hills() -> void:
 	var count := hill_heights.size()
 	var road_dist := PackedFloat32Array()
@@ -267,18 +265,6 @@ func apply_dem_hills() -> void:
 			var dem_y := base_land+sample_dem(at/plan_scale)
 			var blended := lerpf(hill_heights[k],dem_y,w_road*w_shore)
 			hill_heights[k] = minf(blended,ceiling[k])
-
-func sample_dem(plan_pos: Vector2) -> float:
-	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
-	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
-	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
-	var fx := clampf(uv.x-x,0.0,1.0)
-	var fz := clampf(uv.y-z,0.0,1.0)
-	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
-	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
-	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
-	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
-	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
 
 # Where the road crosses the water, at the mouth of the Singapore River and on the Esplanade
 # Bridge, it runs on a concrete deck out to its walls, DECK_DEPTH metres deep, on piers about
@@ -571,11 +557,6 @@ func build_flyer() -> void:
 	building_outlines.append(PackedVector2Array([bounds.position,bounds.position+Vector2(90,0),bounds.end,bounds.position+Vector2(0,90)]))
 	building_rects.append(bounds)
 
-# Signature batched Marina Bay landmarks (zero extra draw calls via SceneryBatch):
-# - Illuminated F1 Pit Building / Race Control tower beside the start/finish straight
-# - Anderson Bridge historic steel arches framing the Singapore River crossing
-# - Overhead night-race sponsor / pedestrian track bridges along Raffles Blvd and Raffles Ave
-# - ArtScience Museum lotus silhouette on the Marina Bay Sands waterfront
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var glow_white := night_material(Color("#eef2f5"),Color("#d8eeff"))
@@ -650,7 +631,7 @@ func build_landmarks() -> void:
 		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
 		for face: float in [-1.34,1.34]:
 			scenery.add_box(Vector3(span_len-2.0,0.7,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat_s,false,stripe_c)
-	# 4. ArtScience Museum iconic lotus silhouette on the Marina Bay Sands promontory.
+	# 4. ArtScience Museum lotus silhouette on the Marina Bay Sands promontory.
 	var lotus_at := plan_point(ARTSCIENCE_AT)
 	var lotus_foot := forest_floor(lotus_at)
 	if not in_water(flat(lotus_foot)):

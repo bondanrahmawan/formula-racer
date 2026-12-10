@@ -197,7 +197,7 @@ func build_layout() -> void:
 	for outline: Array in CASINO: casino_outlines.append(world_outline(outline))
 
 func _init() -> void:
-	# Lush summer island parkland and Montreal's iconic Canadian white-and-crimson kerbs.
+	# Summer island parkland and Montreal's Canadian white-and-crimson kerbs.
 	grass_color = Color("#638547")
 	verge_color = Color("#6f8f53")
 	curb_light = Color("#f2f0e6")
@@ -241,7 +241,7 @@ func build_rolling_heights() -> void:
 			hill_heights[k] = level+(SHELF if shore else RIVER_BED)
 	# Bake regional SRTM 30 m terrain (Ile Sainte-Helene's Mont Boulle & shore rises) onto land
 	# cells beyond 55 m from the road while keeping the St. Lawrence River and lakes flat.
-	apply_dem_hills(wet,level)
+	apply_dem_hills_on_land(wet,level)
 	# Within its verge and a little beyond, the ground keeps clear below every part of the road.
 	var clearance := VERGE+grid_spacing*sqrt(2.0)
 	var radius := ceili((clearance+30.0)/grid_spacing)
@@ -254,9 +254,9 @@ func build_rolling_heights() -> void:
 				var k := z*hill_columns+x
 				hill_heights[k] = minf(hill_heights[k],p.y-GROUND_BELOW+maxf(0.0,distance-clearance)*0.3)
 
-# Blends land cells beyond 55 m from the road into the real-world SRTM 30 m heightfield from
-# montreal_map.gd, keeping land above the water plane and preserving flat river/lake beds.
-func apply_dem_hills(wet: PackedByteArray, level: float) -> void:
+# The shared terrain blend for land cells only, kept above the water plane so river and lake beds
+# stay flat.
+func apply_dem_hills_on_land(wet: PackedByteArray, level: float) -> void:
 	var count := hill_heights.size()
 	var road_dist := PackedFloat32Array()
 	road_dist.resize(count)
@@ -290,18 +290,6 @@ func apply_dem_hills(wet: PackedByteArray, level: float) -> void:
 			var blended := lerpf(hill_heights[k],dem_y,w)
 			hill_heights[k] = minf(blended,ceiling[k])
 
-func sample_dem(plan_pos: Vector2) -> float:
-	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
-	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
-	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
-	var fx := clampf(uv.x-x,0.0,1.0)
-	var fz := clampf(uv.y-z,0.0,1.0)
-	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
-	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
-	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
-	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
-	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
-
 # Run-off zones at Turns 1-2, 3-4, 6-7, 8-9, the Turn 10 hairpin, and the Wall of Champions chicane.
 func has_outside_runoff(s: float) -> bool:
 	for i in [0, 1, 2, 3, 5, 6, 7, 8, 9, 12]:
@@ -316,7 +304,7 @@ func runoff_paved_at(s: float) -> bool:
 		if at>=bends[i].x-14 and at<=bends[i].y+12: return true
 	return false
 
-# Authentic red-and-white striped safety apron at the Wall of Champions chicane; darker tarmac
+# Red-and-white striped safety apron at the Wall of Champions chicane; darker tarmac
 # on the other paved escape roads, and warm gravel in the traps.
 const APRON_RED := Color("#c8322b")
 const APRON_WHITE := Color("#e8e4da")
@@ -455,7 +443,7 @@ func build_scenery() -> void:
 	var city := Town.new(self,1967)
 	city.skyline(285.0,335.0,300.0,1200.0,36,40.0,200.0)
 	city.skyline(70.0,220.0,600.0,1600.0,20,12.0,40.0)
-	# Authentic Quebec maple, birch and pine parkland across the island.
+	# Quebec maple, birch and pine parkland across the island.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1978
 	tree_mix = {"broadleaf":0.82,"conifer":0.18}
@@ -546,9 +534,6 @@ func build_wall_of_champions() -> void:
 	label.transform = Transform3D(wall_basis,face)
 	add_child(label)
 
-# Signature batched Montreal landmarks (zero extra draw calls via SceneryBatch):
-# - Pit Control / Paddock Tower beside the pit exit / start-finish straight
-# - Overhead pedestrian & sponsor bridges approaching Turn 10 hairpin and along the Casino Straight
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON

@@ -7,6 +7,7 @@ const Tyres := preload("res://src/car/tyres.gd")
 const Body := preload("res://src/car/car_body.gd")
 const Sound := preload("res://src/car/motor_sound.gd")
 const CarSetup := preload("res://src/car/car_setup.gd")
+const PowerUnit := preload("res://src/car/power_unit.gd")
 const MASS_KG := 675.0
 const WHEEL_RADIUS := 0.34
 const WHEELBASE := 2.58
@@ -48,6 +49,25 @@ const TORQUE_CURVE: Array[Vector2] = [Vector2(3000,270),Vector2(5000,350),Vector
 const DRIVELINE_EFFICIENCY := 0.92
 const DIFF_LOCKING := 45.0
 const SHIFT_TIME := 0.06
+# Hybrid power unit (power_unit.gd), while it is being built: off by default, so the race, the
+# rivals and their speed plans still use the engine-only car. With it on, TORQUE_CURVE is scaled
+# down to the hybrid's engine power and the MGU-K adds its torque at the crankshaft. Until the
+# deployment maps exist, the MGU-K deploys whenever the throttle is above DEPLOY_THROTTLE, and
+# during a gear change it fills SHIFT_FILL of the torque gap the shift leaves.
+const DEPLOY_THROTTLE := 0.9
+const SHIFT_FILL := 0.6
+# Active aerodynamics (2026), while it is being built: off by default. In Straight Mode the front
+# and rear wing flaps open for STRAIGHT_DRAG of the air drag and STRAIGHT_DOWNFORCE of the
+# downforce of Corner Mode, the car's usual aero for its setup. The flaps take FLAP_TIME seconds
+# to move. They open only in an active aero zone (track.gd), and close at once on the brake
+# pedal, steering past FLAP_CLOSE_STEER radians, a lift below FLAP_CLOSE_THROTTLE, or a wing
+# damaged to FLAP_WING_DAMAGE or more.
+const STRAIGHT_DRAG := 0.65
+const STRAIGHT_DOWNFORCE := 0.55
+const FLAP_TIME := 0.3
+const FLAP_CLOSE_STEER := 0.04
+const FLAP_CLOSE_THROTTLE := 0.5
+const FLAP_WING_DAMAGE := 0.35
 # Stability aid: brake torque in newton-metres per rad/s of excess yaw rate, and its cap.
 const STABILITY_GAIN := 2500.0
 const STABILITY_BRAKE := 1600.0
@@ -201,6 +221,22 @@ var wheel_nodes: Array[Node3D] = []
 var spin_nodes: Array[Node3D] = []
 var shift_timer := 0.0
 var traction_cut := 1.0
+# The hybrid power unit, or null for the engine-only car; the engine's share of its own torque
+# curve; and this tick's average engine and MGU-K power at the crankshaft in watts (MGU-K
+# positive deploying, negative harvesting).
+var power_unit: PowerUnit = null
+var ice_scale := 1.0
+var ice_power := 0.0
+var ers_power := 0.0
+static var peak_engine_power := 0.0
+# Active aero: whether the car has it, whether it is in a zone (the race sets this each tick),
+# whether the assist opens the flaps by itself in a zone or waits for the driver's request, and
+# the flap position from 0 (Corner Mode) to 1 (Straight Mode).
+var active_aero := false
+var aero_zone := false
+var aero_assist := true
+var aero_request := false
+var flap := 0.0
 # Engine loops share firing pitch and follow the power delivered to the wheels.
 var engine_low_voice := AudioStreamPlayer3D.new()
 var engine_voice := AudioStreamPlayer3D.new()
@@ -568,6 +604,49 @@ func prepare(fuel_kg: float, burn: float, wear_rate: float, starting_compound :=
 	fit_new_tyres(starting_compound)
 	mass = MASS_KG+fuel
 	repair_all()
+	if power_unit: power_unit.reset()
+
+# Fits the hybrid power unit (on) or goes back to the engine-only car. lap_length_m sets the
+# power unit's harvest allowance per lap.
+func set_active_aero(on: bool) -> void:
+	active_aero = on
+	flap = 0.0
+	aero_request = false
+
+# Shares of Corner Mode's air drag and downforce at the current flap position.
+func aero_drag_share() -> float:
+	return lerpf(1.0,STRAIGHT_DRAG,flap)
+
+func aero_downforce_share() -> float:
+	return lerpf(1.0,STRAIGHT_DOWNFORCE,flap)
+
+# Moves the flaps one tick toward Straight Mode or Corner Mode. throttle and pedal are the
+# driver's pedals this tick.
+func move_flaps(throttle: float, pedal: float, dt: float) -> void:
+	var can_open := active_aero and aero_zone and pedal<0.05 and throttle>=FLAP_CLOSE_THROTTLE and absf(wheel_angle)<FLAP_CLOSE_STEER and front_wing<FLAP_WING_DAMAGE and rear_wing<FLAP_WING_DAMAGE and retired.is_empty()
+	# A driver's request lasts until the flaps close again.
+	if not can_open: aero_request = false
+	var open := can_open and (aero_assist or aero_request or flap>0.0)
+	flap = move_toward(flap,1.0 if open else 0.0,dt/FLAP_TIME)
+
+func set_hybrid(on: bool, lap_length_m := PowerUnit.REFERENCE_LAP_M) -> void:
+	if not on:
+		power_unit = null
+		ice_scale = 1.0
+		return
+	power_unit = PowerUnit.new()
+	power_unit.configure(lap_length_m)
+	power_unit.reset()
+	ice_scale = PowerUnit.ICE_POWER/engine_peak_power()
+
+# Peak power of TORQUE_CURVE in watts, found once by stepping through the rev range.
+static func engine_peak_power() -> float:
+	if peak_engine_power<=0.0:
+		var engine_rpm := IDLE_RPM
+		while engine_rpm<=LIMITER_RPM:
+			peak_engine_power = maxf(peak_engine_power,engine_torque(engine_rpm)*engine_rpm*TAU/60.0)
+			engine_rpm += 10.0
+	return peak_engine_power
 
 # A fresh car for a new session.
 func repair_all() -> void:
@@ -763,6 +842,8 @@ func place(at: Vector3, ahead: Vector3, station: float, offset: float, up := Vec
 	gear = 1
 	rpm = IDLE_RPM
 	wheel_angle = 0.0
+	flap = 0.0
+	aero_request = false
 	delivered_load = 0.0
 	gas = 0
 	slipped = 0
@@ -841,7 +922,7 @@ func axle_cornering() -> Vector2:
 		var surface := wheel_surface[i] if wheel_grounded[i] else ROAD
 		axle_grip[i/2] += tread_grip(i,water)*SURFACE_GRIP[surface]*0.5
 	var airspeed := maxf((linear_velocity-wind).dot(global_transform.basis.z),0.0)
-	var downforce := DOWNFORCE*downforce_scale*air_density*(1.0-wake)*(1.0-FLOOR_DOWNFORCE*floor_damage)*airspeed*airspeed
+	var downforce := DOWNFORCE*downforce_scale*air_density*(1.0-wake)*aero_downforce_share()*(1.0-FLOOR_DOWNFORCE*floor_damage)*airspeed*airspeed
 	var front_share := DOWNFORCE_FRONT_SHARE-WAKE_BALANCE*wake
 	var weight := Vector2(FRONT_WEIGHT,1.0-FRONT_WEIGHT)
 	var axle_down := Vector2(downforce*front_share*front_downforce_keep(),downforce*(1.0-front_share)*rear_downforce_keep())
@@ -856,7 +937,7 @@ func axle_cornering() -> Vector2:
 		lean = atan2(absf(normal.dot(across.normalized())),normal.y)
 	# Air drag acts at the centre of mass and the driven rear tyres hold it at the road, so it
 	# moves load from the front axle to the rear.
-	var drag := DRAG_LINEAR*speed+DRAG_SQUARE*drag_scale*air_density*(1.0-tow)*airspeed*airspeed
+	var drag := DRAG_LINEAR*speed+DRAG_SQUARE*drag_scale*air_density*(1.0-tow)*aero_drag_share()*airspeed*airspeed
 	var drag_shift := drag*COM_HEIGHT/WHEELBASE
 	var limits := Vector2.ZERO
 	for axle in [0,1]:
@@ -1200,6 +1281,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		target += (body_slip-signf(body_slip)*0.06)*0.9
 	wheel_angle = move_toward(wheel_angle,clampf(target,-0.5,0.5),dt*2.4)
 	shift(dt)
+	if active_aero: move_flaps(throttle,pedal,dt)
 	var command := throttle
 	if aids.stability and absf(body_slip)>0.10:
 		command *= clampf(1.0-(absf(body_slip)-0.10)*6.0,0.0,1.0)
@@ -1258,7 +1340,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 	# this speed, under its share of the weight and of the downforce.
 	var air := velocity-wind
 	var airspeed := air.dot(forward)
-	var downforce := DOWNFORCE*downforce_scale*air_density*(1.0-wake)*airspeed*airspeed
+	var downforce := DOWNFORCE*downforce_scale*air_density*(1.0-wake)*aero_downforce_share()*airspeed*airspeed
 	var heights := Vector2.ZERO
 	for axle in [0,1]:
 		var settled := SPRING_LENGTH
@@ -1280,7 +1362,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 	apply_force(nose_force,frame*Vector3(0,0.3,1.28))
 	apply_force(tail_force,frame*Vector3(0,0.3,-1.30))
 	var drag_keep := 1.0-FRONT_WING_DRAG*front_wing-REAR_WING_DRAG*rear_wing
-	var drag := -velocity*DRAG_LINEAR-air*air.length()*DRAG_SQUARE*drag_scale*air_density*(1.0-tow)*drag_keep
+	var drag := -velocity*DRAG_LINEAR-air*air.length()*DRAG_SQUARE*drag_scale*air_density*(1.0-tow)*drag_keep*aero_drag_share()
 	apply_central_force(drag)
 	applied += nose_force+tail_force+drag
 	# Tyres. Wheel spin is integrated in substeps; body forces are their average.
@@ -1333,13 +1415,26 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 	var sum_long := PackedFloat32Array([0,0,0,0])
 	var sum_side := PackedFloat32Array([0,0,0,0])
 	var most_slip := 0.0
-	var h := dt/SUBSTEPS
+	var steps := SUBSTEPS
+	var h := dt/steps
 	var dry := burn_per_metre>0 and fuel<=0.0
-	for step in range(SUBSTEPS):
+	ice_power = 0.0
+	ers_power = 0.0
+	for step in range(steps):
 		var wheel_rpm := (spin[2]+spin[3])*0.5*60.0/TAU
 		rpm = maxf(IDLE_RPM,wheel_rpm*ratio)
 		delivered_load = 0.0 if shift_timer>0 or dry else command*traction_cut
-		var torque := delivered_load*engine_torque(rpm)*(1.0-COOLING_TORQUE*cooling)
+		var torque := delivered_load*engine_torque(rpm)*ice_scale*(1.0-COOLING_TORQUE*cooling)
+		var crank_omega := rpm*TAU/60.0
+		ice_power += torque*crank_omega/steps
+		if power_unit:
+			# The MGU-K adds its torque at the crankshaft, so traction control trims both. It keeps
+			# driving through a gear change, filling part of the gap the shift leaves.
+			var deploy := 0.0
+			if command>DEPLOY_THROTTLE and not dry:
+				deploy = PowerUnit.K_TORQUE*command*traction_cut*(SHIFT_FILL if shift_timer>0 else 1.0)
+			torque += power_unit.run(deploy,crank_omega,speed,h)
+			ers_power += power_unit.power/steps
 		if wheel_rpm*ratio>IDLE_RPM: torque -= (1.0-command)*(30.0+rpm*0.004)
 		var axle_torque := torque*ratio*DRIVELINE_EFFICIENCY
 		var lock := clampf(DIFF_LOCKING*(spin[2]-spin[3])*0.5,-absf(axle_torque)*0.4-60.0,absf(axle_torque)*0.4+60.0)
@@ -1368,7 +1463,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 			sum_long[i] += force.x
 			sum_side[i] += force.y
 			most_slip = maxf(most_slip,force.z)
-			if step==SUBSTEPS-1: wheel_slide[i] = force.z
+			if step==steps-1: wheel_slide[i] = force.z
 		# Traction control trims engine torque within the substep where the rear wheels pass peak slip.
 		var rear_slip := maxf(slip_ratios[2],slip_ratios[3])
 		var allowed := 1.0
@@ -1384,8 +1479,8 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		if i<2 and wheel_surface[i]<GRASS:
 			var lateral := absf(side_speed[i])/maxf(absf(long_speed[i]),SLIP_REFERENCE_SPEED)
 			scrub = maxf(scrub,smoothstep(0.55,1.14,lateral/tan(PEAK_SLIP_ANGLE)))
-		var along := sum_long[i]/SUBSTEPS
-		var across := sum_side[i]/SUBSTEPS
+		var along := sum_long[i]/steps
+		var across := sum_side[i]/steps
 		across = clampf(across,-corner_mass*absf(side_speed[i])/dt,corner_mass*absf(side_speed[i])/dt)
 		# Only a braked or rolling wheel (turning slower than the ground) is limited; a driven one is not.
 		if along*long_speed[i]<0 and absf(spin[i]*WHEEL_RADIUS)<=absf(long_speed[i]):
@@ -1439,6 +1534,18 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 func shift(dt: float) -> void:
 	shift_timer = maxf(0,shift_timer-dt)
 	var wheel_rpm := (spin[2]+spin[3])*0.5*60.0/TAU
+	# The hybrid's smaller engine cannot pull top gear at low revs, so flat out its gearbox picks
+	# the gear with the most engine drive at the wheels: it holds a gear past UPSHIFT_RPM while
+	# the next gives less, and changes down whenever the one below gives more within the revs.
+	if power_unit and gas>DEPLOY_THROTTLE and shift_timer<=0:
+		if gear<GEAR_RATIOS.size() and wheel_rpm*gear_ratio(gear)>UPSHIFT_RPM and wheel_drive(gear+1,wheel_rpm)<wheel_drive(gear,wheel_rpm) and wheel_rpm*gear_ratio(gear)<LIMITER_RPM-100:
+			return
+		if gear>1 and wheel_rpm*gear_ratio(gear-1)<UPSHIFT_RPM-400 and wheel_drive(gear-1,wheel_rpm)>wheel_drive(gear,wheel_rpm)*1.03:
+			gear -= 1
+			shift_timer = SHIFT_TIME*0.5
+			shifts += 1
+			last_shift_up = false
+			return
 	if gear<GEAR_RATIOS.size() and wheel_rpm*gear_ratio(gear)>UPSHIFT_RPM:
 		gear += 1
 		shift_timer = SHIFT_TIME
@@ -1449,6 +1556,10 @@ func shift(dt: float) -> void:
 		shift_timer = SHIFT_TIME*0.5
 		shifts += 1
 		last_shift_up = false
+
+# Full-throttle engine torque at the wheels in a gear, at a wheel speed in rpm.
+func wheel_drive(in_gear: int, wheel_rpm: float) -> float:
+	return engine_torque(wheel_rpm*gear_ratio(in_gear))*gear_ratio(in_gear)
 
 static func _ensure_tunnel_bus() -> AudioEffectDelay:
 	var index := AudioServer.get_bus_index(TUNNEL_BUS)

@@ -126,7 +126,7 @@ func _init() -> void:
 	# Car parks, paving and desert dust between the resorts.
 	grass_color = Color("#8a857c")
 	verge_color = Color("#938e86")
-	# Authentic Las Vegas night-race high-contrast white and crimson-red kerbs.
+	# Las Vegas night-race high-contrast white and crimson-red kerbs.
 	curb_light = Color("#f0ece4")
 	curb_dark = Color("#c8102e")
 	# Level city ground around the circuit, not a hillside: it eases between the road's own
@@ -180,8 +180,7 @@ func build_rolling_heights() -> void:
 				hill_heights[k] = minf(hill_heights[k],p.y-GROUND_BELOW+maxf(0.0,distance-clearance)*0.3)
 	apply_dem_hills()
 
-# Blends the surrounding Las Vegas Valley ground (beyond 55 m from any part of the road) into the
-# real-world USGS NED 10 m heightfield from las_vegas_map.gd while preserving road clearance.
+# The shared terrain blend, with the ground GROUND_BELOW under the elevation grid's heights.
 func apply_dem_hills() -> void:
 	var count := hill_heights.size()
 	var road_dist := PackedFloat32Array()
@@ -215,18 +214,6 @@ func apply_dem_hills() -> void:
 			var blended := lerpf(hill_heights[k],dem_y,w)
 			hill_heights[k] = minf(blended,ceiling[k])
 
-func sample_dem(plan_pos: Vector2) -> float:
-	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
-	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
-	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
-	var fx := clampf(uv.x-x,0.0,1.0)
-	var fz := clampf(uv.y-z,0.0,1.0)
-	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
-	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
-	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
-	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
-	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
-
 # Paved escape roads beyond the heavy braking zones of Turn 1, Turn 5, Turn 12 and Turn 14.
 func has_outside_runoff(s: float) -> bool:
 	for i in [0, 4, 11, 13]:
@@ -236,7 +223,7 @@ func has_outside_runoff(s: float) -> bool:
 func runoff_paved_at(_s: float) -> bool:
 	return true
 
-# Signature Las Vegas street-circuit painted tarmac run-off aprons at heavy braking zones.
+# Las Vegas street-circuit painted tarmac run-off aprons at heavy braking zones.
 const APRON_RED := Color("#c8102e")
 const APRON_GOLD := Color("#d4a017")
 const APRON_SLATE := Color("#303540")
@@ -458,11 +445,6 @@ func build_balloon() -> void:
 	scenery.add_box(Vector3(5,18,5),Transform3D(Basis.IDENTITY,at+Vector3.UP*9.0),material(Color("#d9cdb6")),shade,true)
 	scenery.add_box(Vector3(9,3,9),Transform3D(Basis.IDENTITY,at+Vector3.UP*18.5),material(Color("#b8343f")),shade,false)
 
-# Signature batched Las Vegas night-race landmarks (zero extra draw calls via SceneryBatch):
-# - Grand Prix Plaza / F1 Pit Building neon roof trim & Race Control tower on Harmon Ave / start straight
-# - Bellagio Fountains glowing blue lake basin & illuminated vertical water jets beside the Strip
-# - High Roller 167 m illuminated observation wheel rising behind the LINQ / Koval Lane
-# - Illuminated neon overhead pedestrian/sponsor bridges across the Las Vegas Strip and Koval Lane
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var neon_red := night_material(Color("#d81b38"),Color("#ff2442"))

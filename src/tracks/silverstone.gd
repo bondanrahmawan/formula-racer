@@ -116,7 +116,7 @@ func build_layout() -> void:
 	pit_box_from = -90.0
 	# The profile's mean height, about 153 m, sets the air density.
 	apply_profile(PROFILE,LAP_METRES)
-	# Subtle real-life corner camber at the signature sweeping corners: Abbey, Luffield, Copse,
+	# Subtle real-life corner camber at the sweeping corners: Abbey, Luffield, Copse,
 	# Maggotts/Becketts, Stowe and Club.
 	apply_banking([
 		[bends[0].x,bends[0].y,2.5],
@@ -142,62 +142,11 @@ func _init() -> void:
 	upland_rise = 0.0
 	upland_reach = Vector2(60.0,240.0)
 	upland_seed = 1948
-	# Authentic British airfield grass and Silverstone's iconic black-and-white kerbs.
+	# British airfield grass and Silverstone's black-and-white kerbs.
 	grass_color = Color("#6c8248")
 	verge_color = Color("#748a4f")
 	curb_light = Color("#f2f0e6")
 	curb_dark = Color("#26292e")
-
-func build_rolling_heights() -> void:
-	super.build_rolling_heights()
-	apply_dem_hills()
-
-# Blends the surrounding terrain (beyond 55 m from any part of the road) into the real-world
-# EU-DEM 25 m Northamptonshire heightfield from silverstone_map.gd, preserving road clearance.
-func apply_dem_hills() -> void:
-	var count := hill_heights.size()
-	var road_dist := PackedFloat32Array()
-	road_dist.resize(count)
-	road_dist.fill(180.0)
-	var ceiling := PackedFloat32Array()
-	ceiling.resize(count)
-	ceiling.fill(INF)
-	var radius := ceili(180.0/grid_spacing)
-	var stride := maxi(1,floori(grid_spacing/STEP))
-	for i in range(0,centres.size()-1,stride):
-		var p := centres[i]
-		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
-		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
-		var clearance := verge+grid_spacing*sqrt(2.0)
-		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
-			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
-				var d := cell.distance_to(Vector2(x,z))*grid_spacing
-				if d>180.0: continue
-				var k := z*hill_columns+x
-				if d<road_dist[k]: road_dist[k] = d
-				var lim := p.y+maxf(0.0,d-clearance)*terrain_clearance_grade-0.35
-				if lim<ceiling[k]: ceiling[k] = lim
-	for z in range(hill_rows):
-		for x in range(hill_columns):
-			var k := z*hill_columns+x
-			var w := smoothstep(55.0,165.0,road_dist[k])
-			if w<=0.0: continue
-			var at := hill_origin+Vector2(x,z)*grid_spacing
-			var dem_y := sample_dem(at/plan_scale)
-			var blended := lerpf(hill_heights[k],dem_y,w)
-			hill_heights[k] = minf(blended,ceiling[k])
-
-func sample_dem(plan_pos: Vector2) -> float:
-	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
-	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
-	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
-	var fx := clampf(uv.x-x,0.0,1.0)
-	var fz := clampf(uv.y-z,0.0,1.0)
-	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
-	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
-	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
-	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
-	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
 
 # Outside run-off at Abbey, Village, The Loop, Brooklands, Luffield, Copse, Maggotts/Becketts,
 # Stowe, Vale and Club.
@@ -214,7 +163,7 @@ func runoff_paved_at(s: float) -> bool:
 		if at>=bends[i].x-16 and at<=bends[i].y+12: return true
 	return false
 
-# Signature red-and-white painted tarmac aprons along Maggotts/Becketts and Club.
+# Red-and-white painted tarmac aprons along Maggotts/Becketts and Club.
 const APRON_RED := Color("#b8362e")
 const APRON_WHITE := Color("#e8e6de")
 func runoff_color_at(s: float) -> Color:
@@ -226,11 +175,6 @@ func runoff_color_at(s: float) -> Color:
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+240 or s>length_m-260 or in_landmark_zone(s,side)
 
-# Batched signature Silverstone landmarks (zero extra draw calls via SceneryBatch):
-# - Silverstone Wing angled cantilever roof fins along the Hamilton Straight
-# - BRDC / Race Control tower beside pit exit
-# - Airfield hangar and control tower approaching Stowe
-# - Overhead pedestrian / sponsor bridges across Wellington Straight, Hangar Straight and Club
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON

@@ -7,9 +7,8 @@ extends RefCounted
 # air drag lost to a car ahead, and aero_front as the front share of the downforce.
 const BIN := 2.0
 const CHANNELS := ["speed","throttle","brake","steer","gear","rpm","lateral_g","long_g","slide","tow","aero_front"]
-# Also kept, though older saved laps lack it: lane, the car's offset from the centreline in
-# metres (positive right), which the Time Trial ghost drives along.
-const EXTRA := ["lane"]
+# ALL_CHANNELS adds lane, though older saved laps lack it: the car's offset from the centreline
+# in metres (positive right), which the Time Trial ghost drives along.
 const ALL_CHANNELS := ["speed","throttle","brake","steer","gear","rpm","lateral_g","long_g","slide","tow","aero_front","lane"]
 const G := 9.81
 # The lap being recorded, its number, and the session's best clean lap.
@@ -80,10 +79,3 @@ func record(car: Node, distance: float, before: float, length_m := INF) -> void:
 			lap[channel] = stored
 		count += 1
 	previous = now
-
-# The value of a channel at a distance into the lap, interpolated; NAN beyond the samples.
-static func value_at(data: Dictionary, channel: String, distance: float) -> float:
-	var values: PackedFloat32Array = data.get(channel,PackedFloat32Array())
-	var k := floori(distance/BIN)
-	if k<0 or k+1>=values.size(): return NAN
-	return lerpf(values[k],values[k+1],distance/BIN-k)

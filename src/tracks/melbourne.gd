@@ -172,7 +172,7 @@ func build_layout() -> void:
 	for outline: Array in ISLANDS: island_outlines.append(world_outline(outline))
 
 func _init() -> void:
-	# Lush mown Albert Park grass and classic Australian white-and-red kerbs.
+	# Mown Albert Park grass and Australian white-and-red kerbs.
 	grass_color = Color("#638443")
 	verge_color = Color("#6f904e")
 	curb_light = Color("#f2f0e8")
@@ -264,53 +264,6 @@ func build_rolling_heights() -> void:
 				var distance := (hill_origin+Vector2(x,z)*grid_spacing).distance_to(Vector2(p.x,p.z))
 				var k := z*hill_columns+x
 				hill_heights[k] = minf(hill_heights[k],p.y-GROUND_BELOW+maxf(0.0,distance-clearance)*0.3)
-
-# Blends surrounding terrain (beyond 55 m from the road) into the real-world SRTM 30 m heightfield
-# from melbourne_map.gd while preserving road clearance. Bakes directly into the 12 m terrain grid.
-func apply_dem_hills() -> void:
-	var count := hill_heights.size()
-	var road_dist := PackedFloat32Array()
-	road_dist.resize(count)
-	road_dist.fill(180.0)
-	var ceiling := PackedFloat32Array()
-	ceiling.resize(count)
-	ceiling.fill(INF)
-	var radius := ceili(180.0/grid_spacing)
-	var stride := maxi(1,floori(grid_spacing/STEP))
-	for i in range(0,centres.size()-1,stride):
-		var p := centres[i]
-		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
-		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
-		var clearance := verge+grid_spacing*sqrt(2.0)
-		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
-			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
-				var d := cell.distance_to(Vector2(x,z))*grid_spacing
-				if d>180.0: continue
-				var k := z*hill_columns+x
-				if d<road_dist[k]: road_dist[k] = d
-				var lim := p.y+maxf(0.0,d-clearance)*terrain_clearance_grade-GROUND_BELOW
-				if lim<ceiling[k]: ceiling[k] = lim
-	for z in range(hill_rows):
-		for x in range(hill_columns):
-			var k := z*hill_columns+x
-			var w := smoothstep(55.0,165.0,road_dist[k])
-			if w<=0.0: continue
-			var at := hill_origin+Vector2(x,z)*grid_spacing
-			var dem_y := sample_dem(at/plan_scale)
-			var blended := lerpf(hill_heights[k],dem_y,w)
-			hill_heights[k] = minf(blended,ceiling[k])
-
-func sample_dem(plan_pos: Vector2) -> float:
-	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
-	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
-	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
-	var fx := clampf(uv.x-x,0.0,1.0)
-	var fz := clampf(uv.y-z,0.0,1.0)
-	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
-	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
-	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
-	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
-	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
 
 # Run-off beyond Turns 1, 2, 3, 4, 6, 9, 10, 11, 12, 13 and 14.
 func has_outside_runoff(s: float) -> bool:
@@ -406,9 +359,6 @@ func build_scenery() -> void:
 	tree_mix = {"broadleaf":0.72,"conifer":0.18,"palm":0.10}
 	build_forest(rng,680)
 
-# Batched signature Melbourne landmarks (zero extra draw calls via SceneryBatch):
-# - Albert Park Race Control / Pit Complex Tower beside the pit exit
-# - Lakeside pedestrian overpasses / sponsor bridges approaching T1, on Lakeside Drive, and before T13
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON

@@ -99,7 +99,7 @@ const PROFILE := [
 	Vector2(5767,32.2), Vector2(5807,31.2)
 ]
 const Map := preload("res://src/tracks/suzuka_map.gd")
-# Wall colours of the mapped buildings: warm Japanese plaster/concrete, crisp pit/industrial
+# Wall colours of the mapped buildings: warm Japanese plaster/concrete, pit/industrial
 # concrete, dark glass hospitality/hotel, and Suzuka red grandstand/Motopia trim.
 const FACADES := [Color("#dfd9cc"),Color("#c9ccd0"),Color("#4a5866"),Color("#a8463e")]
 
@@ -122,7 +122,7 @@ func _init() -> void:
 	upland_rise = 0.0
 	upland_reach = Vector2(50.0,200.0)
 	upland_seed = 1962
-	# Mie Prefecture hillside green and Suzuka's classic crisp white-and-red kerbs.
+	# Mie Prefecture hillside green and Suzuka's white-and-red kerbs.
 	grass_color = Color("#6a7d48")
 	verge_color = Color("#72864f")
 	curb_light = Color("#f0ede4")
@@ -172,58 +172,6 @@ func build_layout() -> void:
 	if r130_from<bends[7].y-10.0:
 		banked.append([r130_from,bends[7].y,2.5])
 	apply_banking(banked,40.0)
-
-func build_rolling_heights() -> void:
-	super.build_rolling_heights()
-	apply_dem_hills()
-
-# Blends the surrounding terrain (beyond 55 m from any part of the road) into the real-world
-# SRTM 30 m Mie/Suzuka heightfield from suzuka_map.gd, while preserving road and crossover
-# clearance. Zero runtime cost: bakes directly into the existing 10 m terrain grid.
-func apply_dem_hills() -> void:
-	var count := hill_heights.size()
-	var road_dist := PackedFloat32Array()
-	road_dist.resize(count)
-	road_dist.fill(180.0)
-	var ceiling := PackedFloat32Array()
-	ceiling.resize(count)
-	ceiling.fill(INF)
-	var radius := ceili(180.0/grid_spacing)
-	var stride := maxi(1,floori(grid_spacing/STEP))
-	for i in range(0,centres.size()-1,stride):
-		var p := centres[i]
-		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
-		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
-		var clearance := verge+grid_spacing*sqrt(2.0)
-		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
-			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
-				var d := cell.distance_to(Vector2(x,z))*grid_spacing
-				if d>180.0: continue
-				var k := z*hill_columns+x
-				if d<road_dist[k]: road_dist[k] = d
-				var lim := p.y+maxf(0.0,d-clearance)*terrain_clearance_grade-0.35
-				if lim<ceiling[k]: ceiling[k] = lim
-	for z in range(hill_rows):
-		for x in range(hill_columns):
-			var k := z*hill_columns+x
-			var w := smoothstep(55.0,165.0,road_dist[k])
-			if w<=0.0: continue
-			var at := hill_origin+Vector2(x,z)*grid_spacing
-			var dem_y := sample_dem(at/plan_scale)
-			var blended := lerpf(hill_heights[k],dem_y,w)
-			hill_heights[k] = minf(blended,ceiling[k])
-
-func sample_dem(plan_pos: Vector2) -> float:
-	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
-	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
-	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
-	var fx := clampf(uv.x-x,0.0,1.0)
-	var fz := clampf(uv.y-z,0.0,1.0)
-	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
-	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
-	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
-	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
-	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
 
 # The centreline's height at a station, in metres.
 func sample_height(s: float) -> float:
@@ -397,9 +345,6 @@ func build_scenery() -> void:
 	tree_mix = {"conifer":0.62,"broadleaf":0.38}
 	build_forest(rng,640)
 
-# Signature batched Suzuka landmarks (zero extra draw calls via SceneryBatch):
-# - Control Tower / Timing Tower on the inside of the pit straight
-# - Iconic Dunlop overhead bridge after Dunlop Curve and a sponsor bridge exiting the Hairpin
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON

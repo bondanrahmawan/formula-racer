@@ -122,7 +122,7 @@ func build_layout() -> void:
 	sprint_finish = bends[3].y+50
 
 func _init() -> void:
-	# The circuit sits on low rolling ground cut out of oil palm plantations: lush tropical grass
+	# The circuit sits on low rolling ground cut out of oil palm plantations: tropical grass
 	# that rises and falls with the real Selangor SRTM hillsides beyond the road.
 	rolling_terrain = true
 	service_vehicles = true
@@ -135,65 +135,13 @@ func _init() -> void:
 	upland_reach = Vector2(60.0,240.0)
 	upland_grade = 0.25
 	upland_seed = 1999
-	# Lush tropical Malaysian turf and Sepang's iconic crimson-red and white kerbs.
+	# Tropical Malaysian turf and Sepang's crimson-red and white kerbs.
 	grass_color = Color("#587d3b")
 	verge_color = Color("#648844")
 	curb_light = Color("#f2f0e6")
 	curb_dark = Color("#c82b2b")
 	# Mixed gravel traps and paved asphalt run-off via runoff_paved_at(s).
 	runoff_paved = false
-
-func build_rolling_heights() -> void:
-	super.build_rolling_heights()
-	apply_dem_hills()
-
-# Blends the surrounding terrain (beyond 55 m from any part of the road) into the real-world
-# Selangor SRTM 30 m heightfield from sepang_map.gd, while preserving road clearance and smooth
-# embankments. Zero runtime cost: bakes directly into the existing 12 m terrain grid.
-func apply_dem_hills() -> void:
-	var count := hill_heights.size()
-	var road_dist := PackedFloat32Array()
-	road_dist.resize(count)
-	road_dist.fill(180.0)
-	var ceiling := PackedFloat32Array()
-	ceiling.resize(count)
-	ceiling.fill(INF)
-	var radius := ceili(180.0/grid_spacing)
-	var stride := maxi(1,floori(grid_spacing/STEP))
-	for i in range(0,centres.size()-1,stride):
-		var p := centres[i]
-		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
-		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
-		var clearance := verge+grid_spacing*sqrt(2.0)
-		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
-			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
-				var d := cell.distance_to(Vector2(x,z))*grid_spacing
-				if d>180.0: continue
-				var k := z*hill_columns+x
-				if d<road_dist[k]: road_dist[k] = d
-				var lim := p.y+maxf(0.0,d-clearance)*terrain_clearance_grade-0.35
-				if lim<ceiling[k]: ceiling[k] = lim
-	for z in range(hill_rows):
-		for x in range(hill_columns):
-			var k := z*hill_columns+x
-			var w := smoothstep(55.0,165.0,road_dist[k])
-			if w<=0.0: continue
-			var at := hill_origin+Vector2(x,z)*grid_spacing
-			var dem_y := sample_dem(at/plan_scale)
-			var blended := lerpf(hill_heights[k],dem_y,w)
-			hill_heights[k] = minf(blended,ceiling[k])
-
-func sample_dem(plan_pos: Vector2) -> float:
-	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
-	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
-	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
-	var fx := clampf(uv.x-x,0.0,1.0)
-	var fz := clampf(uv.y-z,0.0,1.0)
-	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
-	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
-	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
-	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
-	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
 
 # Outside run-off at the braking zones and fast sweepers: gravel traps at T1, T4, T7/T8, T9,
 # T14 and T15, and paved asphalt run-off at T2, T5/T6 and T11/T12.
@@ -269,10 +217,6 @@ func build_scenery() -> void:
 	tree_mix = {"broadleaf":0.52,"palm":0.48}
 	build_forest(rng,750)
 
-# Signature batched Sepang landmarks (zero extra draw calls via SceneryBatch):
-# - Race Control / Pit Timing Tower beside the start/finish straight and pit exit
-# - Lotus/hibiscus-petal canopy masts and ridge accents along the double-sided Main Grandstand
-# - Overhead sponsor bridges across the back straight (T14->T15) and approaching Turn 4
 const PETRONAS_TEAL := Color("#00a19c")
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)

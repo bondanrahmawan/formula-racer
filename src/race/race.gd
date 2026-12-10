@@ -197,6 +197,8 @@ const SKILL_WOBBLE := [0.025,0.015,0.008,0.004]
 var rival_bias := PackedFloat32Array()
 # Scratch for rival_input: metres from the rival being driven to each other car (gap_to), by index.
 var ai_gaps := PackedFloat64Array()
+# The cars near enough to matter to the rival being decided (rival_input()).
+var ai_near := PackedInt32Array()
 # Following: seconds of gap kept at speed on top of the 7 m, and the braking in m/s² a rival
 # assumes when working out whether it can still stop behind the car ahead.
 const FOLLOW_TIME := 0.15
@@ -663,6 +665,8 @@ func play_crowd(voice: AudioStreamPlayer3D) -> void:
 func plan_rivals() -> void:
 	var skill := int(profile.options.rival_skill)
 	var key := "%d %d %s %s" % [skill,int(session_wet),str(team_ids),air_key()]
+	# The active aero zones follow the circuit's line, usual setup and air.
+	if key!=planned_key or track.aero_zones.is_empty(): track.build_aero_zones()
 	if key==planned_key: return
 	planned_key = key
 	var grip := Car.WET_GRIP if session_wet else 1.0
@@ -1838,9 +1842,7 @@ func refresh_night() -> void:
 func sun_shadows() -> bool:
 	return profile.options.detail>=1 and not wet and not night
 
-# The dry day's sky colour at the horizon, and the haze's distances in metres: none nearer than
-# HAZE_BEGIN, all of it at HAZE_END.
-const DAY_HORIZON := Color("#f0d6ad")
+# The haze's distances in metres: none nearer than HAZE_BEGIN, all of it at HAZE_END.
 const HAZE_BEGIN := 150.0
 const HAZE_END := 3600.0
 # The picture's grade: Linear on Low/Standard, Filmic + selective Glow on High.
@@ -2211,11 +2213,18 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 	var traffic := 0
 	var check_crowd := cars.size()>6
 	ai_gaps.resize(cars.size())
+	# Every rule below acts on cars from 40 m behind to 150 m ahead along the lap (gap_to()
+	# never reports a gap larger than that distance), so only those are looked at.
+	ai_near.clear()
+	var half_lap := track.length_m*0.5
 	for j in range(cars.size()):
 		var other := cars[j]
 		if other==car or not other.visible: continue
+		var along := wrapf(other.s-car.s,-half_lap,half_lap)
+		if along<=-40.0 or along>150.0: continue
 		var g := gap_to(car,other)
 		ai_gaps[j] = g
+		ai_near.append(j)
 		if check_crowd and absf(g)<22.0: traffic += 1
 	var crowded := traffic>=3
 	var buffer := 4.0 if crowded else 0.0
@@ -2226,9 +2235,8 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 	# Worked out once for this car and reused by both passes over the other cars below.
 	var turning := path_turning(car)
 	var room_beside := 3.4/sqrt(car.weather_grip)
-	for j in range(cars.size()):
+	for j in ai_near:
 		var other := cars[j]
-		if other==car or not other.visible: continue
 		var gap := ai_gaps[j]
 		var apart := other.lane-car.lane
 		# 3.4 m centre to centre leaves room for both cars to swing out through a chicane, and
@@ -2258,9 +2266,8 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 	# A car ahead in this car's path, now or where this car's line will be when it gets
 	# there: hold a speed from which this car can still stop behind it if it brakes. The gap
 	# is about 7 m centre to centre plus FOLLOW_TIME at speed, more in the rain and in a crowd.
-	for j in range(cars.size()):
+	for j in ai_near:
 		var other := cars[j]
-		if other==car or not other.visible: continue
 		var gap := ai_gaps[j]
 		if gap<=0.0 or gap>150.0: continue
 		# Under the flags a racing car close ahead is followed in any lane, so it is not passed.
@@ -2934,6 +2941,7 @@ func update_progress(i: int,dt: float) -> void:
 	car.curb_beside = track.curb_at(car.s)
 	car.runoff_side = track.runoff_at(car.s)
 	car.runoff_paved = track.runoff_paved_at(car.s)
+	car.aero_zone = track.aero_zone_at(car.s)
 	car.wetness = wetness
 	car.line_wetness = line_wetness
 	car.line_lane = track.line_at(car.s)

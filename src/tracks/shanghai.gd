@@ -88,7 +88,7 @@ func build_layout() -> void:
 	pit_side = 1.0
 	apply_profile([Vector2(0,HEIGHT),Vector2(LAP_METRES*0.5,HEIGHT),Vector2(LAP_METRES,HEIGHT)],LAP_METRES)
 	# Subtle real-life corner camber: positive camber through the Turn 1/2 snail, the fast
-	# Turn 7/8 sweepers, and the signature banked Turn 13 launching onto the back straight.
+	# Turn 7/8 sweepers, and the banked Turn 13 launching onto the back straight.
 	apply_banking([
 		[bends[0].x,bends[1].y,2.8],
 		[bends[6].x,bends[6].y,3.2],
@@ -104,7 +104,7 @@ func build_layout() -> void:
 	index_shore()
 
 func _init() -> void:
-	# Authentic Jiangnan/Shanghai parkland grass and Shanghai's crisp white-and-red kerbs.
+	# Jiangnan/Shanghai parkland grass and Shanghai's white-and-red kerbs.
 	grass_color = Color("#6f8d50")
 	verge_color = Color("#7d985c")
 	curb_light = Color("#f2f0e6")
@@ -183,54 +183,6 @@ func build_rolling_heights() -> void:
 			for x in range(maxi(0,cell.x-radius),mini(hill_columns,cell.x+radius+2)):
 				if (hill_origin+Vector2(x,z)*grid_spacing).distance_to(Vector2(p.x,p.z))<QUAY:
 					hill_heights[z*hill_columns+x] = land
-
-# Blends the surrounding terrain (beyond 55 m from any part of the road) into the real-world
-# SRTM 30 m Jiading/Shanghai heightfield from shanghai_map.gd, before water_rings are carved.
-# Zero runtime cost: bakes directly into the existing 12 m terrain grid.
-func apply_dem_hills() -> void:
-	var count := hill_heights.size()
-	var road_dist := PackedFloat32Array()
-	road_dist.resize(count)
-	road_dist.fill(180.0)
-	var ceiling := PackedFloat32Array()
-	ceiling.resize(count)
-	ceiling.fill(INF)
-	var radius := ceili(180.0/grid_spacing)
-	var stride := maxi(1,floori(grid_spacing/STEP))
-	for i in range(0,centres.size()-1,stride):
-		var p := centres[i]
-		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
-		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
-		var clearance := verge+grid_spacing*sqrt(2.0)
-		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
-			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
-				var d := cell.distance_to(Vector2(x,z))*grid_spacing
-				if d>180.0: continue
-				var k := z*hill_columns+x
-				if d<road_dist[k]: road_dist[k] = d
-				var lim := p.y+maxf(0.0,d-clearance)*terrain_clearance_grade-GROUND_BELOW
-				if lim<ceiling[k]: ceiling[k] = lim
-	for z in range(hill_rows):
-		for x in range(hill_columns):
-			var k := z*hill_columns+x
-			var w := smoothstep(55.0,165.0,road_dist[k])
-			if w<=0.0: continue
-			var at := hill_origin+Vector2(x,z)*grid_spacing
-			var dem_y := sample_dem(at/plan_scale)
-			var blended := lerpf(hill_heights[k],dem_y,w)
-			hill_heights[k] = minf(blended,ceiling[k])
-
-func sample_dem(plan_pos: Vector2) -> float:
-	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
-	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
-	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
-	var fx := clampf(uv.x-x,0.0,1.0)
-	var fz := clampf(uv.y-z,0.0,1.0)
-	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
-	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
-	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
-	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
-	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
 
 # Outside run-off at Shanghai's major braking zones and sweeping corners: paved tarmac aprons
 # at T1/T2, T6, T11/T12, T14 and T16, mixed with gravel traps at outer T3/T4, T7/T8 and T13.
@@ -318,10 +270,6 @@ func build_scenery() -> void:
 	tree_mix = {"broadleaf":0.65,"conifer":0.22,"poplar":0.13}
 	build_forest(rng,900)
 
-# Signature batched Shanghai landmarks (zero extra draw calls via SceneryBatch):
-# - Race Control / Pit Timing Tower beside the pit exit and Turn 1 approach
-# - Lotus-style white/silver canopy accents crowning the Jiangnan water-garden paddock pavilions
-# - Overhead sponsor bridges across the Turn 5-6 straight and the 1.17 km back straight
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON

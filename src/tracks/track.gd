@@ -321,9 +321,6 @@ func corner_between(from_s: float, to_s: float) -> String:
 		if ahead<=to_s-from_s: return str(mark[1])
 	return ""
 
-func line_point(i: int) -> Vector3:
-	return offset_point(i,line)
-
 func offset_point(i: int, offsets: PackedFloat32Array) -> Vector3:
 	return Vector3(centres[i].x+cos(headings[i])*offsets[i],0,centres[i].z+sin(headings[i])*offsets[i])
 
@@ -406,6 +403,77 @@ func air_drag(speed: float, tail_wind := 0.0) -> float:
 # The car's net acceleration on the throttle at a speed, in m/s², on level road.
 func drive_accel(speed: float, tail_wind := 0.0) -> float:
 	return minf(CAR_DRIVE_ACCEL,CAR_DRIVE_POWER*drive_pull/(CAR_MASS*maxf(speed,1.0)))-air_drag(speed,tail_wind)
+
+# Active aero zones (2026 Straight Mode): stretches where a car may open its wing flaps for less
+# drag, worked out once a session from the racing line and the circuit's usual setup. A station
+# qualifies when its bend could be taken flat out at the top speed with Straight Mode's reduced
+# downforce using at most AERO_ZONE_GRIP of that grip, and the plan does not brake within
+# AERO_ZONE_BRAKE_GAP metres after it. Runs shorter than AERO_ZONE_MIN metres are dropped.
+# aero_zones holds 1 for each station inside a zone; it is empty until built.
+const AERO_ZONE_MIN := 250.0
+const AERO_ZONE_BRAKE_GAP := 40.0
+const AERO_ZONE_GRIP := 0.6
+# The plan slows by more than this many m/s from one station to the next where braking starts;
+# smaller changes are the top speed following the wind.
+const AERO_ZONE_BRAKING := 0.15
+var aero_zones := PackedByteArray()
+
+func build_aero_zones() -> void:
+	var plan := speed_plan(1.0,1.0)
+	var n := plan.size()
+	aero_zones.resize(n)
+	aero_zones.fill(0)
+	if n==0: return
+	var open := PackedByteArray()
+	open.resize(n)
+	for i in range(n):
+		var v := top_at(i)
+		var air := maxf(v-tail_at(i),0.0)
+		var grip := CAR_LATERAL+CAR_LATERAL_AERO*downforce_scale*CarModel.STRAIGHT_DOWNFORCE*air_density*air*air
+		open[i] = 1 if v*v*absf(line_curvature[i])<=AERO_ZONE_GRIP*grip else 0
+	var gap := ceili(AERO_ZONE_BRAKE_GAP/STEP)
+	for i in range(n):
+		if plan[(i+1)%n]<plan[i]-AERO_ZONE_BRAKING:
+			for k in range(gap+1): open[posmod(i-k,n)] = 0
+	var start := open.find(0)
+	if start<0:
+		aero_zones = open
+		return
+	var run := PackedInt32Array()
+	var run_length := 0.0
+	for k in range(1,n+1):
+		var i := (start+k)%n
+		if open[i]==1:
+			run.append(i)
+			run_length += line_length[i]
+		else:
+			if run_length>=AERO_ZONE_MIN:
+				for j in run: aero_zones[j] = 1
+			run.clear()
+			run_length = 0.0
+
+# Whether a station in metres lies in an active aero zone.
+func aero_zone_at(s: float) -> bool:
+	if aero_zones.is_empty(): return false
+	return aero_zones[floori(fposmod(s,length_m)/STEP)%aero_zones.size()]==1
+
+# The active aero zones as (start, end) stations in metres from the centreline's start, in lap
+# order; a zone across the start line ends past length_m.
+func aero_zone_list() -> Array[Vector2]:
+	var zones: Array[Vector2] = []
+	var n := aero_zones.size()
+	var start := aero_zones.find(0)
+	if start<0:
+		if n>0: zones.append(Vector2(0.0,length_m))
+		return zones
+	var from := -1
+	for k in range(1,n+1):
+		var i := (start+k)%n
+		if aero_zones[i]==1 and from<0: from = start+k
+		elif aero_zones[i]==0 and from>=0:
+			zones.append(Vector2(fposmod(from*STEP,length_m),fposmod(from*STEP,length_m)+(start+k-from)*STEP))
+			from = -1
+	return zones
 
 # Deceleration in m/s² that the slope at station index i adds; negative downhill.
 func climb(i: int) -> float:

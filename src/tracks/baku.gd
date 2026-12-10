@@ -249,9 +249,9 @@ func shore_distance_near(at: Vector2) -> float:
 	return best
 
 # The city lies just below the road, following its heights, which are eased across the ground by
-# inverse-distance weights. Inland it climbs the amphitheatre of hills round the bay, up to
-# INLAND_RISE metres above the road's own level away from the streets. At the shore the ground
-# slopes through the water's level at the mapped coastline and falls to a bed below the sea.
+# inverse-distance weights. Inland it follows the elevation grid up the amphitheatre of hills round
+# the bay. At the shore the ground slopes through the water's level at the mapped coastline and
+# falls to a bed below the sea.
 const GROUND_BELOW := 0.35
 const WATER_BELOW := SEA_BELOW_ROAD
 # The water runs on this far past the edge of the ground, over the horizon's fall to the sea.
@@ -303,7 +303,7 @@ func build_rolling_heights() -> void:
 			var k := z*hill_columns+x
 			var bank := shore*(SHORE_RISE if shore>0.0 else SHORE_GRADE)
 			hill_heights[k] = minf(land,level+maxf(bank,SEABED))
-	# Away from the streets and inland from the Caspian shore, blend into the real-world NASA SRTM
+	# Away from the streets and inland from the Caspian shore, blend into the NASA SRTM
 	# 30 m amphitheatre heightfield (including the Highland Park / Flame Towers hillside).
 	apply_dem_hills()
 	# Within the road's verge and a little beyond, the ground keeps clear below every part of the road.
@@ -318,9 +318,8 @@ func build_rolling_heights() -> void:
 				var k := z*hill_columns+x
 				hill_heights[k] = minf(hill_heights[k],p.y-GROUND_BELOW+maxf(0.0,distance-clearance)*0.3)
 
-# Blends inland terrain beyond 55 m from any part of the road (and outside the Caspian Sea) into
-# the real-world NASA SRTM 30 m heightfield from baku_map.gd. Zero runtime cost: bakes directly
-# into the existing 12 m terrain grid.
+# The shared terrain blend with 30% banks; it leaves the Caspian alone and fades out within 95 m
+# of the shore.
 func apply_dem_hills() -> void:
 	var count := hill_heights.size()
 	var road_dist := PackedFloat32Array()
@@ -356,18 +355,6 @@ func apply_dem_hills() -> void:
 			var dem_y := sample_dem(at/plan_scale)
 			var blended := lerpf(hill_heights[k],dem_y,w*shore_w)
 			hill_heights[k] = minf(blended,ceiling[k])
-
-func sample_dem(plan_pos: Vector2) -> float:
-	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
-	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
-	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
-	var fx := clampf(uv.x-x,0.0,1.0)
-	var fz := clampf(uv.y-z,0.0,1.0)
-	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
-	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
-	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
-	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
-	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
 
 # Paved escape roads beyond the heavy braking zones of Turns 1 to 4, 15 and 16.
 func has_outside_runoff(s: float) -> bool:
@@ -465,10 +452,6 @@ func build_scenery() -> void:
 	tree_mix = {"broadleaf":0.55,"conifer":0.35,"palm":0.1}
 	build_forest(rng,420)
 
-# Signature batched Baku landmarks (zero extra draw calls via SceneryBatch):
-# - Race Control / F1 Paddock tower on Azadliq Square beside the pit straight
-# - Iconic overhead pedestrian/sponsor bridges across Neftchilar Ave and Bulbul Ave
-# - Baku Eye (Ferris wheel) silhouette on the Caspian waterfront promenade
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON

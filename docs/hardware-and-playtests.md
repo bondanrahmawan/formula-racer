@@ -10,30 +10,65 @@ The owner requires playability on a Windows PC with **8 GB of installed system R
 
 The candidate Intel configuration gives the 8 GB test a reproducible graphics target. The owner's exact CPU model and a machine for the physical 8 GB test remain unverified. [Intel candidate processor specification](https://www.intel.com/content/www/us/en/products/sku/124967/intel-core-i58250u-processor-6m-cache-up-to-3-40-ghz/specifications.html) · [Windows memory measurements](https://learn.microsoft.com/en-us/windows/win32/memory/memory-performance-information)
 
-## Spa opening sector, December 2026
+## Spa opening sector findings, December 2026
 
-Godot 4.7.2, OpenGL Compatibility on the MX150 (driver 582.78), windowed 1280 × 720, Standard graphics, dry, six cars, full racing line. The driving harness steered the player from sixth on the grid. Each timing sample covers 950 rendered frames after 30 warm-up frames and excludes loading and screenshots. Audio used the dummy output driver. The CPU clock cap was unverified.
+Measured on the MX150 (driver 582.78), windowed 1280 × 720, Standard graphics, dry, six cars, CPU cap unverified, starting sixth and driving to 418 m.
 
-For the matched comparison the simulation advanced at 60 ticks per second of game time, one tick per rendered frame. Every run finished at track station 417.8 m. Uncapped wall-clock measurements in before/after/after/before order gave the following results.
+- With VSync the run averages 60 FPS but the 99th-percentile frame takes about 19.5 ms, missing the 16.7 ms target.
+- The first dust emitters a car allocates under braking caused 22–27 ms hitches. Emitters are now prepared on the grid and share their sprite and fade texture.
+- After La Source the view averages about 1,300 draw calls; hiding the scenery batches halves that and cuts the median frame from 12.2 to 8.6 ms, while halving the resolution only brings it to 10.9 ms. Scenery submission is the main sustained cost.
+- Merging base and optional scenery batches cut draw calls by about 10% but worsened the VSync 99th percentile to 22–23 ms, so the separate batches remain.
 
-| Build | Mean FPS on the two runs | 99th-percentile frame times | Mean draw calls per frame |
-|---|---|---|---|
-| Before HUD, guide and wing changes (a8597f2) | 109.6 / 94.9 | 15.54 / 20.77 ms | 674 |
-| After HUD, guide and wing changes | 105.4 / 97.3 | 15.71 / 23.12 ms | 673 |
+## Hybrid power unit baseline, December 2026
 
-The normal real-time run with VSync enabled gave 60.1 FPS average and 19.47 ms at the 99th percentile before polish, 60.0 FPS and 19.19 ms after polish, and 60.0 FPS and 19.47 ms after the emitter change below. These three runs ended within 5 m of one another. Each missed the 16.7 ms frame-time target at the 99th percentile.
+The engine-only car before the 2026 hybrid power unit ([plan](HYBRID_POWER_UNIT_PLAN.md), Phase 0). The figures were measured on the owner's Swift 3 (i5-8250U, MX150, driver 582.78) from the working tree of 11 December 2026, headless unless noted. The logs are in `.tools/logs/hybrid_baseline_*.log`.
 
-At 214 m and 223 m, two cars allocated their first dust emitters under braking. The corresponding frames took 26.94 and 21.78 ms in the first uncapped polish run. Disabling car effects for diagnosis reduced them to 8.12 and 7.46 ms. Preparing the emitters on the grid and sharing their sprite and fade texture reduced them to 10.57 and 8.60 ms with effects active. A later frame near 225 m still took 21.43 ms.
+**Car** (`tests/car_handling.gd`, all checks pass):
+- 0–100 km/h in 2.68 s.
+- Top speed 248.8 km/h, against the plan's 248.4 km/h.
+- Braking from 249 km/h to 4 km/h in 3.17 s (mean 21.5 m/s²), against the plan's 2.95 s.
+- Cornering at 20, 40 and 60 m/s: 17.8, 22.0 and 27.1 m/s², against the plan's 18.3, 21.5 and 26.9.
 
-From 350 m to 418 m the camera saw an average of 1,307 draw calls per frame. Hiding the track scenery batches for diagnosis reduced that to 715 and brought median frame time from 12.24 to 8.61 ms. Halving the internal resolution kept all 1,307 calls and gave a 10.91 ms median. Scenery submission contributes to the sustained load in this view. These opening-sector samples cover only part of the full hardware acceptance test below.
+**Laps** (`tests/full_laps.gd`, Medium rivals, six cars, dry; all 25 circuits pass):
+- The lap timed is the first, from a standing start in traffic. Compare later runs on the same terms.
+- "Planned" is the plan's flying lap.
+- "Rivals" is the fastest to slowest of the five rivals.
+- A change was briefly in progress at the same time: distant rivals decided every other tick and used coarse tyre substeps. It was reverted, and rivals again decide every tick, so these times stand as the baseline.
 
-### Scenery after La Source
+| Circuit | Planned | Player | Rivals | Top speed km/h |
+|---|---:|---:|---:|---:|
+| Monza | 1:49.915 | 2:04.524 | 1:58.017–2:07.634 | 257 |
+| Spa | 2:24.619 | 2:43.724 | 2:33.777–2:42.268 | 245 |
+| Suzuka | 2:10.019 | 2:28.382 | 2:18.280–2:26.522 | 232 |
+| Imola | 1:51.158 | 2:04.659 | 1:57.693–2:08.391 | 240 |
+| Interlagos | 1:38.118 | 1:49.839 | 1:43.228–1:52.923 | 240 |
+| Silverstone | 2:10.636 | 2:21.881 | 2:17.973–2:26.954 | 232 |
+| Monaco | 1:35.200 | 1:49.091 | 1:42.550–1:53.100 | 215 |
+| Zandvoort | 1:39.089 | 1:55.325 | 1:45.824–1:53.686 | 237 |
+| Mexico City | 1:43.319 | 2:03.243 | 1:51.716–2:00.985 | 272 |
+| Bahrain | 2:01.380 | 2:19.730 | 2:08.707–2:21.389 | 253 |
+| Jeddah | 2:10.143 | 2:24.704 | 2:15.769–2:25.710 | 233 |
+| Red Bull Ring | 1:28.379 | 1:42.581 | 1:35.734–1:43.963 | 253 |
+| Austin | 2:17.070 | 2:30.785 | 2:24.180–2:38.297 | 259 |
+| Hungaroring | 1:48.248 | 2:04.505 | 1:54.946–2:02.845 | 231 |
+| Barcelona | 1:44.845 | 1:58.458 | 1:51.602–1:59.811 | 231 |
+| Montreal | 1:35.733 | 1:50.667 | 1:41.558–1:52.335 | 251 |
+| Albert Park | 1:55.659 | 2:08.700 | 2:02.245–2:12.426 | 228 |
+| Las Vegas | 2:07.262 | 2:21.474 | 2:12.918–2:25.380 | 257 |
+| Baku | 2:08.506 | 2:25.881 | 2:15.776–2:29.662 | 256 |
+| Singapore | 1:56.030 | 2:09.745 | 2:01.454–2:13.360 | 227 |
+| Abu Dhabi | 1:57.892 | 2:14.289 | 2:04.576–2:12.699 | 256 |
+| Shanghai | 2:06.289 | 2:25.727 | 2:14.008–2:23.698 | 253 |
+| Portimão | 1:52.113 | 2:08.525 | 1:59.266–2:07.101 | 232 |
+| Sepang | 2:07.023 | 2:25.068 | 2:14.003–2:26.376 | 253 |
+| Miami | 2:01.362 | 2:17.207 | 2:08.299–2:19.091 | 250 |
 
-An experimental build combined base and optional scenery sharing the same cell, mesh, material, shadow setting and visibility range. Low and Standard retained their original instance counts.
+**Physics cost** (`.tools/perf_baseline.gd -- race spa cars=6`, one lap, 9,000 ticks):
+- Physics processing takes 7.8 ms per tick at the 95th percentile and 8.2 ms at the 99th.
+- The 12.4 ms average is pulled up by a few long ticks just after the start.
+- The power unit must not move these figures measurably.
 
-With six cars at 720p, the 350–418 m section averaged 1,307 draw calls before and 1,179 after. In two uncapped passes the median frame time in that section was 15.19 and 12.85 ms before, and 13.40 and 12.05 ms after. Across the full 950-frame sample, average draw calls fell from 673 to 625. Average submitted primitives rose from 369,473 to 375,033 because the combined batches have a larger culling bound. Whole-run 99th-percentile timings varied from 14.78 to 23.75 ms before and 15.80 to 18.30 ms after.
-
-With normal VSync pacing, the first comparison measured 19.46 ms at the 99th percentile with the original batches and 23.44 ms with combined batches. A second combined run measured 22.23 ms. The original batching remains in the game.
+**Frame time:** not recorded. A windowed run at Spa reported about 4 fps even on the pause menu (56 draw calls). That means the window was being slowed in the background, not that rendering was slow. Rerun it with the window kept in front. The power unit adds no rendering; only the HUD in Phase 7 does.
 
 ## Repeatable test
 

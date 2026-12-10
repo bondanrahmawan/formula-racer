@@ -93,7 +93,7 @@ func build_layout() -> void:
 	# The pit lane runs on the left of the start straight, inside the lap.
 	pit_side = -1.0
 	apply_profile([Vector2(0,HEIGHT),Vector2(LAP_METRES*0.5,HEIGHT),Vector2(LAP_METRES,HEIGHT)],LAP_METRES)
-	# Turn 13's iconic 12-degree banking, plus subtle 2-degree camber on key sweeping bends.
+	# Turn 13's 12-degree banking, plus subtle 2-degree camber on key sweeping bends.
 	apply_banking([
 		[bends[5].x,bends[5].y,2.0],
 		[bends[12].x,bends[12].y,TURN_13_BANK],
@@ -161,7 +161,7 @@ func build_rolling_heights() -> void:
 				var edge := road(s,clampf(lane,-bank_reach,bank_reach)).y
 				var support := lerpf(edge-GROUND_BELOW-maxf(0.0,distance-clearance)*0.03,-GROUND_BELOW,smoothstep(45.0,85.0,distance))
 				hill_heights[k] = maxf(hill_heights[k],support)
-	apply_dem_hills(is_sea)
+	apply_dem_hills_on_land(is_sea)
 	# No other part of the road may be undercut: within its verge the ground stays below it.
 	for i in range(0,centres.size()-1,3):
 		var s := i*STEP
@@ -178,10 +178,9 @@ func build_rolling_heights() -> void:
 				var edge := road(s,clampf(lane,-bank_reach,bank_reach)).y
 				hill_heights[k] = minf(hill_heights[k],edge-GROUND_BELOW+maxf(0.0,delta.length()-clearance)*0.34)
 
-# Blends land cells (beyond 55 m from any part of the road and outside the Red Sea) into the
-# real-world SRTM 30 m coastal heightfield from jeddah_map.gd while preserving the reclaimed
-# shore, Turn 13 mound, and seabed.
-func apply_dem_hills(is_sea: PackedByteArray) -> void:
+# The shared terrain blend with 30% banks, for land cells only, never lowering the ground: it keeps
+# the reclaimed shore, the Turn 13 mound and the seabed.
+func apply_dem_hills_on_land(is_sea: PackedByteArray) -> void:
 	var count := hill_heights.size()
 	var road_dist := PackedFloat32Array()
 	road_dist.resize(count)
@@ -215,18 +214,6 @@ func apply_dem_hills(is_sea: PackedByteArray) -> void:
 			var blended := maxf(hill_heights[k],lerpf(hill_heights[k],dem_y,w))
 			hill_heights[k] = minf(blended,ceiling[k])
 
-func sample_dem(plan_pos: Vector2) -> float:
-	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
-	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
-	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
-	var fx := clampf(uv.x-x,0.0,1.0)
-	var fz := clampf(uv.y-z,0.0,1.0)
-	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
-	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
-	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
-	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
-	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
-
 # The sea's edge along the corniche, SHORE metres right of the return leg, closed far out at sea.
 func sea_outline() -> PackedVector2Array:
 	var shore := PackedVector2Array()
@@ -252,7 +239,7 @@ func has_outside_runoff(s: float) -> bool:
 func runoff_paved_at(_s: float) -> bool:
 	return true
 
-# Iconic Saudi emerald-green and dark asphalt painted tarmac run-off aprons at key braking zones.
+# Saudi emerald-green and dark asphalt painted tarmac run-off aprons at key braking zones.
 const APRON_GREEN := Color("#1a7a4c")
 const APRON_DARK := Color("#2c353d")
 func runoff_color_at(s: float) -> Color:
@@ -628,10 +615,6 @@ func build_sea() -> void:
 	water.mesh = sea.commit()
 	add_child(water)
 
-# Signature batched Jeddah night-race landmarks (zero extra draw calls via SceneryBatch):
-# - Illuminated Jeddah Pit Building / Race Control cantilevered fins along the pit complex
-# - Corniche Marina Lighthouse / Jeddah Yacht Club glowing waterfront beacon near Turn 13
-# - Glowing night-race overhead sponsor bridges on the approach to Turn 13, Turn 22 and Turn 27
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var glow_white := night_material(Color("#f4f6f4"),Color("#dff6eb"))

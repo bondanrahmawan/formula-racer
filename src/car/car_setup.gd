@@ -67,10 +67,10 @@ static func describe(setup: Dictionary) -> String:
 	return "Wing %d  ·  %s gears  ·  brakes %d%% front" % [int(setup.wing),GEARING_NAMES[int(setup.gearing)],roundi(float(setup.brake)*100.0)]
 
 # Share of the base car's braking the plan assumes at each brake balance: the base car's
-# braking time over this balance's, averaged over stops from 68 and 30 m/s on the car
-# (.tools/setup_probe.gd). 52, 56, 64 and 68% were measured; the steps between are
-# interpolated. Downforce barely changes the braking: at speed the brakes, not the tyres,
-# limit it, so the plan's braking does not scale with the wing.
+# braking time over this balance's, averaged over stops from 68 and 30 m/s on the car. 52, 56,
+# 64 and 68% were measured; the steps between are interpolated. Downforce barely changes the
+# braking: at speed the brakes, not the tyres, limit it, so the plan's braking does not scale
+# with the wing.
 const BRAKE_KEEP := [1.016,1.016,1.016,1.008,1.0,0.98,0.96,0.94,0.918]
 
 static func brake_keep(setup: Dictionary) -> float:

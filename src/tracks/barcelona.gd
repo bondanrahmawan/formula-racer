@@ -129,63 +129,11 @@ func _init() -> void:
 	embankment_width = 32.0
 	embankment_most = 36.0
 	upland_rise = 0.0
-	# Dry Mediterranean / Catalan hillside grass and Barcelona's iconic red-and-yellow kerbs.
+	# Dry Mediterranean / Catalan hillside grass and Barcelona's red-and-yellow kerbs.
 	grass_color = Color("#a49764")
 	verge_color = Color("#94985a")
 	curb_light = Color("#e8c52c")
 	curb_dark = Color("#c82e29")
-
-func build_rolling_heights() -> void:
-	super.build_rolling_heights()
-	apply_dem_hills()
-
-# Blends the surrounding terrain (beyond 55 m from any part of the road) into the real-world
-# EU-DEM 25 m Montmeló / Vallès heightfield from barcelona_map.gd, while preserving road
-# clearance and smooth embankments. Zero runtime cost: bakes directly into the terrain grid.
-func apply_dem_hills() -> void:
-	var count := hill_heights.size()
-	var road_dist := PackedFloat32Array()
-	road_dist.resize(count)
-	road_dist.fill(180.0)
-	var ceiling := PackedFloat32Array()
-	ceiling.resize(count)
-	ceiling.fill(INF)
-	var radius := ceili(180.0/grid_spacing)
-	var stride := maxi(1,floori(grid_spacing/STEP))
-	for i in range(0,centres.size()-1,stride):
-		var p := centres[i]
-		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
-		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
-		var clearance := verge+grid_spacing*sqrt(2.0)
-		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
-			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
-				var d := cell.distance_to(Vector2(x,z))*grid_spacing
-				if d>180.0: continue
-				var k := z*hill_columns+x
-				if d<road_dist[k]: road_dist[k] = d
-				var lim := p.y+maxf(0.0,d-clearance)*terrain_clearance_grade-0.35
-				if lim<ceiling[k]: ceiling[k] = lim
-	for z in range(hill_rows):
-		for x in range(hill_columns):
-			var k := z*hill_columns+x
-			var w := smoothstep(55.0,165.0,road_dist[k])
-			if w<=0.0: continue
-			var at := hill_origin+Vector2(x,z)*grid_spacing
-			var dem_y := sample_dem(at/plan_scale)
-			var blended := lerpf(hill_heights[k],dem_y,w)
-			hill_heights[k] = minf(blended,ceiling[k])
-
-func sample_dem(plan_pos: Vector2) -> float:
-	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
-	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
-	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
-	var fx := clampf(uv.x-x,0.0,1.0)
-	var fz := clampf(uv.y-z,0.0,1.0)
-	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
-	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
-	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
-	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
-	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
 
 # Outside run-off at Turns 1, 2, 3, 4, 5, 9, 10, 12 and 14.
 func has_outside_runoff(s: float) -> bool:
@@ -250,10 +198,6 @@ func build_scenery() -> void:
 	tree_mix = {"stone_pine":0.58,"broadleaf":0.36,"palm":0.06}
 	build_forest(rng,545)
 
-# Signature batched Circuit de Barcelona-Catalunya landmarks (zero extra draw calls via SceneryBatch):
-# - Race Control Tower beside the Pit Building on the start/finish straight
-# - Iconic red-and-white Catalunya timing / position scoreboard totem near Turn 1 / pit exit
-# - Overhead pedestrian / sponsor bridges across the main straight and the back straight
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -268,7 +212,7 @@ func build_landmarks() -> void:
 		scenery.add_box(Vector3(10.8,0.65,11.6),Transform3D(cb,cf+Vector3.UP*17.3),paint,shade,false,STAND_RED)
 		scenery.add_box(Vector3(8.0,0.6,9.5),Transform3D(cb,cf+Vector3.UP*10.4),paint,flat_shade,false,STAND_GOLD)
 		scenery.add_box(Vector3(0.35,6.5,0.35),Transform3D(cb,cf+Vector3.UP*20.8),paint,flat_shade,false,Color("#d0cdc4"))
-	# Iconic red-and-white Catalunya timing scoreboard tower on the inside right approaching Turn 1.
+	# Red-and-white Catalunya timing scoreboard tower on the inside right approaching Turn 1.
 	var ts := bends[0].x-85.0
 	var tf := forest_floor(road(ts,27.0))
 	if clear_of_road(tf,20.0):

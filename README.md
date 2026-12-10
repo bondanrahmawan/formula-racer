@@ -245,7 +245,6 @@ Woods grow in clumps across the land around each circuit, with bushes along thei
 
 The track engine also supports banked bends: the road tilts toward the inside, the cars' physics and the rivals' speed plans use the slope, and a test-only oval with one banked and one flat bend checks it ([tests/banked_oval.gd](tests/banked_oval.gd)). Zandvoort's Hugenholtz and Arie Luyendyk bends and Jeddah's Turn 13 are banked.
 
-The design targets 8 GB of total system RAM. The full-circuit implementation has yet to undergo gameplay or hardware testing. The earlier opening-sector results apply to that earlier milestone.
+The test scripts in [tests](tests) run headless and exits with code 1 when a check fails, for example `.tools\Godot_v4.7.2-stable_win64_console.exe --headless --path . -s res://tests/damage.gd --quit-after 100000`.
 
-- [Development plan](DEVELOPMENT_PLAN.md)
-- [Hardware and playtest criteria](docs/hardware-and-playtests.md)
+The design targets 8 GB of total system RAM. The full-circuit implementation has yet to undergo full hardware testing; see the [hardware and playtest criteria](docs/hardware-and-playtests.md).

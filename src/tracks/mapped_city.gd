@@ -9,6 +9,73 @@ const FACADE_SHADER := preload("res://src/tracks/facade.gdshader")
 static func flat(location: Vector3) -> Vector2:
 	return Vector2(location.x,location.z)
 
+# The circuit's elevation grid, read on first use from the DEM_* constants of its Map script:
+# heights row by row, DEM_STEP plan metres apart from DEM_ORIGIN.
+var dem_heights: Array = []
+var dem_origin := Vector2.ZERO
+var dem_step := 1.0
+var dem_columns := 0
+var dem_rows := 0
+
+func build_rolling_heights() -> void:
+	super.build_rolling_heights()
+	apply_dem_hills()
+
+# Blends the terrain more than 55 m from the road into the elevation grid, keeping the road's
+# clearance and smooth embankments. It bakes into the terrain grid, so it costs nothing while racing.
+func apply_dem_hills() -> void:
+	var count := hill_heights.size()
+	var road_dist := PackedFloat32Array()
+	road_dist.resize(count)
+	road_dist.fill(180.0)
+	var ceiling := PackedFloat32Array()
+	ceiling.resize(count)
+	ceiling.fill(INF)
+	var radius := ceili(180.0/grid_spacing)
+	var stride := maxi(1,floori(grid_spacing/STEP))
+	for i in range(0,centres.size()-1,stride):
+		var p := centres[i]
+		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
+		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
+		var clearance := verge+grid_spacing*sqrt(2.0)
+		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
+			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
+				var d := cell.distance_to(Vector2(x,z))*grid_spacing
+				if d>180.0: continue
+				var k := z*hill_columns+x
+				if d<road_dist[k]: road_dist[k] = d
+				var lim := p.y+maxf(0.0,d-clearance)*terrain_clearance_grade-0.35
+				if lim<ceiling[k]: ceiling[k] = lim
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var k := z*hill_columns+x
+			var w := smoothstep(55.0,165.0,road_dist[k])
+			if w<=0.0: continue
+			var at := hill_origin+Vector2(x,z)*grid_spacing
+			var dem_y := sample_dem(at/plan_scale)
+			var blended := lerpf(hill_heights[k],dem_y,w)
+			hill_heights[k] = minf(blended,ceiling[k])
+
+# The elevation grid's height at a point in plan metres, interpolated between its nearest samples.
+func sample_dem(plan_pos: Vector2) -> float:
+	if dem_heights.is_empty():
+		var map = get_script().Map
+		dem_heights = map.DEM_HEIGHTS
+		dem_origin = map.DEM_ORIGIN
+		dem_step = map.DEM_STEP
+		dem_columns = map.DEM_COLS
+		dem_rows = map.DEM_ROWS
+	var uv := (plan_pos-dem_origin)/dem_step
+	var x := clampi(floori(uv.x),0,dem_columns-2)
+	var z := clampi(floori(uv.y),0,dem_rows-2)
+	var fx := clampf(uv.x-x,0.0,1.0)
+	var fz := clampf(uv.y-z,0.0,1.0)
+	var a: float = dem_heights[z*dem_columns+x]
+	var b: float = dem_heights[z*dem_columns+x+1]
+	var c: float = dem_heights[(z+1)*dem_columns+x]
+	var d: float = dem_heights[(z+1)*dem_columns+x+1]
+	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
+
 # The buildings, as world outlines clear of the road, and their bounding boxes.
 const BUILDING_BUCKET := 64.0
 var building_outlines: Array[PackedVector2Array] = []

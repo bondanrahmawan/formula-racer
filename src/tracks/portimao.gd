@@ -123,63 +123,11 @@ func _init() -> void:
 	upland_reach = Vector2(55.0,240.0)
 	upland_grade = 0.3
 	upland_seed = 2008
-	# Dry Algarve golden-olive scrub hillsides and crisp Portuguese red-and-white kerbs.
+	# Dry Algarve golden-olive scrub hillsides and Portuguese red-and-white kerbs.
 	grass_color = Color("#8f8a58")
 	verge_color = Color("#9b9662")
 	curb_light = Color("#f2f0e6")
 	curb_dark = Color("#c8322b")
-
-func build_rolling_heights() -> void:
-	super.build_rolling_heights()
-	apply_dem_hills()
-
-# Blends the surrounding terrain (beyond 55 m from any part of the road) into the real-world
-# EU-DEM 25 m Algarve heightfield from portimao_map.gd, while preserving road clearance and smooth
-# embankments. Zero runtime cost: bakes directly into the existing 12 m terrain grid.
-func apply_dem_hills() -> void:
-	var count := hill_heights.size()
-	var road_dist := PackedFloat32Array()
-	road_dist.resize(count)
-	road_dist.fill(180.0)
-	var ceiling := PackedFloat32Array()
-	ceiling.resize(count)
-	ceiling.fill(INF)
-	var radius := ceili(180.0/grid_spacing)
-	var stride := maxi(1,floori(grid_spacing/STEP))
-	for i in range(0,centres.size()-1,stride):
-		var p := centres[i]
-		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
-		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
-		var clearance := verge+grid_spacing*sqrt(2.0)
-		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
-			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
-				var d := cell.distance_to(Vector2(x,z))*grid_spacing
-				if d>180.0: continue
-				var k := z*hill_columns+x
-				if d<road_dist[k]: road_dist[k] = d
-				var lim := p.y+maxf(0.0,d-clearance)*terrain_clearance_grade-0.35
-				if lim<ceiling[k]: ceiling[k] = lim
-	for z in range(hill_rows):
-		for x in range(hill_columns):
-			var k := z*hill_columns+x
-			var w := smoothstep(55.0,165.0,road_dist[k])
-			if w<=0.0: continue
-			var at := hill_origin+Vector2(x,z)*grid_spacing
-			var dem_y := sample_dem(at/plan_scale)
-			var blended := lerpf(hill_heights[k],dem_y,w)
-			hill_heights[k] = minf(blended,ceiling[k])
-
-func sample_dem(plan_pos: Vector2) -> float:
-	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
-	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
-	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
-	var fx := clampf(uv.x-x,0.0,1.0)
-	var fz := clampf(uv.y-z,0.0,1.0)
-	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
-	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
-	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
-	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
-	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
 
 # Outside run-off at Turn 1, Turn 3, Turn 4, Turn 5, Turn 8, Turns 10-11, and Turns 13-15.
 func has_outside_runoff(s: float) -> bool:
@@ -195,7 +143,7 @@ func runoff_paved_at(s: float) -> bool:
 		if at>=bends[i].x-16 and at<=bends[i].y+12: return true
 	return false
 
-# Iconic Portuguese red/green and Algarve blue painted tarmac run-off aprons.
+# Portuguese red/green and Algarve blue painted tarmac run-off aprons.
 const APRON_RED := Color("#b8332a")
 const APRON_GREEN := Color("#2d7a47")
 const APRON_BLUE := Color("#235a9c")
@@ -246,10 +194,6 @@ func build_scenery() -> void:
 	tree_mix = {"stone_pine":0.55,"broadleaf":0.45}
 	build_forest(rng,620)
 
-# Signature batched Portimão landmarks (zero extra draw calls via SceneryBatch):
-# - Torre VIP blue-glass crown and observation deck accents on the infield tower
-# - Race Control tower overlooking the start/finish straight and pit exit
-# - Overhead pedestrian / sponsor bridges across the start/finish crest and before Turn 5
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -296,7 +240,7 @@ func build_landmarks() -> void:
 
 # Race-weekend dressing (dressing.gd), not from the map: stands outside the heavy braking corners,
 # fans on the grass slopes, walls with boards down the straights, and crowds on the way into the
-# braking corners. The Algarve hillsides and infield stay open and authentic rather than filled
+# braking corners. The Algarve hillsides and infield stay open rather than filled
 # with generic lots.
 const Dressing := preload("res://src/tracks/dressing.gd")
 const STAND_RED := Color("#d2232a")

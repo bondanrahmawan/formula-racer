@@ -88,7 +88,7 @@ func build_layout() -> void:
 	pit_box_from = -100.0
 	apply_profile(PROFILE,LAP_METRES)
 	# Subtle localized corner camber: positive camber at Turns 1, 4, 11 and 14, and the
-	# signature off-camber left-hander at Turn 10.
+	# off-camber left-hander at Turn 10.
 	apply_banking([
 		[bends[0].x,bends[0].y,3.0],
 		[bends[3].x,bends[3].y,3.0],
@@ -112,64 +112,12 @@ func _init() -> void:
 	upland_rise = 0.0
 	upland_reach = Vector2(60.0,240.0)
 	upland_seed = 2004
-	# Authentic Sakhir desert sand and stone, with Bahrain's iconic white and crimson-red kerbs.
+	# Sakhir desert sand and stone, with Bahrain's white and crimson-red kerbs.
 	grass_color = Color("#c8ad7f")
 	verge_color = Color("#bba27a")
 	curb_light = Color("#f2efe6")
 	curb_dark = Color("#c8282b")
 	runoff_paved = true
-
-func build_rolling_heights() -> void:
-	super.build_rolling_heights()
-	apply_dem_hills()
-
-# Blends the surrounding terrain (beyond 55 m from any part of the road) into the real-world
-# SRTM 30 m Sakhir desert heightfield from bahrain_map.gd, preserving road clearance and smooth
-# embankments. Zero runtime cost: bakes directly into the existing 12 m terrain grid.
-func apply_dem_hills() -> void:
-	var count := hill_heights.size()
-	var road_dist := PackedFloat32Array()
-	road_dist.resize(count)
-	road_dist.fill(180.0)
-	var ceiling := PackedFloat32Array()
-	ceiling.resize(count)
-	ceiling.fill(INF)
-	var radius := ceili(180.0/grid_spacing)
-	var stride := maxi(1,floori(grid_spacing/STEP))
-	for i in range(0,centres.size()-1,stride):
-		var p := centres[i]
-		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
-		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
-		var clearance := verge+grid_spacing*sqrt(2.0)
-		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
-			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
-				var d := cell.distance_to(Vector2(x,z))*grid_spacing
-				if d>180.0: continue
-				var k := z*hill_columns+x
-				if d<road_dist[k]: road_dist[k] = d
-				var lim := p.y+maxf(0.0,d-clearance)*terrain_clearance_grade-0.35
-				if lim<ceiling[k]: ceiling[k] = lim
-	for z in range(hill_rows):
-		for x in range(hill_columns):
-			var k := z*hill_columns+x
-			var w := smoothstep(55.0,165.0,road_dist[k])
-			if w<=0.0: continue
-			var at := hill_origin+Vector2(x,z)*grid_spacing
-			var dem_y := sample_dem(at/plan_scale)
-			var blended := lerpf(hill_heights[k],dem_y,w)
-			hill_heights[k] = minf(blended,ceiling[k])
-
-func sample_dem(plan_pos: Vector2) -> float:
-	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
-	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
-	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
-	var fx := clampf(uv.x-x,0.0,1.0)
-	var fz := clampf(uv.y-z,0.0,1.0)
-	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
-	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
-	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
-	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
-	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
 
 func has_outside_runoff(s: float) -> bool:
 	# Wide run-off at the heavy braking zones and fast outer corners (T1, T4, T8, T10, T11, T13, T14–15).
@@ -185,7 +133,7 @@ func runoff_paved_at(s: float) -> bool:
 		if at>=bends[i].x-14 and at<=bends[i].y+10: return true
 	return false
 
-# Bahrain's iconic painted desert-white, crimson and blue tarmac run-off aprons at T1, T4, T8, T10 and T14–15.
+# Bahrain's painted desert-white, crimson and blue tarmac run-off aprons at T1, T4, T8, T10 and T14–15.
 const APRON_RED := Color("#c42b2e")
 const APRON_WHITE := Color("#ebe6da")
 const APRON_BLUE := Color("#235b96")
@@ -203,11 +151,6 @@ func runoff_color_at(s: float) -> Color:
 func tree_excluded(s: float,side: float) -> bool:
 	return (s>LINE-150 and s<LINE+140) or in_landmark_zone(s,side)
 
-# Signature batched Bahrain landmarks (zero extra draw calls via SceneryBatch):
-# - Illuminated crown and night observation rings atop the mapped OSM Sakhir Tower (inside Turn 1)
-# - Paddock VIP / Race Control Tower behind the pit garages with illuminated night bands & terraced crown
-# - Sail-roof Main Grandstand & Batelco Grandstand canopy accents
-# - Overhead illuminated sponsor bridges approaching Turn 4 and Turn 14
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var glow_warm := night_material(Color("#4f5f66"),Color("#ffd996"))
@@ -309,7 +252,7 @@ func build_scenery() -> void:
 	tree_mix = {"palm":0.85,"bush":0.15}
 	build_forest(rng,90)
 
-# Race-weekend and desert dressing: curated signature stands at Bahrain's real spectator zones
+# Race-weekend and desert dressing: stands at Bahrain's real spectator zones
 # (Turn 1, University/Turn 4, Turn 8, Turn 10/11, Victory/Turn 14–15), fans on the sand banks,
 # walls with boards down the straights, crowds on the way into the braking corners, and sparse
 # oasis palm groves. Real OSM Sakhir buildings replace generic villages and infield clutter.
@@ -318,7 +261,7 @@ func build_dressing() -> void:
 	gather_boxes(self)
 	var dressing := Dressing.new(self)
 	dressing.mark_taken()
-	# Curated spectator grandstands at Turn 1, Turn 4 (University), Turn 8, Turn 10 and Turn 14 (Victory).
+	# Spectator grandstands at Turn 1, Turn 4 (University), Turn 8, Turn 10 and Turn 14 (Victory).
 	for spec: Array in [[0,-65.0,4,32.0],[3,-70.0,4,34.0],[7,-55.0,3,34.0],[9,-40.0,2,32.0],[13,-65.0,4,32.0]]:
 		var bend: Vector2 = bends[spec[0]]
 		var side := outside_of(bend)

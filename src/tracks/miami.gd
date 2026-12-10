@@ -133,7 +133,7 @@ func build_layout() -> void:
 	sprint_finish = bends[3].y+50
 
 func _init() -> void:
-	# Sunlit south Florida Bermuda grass and Miami's crisp white-and-turquoise kerbs.
+	# Sunlit south Florida Bermuda grass and Miami's white-and-turquoise kerbs.
 	grass_color = Color("#6f8d4e")
 	verge_color = Color("#7d985c")
 	curb_light = Color("#f4f6f7")
@@ -188,9 +188,8 @@ func build_rolling_heights() -> void:
 				hill_heights[k] = minf(hill_heights[k],p.y-GROUND_BELOW+maxf(0.0,distance-clearance)*0.3)
 	apply_dem_hills()
 
-# Blends the surrounding terrain (beyond 55 m from any part of the road) into the real-world
-# USGS 3DEP / NED 10 m heightfield from miami_map.gd, while preserving road clearance and smooth
-# embankments. Zero runtime cost: bakes directly into the existing 12 m terrain grid.
+# The shared terrain blend with 30% banks, with the ground GROUND_BELOW under the elevation grid's
+# heights.
 func apply_dem_hills() -> void:
 	var count := hill_heights.size()
 	var road_dist := PackedFloat32Array()
@@ -224,18 +223,6 @@ func apply_dem_hills() -> void:
 			var blended := lerpf(hill_heights[k],dem_y,w)
 			hill_heights[k] = minf(blended,ceiling[k])
 
-func sample_dem(plan_pos: Vector2) -> float:
-	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
-	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
-	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
-	var fx := clampf(uv.x-x,0.0,1.0)
-	var fz := clampf(uv.y-z,0.0,1.0)
-	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
-	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
-	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
-	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
-	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
-
 # Paved street-circuit escape roads and run-off aprons at the heavy braking zones (Turn 1,
 # Turn 11, Turn 14 chicane, Turn 17 hairpin), the Marina sweeper (Turn 7), and Turn 19.
 const RUNOFF_BENDS := [0, 6, 10, 13, 16, 18]
@@ -247,13 +234,13 @@ func has_outside_runoff(s: float) -> bool:
 func runoff_paved_at(_s: float) -> bool:
 	return true
 
-# Iconic Miami painted turquoise-teal, ocean-blue and flamingo-pink street-circuit run-off aprons.
+# Miami painted turquoise-teal, ocean-blue and flamingo-pink street-circuit run-off aprons.
 const APRON_TEAL := Color("#22a9b5")
 const APRON_BLUE := Color("#2a82c9")
 const APRON_PINK := Color("#e45b8c")
 func runoff_color_at(s: float) -> Color:
 	var at := fposmod(s,length_m)
-	# Vibrant turquoise & ocean-blue painted aprons around the Marina sweeper (Turns 6-8).
+	# Turquoise and ocean-blue painted aprons around the Marina sweeper (Turns 6-8).
 	if at>=bends[5].x-14 and at<=bends[7].y+14:
 		return APRON_TEAL if posmod(floori(at/12.0),2)==0 else APRON_BLUE
 	# Turquoise & flamingo-pink accent stripes in the heavy braking zones (Turn 1, Turn 17).
@@ -414,11 +401,6 @@ func under_ramp(at: Vector2, margin: float) -> bool:
 		if at.distance_to(Geometry2D.get_closest_point_to_segment(at,a,b))<piece[2]+margin: return true
 	return false
 
-# Signature batched Miami landmarks (zero extra draw calls via SceneryBatch):
-# - Hard Rock Stadium's 4 iconic angled white corner cable-stayed roof masts & tension stays
-# - The MIA "Fake Marina" turquoise water deck, white piers, and luxury yachts inside Turns 6-8
-# - Branded F1 Paddock Club / Race Control tower beside the pit straight
-# - Overhead pedestrian/sponsor track bridges with Miami turquoise & flamingo-pink stripes
 var marina_bounds := Rect2()
 func in_marina(at: Vector2, margin: float) -> bool:
 	return marina_bounds.size.x>0.0 and marina_bounds.grow(margin).has_point(at)
@@ -442,7 +424,7 @@ func build_landmarks() -> void:
 		var mast_basis := Basis(side_dir,up_dir,fwd_dir)
 		var mast_mid := base+up_dir*(mast_h*0.5)
 		scenery.add_box(Vector3(2.4,mast_h,2.4),Transform3D(mast_basis,mast_mid),paint,shade,false,STADIUM_ROOF)
-		# Sleek upper spire taper
+		# Tapered upper spire
 		var tip := base+up_dir*mast_h
 		scenery.add_box(Vector3(1.1,10.0,1.1),Transform3D(mast_basis,tip+up_dir*4.5),paint,flat_sh,false,STADIUM_ROOF)
 		# Two tension stays from near the mast peak down to the canopy edges.
@@ -460,7 +442,7 @@ func build_landmarks() -> void:
 			var cable_fwd := cable_right.cross(cable_up).normalized()
 			scenery.add_box(Vector3(0.32,cable_len,0.32),Transform3D(Basis(cable_right,cable_up,cable_fwd),(peak+anchor)*0.5),
 				paint,flat_sh,false,Color("#d8dde2"))
-	# 2. The iconic MIA "Fake Marina" inside Turns 6-8: turquoise deck, white piers, and yachts.
+	# 2. The MIA "Fake Marina" inside Turns 6-8: turquoise deck, white piers, and yachts.
 	var m_centre := Vector2(560.0,442.0)*plan_scale
 	var m_floor := forest_floor(Vector3(m_centre.x,0.0,m_centre.y))
 	var m_yaw := -0.22
@@ -469,7 +451,7 @@ func build_landmarks() -> void:
 	var m_d := 46.0
 	marina_bounds = Rect2(m_centre-Vector2(54.0,36.0),Vector2(108.0,72.0))
 	taken_ground.append(marina_bounds)
-	# Painted turquoise "water" deck slab + crisp white boardwalk perimeter + two finger piers.
+	# Painted turquoise "water" deck slab + white boardwalk perimeter + two finger piers.
 	scenery.add_box(Vector3(m_w,0.22,m_d),Transform3D(m_basis,m_floor+Vector3.UP*0.11),paint,flat_sh,false,Color("#1ba5c4"))
 	scenery.add_box(Vector3(m_w+4.4,0.34,2.4),Transform3D(m_basis,m_floor+Vector3.UP*0.17+m_basis*Vector3(0,0,-m_d*0.5-1.0)),paint,flat_sh,false,Color("#f0ece4"))
 	scenery.add_box(Vector3(m_w+4.4,0.34,2.4),Transform3D(m_basis,m_floor+Vector3.UP*0.17+m_basis*Vector3(0,0,m_d*0.5+1.0)),paint,flat_sh,false,Color("#f0ece4"))
@@ -477,7 +459,7 @@ func build_landmarks() -> void:
 	scenery.add_box(Vector3(2.4,0.34,m_d),Transform3D(m_basis,m_floor+Vector3.UP*0.17+m_basis*Vector3(m_w*0.5+1.0,0,0)),paint,flat_sh,false,Color("#f0ece4"))
 	# Central spine pier running lengthwise between two rows of moored yachts.
 	scenery.add_box(Vector3(m_w-8.0,0.42,3.4),Transform3D(m_basis,m_floor+Vector3.UP*0.21),paint,flat_sh,false,Color("#e6dfd2"))
-	# 8 sleek white yachts moored in two rows along the central pier.
+	# Eight white yachts moored in two rows along the central pier.
 	for row: float in [-1.0,1.0]:
 		for k in range(4):
 			var lx := -30.0+k*20.0+(2.5 if row>0 else -2.5)
