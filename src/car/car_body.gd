@@ -6,6 +6,10 @@ const PAINT_SURFACE := 0
 # or remove them; each has the paint as its first surface.
 const FRONT_WING_AT := Vector3(0,0.30,1.8)
 const REAR_WING_AT := Vector3(0,0.95,-1.67)
+# Accent placement across the rear wing in team-grid order. From left to right:
+# endplate, outer span, centre span, outer span, endplate. X uses the team accent.
+const REAR_PATTERN := ["X...X",".X.X.","..X..","X.X.X","XX...","..XXX",
+	".XXX.","X..XX","XX.XX","XXX..",".X.XX"]
 static var team_meshes := {}
 static var front_wings := {}
 static var rear_wings := {}
@@ -26,6 +30,7 @@ static func get_mesh(team := 0) -> ArrayMesh:
 		Vector4(0.82,0.12,0.72,0.16),Vector4(1.00,0.06,1.22,0.18),Vector4(0.50,0.04,0.92,0.15),
 		Vector4(0.56,0.11,1.12,0.27),Vector4(0.88,0.08,0.98,0.12),Vector4(1.22,0.10,0.64,0.22)]
 	var trim: Vector4 = LIVERY[team]
+	var rear_pattern: String = REAR_PATTERN[team]
 	var shape: Vector3 = Teams.SHAPE[team]
 	var body := SurfaceTool.new()
 	var carbon := SurfaceTool.new()
@@ -46,12 +51,14 @@ static func get_mesh(team := 0) -> ArrayMesh:
 		flash.size = Vector3(shape.y*0.53,0.034,trim.z)
 		stripe.append_from(flash,0,Transform3D(Basis(Vector3.UP,side*0.09),Vector3(side*0.48,0.61,-0.30)))
 		var tip := (1.57-trim.x)*0.5
-		box_part(Vector3(tip,0.15,0.46),Vector3(side*(trim.x+tip)*0.5,1.03+trim.y,-1.67)-REAR_WING_AT,tail_paint)
+		var outer := 1 if side<0 else 3
+		var endplate := 0 if side<0 else 4
+		box_part(Vector3(tip,0.15,0.46),Vector3(side*(trim.x+tip)*0.5,1.03+trim.y,-1.67)-REAR_WING_AT,tail_stripe if rear_pattern[outer]=="X" else tail_paint)
 		box_part(Vector3(0.07,0.35,0.43),Vector3(side*0.93,0.37,1.8)-FRONT_WING_AT,nose_paint)
-		box_part(Vector3(0.08,0.43,0.53),Vector3(side*0.79,0.88,-1.67)-REAR_WING_AT,tail_paint)
+		box_part(Vector3(0.08,0.43,0.53),Vector3(side*0.79,0.88,-1.67)-REAR_WING_AT,tail_stripe if rear_pattern[endplate]=="X" else tail_paint)
 		box_part(Vector3(0.06,0.40,0.14),Vector3(side*0.34,0.62,-1.66),carbon)
 	box_part(Vector3(1.81,0.10,0.42),Vector3(0,0.25,1.8)-FRONT_WING_AT,nose_carbon)
-	box_part(Vector3(trim.x,0.16,0.46),Vector3(0,1.03,-1.67)-REAR_WING_AT,tail_stripe)
+	box_part(Vector3(trim.x,0.16,0.46),Vector3(0,1.03,-1.67)-REAR_WING_AT,tail_stripe if rear_pattern[2]=="X" else tail_paint)
 	box_part(Vector3(0.63,0.19,0.66),Vector3(0,0.77,0.06),carbon)
 	# Airbox intake opening above the driver's head.
 	box_part(Vector3(0.24,0.15,0.10),Vector3(0,0.92,-0.27),carbon)

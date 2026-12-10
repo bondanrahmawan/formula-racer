@@ -1,6 +1,6 @@
 # Hardware and playtest criteria
 
-The owner requires playability on a Windows PC with **8 GB of installed system RAM**. CPU, graphics hardware and frame pacing also determine whether a race feels responsive. All thresholds below are proposed engineering targets. No benchmark results have been recorded.
+The owner requires playability on a Windows PC with **8 GB of installed system RAM**. CPU, graphics hardware and frame pacing also determine whether a race feels responsive. The thresholds below are engineering targets.
 
 | Test configuration | Proposed target |
 |---|---|
@@ -9,6 +9,31 @@ The owner requires playability on a Windows PC with **8 GB of installed system R
 | Game process on both machines | Aim for at most 2 GB of peak private committed memory across launch, loading, racing and restarting. Also record available physical RAM and graphics memory usage. Lower memory use leaves more room for the system. |
 
 The candidate Intel configuration gives the 8 GB test a reproducible graphics target. The owner's exact CPU model and a machine for the physical 8 GB test remain unverified. [Intel candidate processor specification](https://www.intel.com/content/www/us/en/products/sku/124967/intel-core-i58250u-processor-6m-cache-up-to-3-40-ghz/specifications.html) · [Windows memory measurements](https://learn.microsoft.com/en-us/windows/win32/memory/memory-performance-information)
+
+## Spa opening sector, December 2026
+
+Godot 4.7.2, OpenGL Compatibility on the MX150 (driver 582.78), windowed 1280 × 720, Standard graphics, dry, six cars, full racing line. The driving harness steered the player from sixth on the grid. Each timing sample covers 950 rendered frames after 30 warm-up frames and excludes loading and screenshots. Audio used the dummy output driver. The CPU clock cap was unverified.
+
+For the matched comparison the simulation advanced at 60 ticks per second of game time, one tick per rendered frame. Every run finished at track station 417.8 m. Uncapped wall-clock measurements in before/after/after/before order gave the following results.
+
+| Build | Mean FPS on the two runs | 99th-percentile frame times | Mean draw calls per frame |
+|---|---|---|---|
+| Before HUD, guide and wing changes (a8597f2) | 109.6 / 94.9 | 15.54 / 20.77 ms | 674 |
+| After HUD, guide and wing changes | 105.4 / 97.3 | 15.71 / 23.12 ms | 673 |
+
+The normal real-time run with VSync enabled gave 60.1 FPS average and 19.47 ms at the 99th percentile before polish, 60.0 FPS and 19.19 ms after polish, and 60.0 FPS and 19.47 ms after the emitter change below. These three runs ended within 5 m of one another. Each missed the 16.7 ms frame-time target at the 99th percentile.
+
+At 214 m and 223 m, two cars allocated their first dust emitters under braking. The corresponding frames took 26.94 and 21.78 ms in the first uncapped polish run. Disabling car effects for diagnosis reduced them to 8.12 and 7.46 ms. Preparing the emitters on the grid and sharing their sprite and fade texture reduced them to 10.57 and 8.60 ms with effects active. A later frame near 225 m still took 21.43 ms.
+
+From 350 m to 418 m the camera saw an average of 1,307 draw calls per frame. Hiding the track scenery batches for diagnosis reduced that to 715 and brought median frame time from 12.24 to 8.61 ms. Halving the internal resolution kept all 1,307 calls and gave a 10.91 ms median. Scenery submission contributes to the sustained load in this view. These opening-sector samples cover only part of the full hardware acceptance test below.
+
+### Scenery after La Source
+
+An experimental build combined base and optional scenery sharing the same cell, mesh, material, shadow setting and visibility range. Low and Standard retained their original instance counts.
+
+With six cars at 720p, the 350–418 m section averaged 1,307 draw calls before and 1,179 after. In two uncapped passes the median frame time in that section was 15.19 and 12.85 ms before, and 13.40 and 12.05 ms after. Across the full 950-frame sample, average draw calls fell from 673 to 625. Average submitted primitives rose from 369,473 to 375,033 because the combined batches have a larger culling bound. Whole-run 99th-percentile timings varied from 14.78 to 23.75 ms before and 15.80 to 18.30 ms after.
+
+With normal VSync pacing, the first comparison measured 19.46 ms at the 99th percentile with the original batches and 23.44 ms with combined batches. A second combined run measured 22.23 ms. The original batching remains in the game.
 
 ## Repeatable test
 

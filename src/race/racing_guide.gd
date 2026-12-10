@@ -83,18 +83,29 @@ func build(track: Track, plan: PackedFloat32Array, style: int) -> void:
 		var s := i*Track.STEP
 		var here := track.line[i]
 		var next := track.line[(i+1)%track.line.size()]
-		var a := track.road(s,here-WIDTH*0.5)+lift
-		var b := track.road(s,here+WIDTH*0.5)+lift
-		var c := track.road(s+Track.STEP,next-WIDTH*0.5)+lift
-		var d := track.road(s+Track.STEP,next+WIDTH*0.5)+lift
-		var quad := [a,c,b,b,c,d] if (b-a).cross(c-a).y>=0.0 else [a,b,c,b,d,c]
+		var half_width := 0.54 if kind==2 else WIDTH*0.5
+		var a := track.road(s,here-half_width)+lift
+		var b := track.road(s,here+half_width)+lift
+		var c := track.road(s+Track.STEP,next-half_width)+lift
+		var d := track.road(s+Track.STEP,next+half_width)+lift
+		var vertices: Array[Vector3] = []
+		if kind==2:
+			# Two joined strokes point up-track. Leave daylight between successive marks.
+			var tip := c.lerp(d,0.5)
+			var notch := a.lerp(b,0.5).lerp(tip,0.63)
+			var left := a.lerp(c,0.37)
+			var right := b.lerp(d,0.37)
+			vertices.assign([a,left,notch,notch,left,tip,notch,tip,b,b,tip,right])
+		else:
+			vertices.assign([a,c,b,b,c,d])
+		if (b-a).cross(c-a).y<0.0: vertices.reverse()
 		var sector := i/CHUNK_STEPS
 		if not chunk_verts.has(sector):
 			chunk_verts[sector] = PackedVector3Array()
 			chunk_colors[sector] = PackedColorArray()
 		var cverts: PackedVector3Array = chunk_verts[sector]
 		var ccols: PackedColorArray = chunk_colors[sector]
-		for v: Vector3 in quad:
+		for v: Vector3 in vertices:
 			surface.set_color(color)
 			surface.set_normal(Vector3.UP)
 			surface.add_vertex(v)

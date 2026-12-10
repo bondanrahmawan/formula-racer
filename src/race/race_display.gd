@@ -154,24 +154,22 @@ func _ready() -> void:
 	panel(Vector2(988,22),Vector2(268,76),INK)
 	place_label(clock_label,Vector2(1004,29),25,CREAM)
 	place_label(record_label,Vector2(1004,64),15,CREAM)
-	panel(Vector2(24,586),Vector2(203,28),INK)
+	panel(Vector2(24,604),Vector2(203,92),INK)
 	for k in range(LIGHT_COLORS.size()):
 		var lamp := ColorRect.new()
-		lamp.position = Vector2(33+k*19,594)
-		lamp.size = Vector2(14,12)
+		lamp.position = Vector2(39+k*17,614)
+		lamp.size = Vector2(14,7)
 		lamp.color = LIGHT_OFF
 		lamp.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_child(lamp)
 		lights.append(lamp)
-	panel(Vector2(24,620),Vector2(203,76),INK)
 	label("KM/H",Vector2(40,625),14,CREAM)
 	label("GEAR",Vector2(161,625),14,CREAM)
 	place_label(speed_label,Vector2(38,638),42,CREAM)
 	place_label(gear_label,Vector2(168,638),42,GOLD)
-	panel(Vector2(240,625),Vector2(600,71),INK)
+	panel(Vector2(238,660),Vector2(200,36),INK)
 	condition_panel = get_child(get_child_count()-1)
 	place_label(condition_label,Vector2(254,628),16,CREAM)
-	condition_label.size = Vector2(574,65)
 	condition_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	condition_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	panel(Vector2(988,104),Vector2(268,58),INK)
@@ -278,11 +276,13 @@ func show_hints(text: String) -> void:
 	var width := font.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,inputs_label.get_theme_font_size("font_size")).x+32.0
 	inputs_panel.size.x = clampf(width,200.0,400.0)
 	inputs_panel.position.x = 1256.0-inputs_panel.size.x
-	inputs_label.position.x = inputs_panel.position.x+16.0
-	inputs_label.size = Vector2(inputs_panel.size.x-32.0,46)
-	inputs_label.position.y = inputs_panel.position.y
 	inputs_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	inputs_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	inputs_label.size = Vector2(inputs_panel.size.x-32.0,0)
+	inputs_label.size.y = inputs_label.get_minimum_size().y
+	inputs_panel.size.y = inputs_label.size.y+12.0
+	inputs_panel.position.y = 696.0-inputs_panel.size.y
+	inputs_label.position = inputs_panel.position+Vector2(16,6)
 
 static func make_card_style(color: Color) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
@@ -349,7 +349,18 @@ func show_gaps(text: String, color := CREAM) -> void:
 
 func show_race(position_text: String,lap: String,time: String,record: String,banner: String,speed: float,gear: int,rpm := 0.0,condition := "") -> void:
 	show_lights(rpm)
-	if condition_label.text!=condition: condition_label.text = condition
+	if condition_label.text!=condition:
+		condition_label.text = condition
+		if not condition.is_empty():
+			var font := condition_label.get_theme_font("font")
+			var pixels := condition_label.get_theme_font_size("font_size")
+			var width := minf(574.0,ceilf(font.get_string_size(condition,HORIZONTAL_ALIGNMENT_LEFT,-1,pixels).x)+1.0)
+			condition_label.size = Vector2(width,0)
+			var height := condition_label.get_minimum_size().y
+			condition_label.size.y = height
+			condition_panel.size = Vector2(width+28.0,height+16.0)
+			condition_panel.position.y = 696.0-condition_panel.size.y
+			condition_label.position = condition_panel.position+Vector2(14,8)
 	condition_label.visible = condition!=""
 	condition_panel.visible = condition!=""
 	var race_text := position_text+"     "+lap

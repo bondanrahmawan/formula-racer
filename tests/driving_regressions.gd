@@ -29,6 +29,9 @@ func run() -> void:
 	race.start_session("race")
 	race.set_physics_process(false)
 	race.countdown = 0
+	var dust := race.effects.dust
+	check(race.cars.all(func(car: Car) -> bool: return dust.has(car) and not dust[car].emitting),"grid cars have idle dust emitters before braking")
+	check(dust[race.cars[0]].draw_pass_1==dust[race.cars[1]].draw_pass_1 and dust[race.cars[0]].process_material!=dust[race.cars[1]].process_material,"cars share the dust sprite and keep independent particle motion")
 	await boundaries()
 	air()
 	controls()
@@ -159,8 +162,14 @@ func guide() -> void:
 	check(trace_ok and graph.planned.size()==race.Telemetry.samples(race.telemetry.best),"time trial graph samples the custom setup speed trace")
 	var dry := race.player_plan.duplicate()
 	race.rain_change_at = -1
-	race.set_raining(true)
+	var clear_light := race.sun.light_energy
+	race.rain_change_at = race.elapsed
+	race.update_weather(0.0)
+	check(race.wet and is_equal_approx(race.sun.light_energy,clear_light),"rain begins while the sky is still clear")
+	race.update_weather(Race.SKY_CHANGE_SECONDS*0.5)
+	check(race.sun.light_energy<clear_light and race.sun.light_energy>0.32,"the daylight dims gradually into rain")
 	race.update_weather(Race.RAIN_SOAK)
+	check(is_equal_approx(race.sun.light_energy,0.32),"the sky reaches the rain lighting")
 	var soaked := race.player_plan.duplicate()
 	var corner := 0
 	for i in range(dry.size()):
@@ -170,6 +179,10 @@ func guide() -> void:
 	race.refresh_guide()
 	check(race.player_plan[corner]>soaked[corner] and race.player_plan[corner]<dry[corner],"pit tire change uses current standing water")
 	race.cars[0].fit_new_tyres(Car.Tyres.SOFT)
-	race.set_raining(false)
+	race.rain_change_at = race.elapsed
+	race.update_weather(0.0)
+	race.update_weather(Race.SKY_CHANGE_SECONDS*0.5)
+	check(not race.wet and race.sun.light_energy>0.32 and race.sun.light_energy<clear_light,"the sky clears gradually after rain")
 	race.update_weather(Race.DRY_LINE)
+	check(is_equal_approx(race.sun.light_energy,clear_light),"dry daylight returns")
 	check(race.player_plan==dry and track.car_setup==usual,"drying restores the dry guide and preserves the rival setup")

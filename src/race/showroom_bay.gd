@@ -18,9 +18,8 @@ func _ready() -> void:
 	lighting.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	lighting.ambient_light_color = Color("#b7c4ce")
 	lighting.ambient_light_energy = 0.8
-	var floor_mat := StandardMaterial3D.new()
-	floor_mat.albedo_color = Color("#373d41")
-	floor_mat.roughness = 0.70
+	var floor_mat := ShaderMaterial.new()
+	floor_mat.shader = preload("res://src/race/showroom_floor.gdshader")
 	var floor_mesh := PlaneMesh.new()
 	floor_mesh.size = Vector2(46,46)
 	floor_mesh.material = floor_mat

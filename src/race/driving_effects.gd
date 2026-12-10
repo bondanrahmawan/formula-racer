@@ -26,6 +26,8 @@ var hold := {}
 const MARK_HOLD := 4
 var dust := {}
 var spray := {}
+var puff_mesh: QuadMesh
+var puff_fade: GradientTexture1D
 # On a wet road the tyres leave no rubber and the grass throws no dust; the cars throw spray.
 var wet := false
 # Sparks and debris come from small pools used in turn; bursts counts every burst thrown.
@@ -331,10 +333,17 @@ func new_puff(amount: int, lifetime: float) -> GPUParticles3D:
 	throw.damping_max = 2.5
 	throw.scale_min = 0.6
 	throw.scale_max = 1.4
-	var fade := Gradient.new()
-	fade.set_color(0,Color(1,1,1,0.55))
-	fade.set_color(1,Color(1,1,1,0))
-	throw.color_ramp = ramp_texture(fade)
+	if puff_mesh==null:
+		var fade := Gradient.new()
+		fade.set_color(0,Color(1,1,1,0.55))
+		fade.set_color(1,Color(1,1,1,0))
+		puff_fade = ramp_texture(fade)
+		puff_mesh = make_puff_mesh()
+	throw.color_ramp = puff_fade
+	puff.draw_pass_1 = puff_mesh
+	return puff
+
+static func make_puff_mesh() -> QuadMesh:
 	var cloud := QuadMesh.new()
 	cloud.size = Vector2(1.1,1.1)
 	# A soft round puff: opaque centre fading to clear at the edge.
@@ -356,8 +365,7 @@ func new_puff(amount: int, lifetime: float) -> GPUParticles3D:
 	look.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	look.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	cloud.material = look
-	puff.draw_pass_1 = cloud
-	return puff
+	return cloud
 
 func update_car(car: Car,view := Vector3.INF) -> void:
 	if not last_points.has(car):

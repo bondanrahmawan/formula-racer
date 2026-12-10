@@ -150,6 +150,9 @@ var session_wet := false
 var wetness := 0.0
 var line_wetness := 0.0
 var rain_change_at := -1.0
+const SKY_CHANGE_SECONDS := 12.0
+var sky_wetness := 0.0
+var sky_update_time := 0.0
 const RAIN_SOAK := 60.0
 const DRY_LINE := 120.0
 const DRY_OFF_LINE := 300.0
@@ -1211,6 +1214,10 @@ func reset_grid() -> void:
 		var car := cars[i]
 		var enabled := not solo or i==0
 		car.visible = enabled
+		# Prepare the particle resources on the grid, before anyone brakes or hits a kerb.
+		if session_active and enabled:
+			effects.dust_for(car)
+			if wet or rain_change_at>=0.0: effects.spray_for(car)
 		# A car driven at another computer is moved by the states received for it, with no
 		# gravity of its own; it can still be pushed (Car.chase()).
 		car.freeze = not enabled
@@ -1762,8 +1769,10 @@ func set_weather(value: bool) -> void:
 
 # Rain starts or stops: the sky, the falling rain and its sound. The water on the road follows
 # over time.
-func set_raining(value: bool) -> void:
+func set_raining(value: bool, gradual := false) -> void:
 	wet = value
+	if not gradual: sky_wetness = float(wet)
+	sky_update_time = 0.0
 	apply_sky()
 	rain.emitting = wet
 	rain.visible = wet
@@ -1775,8 +1784,14 @@ func set_raining(value: bool) -> void:
 func update_weather(dt: float) -> void:
 	if rain_change_at>=0.0 and elapsed>=rain_change_at:
 		rain_change_at = -1.0
-		set_raining(not wet)
+		set_raining(not wet,true)
 		notify_driver("Rain starting" if wet else "Rain stopping · the line will dry first")
+	if sky_wetness!=float(wet):
+		sky_update_time += dt
+		if sky_update_time>=0.1:
+			sky_wetness = move_toward(sky_wetness,float(wet),sky_update_time/SKY_CHANGE_SECONDS)
+			sky_update_time = 0.0
+			apply_weather_light()
 	if wet:
 		wetness = minf(1.0,wetness+dt/RAIN_SOAK)
 		line_wetness = minf(1.0,line_wetness+dt/RAIN_SOAK)
@@ -1799,7 +1814,7 @@ func suited_tyre(slick: int) -> int:
 # Each session starts in the weather rolled for it; with Weather on "Changing", a race may get
 # one change of rain.
 func reset_weather() -> void:
-	if wet!=session_wet: set_raining(session_wet)
+	if wet!=session_wet or sky_wetness!=float(session_wet): set_raining(session_wet)
 	wetness = 1.0 if wet else 0.0
 	line_wetness = wetness
 	if is_instance_valid(track): track.set_wetness(wetness,line_wetness)
@@ -1860,66 +1875,70 @@ func day_mood() -> Dictionary:
 # and dark mist hides what lies beyond their reach.
 func apply_sky() -> void:
 	if env==null: return
+	apply_weather_light()
+	air.set_shader_parameter("daylight",not night)
+	if is_instance_valid(track):
+		air.set_shader_parameter("has_backdrop",not track.backdrop().is_empty())
+		air.set_shader_parameter("backdrop",track.backdrop_texture())
+		air.set_shader_parameter("land_tint",track.land_tint)
+		air.set_shader_parameter("city_tint",track.city_tint)
+		air.set_shader_parameter("sea_tint",track.sea_tint)
+	sun.shadow_enabled = sun_shadows()
+	for pad in shadow_pads:
+		if not bay.visible: pad.visible = not sun.shadow_enabled
+
+func apply_weather_light() -> void:
+	var blend := smoothstep(0.0,1.0,sky_wetness)
 	var mood := day_mood()
 	if night:
 		air.set_shader_parameter("zenith",Color("#080e20"))
-		air.set_shader_parameter("horizon",Color("#403e43") if wet else Color("#29364b"))
+		air.set_shader_parameter("horizon",Color("#29364b").lerp(Color("#403e43"),blend))
 		env.ambient_light_color = Color("#9aa6c0")
-		env.ambient_light_energy = 0.30 if wet else 0.34
+		env.ambient_light_energy = lerpf(0.34,0.30,blend)
 		env.ambient_light_sky_contribution = 0.2
 		env.fog_enabled = true
 		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-		env.fog_light_color = Color("#151a21") if wet else Color("#0a0e15")
-		env.fog_density = 0.0055 if wet else 0.0032
+		env.fog_light_color = Color("#0a0e15").lerp(Color("#151a21"),blend)
+		env.fog_density = lerpf(0.0032,0.0055,blend)
 		env.fog_sky_affect = 0.0
 		sun.rotation_degrees = Vector3(-72,-31,0)
 		sun.light_color = Color("#fff1dc")
-		sun.light_energy = 0.55 if wet else 0.8
+		sun.light_energy = lerpf(0.8,0.55,blend)
 		sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 	else:
 		var horizon_col: Color = mood.horizon
-		air.set_shader_parameter("zenith",Color("#606e83") if wet else mood.zenith)
-		air.set_shader_parameter("horizon",Color("#b6bdc4") if wet else horizon_col)
-		env.ambient_light_color = Color("#c3cbcf") if wet else Color("#ebeee2")
-		env.ambient_light_energy = 0.62 if wet else 0.75
+		air.set_shader_parameter("zenith",mood.zenith.lerp(Color("#606e83"),blend))
+		air.set_shader_parameter("horizon",horizon_col.lerp(Color("#b6bdc4"),blend))
+		env.ambient_light_color = Color("#ebeee2").lerp(Color("#c3cbcf"),blend)
+		env.ambient_light_energy = lerpf(0.75,0.62,blend)
 		env.ambient_light_sky_contribution = 0.5
 		# Rain brings mist. A dry day has haze that thickens with distance, so the land fades
 		# into the horizon's colour where it meets the distant scenery in the sky.
 		env.fog_enabled = true
-		if wet:
+		# Fade the far haze out before introducing exponential rain mist.
+		if blend>0.15:
 			env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 			env.fog_light_color = Color("#9aa3a5")
-			env.fog_density = 0.0045
-			env.fog_sky_affect = 0.3
+			env.fog_density = 0.0045*(blend-0.15)/0.85
+			env.fog_sky_affect = 0.3*blend
 		else:
 			env.fog_mode = Environment.FOG_MODE_DEPTH
 			# The haze takes on a little of the land's colour, as the hazed hills in the sky do.
 			var land: Color = track.land_tint if is_instance_valid(track) else horizon_col
 			env.fog_light_color = horizon_col.lerp(land.darkened(0.18),0.3)
-			env.fog_density = 1.0
+			env.fog_density = 1.0-blend/0.15
 			env.fog_depth_begin = HAZE_BEGIN
 			env.fog_depth_end = HAZE_END
 			env.fog_depth_curve = 0.8
 			env.fog_sky_affect = 0.0
 		sun.rotation_degrees = mood.sun_rot
-		sun.light_color = Color("#dbe2ec") if wet else mood.sun_col
-		sun.light_energy = 0.32 if wet else 1.05
+		sun.light_color = mood.sun_col.lerp(Color("#dbe2ec"),blend)
+		sun.light_energy = lerpf(1.05,0.32,blend)
 		sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_AND_SKY
-	air.set_shader_parameter("cloud_tint",Color("#303543") if night else (Color("#a6abb4") if wet else mood.cloud))
-	air.set_shader_parameter("cover",0.52 if wet else 0.20)
-	air.set_shader_parameter("daylight",not night)
+	air.set_shader_parameter("cloud_tint",Color("#303543") if night else mood.cloud.lerp(Color("#a6abb4"),blend))
+	air.set_shader_parameter("cover",lerpf(0.20,0.52,blend))
 	if is_instance_valid(track):
-		var scenery: ImageTexture = track.backdrop_texture()
-		air.set_shader_parameter("has_backdrop",not track.backdrop().is_empty())
-		air.set_shader_parameter("backdrop",scenery)
-		air.set_shader_parameter("land_tint",track.land_tint)
-		air.set_shader_parameter("city_tint",track.city_tint)
-		air.set_shader_parameter("sea_tint",track.sea_tint)
-		# Clouds cast drifting shadows on a dry day; an overcast sky or the night has none.
-		track.set_cloud_shadow(0.0 if night or wet else 0.2)
-	sun.shadow_enabled = sun_shadows()
-	for pad in shadow_pads:
-		if not bay.visible: pad.visible = not sun.shadow_enabled
+		track.set_cloud_shadow(0.0 if night else 0.2*(1.0-blend))
 
 # Falling streaks in a box around the camera, drawn as thin quads that turn to face it.
 func build_rain() -> void:
