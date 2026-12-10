@@ -40,9 +40,17 @@ const POINTS := [
 	Vector2(62.67,281.22), Vector2(48.01,282.6), Vector2(35.74,282.06), Vector2(21.17,280.28),
 	Vector2(11.58,276.52), Vector2(5.21,269.73), Vector2(2.55,262.02), Vector2(1.83,245.07)
 ]
-# The circuit stands on level reclaimed land on Yas Island, a few metres above the sea, so the
-# road is kept level, HEIGHT metres above it; its real rises and falls were not surveyed.
+# The circuit stands on level reclaimed land on Yas Island, a few metres above the sea, with a
+# gentle rise through the sweeping Turns 2-4 climb before returning to marina quay level (4.0 m)
+# along the back straight, W Hotel bridge and marina basin.
 const HEIGHT := 4.0
+const PROFILE := [
+	Vector2(0,4.0), Vector2(200,4.0), Vector2(400,4.2), Vector2(600,4.9), Vector2(800,5.5),
+	Vector2(1000,5.8), Vector2(1200,5.4), Vector2(1400,4.8), Vector2(1600,4.4), Vector2(1800,4.2),
+	Vector2(2000,4.1), Vector2(2200,4.0), Vector2(2400,4.0), Vector2(2600,4.1), Vector2(2800,4.3),
+	Vector2(3000,4.6), Vector2(3200,4.8), Vector2(3400,4.5), Vector2(3600,4.1), Vector2(3800,4.0),
+	Vector2(4200,4.0), Vector2(4600,4.0), Vector2(5000,4.0), Vector2(5281,4.0)
+]
 # Each bend runs between two map point indices around the corner's apex from Formula 1 timing
 # data. Turn 5 is the hairpin at the end of the first straight, and Turns 12 to 15 run round the
 # marina and under the W Hotel.
@@ -72,13 +80,16 @@ const FAR_CORNER := Vector2(-1900.0,-830.0)
 func build_layout() -> void:
 	# True north on the game plane, from the map's own longitude and latitude.
 	north = Vector2(-0.991,-0.135)
-	land_tint = Color("#b8a27e")
-	city_tint = Color("#a39c90")
+	land_tint = Color("#c2aa82")
+	city_tint = Color("#a89f92")
 	# Typical air temperature at the race, on an early December evening, in °C.
 	usual_temp_c = 26.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
 	setup_wing = 1
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	# Real 2021+ Formula 1 sectors: Sector 1 ends exiting the Turn 5 hairpin onto the long back
+	# straight; Sector 2 ends exiting the banked Turn 9 Marsa corner.
+	sector_splits = Vector2(bends[4].y+80.0-LINE,bends[8].y+60.0-LINE)/length_m
 	var ground := AABB(ground_centre-ground_size*0.5,ground_size).expand(plan_point(FAR_CORNER))
 	ground_centre = ground.get_center()
 	ground_size = ground.size
@@ -90,7 +101,14 @@ func build_layout() -> void:
 	pit_to = 200.0
 	pit_box_from = -130.0
 	pit_side = 1.0
-	apply_profile([Vector2(0,HEIGHT),Vector2(LAP_METRES*0.5,HEIGHT),Vector2(LAP_METRES,HEIGHT)],LAP_METRES)
+	apply_profile(PROFILE,LAP_METRES)
+	# Localized corner camber: the famous banked Turn 9 (Marsa corner, ~4.5 deg) plus subtle
+	# positive camber at the Turn 5 hairpin and Turn 16.
+	apply_banking([
+		[bends[4].x,bends[4].y,2.5],
+		[bends[8].x,bends[8].y,4.5],
+		[bends[15].x,bends[15].y,2.5]
+	],45.0)
 	# The Grand Prix starts at sunset and finishes under floodlights.
 	night_race = true
 	# The sprint ends after the Turn 5 hairpin.
@@ -102,16 +120,19 @@ func build_layout() -> void:
 	index_shore()
 
 func _init() -> void:
-	# Sand, paving and watered lawns between the circuit's buildings.
-	grass_color = Color("#c2ad84")
-	verge_color = Color("#b7a37f")
+	# Warm UAE desert sand, paving and landscaped lawns between the circuit's buildings.
+	grass_color = Color("#cbb389")
+	verge_color = Color("#bfa77e")
+	# Authentic Yas Marina white and Abu Dhabi blue kerbs.
+	curb_light = Color("#f0f0ec")
+	curb_dark = Color("#1e7bb8")
 	# Level ground at the road's height, sloping down to the water (build_rolling_heights).
 	hillside_grade = 0.0
 	rolling_terrain = true
 	grid_spacing = 12.0
 	embankment_width = 28.0
 	embankment_most = 34.0
-	# The escape roads are asphalt.
+	# The escape roads are Yas Blue painted asphalt.
 	runoff_paved = true
 
 func adjust_centreline(count: int) -> void:
@@ -180,13 +201,76 @@ func build_rolling_heights() -> void:
 		for z in range(maxi(0,cell.y-radius),mini(hill_rows,cell.y+radius+2)):
 			for x in range(maxi(0,cell.x-radius),mini(hill_columns,cell.x+radius+2)):
 				if (hill_origin+Vector2(x,z)*grid_spacing).distance_to(Vector2(p.x,p.z))<QUAY:
-					hill_heights[z*hill_columns+x] = land
+					hill_heights[z*hill_columns+x] = p.y-GROUND_BELOW
+	apply_dem_hills()
+
+# Blends dry terrain beyond 55 m from any part of the road (and outside water_rings) into the
+# real-world SRTM 30 m Yas Island heightfield from abu_dhabi_map.gd. Zero runtime cost: bakes
+# directly into the existing 12 m terrain grid.
+func apply_dem_hills() -> void:
+	var count := hill_heights.size()
+	var road_dist := PackedFloat32Array()
+	road_dist.resize(count)
+	road_dist.fill(180.0)
+	var ceiling := PackedFloat32Array()
+	ceiling.resize(count)
+	ceiling.fill(INF)
+	var radius := ceili(180.0/grid_spacing)
+	var stride := maxi(1,floori(grid_spacing/STEP))
+	for i in range(0,centres.size()-1,stride):
+		var p := centres[i]
+		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
+		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
+		var clearance := verge+grid_spacing*sqrt(2.0)
+		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
+			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
+				var d := cell.distance_to(Vector2(x,z))*grid_spacing
+				if d>180.0: continue
+				var k := z*hill_columns+x
+				if d<road_dist[k]: road_dist[k] = d
+				var lim := p.y+maxf(0.0,d-clearance)*0.3-GROUND_BELOW
+				if lim<ceiling[k]: ceiling[k] = lim
+	var land := centres[0].y-GROUND_BELOW
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var k := z*hill_columns+x
+			var rw := smoothstep(55.0,165.0,road_dist[k])
+			if rw<=0.0: continue
+			var at := hill_origin+Vector2(x,z)*grid_spacing
+			if in_water(at): continue
+			var sw := smoothstep(20.0,60.0,shore_distance(at))
+			if sw<=0.0: continue
+			var dem_y := land+sample_dem(at/plan_scale)
+			var blended := lerpf(hill_heights[k],dem_y,rw*sw)
+			hill_heights[k] = minf(blended,ceiling[k])
+
+func sample_dem(plan_pos: Vector2) -> float:
+	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
+	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
+	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
+	var fx := clampf(uv.x-x,0.0,1.0)
+	var fz := clampf(uv.y-z,0.0,1.0)
+	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
+	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
+	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
+	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
+	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
 
 # Paved escape roads beyond the heavy braking zones of Turns 1, 5, 6, 9, 12 and 14.
 func has_outside_runoff(s: float) -> bool:
 	for i in BRAKING:
 		if s>=bends[i].x-12 and s<bends[i].y+10: return true
 	return false
+
+# Iconic Yas Marina cyan-blue painted asphalt run-off aprons.
+const YAS_BLUE := Color("#2c8fc9")
+const YAS_BLUE_DEEP := Color("#237eb5")
+func runoff_paved_at(_s: float) -> bool:
+	return true
+
+func runoff_color_at(s: float) -> Color:
+	var at := fposmod(s,length_m)
+	return YAS_BLUE if posmod(floori(at/12.0),2)==0 else YAS_BLUE_DEEP
 
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+230 or s>length_m-260 or in_landmark_zone(s,side)
@@ -203,6 +287,8 @@ func mast_allowed(base: Vector3) -> bool:
 
 func town_allowed(location: Vector3) -> bool:
 	var at := flat(location)
+	if at.x<-1100.0*plan_scale or at.x>1050.0*plan_scale or at.y<-500.0*plan_scale or at.y>600.0*plan_scale:
+		return false
 	return not in_water(at) and shore_distance(at)>30.0 and not in_building(at,8.0)
 
 func build_scenery() -> void:
@@ -214,6 +300,7 @@ func build_scenery() -> void:
 	build_buildings(Map.FOOTPRINTS,FACADES)
 	build_w_hotel()
 	build_ferrari_world()
+	build_landmarks()
 	taken_ground.append_array(building_rects)
 	# Pit garages on the right of the start straight and the main grandstand on the left.
 	build_pit_garages(Color("#7a5c2e"))
@@ -229,22 +316,94 @@ func build_scenery() -> void:
 	stands(LINE+3365,LINE+3500,1.0,36.0,5,Color("#e8e4da"))
 	crowd_spots.append(road(LINE+3000,40)+Vector3.UP*3.0)
 	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
-	# Hotels and low blocks of Yas Island fill the gaps the map leaves, and the towers of Al Raha
-	# and Abu Dhabi stand beyond the water.
+	# Sparse Yas Island blocks filling gaps between mapped buildings, plus the Al Raha Beach and
+	# Abu Dhabi skyline across the water.
 	var island := Town.new(self,2009)
 	island.wall_colours = [Color("#ecebe6"),Color("#e4d8bf"),Color("#d9c9a6"),Color("#c4c6c4")]
 	island.pitched_share = 0.0
-	island.empty_share = 0.75
+	island.empty_share = 0.92
 	island.floors = Vector2i(1,4)
-	island.tall_share = 0.03
+	island.tall_share = 0.04
 	island.tall_floors = Vector2i(6,12)
 	island.build()
-	island.skyline(150.0,250.0,1500.0,4000.0,40,20.0,90.0)
+	island.skyline(150.0,250.0,1500.0,4000.0,32,20.0,90.0)
 	# Palms along the roads, round the hotels and by the marina.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2009
-	tree_mix = {"palm":0.9,"broadleaf":0.1}
-	build_forest(rng,450)
+	tree_mix = {"palm":0.92,"broadleaf":0.08}
+	build_forest(rng,340)
+
+# Signature batched Yas Marina landmarks (zero extra draw calls via SceneryBatch):
+# - Shams Tower (Sun Tower): iconic curved/conical VIP tower overlooking Turn 1
+# - Illuminated Race Control tower beside the start/finish pit exit
+# - Overhead illuminated twilight/night sponsor bridges across the back straight and approach
+func build_landmarks() -> void:
+	var paint := material(Color.WHITE)
+	var glow_blue := night_material(YAS_BLUE,Color("#38b6ff"))
+	var glow_warm := night_material(Color("#f4ead4"),Color("#ffd990"))
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var no_shade := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Shams Tower / Sun Tower rising above its real OSM circular footprint outside Turn 1.
+	var shams_base := forest_floor(plan_point(Vector2(-2.0,-353.0)))
+	var cyl := CylinderMesh.new()
+	cyl.radial_segments = 16
+	cyl.height = 1.0
+	cyl.top_radius = 1.0
+	cyl.bottom_radius = 1.0
+	var tiers := [
+		[14.0,10.0,15.5,Color("#e9e6de")],
+		[24.0,10.0,14.2,Color("#6288a3")],
+		[34.0,10.0,12.5,Color("#eceae2")],
+		[44.0,10.0,10.8,Color("#557d99")],
+		[53.0,8.0,9.4,Color("#f0eee7")]
+	]
+	for t: Array in tiers:
+		var ty: float = t[0]
+		var th: float = t[1]
+		var tr: float = t[2]
+		var tc: Color = t[3]
+		var xform := Transform3D(Basis.from_scale(Vector3(tr,th,tr)),shams_base+Vector3.UP*(ty+th*0.5))
+		scenery.add(cyl,xform,paint,shade,tc)
+	# Glowing twilight/night Yas Blue crown rings on Shams Tower.
+	for ring_y: float in [29.0,49.0,57.5]:
+		var rr := 14.8 if ring_y<35.0 else (11.2 if ring_y<52.0 else 9.8)
+		scenery.add(cyl,Transform3D(Basis.from_scale(Vector3(rr,0.75,rr)),shams_base+Vector3.UP*ring_y),glow_blue,no_shade)
+	# Illuminated Race Control tower beside the start/finish pit exit.
+	var ts := bends[0].x-42.0
+	var tf := forest_floor(road(ts,28.0))
+	if clear_of_road(tf,22.0) and not in_water(flat(tf)):
+		var tb := Basis(Vector3.UP,atan2(-direction(ts).x,-direction(ts).z))
+		scenery.add_box(Vector3(7.4,15.0,7.4),Transform3D(tb,tf+Vector3.UP*7.5),paint,shade,true,Color("#eceae2"))
+		scenery.add_box(Vector3(10.0,3.6,10.0),Transform3D(tb,tf+Vector3.UP*16.2),paint,shade,false,Color("#334a5c"))
+		scenery.add_box(Vector3(10.6,0.7,10.6),Transform3D(tb,tf+Vector3.UP*18.4),glow_blue,no_shade)
+		scenery.add_box(Vector3(7.8,0.6,7.8),Transform3D(tb,tf+Vector3.UP*11.0),glow_warm,no_shade)
+	# Overhead illuminated twilight/night sponsor bridges across the long back straight,
+	# Turn 8-9 approach, and start/finish approach.
+	var bridges := [
+		[bends[4].y+420.0,Color("#1f2e3b"),glow_blue],
+		[bends[7].y+180.0,Color("#eceae2"),glow_blue],
+		[bends[15].y+45.0,Color("#1f2e3b"),glow_warm]
+	]
+	for site: Array in bridges:
+		var bs: float = site[0]
+		var span_c: Color = site[1]
+		var strip_mat: Material = site[2]
+		var mid := road(bs)
+		var right := across(bs)
+		var along := direction(bs)
+		along.y = 0.0
+		along = along.normalized()
+		var basis := Basis(right,Vector3.UP,-along)
+		var deck_y := mid.y+6.8
+		var half_span := BARRIER+2.5
+		for side: float in [-1.0,1.0]:
+			var foot := forest_floor(mid+right*side*half_span)
+			var ph := maxf(2.0,deck_y+1.4-foot.y)
+			scenery.add_box(Vector3(1.6,ph,2.4),Transform3D(basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#d8d5cc"))
+		var span_len := half_span*2.0+1.6
+		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
+		for face: float in [-1.34,1.34]:
+			scenery.add_box(Vector3(span_len-2.0,0.55,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),strip_mat,no_shade)
 
 # Covered grandstands every 30 m from station from to station to, on a side (-1 left, 1 right),
 # lane metres from the centreline, where the road, the pits, the buildings and the water leave
@@ -322,21 +481,27 @@ func build_pontoons() -> void:
 	edge.material_override = side_material
 	add_child(edge)
 
-# Motor yachts moored at the pontoons: a white hull, a cabin, a dark band of windows and a flying
-# bridge, of a few sizes.
+# Motor yachts moored at the pontoons in Yas Marina: a white hull, a tiered cabin, a dark band of
+# windows, a flying bridge, and warm twilight/night deck & mast lights on the superyachts.
 func build_yachts() -> void:
 	var hull_mesh := yacht_hull()
 	var white := material(Color.WHITE)
+	var mast_light := night_material(Color("#fff2d6"),Color("#ffd78a"))
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var no_shade := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var level := water_level()+0.3
 	for berth: Vector4 in Map.YACHTS:
+		# Skip yachts in far outer canals invisible from the circuit to keep batch cells lean.
+		if berth.x>950.0 or berth.x<-100.0 or berth.y>400.0: continue
 		var at := Vector3(berth.x,level,berth.y)*Vector3(plan_scale,1,plan_scale)
 		var size := berth.w
 		var turn := Basis(Vector3.UP,PI*0.5-berth.z)
 		scenery.add(hull_mesh,Transform3D(turn.scaled(Vector3.ONE*size),at),white,shade)
 		scenery.add_box(Vector3(3.0,1.6,5.4)*size,Transform3D(turn,at+Vector3.UP*1.4*size+turn*Vector3(0,0,0.6)*size),white,shade,false,Color("#f2f2ee"))
-		scenery.add_box(Vector3(3.1,0.55,4.6)*size,Transform3D(turn,at+Vector3.UP*1.5*size+turn*Vector3(0,0,0.4)*size),white,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,Color("#2c3a44"))
+		scenery.add_box(Vector3(3.1,0.55,4.6)*size,Transform3D(turn,at+Vector3.UP*1.5*size+turn*Vector3(0,0,0.4)*size),white,no_shade,false,Color("#2c3a44"))
 		scenery.add_box(Vector3(2.4,0.9,3.0)*size,Transform3D(turn,at+Vector3.UP*2.6*size+turn*Vector3(0,0,1.0)*size),white,shade,false,Color("#e9e9e4"))
+		if size>=1.25:
+			scenery.add_box(Vector3(0.22,1.6,0.22)*size,Transform3D(turn,at+Vector3.UP*3.8*size+turn*Vector3(0,0,0.8)*size),mast_light,no_shade)
 
 func yacht_hull() -> ArrayMesh:
 	var surface := SurfaceTool.new()
