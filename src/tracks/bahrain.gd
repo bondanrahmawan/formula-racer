@@ -117,7 +117,7 @@ func _init() -> void:
 	verge_color = Color("#bba27a")
 	curb_light = Color("#f2efe6")
 	curb_dark = Color("#c8282b")
-	runoff_paved = false
+	runoff_paved = true
 
 func build_rolling_heights() -> void:
 	super.build_rolling_heights()
@@ -172,36 +172,40 @@ func sample_dem(plan_pos: Vector2) -> float:
 	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
 
 func has_outside_runoff(s: float) -> bool:
-	# Wide run-off at the heavy braking zones (T1, T4, T8, T10, T11, T14).
-	for i in [0, 3, 7, 9, 10, 13]:
-		if s>=bends[i].x-12 and s<bends[i].y+10: return true
+	# Wide run-off at the heavy braking zones and fast outer corners (T1, T4, T8, T10, T11, T13, T14–15).
+	for i in [0, 3, 7, 9, 10, 12, 13, 14]:
+		if s>=bends[i].x-14 and s<bends[i].y+10: return true
 	return false
 
-# Paved desert tarmac run-off aprons at Turns 1, 4, 10 and 14; gravel traps at outer Turns 8 and 11.
+# Mixed asphalt + gravel run-off: paved painted tarmac aprons at Turns 1, 4, 8, 10 and 14–15;
+# desert gravel traps at outer Turns 11 and 13.
 func runoff_paved_at(s: float) -> bool:
 	var at := fposmod(s,length_m)
-	for i in [0, 3, 9, 13]:
+	for i in [0, 3, 7, 9, 13, 14]:
 		if at>=bends[i].x-14 and at<=bends[i].y+10: return true
 	return false
 
-# Bahrain's iconic tarmac with crimson-red and desert-white painted run-off aprons at T1, T4, T10, T14.
+# Bahrain's iconic painted desert-white, crimson and blue tarmac run-off aprons at T1, T4, T8, T10 and T14–15.
 const APRON_RED := Color("#c42b2e")
 const APRON_WHITE := Color("#ebe6da")
-const APRON_TARMAC := Color("#5a5d63")
+const APRON_BLUE := Color("#235b96")
 func runoff_color_at(s: float) -> Color:
 	var at := fposmod(s,length_m)
-	for i in [0, 3, 9, 13]:
+	for i in [0, 13, 14]:
 		if at>=bends[i].x-14 and at<=bends[i].y+10:
-			var band := posmod(floori(at/8.0),3)
-			return APRON_TARMAC if band==0 else (APRON_RED if band==1 else APRON_WHITE)
+			return APRON_RED if posmod(floori(at/8.0),2)==0 else APRON_WHITE
+	for i in [3, 7, 9]:
+		if at>=bends[i].x-14 and at<=bends[i].y+10:
+			return APRON_BLUE if posmod(floori(at/8.0),2)==0 else APRON_WHITE
 	return super.runoff_color_at(s)
 
 # No scrub on the pit garages, the main grandstand or the Sakhir VIP Tower beside the line.
 func tree_excluded(s: float,side: float) -> bool:
-	return (s>LINE-120 and s<LINE+140) or in_landmark_zone(s,side)
+	return (s>LINE-150 and s<LINE+140) or in_landmark_zone(s,side)
 
 # Signature batched Bahrain landmarks (zero extra draw calls via SceneryBatch):
-# - Iconic Sakhir VIP Tower behind the pit garages with illuminated night bands & terraced crown
+# - Illuminated crown and night observation rings atop the mapped OSM Sakhir Tower (inside Turn 1)
+# - Paddock VIP / Race Control Tower behind the pit garages with illuminated night bands & terraced crown
 # - Sail-roof Main Grandstand & Batelco Grandstand canopy accents
 # - Overhead illuminated sponsor bridges approaching Turn 4 and Turn 14
 func build_landmarks() -> void:
@@ -211,12 +215,23 @@ func build_landmarks() -> void:
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var flat_sh := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	# Sakhir VIP Tower behind the pit garages, beside the start/finish line.
+	# Illuminated terraced crown & beacon atop the cylindrical OSM Sakhir Tower at plan (88.9, -413.9).
+	var osm_tower := Vector3(88.9*plan_scale,0.0,-413.9*plan_scale)
+	var st_floor := forest_floor(osm_tower)
+	for k in range(3):
+		var rot := Basis(Vector3.UP,k*PI/3.0)
+		scenery.add_box(Vector3(38.4,1.3,16.5),Transform3D(rot,st_floor+Vector3.UP*35.3),glow_warm,flat_sh,false,Color.WHITE)
+		scenery.add_box(Vector3(40.2,1.1,17.4),Transform3D(rot,st_floor+Vector3.UP*36.5),paint,shade,false,Color("#efe6d3"))
+	scenery.add_box(Vector3(24.0,1.2,24.0),Transform3D(Basis.IDENTITY,st_floor+Vector3.UP*37.7),paint,shade,false,Color("#bd7d55"))
+	scenery.add_box(Vector3(14.0,1.8,14.0),Transform3D(Basis.IDENTITY,st_floor+Vector3.UP*39.2),glow_warm,flat_sh,false,Color.WHITE)
+	scenery.add_box(Vector3(3.6,2.0,3.6),Transform3D(Basis.IDENTITY,st_floor+Vector3.UP*41.1),glow_red,flat_sh,false,Color.WHITE)
+
+	# Paddock VIP / Race Control Tower behind the pit garages, beside the start/finish line.
 	var at := LINE+40.0
 	var tf := forest_floor(road(at,46.0))
 	var tb := Basis(Vector3.UP,atan2(-direction(at).x,-direction(at).z))
 	landmark_zones.append(Vector3(at,46.0,22.0))
-	scenery.add_box(Vector3(16.0,34.0,16.0),Transform3D(tb,tf+Vector3.UP*17.0),paint,shade,true,Color("#d9cdb4"))
+	scenery.add_box(Vector3(16.0,35.2,16.0),Transform3D(tb,tf+Vector3.UP*16.4),paint,shade,true,Color("#d9cdb4"))
 	for level in range(1,8):
 		scenery.add_box(Vector3(16.4,1.15,16.4),Transform3D(tb,tf+Vector3.UP*(level*4.2)),glow_warm,flat_sh,false,Color.WHITE)
 	scenery.add_box(Vector3(20.0,1.4,20.0),Transform3D(tb,tf+Vector3.UP*34.6),paint,shade,false,Color("#efe6d3"))
@@ -227,7 +242,7 @@ func build_landmarks() -> void:
 
 	# Tensioned white sail-roof canopy accents over the Main Grandstand (left of start/finish)
 	# and the Batelco Grandstand overlooking the back straight into Turn 11.
-	for sail_site: Array in [[LINE-15.0,-22.0,4,29.0],[bends[10].x-95.0,outside_of(bends[10])*30.0,3,28.0]]:
+	for sail_site: Array in [[LINE-16.5,-22.0,6,29.0],[bends[10].x-95.0,outside_of(bends[10])*30.0,3,28.0]]:
 		var base_s: float = sail_site[0]
 		var lane: float = sail_site[1]
 		var bays: int = sail_site[2]
@@ -237,9 +252,9 @@ func build_landmarks() -> void:
 			var bs := base_s+(bay-(bays-1)*0.5)*pitch
 			var sf := verge_floor(bs,lane)
 			if in_building(flat(sf),4.0): continue
-			# White tensioned sail canopy peak and slender mast
+			# White tensioned sail canopy peak and slender mast sunk into the ground.
 			scenery.add_box(Vector3(11.0,0.35,pitch-3.0),Transform3D(sb*Basis(Vector3.BACK,signf(lane)*0.16),sf+Vector3.UP*11.8),paint,shade,false,Color("#f4f0e6"))
-			scenery.add_box(Vector3(0.45,13.5,0.45),Transform3D(sb,sf+Vector3.UP*6.75+sb*Vector3(0,0,-pitch*0.42)),paint,flat_sh,false,Color("#d8d4ca"))
+			scenery.add_box(Vector3(0.45,14.0,0.45),Transform3D(sb,sf+Vector3.UP*6.5+sb*Vector3(0,0,-pitch*0.42)),paint,flat_sh,false,Color("#d8d4ca"))
 
 	# Overhead illuminated sponsor bridges approaching Turn 4 and Turn 14.
 	for site: Array in [[bends[3].x-160.0,Color("#2c343d"),glow_red],[bends[13].x-180.0,Color("#2c343d"),glow_warm]]:
@@ -256,8 +271,8 @@ func build_landmarks() -> void:
 		var half_span := BARRIER+2.5
 		for side: float in [-1.0,1.0]:
 			var foot := forest_floor(mid+right*side*half_span)
-			var ph := maxf(2.0,deck_y+1.4-foot.y)
-			scenery.add_box(Vector3(1.6,ph,2.4),Transform3D(basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#d6cdb8"))
+			var ph := maxf(2.8,deck_y+1.4-(foot.y-0.8))
+			scenery.add_box(Vector3(1.6,ph,2.4),Transform3D(basis,Vector3(foot.x,foot.y-0.8+ph*0.5,foot.z)),paint,shade,true,Color("#d6cdb8"))
 		var span_len := half_span*2.0+1.6
 		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
 		for face: float in [-1.34,1.34]:
@@ -270,76 +285,63 @@ func build_scenery() -> void:
 	taken_ground.append_array(building_rects)
 	# Pit garages on the right of the start straight and the covered Main Grandstand on the left.
 	build_pit_garages(Color("#b8945a"))
-	for section in range(4):
-		grandstand(LINE-60+section*29,-18,27.5,5,Color("#aa7542"),true)
+	for section in range(6):
+		grandstand(LINE-89.0+section*29.0,-18,27.5,6 if section%2==1 else 5,Color("#aa7542") if section%2==0 else Color("#b8423a"),true)
 	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
-	# A stand on the outside of Turn 1, standing on the ground.
-	var corner := bends[0]
-	var middle := (corner.x+corner.y)*0.5
-	var outside := outside_of(corner)
-	var t1_front := verge_floor(middle,outside*32)
-	if not in_building(flat(t1_front),6.0):
-		grandstand(middle,outside*32,26,4,Color("#aa7542"),false,true)
-		crowd_spots.append(verge_floor(middle,outside*36)+Vector3.UP*3.0)
+	# Batelco Grandstand aligned directly beneath its 3 white sail-roof canopies approaching Turn 11.
+	var bat_side := outside_of(bends[10])
+	for bay in range(3):
+		var bs := bends[10].x-95.0+(bay-1)*28.0
+		var bf := verge_floor(bs,bat_side*30.0)
+		if not in_building(flat(bf),6.0) and clear_of_road(bf,24.0):
+			grandstand(bs,bat_side*30.0,26.5,6,Color("#aa7542") if bay!=1 else Color("#b8423a"),true,true)
+	crowd_spots.append(verge_floor(bends[10].x-95.0,bat_side*34.0)+Vector3.UP*3.0)
 	build_landmarks()
 	build_outcrops()
 	build_pumpjacks()
-	# Tall stands round the bends and along the straights, clear of mapped buildings.
-	gather_boxes(self); var stands := Dressing.new(self); stands.mark_taken()
-	stands.tall_stands(tree_allowed,[Color("#aa7542"),Color("#b8423a")])
 	build_dressing()
 	# Sparse belts of date palms and desert scrub behind them, on the sand still free.
 	gather_boxes(self); var belts := Dressing.new(self); belts.mark_taken()
-	belts.tree_belts(2009,[Vector2(26.0,46.0),Vector2(65.0,95.0)],{"palm":0.82,"bush":0.18},belt_open,24.0,5.5)
+	belts.tree_belts(2009,[Vector2(26.0,46.0),Vector2(65.0,95.0)],{"palm":0.82,"bush":0.18},belt_open,24.0,10.0)
 	# Sparse date-palm oasis scatter well back from the road.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2004
 	tree_mix = {"palm":0.85,"bush":0.15}
 	build_forest(rng,90)
 
-# Race-weekend and desert dressing: stands at the braking corners, fans on the sand banks,
-# walls with boards down the straights, crowds on the way into the braking corners, and oasis
-# palm groves. Real OSM Sakhir buildings replace generic villages and infield clutter.
+# Race-weekend and desert dressing: curated signature stands at Bahrain's real spectator zones
+# (Turn 1, University/Turn 4, Turn 8, Turn 10/11, Victory/Turn 14–15), fans on the sand banks,
+# walls with boards down the straights, crowds on the way into the braking corners, and sparse
+# oasis palm groves. Real OSM Sakhir buildings replace generic villages and infield clutter.
 const Dressing := preload("res://src/tracks/dressing.gd")
 func build_dressing() -> void:
-	for i: int in [0,3,9,13]:
-		var bend: Vector2 = bends[i]
-		var side := outside_of(bend)
-		var s := bend.x-70.0
-		var k := 0
-		while s<bend.y+10.0:
-			var front := verge_floor(s,side*30.0)
-			if not in_building(flat(front),8.0) and clear_of_road(front,26.0):
-				grandstand(s,side*30.0,27,7 if k%3==1 else 5,Color("#aa7542") if k%2==0 else Color("#b8423a"),k%3==1,true)
-			s += 33.0
-			k += 1
-		crowd_spots.append(verge_floor((bend.x+bend.y)*0.5,side*34.0)+Vector3.UP*3.0)
 	gather_boxes(self)
 	var dressing := Dressing.new(self)
 	dressing.mark_taken()
-	# Stands at the two other braking corners, Turn 8 and Turn 11, where there is room.
-	for i: int in [7,10]:
-		var bend: Vector2 = bends[i]
+	# Curated spectator grandstands at Turn 1, Turn 4 (University), Turn 8, Turn 10 and Turn 14 (Victory).
+	for spec: Array in [[0,-65.0,4,32.0],[3,-70.0,4,34.0],[7,-55.0,3,34.0],[9,-40.0,2,32.0],[13,-65.0,4,32.0]]:
+		var bend: Vector2 = bends[spec[0]]
 		var side := outside_of(bend)
-		var s := bend.x-60.0
-		var k := 0
-		while s<bend.y+20.0:
+		var start_s: float = bend.x+spec[1]
+		var count: int = spec[2]
+		var pitch: float = spec[3]
+		for k in range(count):
+			var s := start_s+k*pitch
 			var place := dressing.frame(s,side*34.5)
 			var front := verge_floor(s,side*30.0)
-			if not in_building(flat(front),8.0) and dressing.allowed(s,side*34.5,place,Vector2(5.0,14.0)) and dressing.level_enough(s,side*30.0,12.0):
-				grandstand(s,side*30.0,27,6 if k%3==1 else 5,Color("#aa7542") if k%2==0 else Color("#b8423a"),k%3==1,true)
+			if not in_building(flat(front),8.0) and clear_of_road(front,26.0) and dressing.allowed(s,side*34.5,place,Vector2(5.0,14.0)) and dressing.level_enough(s,side*30.0,12.0):
+				grandstand(s,side*30.0,27,7 if k%3==1 else 5,Color("#aa7542") if k%2==0 else Color("#b8423a"),k%2==1,true)
 				dressing.claim(place,Vector2(5.0,14.0))
-			s += 30.0
-			k += 1
+		crowd_spots.append(verge_floor((bend.x+bend.y)*0.5,side*34.0)+Vector3.UP*3.0)
 	gather_boxes(self)
 	dressing = Dressing.new(self)
 	dressing.mark_taken()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2007
-	# Fans on the sand banks outside the slower bends, on the first 200 m of each at most.
-	for i: int in [1,2,4,5,6,8,11,12]:
+	# Fans on the sand banks outside selected sweeping bends, on the first 180 m of each at most.
+	for i: int in [1,4,6,11,12]:
 		var bend: Vector2 = bends[i]
-		var slope := dressing.hillside_crowd(bend.x-60.0,minf(bend.y+20.0,bend.x+140.0),outside_of(bend),rng)
+		var slope := dressing.hillside_crowd(bend.x-50.0,minf(bend.y+20.0,bend.x+130.0),outside_of(bend),rng)
 		if not slope.is_empty(): crowd_ground.append(slope)
 	# Walls with boards down the straights; the long ones on both sides.
 	for straight: Array in dressing.wall_straights():
@@ -356,15 +358,15 @@ func build_dressing() -> void:
 			while s<bends[i].x-10.0:
 				dressing.claim(dressing.frame(s+3.0,side*(BARRIER+8.5)),Vector2(4.0,3.0))
 				s += 6.0
-	# Oasis palm groves along the desert perimeter, clear of mapped buildings.
+	# Sparse oasis palm groves along the desert perimeter, clear of mapped buildings.
 	var s := LINE+220.0
 	while s<length_m-180.0:
 		for lane: float in [-36.0,36.0]:
-			if rng.randf()<0.55:
+			if rng.randf()<0.5:
 				var at := road(s+rng.randf_range(-20.0,20.0),signf(lane)*(absf(lane)+rng.randf_range(-4.0,22.0)))
 				if tree_allowed(at):
-					dressing.palm_grove(at,13.0,rng.randi_range(6,12),rng)
-		s += 95.0
+					dressing.palm_grove(at,13.0,rng.randi_range(5,9),rng)
+		s += 140.0
 
 # Whether a palm, or a piece of the dressing, may stand at this ground point: clear of mapped
 # buildings and off the sand banks the fans stand on.
