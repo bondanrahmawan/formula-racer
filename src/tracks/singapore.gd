@@ -59,12 +59,14 @@ const EASED := [[4,18.0], [13,15.0], [35,22.0], [40,22.0], [45,15.0], [53,15.0],
 # Concrete walls line the streets this far from the centreline, with catch fences this tall.
 const WALL := 12.0
 const FENCE_HEIGHT := 3.5
-const Buildings := preload("res://src/tracks/singapore_buildings.gd")
-# Wall colours of the buildings, which Buildings.FOOTPRINTS index: white, cream, pale grey and sand
+const Map := preload("res://src/tracks/singapore_map.gd")
+# Wall colours of the buildings, which Map.FOOTPRINTS index: white, cream, pale grey and sand
 # render; the white of the colonial buildings around the Padang; blue, green, silver and dark
 # glass; the pale grey of Marina Bay Sands; and the bronze of the Esplanade's sunshades.
 const FACADES := [Color("#ecebe6"),Color("#e6dcc6"),Color("#c9cbcc"),Color("#d8c9a8"),Color("#f2efe6"),
 	Color("#6f8fa8"),Color("#7e9e96"),Color("#a9b4bb"),Color("#4c5862"),Color("#c4c8c8"),Color("#9c8a6a")]
+# ArtScience Museum lotus waterfront position in plan metres.
+const ARTSCIENCE_AT := Vector2(-622.0,575.0)
 # Marina Bay and the Singapore River, in plan metres: OpenStreetMap's outlines of Marina Reservoir
 # and the river, clipped to a box around the circuit, as flat x, z pairs.
 const WATER := [
@@ -83,13 +85,16 @@ const ESPLANADE := 10
 func build_layout() -> void:
 	# True north on the game plane, from the map's own longitude and latitude.
 	north = Vector2(0.137,-0.991)
-	land_tint = Color("#5f7351")
+	land_tint = Color("#46663d")
 	city_tint = Color("#7d8791")
 	# Typical air temperature at the race, late on a September evening, in °C.
 	usual_temp_c = 29.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
 	setup_wing = 9
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	# Real 2023+ Formula 1 sectors: Sector 1 ends after Turn 7 (Memorial) approaching Turn 8,
+	# Sector 2 ends on Esplanade Bridge between Turn 13 and Turn 14.
+	sector_splits = Vector2(bends[6].y+25.0-LINE,bends[12].y+180.0-LINE)/length_m
 	var ground := AABB(ground_centre-ground_size*0.5,ground_size).expand(plan_point(BAY_FAR_SIDE))
 	ground_centre = ground.get_center()
 	ground_size = ground.size
@@ -102,6 +107,14 @@ func build_layout() -> void:
 	pit_box_from = -140.0
 	pit_side = -1.0
 	apply_profile([Vector2(0,HEIGHT),Vector2(LAP_METRES*0.5,HEIGHT),Vector2(LAP_METRES,HEIGHT)],LAP_METRES)
+	# Subtle localized street-circuit camber on open non-bridge corners.
+	apply_banking([
+		[bends[4].x,bends[4].y,2.0],
+		[bends[6].x,bends[6].y,2.0],
+		[bends[13].x,bends[13].y,2.0],
+		[bends[15].x,bends[15].y,1.8],
+		[bends[18].x,bends[18].y,2.0]
+	],35.0)
 	# The Grand Prix runs at night under floodlights.
 	night_race = true
 	# The sprint ends after Turn 5.
@@ -113,15 +126,18 @@ func build_layout() -> void:
 	find_bridges()
 
 func _init() -> void:
-	# Lawns and paving between the city's blocks.
-	grass_color = Color("#6f8a52")
-	verge_color = Color("#7a9159")
+	# Lush tropical lawns and paving between the city's blocks, with Singapore's white-and-red kerbs.
+	grass_color = Color("#4d7342")
+	verge_color = Color("#5a7d4c")
+	curb_light = Color("#f2f0ea")
+	curb_dark = Color("#d91e26")
 	hillside_grade = 0.0
 	rolling_terrain = true
 	grid_spacing = 12.0
+	terrain_clearance_grade = 0.3
 	embankment_width = 28.0
 	embankment_most = 34.0
-	# The escape roads are asphalt.
+	# The escape roads are painted asphalt.
 	runoff_paved = true
 
 func adjust_centreline(count: int) -> void:
@@ -211,6 +227,58 @@ func build_rolling_heights() -> void:
 			var distance := shore_distance(at)
 			var shore := -distance if in_water(at) else distance
 			hill_heights[z*hill_columns+x] = minf(land,level+maxf(shore*SHORE_GRADE,WATER_BED))
+	apply_dem_hills()
+
+# Blends inland ground beyond 55 m from the road and well clear of Marina Bay water into the
+# filtered SRTM 30 m heightfield from singapore_map.gd, keeping water and reclaimed bayside flat.
+func apply_dem_hills() -> void:
+	var count := hill_heights.size()
+	var road_dist := PackedFloat32Array()
+	road_dist.resize(count)
+	road_dist.fill(180.0)
+	var ceiling := PackedFloat32Array()
+	ceiling.resize(count)
+	ceiling.fill(INF)
+	var radius := ceili(180.0/grid_spacing)
+	var stride := maxi(1,floori(grid_spacing/STEP))
+	for i in range(0,centres.size()-1,stride):
+		var p := centres[i]
+		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
+		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
+		var clearance := verge+grid_spacing*sqrt(2.0)
+		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
+			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
+				var d := cell.distance_to(Vector2(x,z))*grid_spacing
+				if d>180.0: continue
+				var k := z*hill_columns+x
+				if d<road_dist[k]: road_dist[k] = d
+				var lim := p.y+maxf(0.0,d-clearance)*terrain_clearance_grade-GROUND_BELOW
+				if lim<ceiling[k]: ceiling[k] = lim
+	var base_land := centres[0].y-GROUND_BELOW
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var k := z*hill_columns+x
+			var w_road := smoothstep(55.0,165.0,road_dist[k])
+			if w_road<=0.0: continue
+			var at := hill_origin+Vector2(x,z)*grid_spacing
+			if in_water(at): continue
+			var w_shore := smoothstep(32.0,SHORE_REACH,shore_distance(at))
+			if w_shore<=0.0: continue
+			var dem_y := base_land+sample_dem(at/plan_scale)
+			var blended := lerpf(hill_heights[k],dem_y,w_road*w_shore)
+			hill_heights[k] = minf(blended,ceiling[k])
+
+func sample_dem(plan_pos: Vector2) -> float:
+	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
+	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
+	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
+	var fx := clampf(uv.x-x,0.0,1.0)
+	var fz := clampf(uv.y-z,0.0,1.0)
+	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
+	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
+	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
+	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
+	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
 
 # Where the road crosses the water, at the mouth of the Singapore River and on the Esplanade
 # Bridge, it runs on a concrete deck out to its walls, DECK_DEPTH metres deep, on piers about
@@ -295,12 +363,24 @@ func build_ground() -> void:
 	body.add_child(collider)
 	add_child(body)
 
-# Paved escape roads beyond the heavy braking zones of Turns 1, 7, 14 and 16; their real extent
-# was not checked.
+# Paved escape roads beyond the heavy braking zones of Turns 1, 7, 14 and 16.
 func has_outside_runoff(s: float) -> bool:
 	for i in [0, 6, 13, 15]:
 		if s>=bends[i].x-12 and s<bends[i].y+10: return true
 	return false
+
+func runoff_paved_at(_s: float) -> bool:
+	return true
+
+# Marina Bay's painted street-circuit run-off aprons: teal-blue asphalt with red-and-white stripes.
+const APRON_BLUE := Color("#1e5b73")
+const APRON_RED := Color("#c9242b")
+func runoff_color_at(s: float) -> Color:
+	var at := fposmod(s,length_m)
+	for i in [0, 6, 13, 15]:
+		if at>=bends[i].x-14 and at<=bends[i].y+12:
+			return APRON_RED if posmod(floori(at/7.0),3)==0 else APRON_BLUE
+	return super.runoff_color_at(s)
 
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+230 or s>length_m-260 or in_landmark_zone(s,side)
@@ -328,9 +408,10 @@ func build_scenery() -> void:
 	build_corner_boards(BENDS,BRAKING)
 	build_concrete_walls(WALL,FENCE_HEIGHT)
 	build_water()
-	build_buildings(Buildings.FOOTPRINTS.filter(func(item: Array) -> bool: return item[2]!=ESPLANADE),FACADES)
+	build_buildings(Map.FOOTPRINTS.filter(func(item: Array) -> bool: return item[2]!=ESPLANADE),FACADES)
 	build_esplanade()
 	build_flyer()
+	build_landmarks()
 	taken_ground.append_array(building_rects)
 	# Pit garages on the left of the start straight and the main grandstand on the right.
 	build_pit_garages(Color("#e10600"))
@@ -351,18 +432,18 @@ func build_scenery() -> void:
 	# Low blocks fill the few gaps the map leaves, and the towers of the city stand beyond.
 	var city := Town.new(self,2008)
 	city.wall_colours = [Color("#ecebe6"),Color("#e6dcc6"),Color("#c9cbcc"),Color("#d8c9a8")]
-	city.pitched_share = 0.1
-	city.empty_share = 0.6
+	city.pitched_share = 0.08
+	city.empty_share = 0.78
 	city.floors = Vector2i(3,10)
 	city.tall_share = 0.08
 	city.tall_floors = Vector2i(20,40)
 	city.build()
-	city.skyline(200.0,100.0,200.0,1800.0,60,30.0,150.0)
-	# Rain trees, palms and the gardens round the bay.
+	city.skyline(200.0,100.0,200.0,1800.0,45,30.0,150.0)
+	# Tropical rain trees, palms and the gardens round the bay.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2008
-	tree_mix = {"broadleaf":0.6,"palm":0.4}
-	build_forest(rng,700)
+	tree_mix = {"broadleaf":0.55,"palm":0.45}
+	build_forest(rng,520)
 
 # Marina Bay and the river, a little below the road, in squares cut to the mapped water's edge
 # so their small waves have vertices to move.
@@ -396,7 +477,7 @@ func build_water() -> void:
 # glow faintly at night.
 func build_esplanade() -> void:
 	var cladding := night_material(Color("#a9a597"),Color("#c9a878"))
-	for item: Array in Buildings.FOOTPRINTS:
+	for item: Array in Map.FOOTPRINTS:
 		if item[2]!=ESPLANADE: continue
 		var flat_points: Array = item[3]
 		var outline := PackedVector2Array()
@@ -489,6 +570,98 @@ func build_flyer() -> void:
 	var bounds := Rect2(Vector2(at.x,at.z)-Vector2(45,45),Vector2(90,90))
 	building_outlines.append(PackedVector2Array([bounds.position,bounds.position+Vector2(90,0),bounds.end,bounds.position+Vector2(0,90)]))
 	building_rects.append(bounds)
+
+# Signature batched Marina Bay landmarks (zero extra draw calls via SceneryBatch):
+# - Illuminated F1 Pit Building / Race Control tower beside the start/finish straight
+# - Anderson Bridge historic steel arches framing the Singapore River crossing
+# - Overhead night-race sponsor / pedestrian track bridges along Raffles Blvd and Raffles Ave
+# - ArtScience Museum lotus silhouette on the Marina Bay Sands waterfront
+func build_landmarks() -> void:
+	var paint := material(Color.WHITE)
+	var glow_white := night_material(Color("#eef2f5"),Color("#d8eeff"))
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var flat_s := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# 1. Illuminated F1 Race Control Tower beside the pit building near the start/finish line.
+	var ts := LINE+26.0
+	var tf := forest_floor(road(ts,-31.0))
+	if not in_water(flat(tf)):
+		var tb := Basis(Vector3.UP,atan2(-direction(ts).x,-direction(ts).z))
+		scenery.add_box(Vector3(7.5,16.0,9.5),Transform3D(tb,tf+Vector3.UP*8.0),paint,shade,true,Color("#e4e6e8"))
+		scenery.add_box(Vector3(9.8,3.6,11.6),Transform3D(tb,tf+Vector3.UP*17.2),paint,shade,false,Color("#2d3e4f"))
+		scenery.add_box(Vector3(10.6,0.7,12.4),Transform3D(tb,tf+Vector3.UP*19.3),glow_white,flat_s)
+		scenery.add_box(Vector3(8.0,0.65,10.0),Transform3D(tb,tf+Vector3.UP*11.8),paint,flat_s,false,Color("#e10600"))
+	# 2. Anderson Bridge historic white steel arches over the Singapore River mouth (first bridge span).
+	if not bridges.is_empty():
+		var span := bridges[0]
+		var span_len := minf(span.y-span.x-10.0,76.0)
+		var mid_s := (span.x+span.y)*0.5
+		var mid := road(mid_s)
+		var right := across(mid_s)
+		var along := direction(mid_s)
+		along.y = 0.0
+		along = along.normalized()
+		var basis := Basis(right,Vector3.UP,-along)
+		var arch_x := WALL+0.6
+		var segs := 8
+		for side: float in [-1.0,1.0]:
+			for k in range(segs):
+				var t0 := float(k)/segs
+				var t1 := float(k+1)/segs
+				var z0 := (t0-0.5)*span_len
+				var z1 := (t1-0.5)*span_len
+				var y0 := sin(t0*PI)*9.2
+				var y1 := sin(t1*PI)*9.2
+				var p0 := mid+right*(side*arch_x)+along*z0+Vector3.UP*y0
+				var p1 := mid+right*(side*arch_x)+along*z1+Vector3.UP*y1
+				var seg_dir := (p1-p0).normalized()
+				var seg_basis := Basis.looking_at(seg_dir,Vector3.UP)
+				scenery.add_box(Vector3(0.85,1.0,p0.distance_to(p1)+0.35),Transform3D(seg_basis,(p0+p1)*0.5),glow_white,flat_s)
+				if k>0 and k<segs:
+					scenery.add_box(Vector3(0.45,y0,0.45),Transform3D(basis,mid+right*(side*arch_x)+along*z0+Vector3.UP*(y0*0.5)),paint,flat_s,false,Color("#e8e4da"))
+		for k in [2,4,6]:
+			var tk := float(k)/segs
+			var zk := (tk-0.5)*span_len
+			var yk := sin(tk*PI)*9.2
+			scenery.add_box(Vector3(arch_x*2.0,0.75,0.75),Transform3D(basis,mid+along*zk+Vector3.UP*yk),glow_white,flat_s)
+	# 3. Overhead night-race sponsor / pedestrian track bridges along Raffles Blvd and Raffles Ave.
+	var bridge_sites := [
+		[(bends[4].y+bends[6].x)*0.5,Color("#24313d"),Color("#e10600")],
+		[(bends[14].y+bends[15].x)*0.5,Color("#24313d"),Color("#eef2f5")]
+	]
+	for site: Array in bridge_sites:
+		var bs: float = site[0]
+		var span_c: Color = site[1]
+		var stripe_c: Color = site[2]
+		if on_bridge(bs): continue
+		var mid := road(bs)
+		var right := across(bs)
+		var along := direction(bs)
+		along.y = 0.0
+		along = along.normalized()
+		var basis := Basis(right,Vector3.UP,-along)
+		var deck_y := mid.y+6.8
+		var half_span := WALL+2.8
+		if in_water(flat(mid+right*half_span)) or in_water(flat(mid-right*half_span)): continue
+		for side: float in [-1.0,1.0]:
+			var foot := forest_floor(mid+right*side*half_span)
+			var ph := maxf(2.0,deck_y+1.4-foot.y)
+			scenery.add_box(Vector3(1.5,ph,2.2),Transform3D(basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#c5c8cc"))
+		var span_len := half_span*2.0+1.5
+		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
+		for face: float in [-1.34,1.34]:
+			scenery.add_box(Vector3(span_len-2.0,0.7,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat_s,false,stripe_c)
+	# 4. ArtScience Museum iconic lotus silhouette on the Marina Bay Sands promontory.
+	var lotus_at := plan_point(ARTSCIENCE_AT)
+	var lotus_foot := forest_floor(lotus_at)
+	if not in_water(flat(lotus_foot)):
+		scenery.add_box(Vector3(34.0,5.0,34.0),Transform3D(Basis.IDENTITY,lotus_foot+Vector3.UP*2.5),paint,shade,false,Color("#d8dcd8"))
+		for k in range(10):
+			var angle := TAU*k/10.0
+			var height := 24.0 if k%2==0 else 19.0
+			var tilt := 0.42 if k%2==0 else 0.52
+			var petal_basis := Basis(Vector3.UP,angle)*Basis(Vector3.RIGHT,tilt)
+			var offset := Basis(Vector3.UP,angle)*Vector3(0.0,height*0.48+4.0,12.0)
+			scenery.add_box(Vector3(7.2,height,2.6),Transform3D(petal_basis,lotus_foot+offset),glow_white,flat_s)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:
