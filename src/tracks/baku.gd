@@ -1,4 +1,4 @@
-extends "res://src/tracks/hill_track.gd"
+extends "res://src/tracks/mapped_city.gd"
 
 # Baku City Circuit: projected longitude/latitude in metres, rotated to put the start/finish straight along -Z.
 # https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/az-2016.geojson
@@ -111,6 +111,11 @@ const SEA := [
 	Vector2(636,-876), Vector2(1120,-876)
 ]
 
+const Map := preload("res://src/tracks/baku_map.gd")
+# Wall colours of the mapped buildings: warm Baku limestone, cream neoclassical, modern glass
+# towers, and ochre/terracotta Old City stone.
+const FACADES := [Color("#dfd2b4"),Color("#e8dec8"),Color("#5e7588"),Color("#c9a97c")]
+
 func build_layout() -> void:
 	# True north on the game plane, from the map's own longitude and latitude.
 	north = Vector2(-0.919,-0.394)
@@ -122,6 +127,9 @@ func build_layout() -> void:
 	setup_wing = 1
 	set_road_width(HALF)
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	# Real Formula 1 sectors: Sector 1 ends on the run after Turn 4 approaching Turn 5,
+	# Sector 2 ends exiting Turn 16 onto the 2.2 km flat-out return to the line.
+	sector_splits = Vector2(bends[3].y+80.0-LINE,bends[15].y+30.0-LINE)/length_m
 	# The pit lane runs on the left of the start straight, in front of Government House. As
 	# OpenStreetMap shows it, it leaves the road about 470 m before the line and rejoins after
 	# Turn 1, about 740 m in all. The game's lane rejoins at the entry to Turn 1, a slow left-hander
@@ -131,6 +139,14 @@ func build_layout() -> void:
 	pit_box_from = -120.0
 	pit_side = -1.0
 	apply_profile(PROFILE,LAP_METRES)
+	# Subtle localized corner camber on the faster sweeping downhill/waterfront bends
+	# (Turns 13 to 16) without disturbing the tight street walls.
+	apply_banking([
+		[bends[12].x,bends[12].y,2.0],
+		[bends[13].x,bends[13].y,2.2],
+		[bends[14].x,bends[14].y,2.2],
+		[bends[15].x,bends[15].y,1.8]
+	],35.0)
 	# The sprint ends after Turn 3.
 	sprint_finish = bends[2].y+50
 	sea_outline = world_outline(SEA)
@@ -138,10 +154,13 @@ func build_layout() -> void:
 	shrink_old_city()
 
 func _init() -> void:
-	# Pale paving and dust between the city's blocks.
+	# Pale paving and dust between the city's blocks, with Baku's white-and-red street kerbs.
 	grass_color = Color("#9a927c")
 	verge_color = Color("#a19983")
+	curb_light = Color("#f2f0ea")
+	curb_dark = Color("#d4262c")
 	hillside_grade = 0.0
+	upland_rise = 0.0
 	rolling_terrain = true
 	grid_spacing = 12.0
 	embankment_width = 28.0
@@ -240,7 +259,6 @@ const SEA_REACH := 320.0
 const SHORE_GRADE := 0.12
 const SHORE_RISE := 0.3
 const SEABED := -3.0
-const INLAND_RISE := 24.0
 func water_level() -> float:
 	var lowest := INF
 	for point in centres: lowest = minf(lowest,point.y)
@@ -259,9 +277,10 @@ func build_rolling_heights() -> void:
 			var at := hill_origin+Vector2(x,z)*grid_spacing*STRIDE
 			var total := 0.0
 			var weights := 0.0
-			for i in range(0,centres.size()-1,8):
+			for i in range(0,centres.size()-1,4):
 				var p := centres[i]
-				var w := 1.0/(at.distance_squared_to(Vector2(p.x,p.z))+900.0)
+				var d2 := at.distance_squared_to(Vector2(p.x,p.z))+400.0
+				var w := 1.0/(d2*d2)
 				total += p.y*w
 				weights += w
 			field.append(total/weights)
@@ -282,12 +301,12 @@ func build_rolling_heights() -> void:
 			# Near the coast the coarse distance is not enough: measure it here.
 			if absf(shore)<60.0: shore = -shore_distance_near(at) if in_sea(at) else shore_distance_near(at)
 			var k := z*hill_columns+x
-			# The hills rise inland, away from both the shore and the streets.
-			var rise := INLAND_RISE*smoothstep(250.0,1100.0,shore)
 			var bank := shore*(SHORE_RISE if shore>0.0 else SHORE_GRADE)
-			hill_heights[k] = minf(land+rise,level+maxf(bank,SEABED))
-	# Away from the streets the hills keep their rise; within its verge and a little beyond, the
-	# ground keeps clear below every part of the road.
+			hill_heights[k] = minf(land,level+maxf(bank,SEABED))
+	# Away from the streets and inland from the Caspian shore, blend into the real-world NASA SRTM
+	# 30 m amphitheatre heightfield (including the Highland Park / Flame Towers hillside).
+	apply_dem_hills()
+	# Within the road's verge and a little beyond, the ground keeps clear below every part of the road.
 	var clearance := VERGE+grid_spacing*sqrt(2.0)
 	var radius := ceili((clearance+160.0)/grid_spacing)
 	for i in range(0,centres.size()-1,3):
@@ -299,12 +318,77 @@ func build_rolling_heights() -> void:
 				var k := z*hill_columns+x
 				hill_heights[k] = minf(hill_heights[k],p.y-GROUND_BELOW+maxf(0.0,distance-clearance)*0.3)
 
-# Paved escape roads beyond the heavy braking zones of Turns 1 to 4, 15 and 16; their real extent
-# was not checked.
+# Blends inland terrain beyond 55 m from any part of the road (and outside the Caspian Sea) into
+# the real-world NASA SRTM 30 m heightfield from baku_map.gd. Zero runtime cost: bakes directly
+# into the existing 12 m terrain grid.
+func apply_dem_hills() -> void:
+	var count := hill_heights.size()
+	var road_dist := PackedFloat32Array()
+	road_dist.resize(count)
+	road_dist.fill(180.0)
+	var ceiling := PackedFloat32Array()
+	ceiling.resize(count)
+	ceiling.fill(INF)
+	var radius := ceili(180.0/grid_spacing)
+	var stride := maxi(1,floori(grid_spacing/STEP))
+	for i in range(0,centres.size()-1,stride):
+		var p := centres[i]
+		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
+		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
+		var clearance := verge+grid_spacing*sqrt(2.0)
+		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
+			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
+				var d := cell.distance_to(Vector2(x,z))*grid_spacing
+				if d>180.0: continue
+				var k := z*hill_columns+x
+				if d<road_dist[k]: road_dist[k] = d
+				var lim := p.y+maxf(0.0,d-clearance)*0.3-GROUND_BELOW
+				if lim<ceiling[k]: ceiling[k] = lim
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var k := z*hill_columns+x
+			var w := smoothstep(55.0,165.0,road_dist[k])
+			if w<=0.0: continue
+			var at := hill_origin+Vector2(x,z)*grid_spacing
+			if in_sea(at): continue
+			var shore_w := smoothstep(25.0,95.0,shore_distance_near(at))
+			if shore_w<=0.0: continue
+			var dem_y := sample_dem(at/plan_scale)
+			var blended := lerpf(hill_heights[k],dem_y,w*shore_w)
+			hill_heights[k] = minf(blended,ceiling[k])
+
+func sample_dem(plan_pos: Vector2) -> float:
+	var uv := (plan_pos-Map.DEM_ORIGIN)/Map.DEM_STEP
+	var x := clampi(floori(uv.x),0,Map.DEM_COLS-2)
+	var z := clampi(floori(uv.y),0,Map.DEM_ROWS-2)
+	var fx := clampf(uv.x-x,0.0,1.0)
+	var fz := clampf(uv.y-z,0.0,1.0)
+	var a: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x]
+	var b: float = Map.DEM_HEIGHTS[z*Map.DEM_COLS+x+1]
+	var c: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x]
+	var d: float = Map.DEM_HEIGHTS[(z+1)*Map.DEM_COLS+x+1]
+	return lerpf(lerpf(a,b,fx),lerpf(c,d,fx),fz)
+
+# Paved escape roads beyond the heavy braking zones of Turns 1 to 4, 15 and 16.
 func has_outside_runoff(s: float) -> bool:
 	for i in [0, 1, 2, 3, 14, 15]:
 		if s>=bends[i].x-12 and s<bends[i].y+10: return true
 	return false
+
+func runoff_paved_at(_s: float) -> bool:
+	return true
+
+# Azerbaijan-accented blue, red and green painted run-off aprons at heavy braking corners.
+const APRON_BLUE := Color("#0098d4")
+const APRON_RED := Color("#c8322b")
+const APRON_GREEN := Color("#3f9c35")
+func runoff_color_at(s: float) -> Color:
+	var at := fposmod(s,length_m)
+	for i in [0, 1, 2, 3, 14, 15]:
+		if at>=bends[i].x-12 and at<bends[i].y+10:
+			var band := posmod(floori(at/7.0),3)
+			return APRON_BLUE if band==0 else (APRON_RED if band==1 else APRON_GREEN)
+	return super.runoff_color_at(s)
 
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+230 or s>length_m-260 or in_landmark_zone(s,side)
@@ -320,7 +404,7 @@ func in_old_city(at: Vector2) -> bool:
 
 func tree_allowed(location: Vector3) -> bool:
 	var at := Vector2(location.x,location.z)
-	return on_land(location) and not in_old_city(at) and not in_taken_ground(at) and not Dressing.in_crowd(crowd_ground,at)
+	return on_land(location) and not in_old_city(at) and not in_taken_ground(at) and not in_building(at,4.0) and not Dressing.in_crowd(crowd_ground,at)
 
 # Which part of the city a town block may stand in: the Old City inside its walls, or the rest of
 # the city, kept back from the shore, where the boulevard's park runs along the bay.
@@ -351,6 +435,9 @@ func build_scenery() -> void:
 	build_city_walls()
 	build_maiden_tower()
 	build_flame_towers()
+	build_buildings(Map.FOOTPRINTS,FACADES)
+	taken_ground.append_array(building_rects)
+	build_landmarks()
 	# Pit garages on the left of the start straight and the main grandstand on the right.
 	build_pit_garages(Color("#00a3e0"))
 	for section in range(5):
@@ -362,38 +449,89 @@ func build_scenery() -> void:
 		var middle := (corner.x+corner.y)*0.5
 		var outside := outside_of(corner)
 		var spot := road(middle,outside*32)
-		if not on_land(spot) or in_pits(spot,12.0) or not clear_of_road(spot,26.0): continue
+		if not on_land(spot) or in_pits(spot,12.0) or not clear_of_road(spot,26.0) or in_building(flat(spot),8.0): continue
 		grandstand(middle,outside*30,28,5,Color("#e4002b"))
 		crowd_spots.append(road(middle,outside*34)+Vector3.UP*3.0)
 	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*40.0)
-	# Inside the walls the Old City's low sandstone houses; beyond them the city's limestone
-	# blocks, up the hills round the bay, and towers along the shore to the east.
-	building_old_city = true
-	var old_town := Town.new(self,1806)
-	old_town.wall_colours = [Color("#d9c39a"),Color("#cfb68a"),Color("#e0cca6"),Color("#c8ad80")]
-	old_town.pitched_share = 0.0
-	old_town.empty_share = 0.05
-	old_town.floors = Vector2i(1,3)
-	old_town.tall_share = 0.0
-	old_town.build()
-	building_old_city = false
-	var city := Town.new(self,2016)
-	city.wall_colours = [Color("#e0d3b5"),Color("#d6c6a2"),Color("#cdbb93"),Color("#e7dfcb"),Color("#bfae8c"),Color("#d9cdb0")]
-	city.pitched_share = 0.1
-	city.roof_colour = Color("#7d5a4a")
-	city.empty_share = 0.12
-	city.floors = Vector2i(4,8)
-	city.tall_share = 0.06
-	city.tall_floors = Vector2i(12,24)
-	city.build()
-	city.skyline(20.0,80.0,200.0,1500.0,30,30.0,120.0)
-	city.skyline(250.0,20.0,300.0,2500.0,45,15.0,60.0)
+	# Distant skyline silhouettes beyond the mapped OSM city blocks.
+	var skyline_city := Town.new(self,2016)
+	skyline_city.wall_colours = [Color("#e0d3b5"),Color("#d6c6a2"),Color("#cdbb93"),Color("#e7dfcb")]
+	skyline_city.skyline(20.0,80.0,220.0,1500.0,18,30.0,115.0)
+	skyline_city.skyline(250.0,20.0,320.0,2400.0,24,18.0,62.0)
 	build_dressing()
 	# Plane trees, pines and a few palms along the boulevard and the streets.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2016
 	tree_mix = {"broadleaf":0.55,"conifer":0.35,"palm":0.1}
-	build_forest(rng,500)
+	build_forest(rng,420)
+
+# Signature batched Baku landmarks (zero extra draw calls via SceneryBatch):
+# - Race Control / F1 Paddock tower on Azadliq Square beside the pit straight
+# - Iconic overhead pedestrian/sponsor bridges across Neftchilar Ave and Bulbul Ave
+# - Baku Eye (Ferris wheel) silhouette on the Caspian waterfront promenade
+func build_landmarks() -> void:
+	var paint := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var flat_shade := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Race Control / Timing tower on the pit-lane side of Azadliq Square.
+	var ts := LINE+42.0
+	var tf := forest_floor(road(ts,-34.0))
+	if on_land(tf) and clear_of_road(tf,24.0):
+		var tb := Basis(Vector3.UP,atan2(-direction(ts).x,-direction(ts).z))
+		scenery.add_box(Vector3(7.5,15.0,7.5),Transform3D(tb,tf+Vector3.UP*7.5),paint,shade,true,Color("#e6e1d6"))
+		scenery.add_box(Vector3(10.0,3.6,10.0),Transform3D(tb,tf+Vector3.UP*16.2),paint,shade,false,Color("#314454"))
+		scenery.add_box(Vector3(10.4,0.6,10.4),Transform3D(tb,tf+Vector3.UP*18.3),paint,shade,false,APRON_BLUE)
+		scenery.add_box(Vector3(7.9,0.7,7.9),Transform3D(tb,tf+Vector3.UP*10.5),paint,flat_shade,false,APRON_RED)
+	# Overhead pedestrian / sponsor bridges across Neftchilar Ave (main straight) and Bulbul Ave.
+	var bridges := [
+		[LINE-320.0,Color("#2a3b4c"),APRON_BLUE],
+		[bends[1].y+260.0,Color("#2a3b4c"),APRON_RED],
+		[bends[19].y+340.0,Color("#2a3b4c"),APRON_GREEN]
+	]
+	for site: Array in bridges:
+		var bs: float = site[0]
+		var span_c: Color = site[1]
+		var stripe_c: Color = site[2]
+		var mid := road(bs)
+		var right := across(bs)
+		var along := direction(bs)
+		along.y = 0.0
+		along = along.normalized()
+		var basis := Basis(right,Vector3.UP,-along)
+		var deck_y := mid.y+6.8
+		var half_span := WALL+2.2
+		for side: float in [-1.0,1.0]:
+			var foot := forest_floor(mid+right*side*half_span)
+			var ph := maxf(2.0,deck_y+1.4-foot.y)
+			scenery.add_box(Vector3(1.5,ph,2.2),Transform3D(basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#d2cec4"))
+		var span_len := half_span*2.0+1.5
+		scenery.add_box(Vector3(span_len,2.1,2.4),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
+		for face: float in [-1.24,1.24]:
+			scenery.add_box(Vector3(span_len-2.0,0.6,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat_shade,false,stripe_c)
+	# Baku Eye (Ferris wheel) silhouette on the waterfront promenade south-west of Turn 16.
+	var wheel_plan := Vector2(560.0,2140.0)*plan_scale
+	var wheel_foot := forest_floor(Vector3(wheel_plan.x,0,wheel_plan.y))
+	if on_land(wheel_foot) and clear_of_road(wheel_foot,60.0):
+		var wb := Basis(Vector3.UP,atan2(-north.y,north.x))
+		var hub := wheel_foot+Vector3.UP*34.0
+		var r := 28.0
+		for leg: float in [-1.0,1.0]:
+			var tilt := wb*Basis(Vector3.RIGHT,leg*0.24)
+			scenery.add_box(Vector3(1.4,36.0,1.4),Transform3D(tilt,wheel_foot+Vector3.UP*17.5+wb*Vector3(0,0,leg*4.2)),paint,shade,false,Color("#d9d5cc"))
+		for k in range(16):
+			var a := TAU*k/16.0
+			var next_a := TAU*(k+1)/16.0
+			var p0 := hub+wb*Vector3(cos(a)*r,sin(a)*r,0)
+			var p1 := hub+wb*Vector3(cos(next_a)*r,sin(next_a)*r,0)
+			var seg_mid := (p0+p1)*0.5
+			var seg_len := p0.distance_to(p1)
+			var rot := wb*Basis(Vector3.FORWARD,a+PI/16.0)
+			scenery.add_box(Vector3(0.9,seg_len+0.2,1.6),Transform3D(rot,seg_mid),paint,flat_shade,false,Color("#e6e2d8"))
+			if k%2==0:
+				var spoke_mid := hub.lerp(p0,0.5)
+				scenery.add_box(Vector3(r,0.35,0.35),Transform3D(wb*Basis(Vector3.FORWARD,a),spoke_mid),paint,flat_shade,false,Color("#c5c2ba"))
+			# Gondola cabin hanging on the rim.
+			scenery.add_box(Vector3(1.6,2.0,1.6),Transform3D(wb,p0-Vector3.UP*1.1),paint,flat_shade,false,APRON_BLUE if k%2==0 else Color("#e8e4dc"))
 
 # The race weekend behind the walls, where the streets would otherwise stand empty: stands
 # outside the bends and in pairs down the straights, fans on the open ground outside the slower
@@ -451,8 +589,6 @@ func build_dressing() -> void:
 		if bends[i].x-from<=50.0: continue
 		for side: float in [-1.0,1.0]:
 			dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
-	dressing.villages(rng,tree_allowed,Color("#e0d3b5"),Color("#7d5a4a"))
-	dressing.fill_infield(2018,tree_allowed,Color("#e0d3b5"),Color("#7d5a4a"))
 
 # Whether a stand with its front lane 30 m out at station s on a side has room and level ground.
 func stand_fits(dressing: Dressing, s: float, side: float) -> bool:
