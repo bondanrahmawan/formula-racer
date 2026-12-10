@@ -309,3 +309,32 @@ func circuits() -> void:
 	await wait(race,3.5)
 	print("results summary: ",race.menu.summary)
 	check(race.menu.page=="results" and race.menu.summary.contains("Retired"),"the results say the player retired")
+	# A minute after the player retires the results are made final: the rivals still running
+	# are given the finish their pace would bring, over the full race distance.
+	race.clocks[1].lap_times = PackedFloat32Array([100.0,90.0,92.0])
+	race.clocks[0].retired_at -= 61.0
+	await wait(race,0.1)
+	var running := 0
+	var projected := 0
+	for i in range(1,race.cars.size()):
+		if not race.clocks[i].retired.is_empty(): continue
+		running += 1
+		if race.clocks[i].projected and race.clocks[i].finished_at>race.elapsed: projected += 1
+	check(running>0 and projected==running,"every rival still running is given a projected finish (%d of %d)" % [projected,running])
+	var left: float = Track.LINE+race.race_laps*track.length_m-race.cars[1].s
+	check(absf(race.clocks[1].finished_at-race.elapsed-left/track.length_m*91.0)<0.01,"a projection runs the distance left at the mean lap after the first")
+	var field := 0.0
+	var timed := 0
+	var lapless := -1
+	for i in range(race.cars.size()):
+		if race.mean_lap(i)>0:
+			field += race.mean_lap(i)
+			timed += 1
+		elif race.clocks[i].projected: lapless = i
+	field /= timed
+	if lapless>0:
+		left = Track.LINE+race.race_laps*track.length_m-race.cars[lapless].s
+		check(absf(race.clocks[lapless].finished_at-race.elapsed-left/track.length_m*field)<0.01,"a car yet to complete a lap is projected at the field's mean lap")
+	check(race.results.size()==race.cars.size() and race.ordered_grid().find(0)>=running,"every car is classified, the retired player behind the runners")
+	print("projected results:\n",race.menu.report.replace(race.menu.CELL_BREAK," "))
+	check(race.menu.report.contains("projected") and not race.menu.report.contains("Lap ") and race.menu.report.contains("\tDNF\t"),"the results mark projected times and keep the retirements")

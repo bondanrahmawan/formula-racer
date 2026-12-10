@@ -8,6 +8,9 @@ var lap_start := 0.0
 var last_lap := 0.0
 var session_best := 0.0
 var finished_at := -1.0
+# Whether finished_at was estimated from the car's pace rather than driven: the results were
+# made final while it still ran.
+var projected := false
 var valid := true
 var last_was_valid := true
 var off_time := 0.0

@@ -3204,6 +3204,7 @@ func _physics_process(dt: float) -> void:
 			update_results()
 		# Online, a player still driving is waited for: their car is not left standing.
 		if results.size()==cars.size() or (elapsed-clocks[0].left_at()>60 and not online.shared_race()):
+			if mode=="race" and not online.shared_race(): project_finishes()
 			update_results()
 			if mode=="race":
 				profile.last_race = "Last race · %d %s    %s" % [race_laps,"lap" if race_laps==1 else "laps",menu.summary]
@@ -3211,6 +3212,49 @@ func _physics_process(dt: float) -> void:
 			if championship and mode=="race" and not awarded: award_points(not clocks[0].retired.is_empty())
 			get_tree().paused = true
 			if not start_podium(): freeze_world()
+
+# The results are made final with cars still running: each is given the finish its pace so
+# far would bring, the distance it has left to the flag at its average lap, so the whole
+# field is classified over the full race distance and scores by that order.
+func project_finishes() -> void:
+	var flag_station := Track.LINE+race_laps*track.length_m
+	# A car yet to complete a lap runs at the field's mean lap: its average since the
+	# standing start would make it far too slow.
+	var field_lap := 0.0
+	var timed := 0
+	for i in range(cars.size()):
+		var mean := mean_lap(i)
+		if mean>0:
+			field_lap += mean
+			timed += 1
+	if timed>0: field_lap /= timed
+	for i in range(cars.size()):
+		var clock := clocks[i]
+		if clock.out_of_race(): continue
+		var lap := mean_lap(i)
+		if lap<=0: lap = field_lap if field_lap>0 else lap_since_start(i)
+		if lap<=0: continue
+		clock.finished_at = elapsed+maxf(0.0,flag_station-cars[i].s)/track.length_m*lap
+		clock.projected = true
+	var order := ordered_grid()
+	for place in range(order.size()):
+		if clocks[order[place]].out_of_race(): results[order[place]] = place+1
+
+# A car's mean lap: its completed laps, leaving out the first, from the standing start, once
+# there are others. 0 before its first lap.
+func mean_lap(i: int) -> float:
+	var times := clocks[i].lap_times
+	if times.is_empty(): return 0.0
+	var from := 1 if times.size()>1 else 0
+	var sum := 0.0
+	for k in range(from,times.size()): sum += times[k]
+	return sum/(times.size()-from)
+
+# A car's lap at its average since the start; 0 when it has driven too little to tell.
+func lap_since_start(i: int) -> float:
+	var driven := cars[i].s-Track.grid_station(grid_slot(i))
+	if driven<track.length_m*0.1 or elapsed<=0: return 0.0
+	return elapsed*track.length_m/driven
 
 # Slipstream and dirty air: each car takes the strongest effect of any racing car ahead of it
 # and in line with it, measured from car centre to car centre along its own heading.
@@ -3389,6 +3433,7 @@ func update_results() -> void:
 			var reason: String = RETIRE_REASONS[clocks[i].retired]
 			var cut := reason.rfind(" ")
 			notes.append(reason.substr(0,cut)+menu.CELL_BREAK+reason.substr(cut+1) if cut>0 else reason)
+		if t>=0 and clocks[i].projected: notes.append("projected")
 		if clocks[i].penalty>0: notes.append("incl. +%d s" % roundi(clocks[i].penalty))
 		if clocks[i].stops>0: notes.append("%d %s" % [clocks[i].stops,"stop" if clocks[i].stops==1 else "stops"])
 		if racing and i==fastest_driver: notes.append("fastest lap")
