@@ -18,6 +18,20 @@ func _ready() -> void:
 	lighting.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	lighting.ambient_light_color = Color("#b7c4ce")
 	lighting.ambient_light_energy = 0.8
+	# A soft bloom round the light bars on High graphics (race.gd apply_grade() turns it on).
+	# The threshold was set by eye in the Compatibility renderer: the bars get a soft halo and
+	# the paint only a faint lift.
+	lighting.glow_enabled = false
+	lighting.glow_normalized = true
+	lighting.glow_intensity = 0.6
+	lighting.glow_strength = 0.9
+	lighting.glow_bloom = 0.0
+	lighting.glow_hdr_threshold = 0.12
+	lighting.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
+	lighting.set_glow_level(0,0.0)
+	lighting.set_glow_level(1,0.6)
+	lighting.set_glow_level(2,1.0)
+	lighting.set_glow_level(3,0.6)
 	var floor_mat := ShaderMaterial.new()
 	floor_mat.shader = preload("res://src/race/showroom_floor.gdshader")
 	var floor_mesh := PlaneMesh.new()

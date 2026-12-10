@@ -52,6 +52,9 @@ var fps_tail := 0
 var fps_count := 0
 var fps_sum := 0.0
 var fps_clock := 0.0
+# Screen-edge vignette, rain haze and lens drops (screen_lens.gdshader), and the values last set.
+var lens := ColorRect.new()
+var lens_values := Vector3.ZERO
 const AHEAD_GREEN := Color("#7ee08f")
 const BEHIND_RED := Color("#ff8a7a")
 
@@ -137,6 +140,13 @@ func update_map(cars: Array,time: float) -> void:
 func _ready() -> void:
 	card_style = make_card_style(INK)
 	map.bg_style = make_card_style(Color("#132c30dc"))
+	# The screen-edge effects sit under every card.
+	lens.size = Vector2(1280,720)
+	lens.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lens.material = ShaderMaterial.new()
+	lens.material.shader = preload("res://src/race/screen_lens.gdshader")
+	lens.visible = false
+	add_child(lens)
 	for marker: SideMarker in [side_left,side_right]:
 		marker.size = Vector2(46,132)
 		marker.position = Vector2(18 if marker==side_left else 1216,292)
@@ -326,6 +336,18 @@ func show_lights(rpm: float) -> void:
 		var c := LIGHT_COLORS[k] if on else LIGHT_OFF
 		if lights[k].color!=c: lights[k].color = c
 
+# Edge vignette from speed (0..1), rain haze at the edges and raindrops on the nose camera.
+# The rect is hidden when it has nothing to draw, so it costs nothing at low speed in the dry.
+func show_lens(rush: float, mist: float, drops: float) -> void:
+	var values := Vector3(snappedf(rush,0.02),snappedf(mist,0.02),snappedf(drops,0.02))
+	lens.visible = values!=Vector3.ZERO
+	if values==lens_values: return
+	lens_values = values
+	var look: ShaderMaterial = lens.material
+	look.set_shader_parameter("speed",values.x)
+	look.set_shader_parameter("mist",values.y)
+	look.set_shader_parameter("drops",values.z)
+
 func show_start_lights(count: int, shown: bool) -> void:
 	start_panel.visible = shown
 	if count==lamps_shown: return
@@ -373,5 +395,10 @@ func show_race(position_text: String,lap: String,time: String,record: String,ban
 	if gear_label.text!=gear_text: gear_label.text = gear_text
 	message_panel.visible = not banner.is_empty()
 	message_panel.position.y = 92 if start_panel.visible else 22
+	if signal_label.text!=banner:
+		signal_label.text = banner
+		# A long message (a joining player's name, a pit report) wraps; the card grows to hold it.
+		signal_label.size = Vector2(596,0)
+		message_panel.size.y = maxf(46.0,signal_label.get_minimum_size().y+8.0)
+		signal_label.size.y = message_panel.size.y-4.0
 	signal_label.position.y = message_panel.position.y+2
-	if signal_label.text!=banner: signal_label.text = banner

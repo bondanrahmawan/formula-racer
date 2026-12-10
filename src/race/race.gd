@@ -1859,6 +1859,7 @@ func apply_grade() -> void:
 	env.adjustment_contrast = GRADE_CONTRAST_HIGH if high else GRADE_CONTRAST
 	env.adjustment_saturation = GRADE_SATURATION_HIGH if high else GRADE_SATURATION
 	env.glow_enabled = high
+	if is_instance_valid(bay): bay.lighting.glow_enabled = high
 # Daytime circuit lighting moods: golden late afternoon, crisp coastal, or cooler temperate sky.
 const GOLDEN_CIRCUITS := ["monza","austin","interlagos","mexico","portimao","imola","hungaroring"]
 const COASTAL_CIRCUITS := ["monaco","barcelona","miami","melbourne","abu_dhabi","baku","jeddah","bahrain","las_vegas"]
@@ -3584,6 +3585,7 @@ func refresh_watch_hud() -> void:
 	var condition := "WATCHING   %s / %s  CHANGE CAR     %s" % [profile.binding_name(keys,"left"),profile.binding_name(keys,"right"),Tyres.SHORT_NAMES[car.compound]]
 	if clocks[watch_car].penalty>0: condition += "     PENALTY +%d S" % roundi(clocks[watch_car].penalty)
 	var lap := clampi(watched_lap(watch_car),1,race_laps)
+	update_lens(car)
 	hud.show_race("P%d / %d" % [order.find(watch_car)+1,cars.size()],"LAP %d / %d" % [lap,race_laps],Profile.clock_time(maxf(elapsed,0.0)),
 		driver_name(watch_car).to_upper(),banner,car.speed,car.gear,car.rpm,condition)
 
@@ -3657,6 +3659,7 @@ func refresh_hud() -> void:
 	var damage := player.damage_text()
 	if not clock.retired.is_empty(): damage = "RETIRED · "+str(RETIRE_REASONS[clock.retired]).to_upper()
 	if not damage.is_empty(): condition += ("     " if not condition.is_empty() else "")+damage
+	update_lens(player)
 	hud.show_race(pos_label,lap_label,Profile.clock_time(timing),record,banner,player.speed,player.gear,player.rpm,condition)
 
 # A hit on the player's car at least this hard, in metres a second, is kept to watch again.
@@ -3676,3 +3679,11 @@ func replay_finished() -> void:
 		else:
 			freeze_world()
 	menu.show_page(replay_page)
+
+# Screen edges: a light vignette that closes in above about 150 km/h, mist at the edges while it
+# rains, and drops on the lens in the nose view. The middle of the view stays clear.
+func update_lens(car: Car) -> void:
+	var rush := smoothstep(42.0,86.0,car.speed)
+	var rain_amount := smoothstep(0.0,1.0,sky_wetness)
+	var nose := int(profile.options.camera)==1
+	hud.show_lens(rush,0.0 if nose else rain_amount*smoothstep(8.0,30.0,car.speed),rain_amount if nose else 0.0)

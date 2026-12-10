@@ -24,6 +24,14 @@ const RISE_AT := [0.7,0.45,0.2]
 const RISE_TIME := 0.6
 const CHEER_AT := 1.7
 const CARS_Z := -1.2
+# Metal bands along the top of the steps, first to third: gold, silver, bronze.
+const PLACE_COLOURS := [Color("#e8b54a"),Color("#a9b3bc"),Color("#b8733f")]
+# Second and third spray champagne at the winner just after the trophy goes up.
+const SPRAY_FROM := CHEER_AT+0.4
+const SPRAY_TO := CHEER_AT+2.4
+# Photographers' flashes at the edges of the stage once the drivers are up, a few a second.
+const FLASHES := 5
+const FLASH_LENGTH := 0.07
 # The camera circles this point while it closes in.
 const FOCUS := Vector3(0,1.55,STEP_Z)
 # The still behind the results: its field of view, how wide a stage it fits beside the table,
@@ -75,6 +83,14 @@ var key: SpotLight3D
 var cheer_started := false
 var built := false
 var font: Font
+var sprays: Array[CPUParticles3D] = []
+var spraying := false
+var bottle: CylinderMesh
+var spray_drop: QuadMesh
+var flashes: Array[MeshInstance3D] = []
+var flash_ends: Array[float] = []
+var next_flash := 0.0
+var flash_rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -96,6 +112,15 @@ func build() -> void:
 		block.mesh = box
 		block.position.y = STEP_HEIGHT[place]*0.5
 		step.add_child(block)
+		var band := MeshInstance3D.new()
+		var band_box := BoxMesh.new()
+		band_box.size = Vector3(STEP_SIZE.x+0.04,0.14,STEP_SIZE.y+0.04)
+		var metal := material(PLACE_COLOURS[place],0.28)
+		metal.metallic = 0.85
+		band_box.material = metal
+		band.mesh = band_box
+		band.position.y = STEP_HEIGHT[place]-0.07
+		step.add_child(band)
 		var number := label(str(place+1),220)
 		number.modulate = Color("#132c30")
 		number.position = Vector3(0,STEP_HEIGHT[place]*0.5,STEP_SIZE.y*0.5+0.01)
@@ -155,6 +180,9 @@ func build() -> void:
 	key.spot_angle = 38
 	key.spot_attenuation = 0.5
 	key.shadow_enabled = true
+	# Enough bias that the flat backdrop, the steps and the car bodies shade without striping.
+	key.shadow_bias = 0.12
+	key.shadow_normal_bias = 2.0
 	# Confetti from above the steps, in a spread of bright colours.
 	var paper := QuadMesh.new()
 	paper.size = Vector2(0.07,0.04)
@@ -194,6 +222,7 @@ func build() -> void:
 	gold_colours.colors = PackedColorArray([Color("#ffcb64"),Color("#fff2d2"),Color("#c9ced3")])
 	confetti.color_initial_ramp = party_colours
 	add_child(confetti)
+	build_celebration()
 	cheer = AudioStreamPlayer.new()
 	add_child(cheer)
 	fade_layer = CanvasLayer.new()
@@ -278,6 +307,10 @@ func play(entries: Array, view: Camera3D, heading: String, note: String, cheer_s
 		figure.visible = false
 		add_child(figure)
 		figures.append(figure)
+		if place>0:
+			var pair: Array = arms[place]
+			var outer := 1.0 if place==2 else -1.0
+			hand_bottle(pair[0 if outer>0 else 1],outer)
 		var caption := str(entries[place].name)
 		if entries[place].has("points"): caption += "   ·   %d pts" % int(entries[place].points)
 		var tag := label(caption,72)
@@ -298,6 +331,10 @@ func play(entries: Array, view: Camera3D, heading: String, note: String, cheer_s
 		add_child(car)
 		cars.append(car)
 	confetti.emitting = false
+	spraying = false
+	hide_flashes()
+	flash_rng.seed = hash(heading+note)
+	next_flash = 0.0
 	cheer.stream = cheer_stream
 	cheer_gain = gain*0.55
 	cheer.volume_db = linear_to_db(maxf(cheer_gain,0.00001))
@@ -323,6 +360,8 @@ func clear_field() -> void:
 	figures.clear()
 	cars.clear()
 	name_tags.clear()
+	sprays.clear()
+	spraying = false
 	arms.clear()
 	trophy = null
 
@@ -497,6 +536,12 @@ func pose_for_picture() -> void:
 	second_burst = true
 	third_burst = true
 	animate(CHEER_AT+1.15)
+	# The champagne is in the air for the picture; no stray flash in it.
+	for spray in sprays:
+		spray.preprocess = 0.5
+		spray.restart()
+		spray.emitting = true
+	hide_flashes()
 	aim_camera(duration)
 
 # Hides the podium and stops its sound; the caller shows what comes next first.
@@ -506,6 +551,8 @@ func stop() -> void:
 	if camera!=null: camera.projection = Camera3D.PROJECTION_PERSPECTIVE
 	if cheer!=null: cheer.stop()
 	if confetti!=null: confetti.emitting = false
+	set_spraying(false)
+	hide_flashes()
 	if fade_layer!=null: fade_layer.visible = false
 	hide()
 
@@ -558,6 +605,8 @@ func animate(t: float) -> void:
 		third_burst = true
 		confetti.restart()
 		confetti.emitting = true
+	set_spraying(t>=SPRAY_FROM and t<SPRAY_TO)
+	update_flashes(t)
 	# The cheer fades over the last 1.2 s.
 	if cheer.playing: cheer.volume_db = linear_to_db(maxf(cheer_gain*clampf((duration-t)/1.2,0.0,1.0),0.00001))
 	if camera!=null: aim_camera(t)
@@ -602,3 +651,103 @@ static func ease_back(x: float) -> float:
 	if x>=1.0: return 1.0
 	var c := 1.6
 	return 1.0+(c+1.0)*pow(x-1.0,3.0)+c*pow(x-1.0,2.0)
+
+# The bottle, the spray's droplet and the pool of photographers' flashes, shared by every show.
+func build_celebration() -> void:
+	bottle = CylinderMesh.new()
+	bottle.top_radius = 0.028
+	bottle.bottom_radius = 0.05
+	bottle.height = 0.3
+	bottle.radial_segments = 10
+	bottle.rings = 1
+	var glass := material(Color("#1d4a2e"),0.15)
+	glass.metallic = 0.3
+	bottle.material = glass
+	spray_drop = QuadMesh.new()
+	spray_drop.size = Vector2(0.09,0.09)
+	var foam := StandardMaterial3D.new()
+	foam.vertex_color_use_as_albedo = true
+	foam.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	foam.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	foam.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	spray_drop.material = foam
+	var glow := Gradient.new()
+	glow.offsets = PackedFloat32Array([0.0,0.35,1.0])
+	glow.colors = PackedColorArray([Color(1,1,1,1),Color(0.92,0.95,1.0,0.55),Color(1,1,1,0)])
+	var sprite := GradientTexture2D.new()
+	sprite.gradient = glow
+	sprite.fill = GradientTexture2D.FILL_RADIAL
+	sprite.fill_from = Vector2(0.5,0.5)
+	sprite.fill_to = Vector2(1.0,0.5)
+	sprite.width = 32
+	sprite.height = 32
+	foam.albedo_texture = sprite
+	var bulb := StandardMaterial3D.new()
+	bulb.albedo_texture = sprite
+	bulb.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bulb.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	bulb.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bulb.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	var flash_quad := QuadMesh.new()
+	flash_quad.size = Vector2(0.42,0.42)
+	flash_quad.material = bulb
+	for k in range(FLASHES):
+		var spark := MeshInstance3D.new()
+		spark.mesh = flash_quad
+		spark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		spark.visible = false
+		add_child(spark)
+		flashes.append(spark)
+		flash_ends.append(-1.0)
+
+# A bottle in the hand of the arm that waves, spraying towards the middle of the stage and up.
+# outer is 1 for the driver right of the winner, -1 for the one on the left.
+func hand_bottle(shoulder: Node3D, outer: float) -> void:
+	# The arm swings out about 2.3 rad; in the arm's own frame this aims in and up at the winner.
+	var aim := Vector3(outer*0.93,-0.16,0.25).normalized()
+	var held := MeshInstance3D.new()
+	held.mesh = bottle
+	held.basis = Basis(Quaternion(Vector3.UP,aim))
+	held.position = Vector3(0,-0.6,0)+aim*0.1
+	shoulder.add_child(held)
+	var spray := CPUParticles3D.new()
+	spray.mesh = spray_drop
+	spray.emitting = false
+	spray.local_coords = false
+	spray.amount = 70
+	spray.lifetime = 0.8
+	spray.position = Vector3(0,-0.6,0)+aim*0.26
+	spray.direction = aim
+	spray.spread = 13
+	spray.initial_velocity_min = 3.2
+	spray.initial_velocity_max = 5.6
+	spray.gravity = Vector3(0,-5.5,0)
+	spray.scale_amount_min = 0.6
+	spray.scale_amount_max = 1.5
+	var fade_out := Gradient.new()
+	fade_out.colors = PackedColorArray([Color(1.0,0.97,0.86,0.9),Color(1.0,0.95,0.78,0.0)])
+	spray.color_ramp = fade_out
+	shoulder.add_child(spray)
+	sprays.append(spray)
+
+func set_spraying(on: bool) -> void:
+	if on==spraying: return
+	spraying = on
+	for spray in sprays: spray.emitting = on
+
+# A flash now and then from the sides of the stage, from just before the cheer to the end.
+func update_flashes(t: float) -> void:
+	for k in range(flashes.size()):
+		if flashes[k].visible and t>=flash_ends[k]: flashes[k].visible = false
+	if t<CHEER_AT-0.4 or t>duration-0.6 or t<next_flash: return
+	next_flash = t+flash_rng.randf_range(0.25,0.7)
+	for k in range(flashes.size()):
+		if flashes[k].visible: continue
+		var side := -1.0 if flash_rng.randf()<0.5 else 1.0
+		flashes[k].position = Vector3(side*flash_rng.randf_range(4.6,7.4),flash_rng.randf_range(0.9,2.6),STEP_Z+flash_rng.randf_range(1.5,6.5))
+		flashes[k].visible = true
+		flash_ends[k] = t+FLASH_LENGTH
+		return
+
+func hide_flashes() -> void:
+	for spark in flashes: spark.visible = false

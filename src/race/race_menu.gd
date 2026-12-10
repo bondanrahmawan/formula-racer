@@ -9,6 +9,11 @@ signal setup_changed
 const Profile := preload("res://src/data/driver_profile.gd")
 const Sound := preload("res://src/car/motor_sound.gd")
 const CarSetup := preload("res://src/car/car_setup.gd")
+# The race display's card look (rounded corners, light top edge, soft shadow) is shared here.
+const Display := preload("res://src/race/race_display.gd")
+const ROW := Color("#285055")
+const ROW_LIT := Color("#396467")
+const OWN_ROW := Color("#ffe3a0")
 const CREAM := Color("#fff2d2")
 const GOLD := Color("#ffcb64")
 const WIDTH := 600
@@ -82,7 +87,12 @@ var trail: Array[Dictionary] = []
 var focus_key := ""
 var default_focus := ""
 # While set, new rows go side by side into this line.
-var strip: HBoxContainer
+var strip: Container
+# The focused circuit's outline, name and best lap beside the circuit list.
+var circuit_card: PanelContainer
+var card_outline: CourseOutline
+var card_name: Label
+var card_best: Label
 var help := Label.new()
 # Set by the race: a championship round is in progress, and the circuit of the next round.
 var championship := false
@@ -158,6 +168,7 @@ var outlines := {}
 class CourseOutline extends Control:
 	var points := PackedVector2Array()
 	var selected := false
+	var width := 2.5
 
 	func _draw() -> void:
 		if points.size()<2: return
@@ -168,7 +179,8 @@ class CourseOutline extends Control:
 		var shape := PackedVector2Array()
 		for point in points: shape.append(middle+(point-bounds.get_center())*fit)
 		shape.append(shape[0])
-		draw_polyline(shape,Color("#ffcb64") if selected else Color("#a5c1b4"),2.5,true)
+		if width>3.0: draw_polyline(shape,Color("#091618d0"),width+3.0,true)
+		draw_polyline(shape,Color("#ffcb64") if selected else Color("#a5c1b4"),width,true)
 		draw_circle(shape[0],3.5,Color("#fff2d2"))
 
 # Car data along a lap: speed in km/h in the upper panel, throttle and brake below, against
@@ -262,8 +274,19 @@ func _ready() -> void:
 	build_picture_button()
 	pane.anchor_bottom = 1
 	pane.offset_right = WIDTH
-	var skin := StyleBoxFlat.new()
-	skin.bg_color = Color("#142e32f5")
+	# The pane is a tall card like the race display's: its outer corners rounded, a light edge
+	# and a soft shadow over the scene beside it.
+	var skin := Display.make_card_style(Color("#142e32f5"))
+	skin.corner_radius_top_left = 0
+	skin.corner_radius_bottom_left = 0
+	skin.corner_radius_top_right = 12
+	skin.corner_radius_bottom_right = 12
+	skin.border_width_left = 0
+	skin.border_width_top = 0
+	skin.border_width_bottom = 0
+	skin.border_width_right = 2
+	skin.shadow_size = 10
+	skin.shadow_offset = Vector2(3,0)
 	skin.content_margin_left = 44
 	skin.content_margin_right = 40
 	skin.content_margin_top = 28
@@ -331,15 +354,7 @@ func button(caption: Variant, callback: Callable, key := "", hint: Variant = "")
 	item.custom_minimum_size.y = 38
 	item.add_theme_font_size_override("font_size",19)
 	for state in ["normal","hover","pressed","focus"]:
-		var style := StyleBoxFlat.new()
-		style.bg_color = Color("#285055") if state=="normal" else Color("#396467")
-		style.content_margin_left = 15
-		style.content_margin_right = 15
-		if state=="focus":
-			style.draw_center = false
-			style.set_border_width_all(2)
-			style.border_color = GOLD
-		item.add_theme_stylebox_override(state,style)
+		item.add_theme_stylebox_override(state,row_style(state))
 	item.focus_entered.connect(play_ui.bind("move"))
 	item.pressed.connect(play_ui.bind("confirm"))
 	item.pressed.connect(callback)
@@ -401,7 +416,7 @@ func rows() -> Array[Button]:
 	var found: Array[Button] = []
 	for child in column.get_children():
 		if child is Button: found.append(child)
-		elif child is HBoxContainer:
+		elif child is HBoxContainer or child is GridContainer:
 			for inner in child.get_children(): if inner is Button: found.append(inner)
 	return found
 
@@ -471,6 +486,7 @@ func build(which: String, restore_scroll := -1) -> void:
 	capture = ""
 	visible = true
 	update_picture_button()
+	if is_instance_valid(circuit_card): circuit_card.visible = which=="circuits"
 	# Results tables need more room than the menu column.
 	pane.offset_right = 900 if which=="history" else (RESULTS_WIDTH if which=="results" else (STANDINGS_WIDTH if which in ["standings","season_final"] else WIDTH))
 	if not new_page:
@@ -525,22 +541,26 @@ func build(which: String, restore_scroll := -1) -> void:
 			button("Back",back,"back")
 			text_row("Arrow keys also drive. Escape or controller Start opens pause during a circuit session. In menus, controller A chooses and B goes back.",15,CREAM)
 		"circuits":
-			text_row("Quick Race, Time Trial, the sprint and the driving school use this circuit.",16,CREAM)
+			# Two compact columns keep nearly every circuit in view at 720p; the card beside the
+			# list shows the focused circuit's outline, name and best lap at a readable size.
 			default_focus = "circuit_"+profile.circuit
+			var grid := GridContainer.new()
+			grid.columns = 2
+			grid.add_theme_constant_override("h_separation",8)
+			grid.add_theme_constant_override("v_separation",6)
+			column.add_child(grid)
+			strip = grid
 			for id: String in Profile.CIRCUITS:
 				var best: float = profile.best_laps.get(id,0.0)
-				var item := button("%s\n%s" % [Profile.CIRCUITS[id],"Best lap    "+Profile.clock_time(best) if best>0 else "No lap set"],func(): requested.emit("circuit_"+id),"circuit_"+id)
-				item.custom_minimum_size.y = 66
-				var shape := CourseOutline.new()
-				shape.points = outlines.get(id,PackedVector2Array())
-				shape.selected = id==profile.circuit
-				shape.mouse_filter = Control.MOUSE_FILTER_IGNORE
-				shape.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
-				shape.offset_left = -104
-				shape.offset_right = -12
-				shape.offset_top = 5
-				shape.offset_bottom = -5
-				item.add_child(shape)
+				var item := button("%s\n%s" % [Profile.CIRCUITS[id],"Best  "+Profile.clock_time(best) if best>0 else "No lap set"],func(): requested.emit("circuit_"+id),"circuit_"+id)
+				item.custom_minimum_size = Vector2(0,44)
+				item.add_theme_font_size_override("font_size",15)
+				item.add_theme_constant_override("line_spacing",-2)
+				if id==profile.circuit:
+					for colour in ["font_color","font_focus_color","font_hover_color"]: item.add_theme_color_override(colour,GOLD)
+				item.focus_entered.connect(show_circuit.bind(id))
+				item.mouse_entered.connect(item.grab_focus)
+			strip = null
 			button("Back",back,"back")
 		"school":
 			text_row("Short challenges on "+str(Profile.CIRCUITS[profile.circuit])+". Beat the target time without leaving the track. Driven in the dry.",16,CREAM)
@@ -987,18 +1007,23 @@ func draw_report(content: String) -> void:
 		grid.columns = columns
 		grid.add_theme_constant_override("h_separation",18)
 		grid.add_theme_constant_override("v_separation",3)
+		# The player's own row is picked out in a pale gold.
+		var own_name := profile.shown_name() if profile!=null else ""
 		for r in range(rows.size()):
+			var own_row := r>0 and own_name!="" and (rows[r].has(own_name) or "\t".join(rows[r]).contains("   ·   you"))
 			for c in range(columns):
 				var cell := Label.new()
 				cell.text = (rows[r][c] if c<rows[r].size() else "").replace(CELL_BREAK,"\n")
 				var heading_cell := header and r==0
 				cell.add_theme_font_size_override("font_size",14 if heading_cell else 17)
-				cell.add_theme_color_override("font_color",GOLD if heading_cell else CREAM)
+				cell.add_theme_color_override("font_color",GOLD if heading_cell else (OWN_ROW if own_row else CREAM))
 				if numeric[c]: cell.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 				# A heading on two lines keeps the others on its bottom line, over the column.
 				if heading_cell: cell.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 				grid.add_child(cell)
-		details.add_child(grid)
+		var card := table_card()
+		card.add_child(grid)
+		details.add_child(card)
 
 # A saved option as a choice row, named and explained by OPTIONS.
 func option(key: String) -> Button:
@@ -1203,3 +1228,77 @@ func _input(event: InputEvent) -> void:
 	elif event.is_action_pressed("ui_cancel") or (event is InputEventJoypadButton and event.pressed and event.button_index==JOY_BUTTON_START and page in ["pause","pit_tyres"]):
 		back()
 		get_viewport().set_input_as_handled()
+
+# A menu row in the race display's card style; focus draws a gold ring with the same corners.
+static var row_styles := {}
+static func row_style(state: String) -> StyleBoxFlat:
+	if row_styles.has(state): return row_styles[state]
+	var style := Display.make_card_style(ROW if state=="normal" else ROW_LIT)
+	style.set_corner_radius_all(6)
+	style.shadow_size = 0
+	style.border_width_top = 1
+	style.content_margin_left = 15
+	style.content_margin_right = 15
+	if state=="focus":
+		style.draw_center = false
+		style.set_border_width_all(2)
+		style.border_color = GOLD
+	row_styles[state] = style
+	return style
+
+# A table in a card of its own, as the race display's panels are.
+static func table_card() -> PanelContainer:
+	var card := PanelContainer.new()
+	var style := Display.make_card_style(Color("#0f2427e6"))
+	style.content_margin_left = 14
+	style.content_margin_right = 14
+	style.content_margin_top = 8
+	style.content_margin_bottom = 10
+	style.shadow_size = 0
+	card.add_theme_stylebox_override("panel",style)
+	return card
+
+# The card beside the circuit list, made the first time the list opens.
+func show_circuit(id: String) -> void:
+	if not is_instance_valid(circuit_card):
+		circuit_card = PanelContainer.new()
+		var style := Display.make_card_style(Color("#132c30ed"))
+		style.set_corner_radius_all(12)
+		style.content_margin_left = 26
+		style.content_margin_right = 26
+		style.content_margin_top = 18
+		style.content_margin_bottom = 20
+		circuit_card.add_theme_stylebox_override("panel",style)
+		circuit_card.position = Vector2(WIDTH+40,120)
+		circuit_card.custom_minimum_size = Vector2(1280-WIDTH-80,0)
+		circuit_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var stack := VBoxContainer.new()
+		stack.add_theme_constant_override("separation",6)
+		circuit_card.add_child(stack)
+		var kicker := Label.new()
+		kicker.text = "CIRCUIT"
+		kicker.add_theme_font_size_override("font_size",14)
+		kicker.add_theme_font_override("font",heavy)
+		kicker.add_theme_color_override("font_color",GOLD)
+		stack.add_child(kicker)
+		card_name = Label.new()
+		card_name.add_theme_font_size_override("font_size",32)
+		card_name.add_theme_font_override("font",heavy)
+		card_name.add_theme_color_override("font_color",CREAM)
+		stack.add_child(card_name)
+		card_outline = CourseOutline.new()
+		card_outline.custom_minimum_size = Vector2(0,300)
+		card_outline.width = 4.5
+		card_outline.selected = true
+		stack.add_child(card_outline)
+		card_best = Label.new()
+		card_best.add_theme_font_size_override("font_size",20)
+		card_best.add_theme_color_override("font_color",CREAM)
+		stack.add_child(card_best)
+		backdrop.add_child(circuit_card)
+	circuit_card.visible = page=="circuits"
+	card_name.text = str(Profile.CIRCUITS.get(id,id))
+	card_outline.points = outlines.get(id,PackedVector2Array())
+	card_outline.queue_redraw()
+	var best: float = profile.best_laps.get(id,0.0)
+	card_best.text = ("Best lap   "+Profile.clock_time(best) if best>0 else "No lap set yet")+("     ·     Selected" if id==profile.circuit else "")

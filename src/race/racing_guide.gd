@@ -11,6 +11,9 @@ const CORNER := Color(1.0,0.80,0.24,0.50)
 const ACCELERATE := Color(0.25,0.82,0.42,0.34)
 const CHUNK_STEPS := 60
 const VISIBILITY_END := 225.0
+const FADE_NEAR := 45.0
+const FADE_FAR := 150.0
+const CHEVRON_HALF_WIDTH := 0.54
 # Plan kinds per 2 m step: 0 accelerate, 1 corner, 2 brake.
 var kinds := PackedByteArray()
 var reached := PackedFloat32Array()
@@ -20,15 +23,14 @@ func _ready() -> void:
 	# Keep self off render layers so self.mesh satisfies get_faces() checks without drawing;
 	# distance-culled child chunks on layer 1 do the actual rendering.
 	layers = 0
-	var look := StandardMaterial3D.new()
-	look.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	look.vertex_color_use_as_albedo = true
-	look.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	look.cull_mode = BaseMaterial3D.CULL_BACK
-	# A minimum distance above the maximum reverses the fade: solid up close, gone far away.
-	look.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_ALPHA
-	look.distance_fade_min_distance = 150.0
-	look.distance_fade_max_distance = 45.0
+	# The shader feathers the edges, draws the braking chevrons and keeps the distance fade:
+	# solid up close, gone 150 m ahead.
+	var look := ShaderMaterial.new()
+	look.shader = preload("res://src/race/racing_guide.gdshader")
+	look.set_shader_parameter("fade_near",FADE_NEAR)
+	look.set_shader_parameter("fade_far",FADE_FAR)
+	look.set_shader_parameter("width_metres",WIDTH)
+	look.set_shader_parameter("chevron_width_metres",CHEVRON_HALF_WIDTH*2.0)
 	material_override = look
 
 # Speeds the car reaches when it follows the plan: a forward pass with the car's measured
@@ -70,8 +72,9 @@ func build(track: Track, plan: PackedFloat32Array, style: int) -> void:
 	if style==0: return
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var chunk_verts := {}
-	var chunk_colors := {}
+	# One mesh per stretch of track so distant stretches are culled; each is placed at the
+	# first corner drawn in it.
+	var chunks := {}
 	var drawn := 0
 	var lift := Vector3.UP*HEIGHT
 	for i in range(kinds.size()):
@@ -83,54 +86,42 @@ func build(track: Track, plan: PackedFloat32Array, style: int) -> void:
 		var s := i*Track.STEP
 		var here := track.line[i]
 		var next := track.line[(i+1)%track.line.size()]
-		var half_width := 0.54 if kind==2 else WIDTH*0.5
+		# A braking step is a wider quad; the shader draws a chevron pointing up-track in it and
+		# leaves daylight before the next one.
+		var half_width := CHEVRON_HALF_WIDTH if kind==2 else WIDTH*0.5
 		var a := track.road(s,here-half_width)+lift
 		var b := track.road(s,here+half_width)+lift
 		var c := track.road(s+Track.STEP,next-half_width)+lift
 		var d := track.road(s+Track.STEP,next+half_width)+lift
-		var vertices: Array[Vector3] = []
-		if kind==2:
-			# Two joined strokes point up-track. Leave daylight between successive marks.
-			var tip := c.lerp(d,0.5)
-			var notch := a.lerp(b,0.5).lerp(tip,0.63)
-			var left := a.lerp(c,0.37)
-			var right := b.lerp(d,0.37)
-			vertices.assign([a,left,notch,notch,left,tip,notch,tip,b,b,tip,right])
-		else:
-			vertices.assign([a,c,b,b,c,d])
-		if (b-a).cross(c-a).y<0.0: vertices.reverse()
+		var corners: Array[Vector3] = [a,c,b,b,c,d]
+		var uvs: Array[Vector2] = [Vector2(0,0),Vector2(0,1),Vector2(1,0),Vector2(1,0),Vector2(0,1),Vector2(1,1)]
+		if (b-a).cross(c-a).y<0.0:
+			corners.reverse()
+			uvs.reverse()
 		var sector := i/CHUNK_STEPS
-		if not chunk_verts.has(sector):
-			chunk_verts[sector] = PackedVector3Array()
-			chunk_colors[sector] = PackedColorArray()
-		var cverts: PackedVector3Array = chunk_verts[sector]
-		var ccols: PackedColorArray = chunk_colors[sector]
-		for v: Vector3 in vertices:
-			surface.set_color(color)
-			surface.set_normal(Vector3.UP)
-			surface.add_vertex(v)
-			cverts.append(v)
-			ccols.append(color)
-		chunk_verts[sector] = cverts
-		chunk_colors[sector] = ccols
+		if not chunks.has(sector):
+			var tool := SurfaceTool.new()
+			tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+			chunks[sector] = [tool,a]
+		var chunk_tool: SurfaceTool = chunks[sector][0]
+		var origin: Vector3 = chunks[sector][1]
+		# UV2.x marks a braking step for the shader.
+		var marker := Vector2(1.0 if kind==2 else 0.0,0.0)
+		for k in range(6):
+			for tool: SurfaceTool in [surface,chunk_tool]:
+				tool.set_color(color)
+				tool.set_normal(Vector3.UP)
+				tool.set_uv(uvs[k])
+				tool.set_uv2(marker)
+			surface.add_vertex(corners[k])
+			chunk_tool.add_vertex(corners[k]-origin)
 		drawn += 1
 	if drawn>0:
 		mesh = surface.commit()
-		for sector: int in chunk_verts:
-			var verts: PackedVector3Array = chunk_verts[sector]
-			var cols: PackedColorArray = chunk_colors[sector]
-			var centroid := Vector3.ZERO
-			for v in verts: centroid += v
-			centroid /= verts.size()
-			var st := SurfaceTool.new()
-			st.begin(Mesh.PRIMITIVE_TRIANGLES)
-			for k in range(verts.size()):
-				st.set_color(cols[k])
-				st.set_normal(Vector3.UP)
-				st.add_vertex(verts[k]-centroid)
+		for sector: int in chunks:
 			var chunk := MeshInstance3D.new()
-			chunk.position = centroid
-			chunk.mesh = st.commit()
+			chunk.position = chunks[sector][1]
+			chunk.mesh = (chunks[sector][0] as SurfaceTool).commit()
 			chunk.material_override = material_override
 			chunk.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			chunk.layers = 1

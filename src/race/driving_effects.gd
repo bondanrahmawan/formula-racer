@@ -364,6 +364,11 @@ static func make_puff_mesh() -> QuadMesh:
 	look.vertex_color_use_as_albedo = true
 	look.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	look.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	# Puffs thin out within a few metres of the camera, so the player's own spray and dust do
+	# not sheet across the middle of the view.
+	look.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_ALPHA
+	look.distance_fade_min_distance = 2.0
+	look.distance_fade_max_distance = 9.0
 	cloud.material = look
 	return cloud
 
@@ -428,7 +433,8 @@ func update_car(car: Car,view := Vector3.INF) -> void:
 		var cloud := spray_for(car)
 		if throwing:
 			cloud.visible = true
-			cloud.global_position = car.global_transform*Vector3(0,0.35,-1.5)
+			# High enough that the puffs do not cut a hard line into the road.
+			cloud.global_position = car.global_transform*Vector3(0,0.6,-1.5)
 			motion(cloud).direction = car.global_transform.basis*Vector3(0,0.35,-1)
 			var density := 0.50
 			if view.is_finite():

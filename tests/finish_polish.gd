@@ -263,7 +263,7 @@ func check_tables() -> void:
 	check(debrief.contains("Ideal lap") and debrief.contains("Sector\tBest lap\tBest sector\tTo personal best"),"the Time Trial debrief has the ideal lap and a sector table")
 	check(debrief.contains("Most time gained") and debrief.contains("Most time lost"),"the debrief names where time was gained and lost")
 	race.finish_session()
-	check(race.menu.page=="results" and race.menu.details.get_children().any(func(item: Node) -> bool: return item is GridContainer),"the results draw the sector table as a grid")
+	check(race.menu.page=="results" and not race.menu.details.find_children("*","GridContainer",true,false).is_empty(),"the results draw the sector table as a grid")
 	race.menu_command("home")
 	race.start_session("race")
 	for i in range(race.cars.size()):
@@ -276,7 +276,7 @@ func check_tables() -> void:
 	race.update_results()
 	print(race.menu.report.replace("\t"," | "))
 	check(race.menu.report.contains("+2.500") and race.menu.report.contains("fastest lap") and race.menu.report.contains("incl. +5 s"),"race results show gaps, the fastest lap and penalties")
-	var grid: GridContainer = race.menu.details.get_children().filter(func(item: Node) -> bool: return item is GridContainer)[0]
+	var grid: GridContainer = race.menu.details.find_children("*","GridContainer",true,false)[0]
 	var time_cell: Label = grid.get_child(grid.columns*2+2)
 	check(grid.columns==7 and time_cell.horizontal_alignment==HORIZONTAL_ALIGNMENT_RIGHT,"result times line up in a right-aligned column")
 	check(race.menu.report.contains("Top"+race.menu.CELL_BREAK+"km/h") and race.menu.report.contains("Avg"+race.menu.CELL_BREAK+"km/h") and race.menu.report.contains("\t"+race.kmh(race.track.length_m/100.0,1)+"\t"),"race results show each car's top and average speed")

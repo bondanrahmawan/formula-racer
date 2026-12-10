@@ -104,6 +104,9 @@ const BARRIER := 17.0
 const BARRIER_HEIGHT := 0.9
 const BARRIER_GROUP := &"barrier"
 const PIT_BOX_GAP := 10.0
+# Tyre rubber on the grey pit box floors: where the tyres stand, and the streaks leaving.
+const PIT_STAIN := Color("#53575b")
+const PIT_STREAK := Color("#5d6165")
 var length_m := 0.0
 # Where the opening sprint ends, in metres along the lap; each circuit sets it.
 var sprint_finish := 0.0
@@ -702,6 +705,8 @@ func _update_shared_box_materials() -> void:
 # Water darkens every surface; the road and its paint also turn glossy.
 func paint(m: StandardMaterial3D, color: Color) -> void:
 	m.albedo_color = color.darkened(0.22) if wet else color
+	# White lines barely darken in the rain, so the track edge stays readable.
+	if wet and color==Color("#f2f0d8"): m.albedo_color = color.darkened(0.05)
 	m.roughness = 0.87
 	if wet:
 		m.roughness = 0.28 if color.get_luminance()<0.32 or color==Color("#f2f0d8") else 0.6
@@ -1329,6 +1334,16 @@ func build_pit_surface(chalk: Color) -> void:
 		pit_ribbon(s-3.0,s-2.85,near,far,0.024,chalk)
 		pit_ribbon(s+2.85,s+3.0,near,far,0.024,chalk)
 		pit_ribbon(s-3.0,s+3.0,near,near+0.15,0.024,chalk)
+		# Rubber left in the box: darker patches where the four tyres stand, and fainter
+		# streaks from the rear wheels pulling away. Two shared colours keep it to two batches.
+		for wheel_lane: float in [PIT_BOX-0.78,PIT_BOX+0.78]:
+			for axle: float in [-1.6,1.6]:
+				pit_ribbon(s+axle-0.24,s+axle+0.24,wheel_lane-0.17,wheel_lane+0.17,0.0215,PIT_STAIN)
+			pit_ribbon(s-1.36,s+2.8,wheel_lane-0.12,wheel_lane+0.12,0.021,PIT_STREAK)
+	# Painted limit lines across the lane where the 80 km/h limit starts and ends.
+	for limit_at: float in [pit_taper,span-pit_taper*0.4]:
+		var s := LINE+pit_from+limit_at
+		pit_ribbon(s,s+0.45,PIT_WALL+0.6,PIT_EDGE-0.15,0.028,chalk)
 	build_pit_lines(chalk)
 
 # The painted lines where the pit lane leaves and rejoins the road, along the inside edge of a
@@ -1457,7 +1472,7 @@ func build_pit_wall() -> void:
 		make_barrier(wall)
 		d += piece
 	sign_at(LINE+pit_from-12.0,18.5*pit_side,"PIT IN",4.5,1.3)
-	sign_at(LINE+pit_from+pit_taper,18.5*pit_side,"%d" % roundi(PIT_SPEED*3.6),2.0,1.2)
+	speed_limit_sign(LINE+pit_from+pit_taper,18.5*pit_side)
 	# Clear of the pit lane's paved edge: the sign is 4.8 m wide.
 	sign_at(LINE+pit_to-pit_taper*0.4,19.2*pit_side,"PIT EXIT",4.8,1.25)
 	build_pit_exit_light()
@@ -1693,6 +1708,30 @@ func sign_at(s: float, lane: float, caption: String, width: float, height: float
 			var marker := block(Vector3(0.17,0.15,0.05),Vector3.ZERO,Color("#18212b"))
 			marker.reparent(plate,false)
 			marker.position = Vector3(width*0.39,-0.34+i*0.23,0.12)
+	return sign_root
+
+# The pit lane limit as a road-sign roundel, red ring on white, where the limit starts.
+func speed_limit_sign(s: float, lane: float) -> Node3D:
+	var sign_root := sign_at(s,lane,"",2.1,2.1)
+	var plate: Node3D = sign_root.get_child(0)
+	for disc: Array in [[1.0,Color("#c8202a"),0.12],[0.76,Color("#f4f1e8"),0.14]]:
+		var shape := CylinderMesh.new()
+		shape.top_radius = disc[0]
+		shape.bottom_radius = disc[0]
+		shape.height = 0.03
+		shape.radial_segments = 24
+		shape.rings = 1
+		shape.material = material(disc[1])
+		var face := MeshInstance3D.new()
+		face.mesh = shape
+		face.rotation.x = PI*0.5
+		face.position.z = disc[2]
+		plate.add_child(face)
+	var limit_text: Label3D = plate.get_child(0)
+	limit_text.text = "%d" % roundi(PIT_SPEED*3.6)
+	limit_text.modulate = Color("#121921")
+	limit_text.pixel_size = 0.012
+	limit_text.position.z = 0.17
 	return sign_root
 
 # Each circuit places its own gantry, boards, stands and trees.

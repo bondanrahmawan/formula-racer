@@ -57,14 +57,20 @@ void fragment() {
 	}
 	float rubber;
 	if (kerb) {
-		float contact = 1.0 - smoothstep(1.0, 5.5, distance_to_line);
-		float scuff = smoothstep(0.42, 0.76, detail * 0.65 + variation * 0.35);
-		rubber = scuff * (0.10 + 0.68 * contact);
+		// Tyre rubber builds up only where the line runs over the kerb, mostly at the apex and
+		// exit, as streaks drawn out along the track. The paint elsewhere stays clean.
+		float contact = 1.0 - smoothstep(0.7, 3.0, distance_to_line);
+		vec2 streak_uv = UV * vec2(6.0, 0.35);
+		float streak_fw = max(fwidth(streak_uv.x), fwidth(streak_uv.y));
+		float streak = mix(noise2(streak_uv), 0.5, smoothstep(0.3, 1.0, streak_fw));
+		float scuff = smoothstep(0.30, 0.78, streak * 0.7 + variation * 0.3);
+		rubber = contact * (0.10 + 0.30 * scuff);
 	} else {
+		// A faint rubbered line all round the lap, darker with wheel paths where cars brake.
 		float width = 1.35 + variation * 0.75;
 		float band = 1.0 - smoothstep(0.55, width, distance_to_line);
 		float wheel_paths = 1.0 - smoothstep(0.09, 0.55, abs(distance_to_line - 0.78));
-		rubber = UV2.y * (0.27 * band + 0.18 * wheel_paths) * (0.74 + 0.42 * detail);
+		rubber = ((0.06 + 0.21 * UV2.y) * band + (0.03 + 0.15 * UV2.y) * wheel_paths) * (0.74 + 0.42 * detail);
 	}
 	// The line dries first: within about 1.5 m of it the road shows the line's water.
 	float water = mix(line_wetness, wetness, smoothstep(1.5, 4.0, distance_to_line));
@@ -73,7 +79,8 @@ void fragment() {
 	// Fine anti-aliased asphalt aggregate grain + subtle normal micro-bump for speed cue and sparkle.
 	vec2 agg_uv = road_metres * 14.0;
 	float agg_fw = max(fwidth(agg_uv.x), fwidth(agg_uv.y));
-	float agg_fade = 1.0 - smoothstep(0.25, 1.0, agg_fw);
+	// Fade the grain before it reaches pixel size, where it would crawl at speed.
+	float agg_fade = 1.0 - smoothstep(0.15, 0.6, agg_fw);
 	float agg = 0.0;
 	if (agg_fade > 0.01 && !kerb) {
 		float a0 = (mottling(agg_uv) * 0.65 + mottling(agg_uv * 2.3 + 4.1) * 0.35) - 0.5;
@@ -100,7 +107,9 @@ void fragment() {
 	}
 	float shade = cloud_shadow > 0.001 ? (1.0 - cloud_shadow * cloud_cover_at(road_metres)) : 1.0;
 	float night_lift = night ? (0.84 + 0.34 * flood_pool) : 1.0;
-	ALBEDO = paint * (0.96 + 0.08 * variation + agg * 0.09) * (1.0 - rubber) * mix(1.0, 0.78, sheen) * shade * night_lift;
+	// Water darkens the asphalt; painted kerbs darken less so they stay readable in the rain.
+	float soak = mix(1.0, kerb ? 0.88 : 0.76, sheen);
+	ALBEDO = paint * (0.96 + 0.08 * variation + agg * 0.11) * (1.0 - rubber) * soak * shade * night_lift;
 	ROUGHNESS = clamp(mix(0.88 - rubber * 0.19 - agg * 0.08, mix(0.13, 0.33, variation), sheen), 0.08, 0.98);
 	SPECULAR = mix(0.33, 0.78, sheen);
 	if (night && flood_pool > 0.01) {

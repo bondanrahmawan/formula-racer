@@ -101,10 +101,10 @@ func run() -> void:
 	var up := track.surface_up(station)
 	var height := (race.ghost.position-track.road(station,across)).dot(up)
 	check(height>-0.1 and height<0.4,"the ghost sits on the road (%.2f m)" % height)
-	check(race.ghost.look.albedo_color.a>0.3,"a ghost away from the player's car is clearly seen")
+	check(race.ghost.alpha>0.3,"a ghost away from the player's car is clearly seen")
 	# Beside the player's car it fades.
 	race.ghost.follow(track,race.best_trace(),Race.TRACE_BIN,PackedFloat32Array(),Telemetry.BIN,(race.cars[0].s-Track.LINE-(clock.lap-1)*track.length_m)/PACE,Track.LINE+(clock.lap-1)*track.length_m,race.cars[0])
-	check(race.ghost.look.albedo_color.a<0.15,"a ghost beside the player's car fades")
+	check(race.ghost.alpha<0.15,"a ghost beside the player's car fades")
 	# A lap saved without its line: the ghost follows the racing line.
 	made_up_best(false)
 	await drive(0.2)

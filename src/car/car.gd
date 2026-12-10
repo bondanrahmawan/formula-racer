@@ -312,6 +312,13 @@ const HEAT_RATE := 0.012
 const COOLING := 0.7
 const GLOW_HEAT := 0.35
 var rear_lamp: MeshInstance3D
+# A short blue and orange flame at the tailpipe when the exhaust pops on a sharp lift. One
+# mesh and material serve every car; the flash is hidden between pops.
+static var flash_mesh: QuadMesh
+var exhaust_flash := MeshInstance3D.new()
+var flash_left := -1.0
+const FLASH_TIME := 0.11
+const FLASH_AT := Vector3(0,0.70,-2.02)
 var lamp_on := StandardMaterial3D.new()
 var lamp_off := StandardMaterial3D.new()
 # Damage: each part from 0 (intact) to 1 (destroyed), wheels in MOUNTS order. toe holds each
@@ -390,6 +397,12 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 	rear_lamp = part(Vector3(0.28,0.19,0.08),Vector3(0,0.53,-1.88),lamp_off)
 	rear_lamp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	rear_lamp.visibility_range_end = 160.0
+	exhaust_flash.mesh = exhaust_flash_mesh()
+	exhaust_flash.position = FLASH_AT
+	exhaust_flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	exhaust_flash.visibility_range_end = 90.0
+	exhaust_flash.visible = false
+	add_child(exhaust_flash)
 	var tire := CylinderMesh.new()
 	tire.top_radius = WHEEL_RADIUS
 	tire.bottom_radius = WHEEL_RADIUS
@@ -1096,6 +1109,8 @@ func replay_body() -> ReplayBody:
 	body.links.resize(wishbones.size())
 	for part in get_children():
 		if not ((part is VisualInstance3D and not part is Label3D) or part.get_class()=="Node3D"): continue
+		# The exhaust flash belongs to the live car only.
+		if part==exhaust_flash: continue
 		var copy: Node3D = part.duplicate()
 		body.add_child(copy)
 		if part==front_wing_part: body.front_wing = copy
@@ -1527,6 +1542,7 @@ func set_voices_heard() -> void:
 		_set_loop_voices_paused(false)
 
 func update_audio(curbed_section := false, dt := 0.016667, nose_view := false, listener_pos := Vector3.INF) -> void:
+	if flash_left>-1.0: fade_flash(dt)
 	if not player_audio and listener_pos.is_finite():
 		var d2 := global_position.distance_squared_to(listener_pos)
 		if not audio_culled:
@@ -1589,8 +1605,10 @@ func update_audio(curbed_section := false, dt := 0.016667, nose_view := false, l
 			shift_voice.volume_db = level+(3.0 if player_audio else 0.0)-(9.0 if last_shift_up else 13.0)
 			shift_voice.play()
 			shift_sounds += 1
-	# Lifting sharply at high revs pops the exhaust.
-	if held_gas>0.7 and gas<0.2 and rpm>6000 and not pop_voice.playing and engine_gain>0:
+	# Lifting sharply at high revs pops the exhaust, with a flash at the tailpipe.
+	var lifting := held_gas>0.7 and gas<0.2 and rpm>6000
+	if lifting and flash_left<=-0.2 and (engine_gain<=0 or not pop_voice.playing): pop_flash()
+	if lifting and not pop_voice.playing and engine_gain>0:
 		pop_voice.pitch_scale = randf_range(0.9,1.15)
 		pop_voice.volume_db = level-10.0
 		pop_voice.play()
@@ -1617,3 +1635,43 @@ func update_audio(curbed_section := false, dt := 0.016667, nose_view := false, l
 	var strength := (0.08+0.04*wheels)*smoothstep(3.0,32.0,speed)
 	curb_voice.volume_db = linear_to_db(strength*effects_gain)
 	if not curb_voice.playing: curb_voice.play()
+
+func pop_flash() -> void:
+	flash_left = FLASH_TIME
+	exhaust_flash.visible = visible
+	exhaust_flash.scale = Vector3.ONE*randf_range(0.85,1.15)
+
+# The flame shrinks away over FLASH_TIME, then stays hidden until the next pop.
+func fade_flash(dt: float) -> void:
+	flash_left -= dt
+	if flash_left<=0.0:
+		exhaust_flash.visible = false
+		return
+	var left := flash_left/FLASH_TIME
+	exhaust_flash.scale = Vector3.ONE*(0.45+0.75*left)
+
+static func exhaust_flash_mesh() -> QuadMesh:
+	if flash_mesh!=null: return flash_mesh
+	# A blue-white core inside an orange flame, added to whatever is behind it.
+	var flame := Gradient.new()
+	flame.offsets = PackedFloat32Array([0.0,0.22,0.52,1.0])
+	flame.colors = PackedColorArray([Color(0.88,0.94,1.0,1.0),Color(0.36,0.60,1.0,0.9),Color(1.0,0.56,0.20,0.6),Color(1.0,0.38,0.08,0.0)])
+	var sprite := GradientTexture2D.new()
+	sprite.gradient = flame
+	sprite.fill = GradientTexture2D.FILL_RADIAL
+	sprite.fill_from = Vector2(0.5,0.5)
+	sprite.fill_to = Vector2(1.0,0.5)
+	sprite.width = 32
+	sprite.height = 32
+	var look := StandardMaterial3D.new()
+	look.albedo_texture = sprite
+	look.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	look.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	look.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	look.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	look.billboard_keep_scale = true
+	look.no_depth_test = false
+	flash_mesh = QuadMesh.new()
+	flash_mesh.size = Vector2(0.62,0.62)
+	flash_mesh.material = look
+	return flash_mesh

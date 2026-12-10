@@ -14,7 +14,9 @@ const FADE_FROM := 14.0
 const FADE_TO := 4.0
 const FADED := 0.08
 
-var look := StandardMaterial3D.new()
+var look := ShaderMaterial.new()
+# The ghost's current strength: ALPHA away from the player's car, down to FADED beside it.
+var alpha := ALPHA
 var parts: Array[MeshInstance3D] = []
 var team := -1
 # The car's origin sits this far above the road; taken from the player's car as it drives.
@@ -22,10 +24,9 @@ var ride := 0.02
 
 func _ready() -> void:
 	name = "Ghost"
-	look.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
-	look.roughness = 0.4
-	look.emission_enabled = true
-	look.emission_energy_multiplier = 0.25
+	# A Fresnel rim and a clearer middle (ghost_car.gdshader).
+	look.shader = preload("res://src/race/ghost_car.gdshader")
+	look.set_shader_parameter("alpha",ALPHA)
 	var shell := MeshInstance3D.new()
 	var front := MeshInstance3D.new()
 	front.position = Body.FRONT_WING_AT
@@ -58,8 +59,7 @@ func set_team(id: int) -> void:
 	parts[1].mesh = Body.get_front_wing(id)
 	parts[2].mesh = Body.get_rear_wing(id)
 	var colour := Color(Body.Teams.BASE[id]).lerp(Color.WHITE,0.35)
-	look.albedo_color = Color(colour,ALPHA)
-	look.emission = colour
+	look.set_shader_parameter("tint",colour)
 
 # The distance into the reference lap at lap time t, from its time at every bin metres; NAN
 # before the start or once the reference lap had finished.
@@ -94,7 +94,10 @@ func follow(track, times: PackedFloat32Array, bin: float, lanes: PackedFloat32Ar
 	if was_hidden: reset_physics_interpolation()
 	visible = true
 	var gap := player.global_position.distance_to(global_position)
-	look.albedo_color.a = lerpf(FADED,ALPHA,smoothstep(FADE_TO,FADE_FROM,gap))
+	var faded := lerpf(FADED,ALPHA,smoothstep(FADE_TO,FADE_FROM,gap))
+	if absf(faded-alpha)>0.004 or (faded!=alpha and (faded==FADED or faded==ALPHA)):
+		alpha = faded
+		look.set_shader_parameter("alpha",alpha)
 
 # Follows the player's ride height above the road, slowly, while the player drives on it.
 func learn_ride(track, player: Node3D, s: float, lane: float) -> void:
