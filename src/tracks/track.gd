@@ -1569,6 +1569,9 @@ func build_big_screen(s: float, lane: float) -> void:
 # lap. Trees are kept out of each (from station, to station, side) zone around them.
 var landmark_zones: Array[Vector3] = []
 var landmark_count := 0
+# Where each landmark standing beside the road was built, merged into the scenery or not;
+# bridges over the road are left out.
+var landmark_spots: Array[Vector3] = []
 
 # 1 when the outside of a bend is to the driver's right, -1 when it is to the left.
 func outside_of(bend: Vector2) -> float:
@@ -1613,6 +1616,7 @@ func landmark_block(size: Vector3, s: float, lane: float, lift: float, color: Co
 	item.rotation.y = atan2(-direction(s).x,-direction(s).z)
 	landmark_count += 1
 	item.name = "Landmark%d" % landmark_count
+	landmark_spots.append(base)
 	return item
 
 func has_outside_runoff(_s: float) -> bool:

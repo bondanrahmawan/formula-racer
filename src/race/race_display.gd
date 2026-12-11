@@ -194,7 +194,8 @@ func set_course(points: PackedVector3Array,title: String) -> void:
 	map.set_course(points)
 	circuit_label.text = title.to_upper()
 
-func update_map(cars: Array,time: float) -> void:
+# The highlighted car, gold on the map: the player's, or the one watched.
+func update_map(cars: Array,time: float,highlight := 0) -> void:
 	if time>=map_time and time-map_time<0.10: return
 	map_time = time
 	map.markers.clear()
@@ -203,7 +204,7 @@ func update_map(cars: Array,time: float) -> void:
 		var car = cars[i]
 		if car.visible:
 			map.markers.append(map.project_point(car.position))
-			map.marker_colors.append(Color("#ffcb64") if i==0 else car.paint_material.albedo_color.lightened(0.22))
+			map.marker_colors.append(Color("#ffcb64") if i==highlight else car.paint_material.albedo_color.lightened(0.22))
 	map.queue_redraw()
 
 func _ready() -> void:

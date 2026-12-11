@@ -182,6 +182,7 @@ func build_landmarks() -> void:
 		scenery.add_box(Vector3(16.4,3.0,16.4),Transform3D(tb,centre+Vector3.UP*(h*0.5-5.0)),paint,flat_sh,false,Color("#3b4a52"))
 		for floor_row in range(3):
 			scenery.add_box(Vector3(16.2,1.2,16.2),Transform3D(tb,centre+Vector3.UP*(floor_row*4.0)),paint,flat_sh,false,Color("#82969a"))
+		landmark_spots.append(foot)
 	landmark_zones.append(Vector3(lago.x-110.0,lago.x+90.0,side))
 	# Interlagos Race Control / Paddock tower on the inside left of the start straight.
 	var ts := LINE-20.0
@@ -192,6 +193,7 @@ func build_landmarks() -> void:
 		scenery.add_box(Vector3(10.0,3.6,10.0),Transform3D(tb,tf+Vector3.UP*17.2),paint,shade,false,Color("#2f404c"))
 		scenery.add_box(Vector3(10.4,0.7,10.4),Transform3D(tb,tf+Vector3.UP*19.3),paint,shade,false,BRAZIL_GREEN)
 		scenery.add_box(Vector3(7.9,0.8,7.9),Transform3D(tb,tf+Vector3.UP*11.5),paint,flat_sh,false,BRAZIL_YELLOW)
+		landmark_spots.append(tf)
 	# Overhead sponsor bridges across the Reta Oposta and Subida dos Boxes.
 	for site: Array in [[bends[1].y+240.0,Color("#245e3b"),BRAZIL_YELLOW],[bends[8].y+320.0,Color("#2c3f4d"),BRAZIL_GREEN]]:
 		var bs: float = site[0]

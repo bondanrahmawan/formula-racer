@@ -200,6 +200,7 @@ func build_landmarks() -> void:
 		scenery.add_box(Vector3(10.0,3.6,10.0),Transform3D(tb,tf+Vector3.UP*15.2),paint,shade,false,Color("#394854"))
 		scenery.add_box(Vector3(10.4,0.6,10.4),Transform3D(tb,tf+Vector3.UP*17.3),paint,shade,false,STAND_BLUE)
 		scenery.add_box(Vector3(7.9,0.7,7.9),Transform3D(tb,tf+Vector3.UP*9.8),paint,flat_shade,false,APRON_RED)
+		landmark_spots.append(tf)
 	# Overhead pedestrian / sponsor bridges across the Wellington Straight, Hangar Straight and
 	# approaching Club.
 	for site: Array in [
@@ -246,12 +247,14 @@ func build_landmarks() -> void:
 		scenery.add_box(Vector3(20,9,0.6),Transform3D(box_basis,base+Vector3.UP*4.5-flat_ahead*24.2),paint,shade,false,Color("#5f6a70"))
 		for k in [-1,0,1]:
 			scenery.add_box(Vector3(2.0,0.5,32),Transform3D(box_basis,base+across(hangar_at)*k*4.0+Vector3.UP*(13.9-absf(k)*0.5)),paint,flat_shade,false,Color("#8ea9b0"))
+		landmark_spots.append(base)
 	var tower_at := stowe.x-60.0
 	var t_foot := forest_floor(road(tower_at,side*48.0))
 	if clear_of_road(t_foot,26.0) and not in_building(flat(t_foot),10.0):
 		var tb := Basis(Vector3.UP,atan2(-direction(tower_at).x,-direction(tower_at).z))
 		scenery.add_box(Vector3(9,10,9),Transform3D(tb,t_foot+Vector3.UP*5.0),paint,shade,true,Color("#e4e1d6"))
 		scenery.add_box(Vector3(10,3.4,10),Transform3D(tb,t_foot+Vector3.UP*11.7),paint,shade,false,Color("#6fa3bd"))
+		landmark_spots.append(t_foot)
 	landmark_zones.append(Vector3(hangar_at-40.0,tower_at+25.0,side))
 
 func build_scenery() -> void:

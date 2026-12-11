@@ -48,6 +48,8 @@ var clock := 0.0
 var view := 0
 var cars: Array = []
 var puppets: Array[Node3D] = []
+# The car the replay camera follows: the player's, or the car watched when spectating.
+var focus := 0
 var hidden: Array[VisualInstance3D] = []
 var hidden_layers := PackedInt32Array()
 var layer_owners: Array = []
@@ -181,7 +183,8 @@ func record(running_cars: Array, dt: float) -> void:
 
 # Replays the last seconds, or the kept crash when which is "crash", on track with copies of
 # these cars. The cars and also_hidden (the effects around them) are kept out of the picture.
-func play(on_track, with_cars: Array, which := "last", also_hidden: Array = [], owners: Array = []) -> void:
+func play(on_track, with_cars: Array, which := "last", also_hidden: Array = [], owners: Array = [], follow := 0) -> void:
+	focus = clampi(follow,0,maxi(with_cars.size()-1,0))
 	if which=="crash":
 		reel = crash
 		reel_start = 0
@@ -280,7 +283,7 @@ func show_frame(t: float) -> void:
 		puppets[i].global_transform = from.interpolate_with(to,share)
 		puppets[i].visible = a.shown[i]
 		puppets[i].pose(a.looks[i],b.looks[i],share)
-	var pose: Transform3D = puppets[0].global_transform
+	var pose: Transform3D = puppets[focus].global_transform
 	match VIEWS[view]:
 		"CHASE":
 			camera.fov = 70.0
@@ -291,7 +294,7 @@ func show_frame(t: float) -> void:
 			camera.position = pose*Vector3(0,1.1,0.35)
 			camera.look_at(pose*Vector3(0,1.0,20.0),pose.basis.y)
 		_:
-			aim(pose.origin,lerpf(a.stations[0],b.stations[0],share))
+			aim(pose.origin,lerpf(a.stations[focus],b.stations[focus],share))
 
 # The camera the car at station s is coming up to, beside the road on alternate sides.
 func camera_index(s: float) -> int:

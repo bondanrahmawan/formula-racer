@@ -372,7 +372,8 @@ func update_flags(dt: float) -> void:
 	match state:
 		VSC:
 			var player: Car = race.cars[0]
-			if not race.clocks[0].out_of_race() and race.pit_phase[0]==0:
+			# The delta is the player's to keep; spectating, no one at this computer drives.
+			if not race.spectate and not race.clocks[0].out_of_race() and race.pit_phase[0]==0:
 				vsc_delta = minf(vsc_delta+dt*(1.0-player.speed/vsc_speed(player.s)),VSC_DELTA_MOST)
 				if vsc_delta<VSC_DELTA_LIMIT and not vsc_penalised:
 					vsc_penalised = true

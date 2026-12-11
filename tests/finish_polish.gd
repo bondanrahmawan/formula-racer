@@ -298,11 +298,11 @@ func check_settings() -> void:
 func check_landmarks() -> void:
 	for id in ["imola","interlagos","silverstone"]:
 		race.select_circuit(id,false)
-		var marks := race.track.get_children().filter(func(item: Node) -> bool: return str(item.name).begins_with("Landmark"))
-		var names := marks.map(func(item: Node) -> String: return str(item.name))
-		print(id," landmarks: ",names)
+		# Landmarks are merged into the scenery, so the track keeps where each one stands.
+		var marks: Array[Vector3] = race.track.landmark_spots
+		print(id," landmarks: ",marks.size())
 		check(marks.size()>=2,"%s has a landmark at a braking approach" % id)
-		var clear := marks.all(func(item: Node3D) -> bool: return str(item.name)=="LandmarkBridge" or race.track.clear_of_road(item.global_position,12.0))
+		var clear := marks.all(func(spot: Vector3) -> bool: return race.track.clear_of_road(spot,12.0))
 		check(clear,"%s landmarks stand clear of the road" % id)
 
 func check_interrupted() -> void:

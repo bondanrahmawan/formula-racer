@@ -148,6 +148,7 @@ func build_landmarks() -> void:
 		scenery.add_box(Vector3(9.8,3.6,9.8),Transform3D(tb,tf+Vector3.UP*16.5),paint,shade,false,Color("#394854"))
 		scenery.add_box(Vector3(10.2,0.7,10.2),Transform3D(tb,tf+Vector3.UP*18.65),paint,shade,false,Color("#c9332b"))
 		scenery.add_box(Vector3(7.8,0.8,7.8),Transform3D(tb,tf+Vector3.UP*11.0),paint,flat_s,false,Color("#2d8a4e"))
+		landmark_spots.append(tf)
 	# Braking for Tosa: yellow footbridge over the road 170 m before the corner.
 	var tosa := bends[2]
 	var side := outside_of(tosa)
@@ -195,6 +196,7 @@ func build_landmarks() -> void:
 	cone.rings = 0
 	var roof_pose := Transform3D(t_basis*Basis(Vector3.UP,PI/4),t_foot+Vector3.UP*34.0)
 	scenery.add(cone,roof_pose,paint,shade,Color("#5c2a22"))
+	landmark_spots.append(t_foot)
 	landmark_zones.append(Vector3(tower_at-30.0,tower_at+30.0,side))
 
 func build_footbridge(bridge_at: float, ahead: Vector3, paint: StandardMaterial3D, shade: GeometryInstance3D.ShadowCastingSetting) -> void:

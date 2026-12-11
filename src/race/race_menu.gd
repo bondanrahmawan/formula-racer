@@ -190,6 +190,8 @@ var extra_pages := {}
 var extra_titles := {}
 var home_rows := Callable()
 var guest := false
+# Spectating a race the AI drives: there is no car of the player's to return to the track.
+var spectating := false
 # Whether the race goes on behind the menu (online): replays would take over its cars.
 var live := func() -> bool: return false
 var usual_setup := func() -> Dictionary: return CarSetup.base()
@@ -577,7 +579,7 @@ func build(which: String, restore_scroll := -1) -> void:
 			command("Resume","resume")
 			if replay_ready.call() and not live.call(): command("Replay last 30 seconds","replay")
 			if crash_ready.call() and not live.call(): command("Replay the last crash","replay_crash")
-			if mode!="school": command("Return car to track","recover")
+			if mode!="school" and not spectating: command("Return car to track","recover")
 			if championship and rounds_scored()>0: link("Championship standings   ›","standings","standings")
 			if not (championship and mode=="race") and not guest: command("Restart session","restart")
 			if mode=="trial": command("Finish Time Trial","end_trial")
@@ -720,6 +722,7 @@ func build_home() -> void:
 	command(func(): return "Time Trial   ·   best "+Profile.clock_time(profile.best) if profile.best>0 else "Time Trial   ·   Solo laps","trial","trial","Solo laps on the selected circuit against your personal best, with the delta on screen.")
 	command("Opening-sector sprint","sprint","sprint","Race the same grid to the gold stripe after the opening corners.")
 	command("Driving school   ·   3 challenges","school_menu","school","Three short challenges on the selected circuit against a target time, always in the dry.")
+	command("Watch a race   ·   AI drives every car","watch_race","watch_race","A Quick Race on the selected circuit with the race options, every car driven by the AI, your team's too. Left and right change the car you follow.")
 	if home_rows.is_valid(): home_rows.call()
 	section("WEEKEND")
 	link(func(): return "Circuit    "+str(Profile.CIRCUITS[profile.circuit])+"   ›","circuits","circuit","Quick Race, Time Trial, the sprint and the driving school use this circuit.")

@@ -274,6 +274,16 @@ var shown_names := {}
 # host's. The camera follows watch_car; watch_order is the host's running order, [car, lap].
 var watch_car := 0
 var watch_order := []
+# Spectating a race on this computer: the rival AI drives every car, car 0 too, and the camera,
+# HUD and controls are the watching ones. Set from the menu's Watch a race; a Quick Race only.
+var spectate := false
+# The car whose hard hit the crash replay holds.
+var crash_car := 0
+# Whether the winner's flag has been on the banner, spectating.
+var winner_told := false
+# Seconds the results wait after the winner's flag for the rest of the field, when spectating;
+# cars still running then are given projected finishes.
+const SPECTATE_WAIT := 60.0
 var guide_key := ""
 var guide_water_step := -1
 # The player's own speed plan, for the racing-line guide and the driving-school targets.
@@ -586,11 +596,11 @@ func configure_grid() -> void:
 	defended.resize(cars.size())
 	for list in [mistake_kind,mistake_apex,mistake_extra,mistake_timer,next_roll,mistakes]: list.resize(cars.size())
 	qualifying_done.resize(cars.size())
-	# A new field starts with the rival AI in every car but the player's.
+	# A new field starts with the rival AI in every car but the player's; spectating, in every car.
 	drivers.resize(cars.size())
 	remotes.resize(cars.size())
 	for i in range(cars.size()):
-		drivers[i] = Driver.LOCAL if i==0 else Driver.AI
+		drivers[i] = Driver.LOCAL if i==0 and not spectate else Driver.AI
 		remotes[i] = null
 	for car in car_pool:
 		car.freeze_mode = RigidBody3D.FREEZE_MODE_STATIC
@@ -690,7 +700,7 @@ func plan_rivals() -> void:
 	var skill := int(profile.options.rival_skill)
 	# Hybrid cars have the 2026 chassis; the plans, aero zones and maps below follow it.
 	track.set_chassis(hybrid_cars)
-	var key := "%d %d %s %s %s" % [skill,int(session_wet),str(team_ids),air_key(),str(hybrid_cars)]
+	var key := "%d %d %s %s %s %s" % [skill,int(session_wet),str(team_ids),air_key(),str(hybrid_cars),str(spectate)]
 	# The active aero zones follow the circuit's line, usual setup and air.
 	if key!=planned_key or track.aero_zones.is_empty():
 		track.build_aero_zones()
@@ -710,7 +720,8 @@ func plan_rivals() -> void:
 	driver_plans.resize(team_ids.size())
 	driver_pedal.resize(team_ids.size())
 	for i in range(team_ids.size()):
-		if i==0:
+		# Spectating, the AI in car 0 drives its team's style like every other rival.
+		if i==0 and not spectate:
 			driver_lines[i] = track.line
 			driver_plans[i] = track.speed_limits
 			driver_pedal[i] = 0.40
@@ -910,10 +921,18 @@ func apply_options() -> void:
 		refresh_guide()
 	if not session_active: configure_grid()
 	update_music()
-	# Rivals always drive with every aid; the player chooses in Settings.
-	if not cars.is_empty():
-		cars[0].aids = {"steering":profile.options.steering_aid,"traction":profile.options.traction_aid,"abs":profile.options.abs,"stability":profile.options.stability_aid}
-		cars[0].aero_assist = bool(profile.options.aero_aid)
+	set_driver_aids()
+
+# Rivals always drive with every aid; the player chooses in Settings. Spectating, the AI in car 0
+# has every aid too.
+func set_driver_aids() -> void:
+	if cars.is_empty(): return
+	if spectate:
+		cars[0].aids = {"steering":true,"traction":true,"abs":true,"stability":true}
+		cars[0].aero_assist = true
+		return
+	cars[0].aids = {"steering":profile.options.steering_aid,"traction":profile.options.traction_aid,"abs":profile.options.abs,"stability":profile.options.stability_aid}
+	cars[0].aero_assist = bool(profile.options.aero_aid)
 
 func apply_frame_limit() -> void:
 	if not window_focused and DisplayServer.get_name()!="headless":
@@ -1131,6 +1150,7 @@ func open_home() -> void:
 	rain_voice.stop()
 	stop_ambience()
 	championship = false
+	set_spectate(false)
 	configure_grid()
 	menu.championship = false
 	# A round's title ("Round 3 of 16") belongs to the championship; other modes show the circuit.
@@ -1311,7 +1331,10 @@ func reset_grid() -> void:
 	reset_weather()
 	reaction = -1.0
 	throttle_at_out = false
-	start_reported = mode!="race"
+	start_reported = mode!="race" or spectate
+	winner_told = false
+	crash_car = 0
+	set_driver_aids()
 	passes.clear()
 	lap_trace = PackedFloat32Array()
 	session_trace = PackedFloat32Array()
@@ -1425,7 +1448,7 @@ func reset_grid() -> void:
 		car.wetness = wetness
 		car.line_wetness = line_wetness
 		# The driver runs their own setup for this circuit; the rivals run the circuit's usual one.
-		car.set_setup(player_setup() if i==0 else track.default_setup())
+		car.set_setup(player_setup() if i==0 and not spectate else track.default_setup())
 		# The 2026 hybrid power unit and active aero, while they are being built: off unless
 		# hybrid_cars is set. The hybrid starts with fuel for its own consumption at the circuit.
 		car.set_hybrid(hybrid_cars,mode in ["qualify","trial"])
@@ -1433,7 +1456,7 @@ func reset_grid() -> void:
 		var lap_fuel := track.hybrid_fuel_per_lap(track.speed_limits) if hybrid_cars else FUEL_PER_LAP_KG
 		car.curb_at_contact = track.curb_at_contact
 		if mode=="race":
-			var compound := int(profile.options.start_tyre) if i==0 else Tyres.SOFT
+			var compound := int(profile.options.start_tyre) if i==0 and not spectate else Tyres.SOFT
 			if i>0 and i%3==0 and race_laps>Tyres.estimated_laps(Tyres.SOFT): compound = Tyres.HARD
 			if Tyres.is_slick(compound): compound = suited_tyre(compound)
 			car.prepare(lap_fuel*(race_laps*1.02+0.1),lap_fuel/track.length_m,WEAR_PER_LAP/track.length_m,compound)
@@ -1495,8 +1518,9 @@ func watch_clock(clock: float) -> void:
 		elapsed = maxf(clock,0.0)
 	for remote in remotes: if remote!=null: remote.forget_lag()
 
+# Watching a race no one drives at this computer: the host's online, or spectating one here.
 func watching() -> bool:
-	return bool(online_setup.get("watch",false))
+	return spectate or bool(online_setup.get("watch",false))
 
 # A car's place on the grid, counted from the front: its number, or after qualifying its place.
 func grid_slot(i: int) -> int:
@@ -1649,7 +1673,7 @@ func best_trace() -> PackedFloat32Array:
 
 func driver_name(i: int) -> String:
 	if shown_names.has(i): return shown_names[i]
-	return profile.shown_name() if i==0 else str(Teams.NAMES[team_ids[i]])
+	return profile.shown_name() if i==0 and not spectate else str(Teams.NAMES[team_ids[i]])
 
 # Driving school: three challenges built from the circuit's own corners and the player's plan.
 func build_challenges() -> void:
@@ -1674,6 +1698,7 @@ func add_challenge(title: String, cue: String, brief: String, start: float, roll
 
 func open_school() -> void:
 	if session_active: open_home()
+	set_spectate(false)
 	calm_air()
 	set_weather(false)
 	build_challenges()
@@ -1686,6 +1711,7 @@ func open_school() -> void:
 
 func start_school(index: int) -> void:
 	if session_active: open_home()
+	set_spectate(false)
 	calm_air()
 	set_weather(false)
 	build_challenges()
@@ -1727,7 +1753,11 @@ func end_school(completed: bool, reason := "") -> void:
 func contact_burst(body: Node, closing: float, car: Car) -> void:
 	if not session_active or closing<4.0: return
 	if not (body is Car or Car.is_barrier(body)): return
-	if car==cars[0] and closing>=HEAVY_HIT: replay.mark_crash()
+	# Spectating, the crash kept is the watched car's, and its replay follows that car.
+	var followed := watch_car if spectate else 0
+	if car==cars[followed] and closing>=HEAVY_HIT:
+		replay.mark_crash()
+		crash_car = followed
 	var key :="%d %d" % [mini(car.get_instance_id(),body.get_instance_id()),maxi(car.get_instance_id(),body.get_instance_id())]
 	if spark_pairs.has(key) and elapsed-float(spark_pairs[key])<0.3: return
 	spark_pairs[key] = elapsed
@@ -1872,7 +1902,7 @@ func stop_rumble() -> void:
 func update_rumble() -> void:
 	var car := cars[0]
 	rumble = Vector2.ZERO
-	if profile.options.vibration and countdown<=0 and not clocks[0].out_of_race() and not is_remote(0):
+	if profile.options.vibration and countdown<=0 and not clocks[0].out_of_race() and not is_remote(0) and not spectate:
 		var curb := 0
 		var grass := 0
 		for i in range(4):
@@ -2233,20 +2263,23 @@ func menu_command(action: String) -> void:
 				menu_command("resume")
 				notify_driver("Box this lap · "+Tyres.NAMES[next_compound[0]])
 		"race":
+			set_spectate(false)
 			if grid_order.is_empty(): roll_weather()
 			# A hosted lobby goes straight to the race: players waiting take part in no qualifying.
 			start_session("qualify" if profile.options.qualifying and grid_order.is_empty() and not online.is_host() else "race")
+		"watch_race": start_spectating()
 		"start_race":
 			if mode=="qualify" and not qualifying_final: finish_qualifying()
 			start_session("race")
 		"trial","sprint":
+			set_spectate(false)
 			roll_weather()
 			start_session(action)
 		"end_qualifying":
 			menu.visible = false
 			finish_qualifying()
 		"restart":
-			if not (championship and mode=="race") and not online.in_race and not watching(): start_session(mode)
+			if not (championship and mode=="race") and not online.in_race and (spectate or not watching()): start_session(mode)
 		"championship":
 			# A season started with another field or team: offer a new one with the options.
 			if not session_active and profile.season_differs(): menu.open("new_season")
@@ -2276,9 +2309,48 @@ func menu_command(action: String) -> void:
 			# The skid marks stay; the smoke, spray and sparks of the live cars do not.
 			var live_effects := effects.get_children().filter(func(item: Node) -> bool: return item!=effects.marks)
 			live_effects.append(control)
-			replay.play(track,cars,"crash" if action=="replay_crash" else "last",live_effects,[effects,control])
+			# Spectating, the replay follows the car watched (the crash replay, the car that hit).
+			var follow := (crash_car if action=="replay_crash" else watch_car) if spectate else 0
+			replay.play(track,cars,"crash" if action=="replay_crash" else "last",live_effects,[effects,control],follow)
 		"home": open_home()
 		"quit": get_tree().quit()
+
+# Spectating on or off: the menu hides the driver's own commands, and the next grid puts the AI
+# in car 0 or the player back in it.
+func set_spectate(on: bool) -> void:
+	spectate = on
+	menu.spectating = on
+	# configure_grid() keeps the drivers when the field is unchanged, so car 0 changes hands here.
+	if not drivers.is_empty() and not is_remote(0): drivers[0] = Driver.AI if on else Driver.LOCAL
+	set_driver_aids()
+
+# Watch a race: a Quick Race on the selected circuit with the race options, every car driven by
+# the rival AI. With qualifying on, the grid is set by the laps each car's pace would bring, as
+# for a rival that sets no lap in a qualifying session.
+func start_spectating() -> void:
+	set_spectate(true)
+	online_setup = {}
+	championship = false
+	menu.championship = false
+	grid_order.clear()
+	roll_weather()
+	configure_grid()
+	if is_instance_valid(track) and profile.options.qualifying:
+		plan_rivals()
+		var wobble: float = SKILL_WOBBLE[int(profile.options.rival_skill)]
+		qualifying_times.clear()
+		for i in range(cars.size()):
+			qualifying_times[i] = track.estimate_lap()*qualifying_scale()*RIVAL_LAP_FACTOR/cars[i].pace*(1.0+qualifying_rng.randf_range(-wobble,wobble))
+		grid_order.clear()
+		for i in range(cars.size()): grid_order.append(i)
+		grid_order.sort_custom(func(a: int,b: int) -> bool: return qualifying_times[a]<qualifying_times[b])
+	start_session("race")
+	# The camera starts on the car on pole: the highest grid slot.
+	watch_car = 0
+	for i in range(cars.size()): if grid_slot(i)>grid_slot(watch_car): watch_car = i
+	hear_from(watch_car)
+	update_camera(1.0,true)
+	refresh_hud()
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion or event is InputEventMouseButton: show_cursor()
@@ -2834,6 +2906,7 @@ func set_shown_name(i: int, value: String) -> void:
 # weather and start, with this player's car as car 0 and every other car driven elsewhere.
 func start_online_race(setup: Dictionary) -> void:
 	online_setup = setup
+	set_spectate(false)
 	shown_names = setup.names.duplicate()
 	championship = false
 	menu.championship = false
@@ -2940,8 +3013,9 @@ func retire_car(i: int) -> void:
 	mark_running_round()
 	control.car_retired(i)
 	var reason: String = RETIRE_REASONS[clock.retired]
-	if i>0:
-		if not clocks[0].out_of_race(): notify_driver("%s retired · %s" % [driver_name(i),reason])
+	# Spectating, car 0 is one more rival.
+	if i>0 or spectate:
+		if spectate or not clocks[0].out_of_race(): notify_driver("%s retired · %s" % [driver_name(i),reason])
 		return
 	stop_rumble()
 	match mode:
@@ -3000,6 +3074,7 @@ func next_round() -> void:
 	score_left_round()
 	if profile.season_round==0: profile.reset_season()
 	championship = true
+	set_spectate(false)
 	configure_grid()
 	current_round = profile.season_round
 	round_weather()
@@ -3103,8 +3178,13 @@ func standings() -> Array[int]:
 	return profile.standings()
 
 func notify_driver(value: String) -> void:
-	# Watching, there is no driver to tell.
-	if watching(): return
+	# Watching, there is no driver to tell. Spectating here, the race's own news shows on the
+	# banner: race control, the rain, retirements and the flag; there is no engineer to say it.
+	if watching():
+		if spectate and spectator_news(value):
+			message = value
+			message_until = elapsed+2.5
+		return
 	if session_active and mode=="race" and (value=="Pit entry" or value.to_upper().begins_with("SAFETY CAR") or value.to_upper().begins_with("VSC") or value.begins_with("VIRTUAL SAFETY CAR")):
 		radio.offer_orders = false
 		# Sent out, the safety car and the VSC come with energy advice for the hybrid.
@@ -3113,11 +3193,19 @@ func notify_driver(value: String) -> void:
 	message = value
 	message_until = elapsed+2.5
 
+# A message about the whole race, not one for the driver of car 0.
+static func spectator_news(value: String) -> bool:
+	var upper := value.to_upper()
+	for start in ["SAFETY CAR","VIRTUAL SAFETY CAR","VSC","GREEN FLAG","RAIN ","CHEQUERED FLAG"]:
+		if upper.begins_with(start): return true
+	return value.contains(" retired · ")
+
 func update_progress(i: int,dt: float) -> void:
 	var car := cars[i]
 	var clock := clocks[i]
-	# The player's own car: car 0, unless they are watching a race driven elsewhere.
-	var own := i==0 and not is_remote(0)
+	# The player's own car: car 0, unless they are watching a race driven elsewhere or the AI
+	# drives it while spectating.
+	var own := i==0 and not is_remote(0) and not spectate
 	var previous := car.s
 	car.s = track.progress(car.position,previous)
 	var centre := track.road(car.s)
@@ -3315,7 +3403,7 @@ func _physics_process(dt: float) -> void:
 		if not clocks[i].retired.is_empty():
 			command = retired_input(i)
 			# A retired rival pulls off and stops; marshals take it away in time.
-			if i!=0 and car.visible and elapsed-clocks[i].retired_at>RaceControl.clear_after(clocks[i].retired):
+			if (i!=0 or spectate) and car.visible and elapsed-clocks[i].retired_at>RaceControl.clear_after(clocks[i].retired):
 				car.visible = false
 				car.freeze = true
 				car.collision_layer = 0
@@ -3323,8 +3411,8 @@ func _physics_process(dt: float) -> void:
 				car.stop_audio()
 		elif countdown<=0 and clocks[i].finished_at<0 and not is_remote(i):
 			if pit_phase[i]>0: command = pit_input(i)
-			else: command = driver(dt) if i==0 else rival_input(car,i,dt)
-			if i==0 and reaction<0 and not throttle_at_out and command.y>0.5 and elapsed<3.0:
+			else: command = driver(dt) if i==0 and not spectate else rival_input(car,i,dt)
+			if i==0 and not spectate and reaction<0 and not throttle_at_out and command.y>0.5 and elapsed<3.0:
 				reaction = elapsed
 				notify_driver("Reaction   %.2f s" % reaction)
 		var retired_here := not clocks[i].retired.is_empty() and (mode=="race" or mode=="sprint")
@@ -3333,7 +3421,7 @@ func _physics_process(dt: float) -> void:
 			# Cars clear the finish without becoming stationary obstacles.
 			car.collision_layer = 0
 			car.collision_mask = 1
-			if i!=0 and elapsed-clocks[i].finished_at>1.5:
+			if (i!=0 or spectate) and elapsed-clocks[i].finished_at>1.5:
 				car.visible = false
 				car.freeze = true
 				car.stop_audio()
@@ -3349,7 +3437,9 @@ func _physics_process(dt: float) -> void:
 	events.service(self,dt,float(profile.options.effects))
 	track.set_pit_exit_open(not session_active or countdown<=0)
 	var finish_s := track.sprint_finish if mode=="sprint" else Track.LINE
-	if (mode=="race" and clocks[0].lap>=race_laps or mode=="sprint") and (finished or fposmod(finish_s-cars[0].s,track.length_m)<160):
+	# The flag waves for the player's last lap; spectating, for the leader's.
+	var flag_car := ordered_grid()[0] if spectate and mode=="race" and not finished else 0
+	if (mode=="race" and clocks[flag_car].lap>=race_laps or mode=="sprint") and (finished or fposmod(finish_s-cars[flag_car].s,track.length_m)<160):
 		events.flag.visible = true
 		events.flag.position = track.road(finish_s,-track.half_width-2.4)
 		events.flag.rotation.y = atan2(-track.direction(finish_s).x,-track.direction(finish_s).z)+0.4*sin(elapsed*6.0)
@@ -3365,7 +3455,20 @@ func _physics_process(dt: float) -> void:
 		var order := ordered_grid()
 		for i in order:
 			if clocks[i].finished_at>=0 or not clocks[i].retired.is_empty(): results[i] = order.find(i)+1
-	if not finished and results.has(0) and not watching():
+		if spectate and mode=="race" and not winner_told and clocks[order[0]].finished_at>=0:
+			winner_told = true
+			notify_driver("Chequered flag   ·   %s wins" % driver_name(order[0]))
+	if spectate and mode=="race" and not finished and spectate_settled():
+		# Spectating, the race ends when every car is classified, or SPECTATE_WAIT seconds after
+		# the winner's flag; the results then project the finishes of cars still running.
+		finished = true
+		replay.hold(4.0)
+		finish_session()
+		finish_reveal = elapsed+2.8
+		menu.hide()
+		hud.show()
+		message_until = maxf(message_until,finish_reveal)
+	elif not finished and results.has(0) and not watching():
 		finished = true		# The replay keeps the run to the line and a few seconds past it.
 		replay.hold(4.0)
 		frozen_result = results[0]
@@ -3403,15 +3506,24 @@ func _physics_process(dt: float) -> void:
 			classification_clock = 0
 			update_results()
 		# Online, a player still driving is waited for: their car is not left standing.
-		if results.size()==cars.size() or (elapsed-clocks[0].left_at()>60 and not online.shared_race()):
+		# Spectating, the results show once the race is settled (spectate_settled()).
+		if spectate or results.size()==cars.size() or (elapsed-clocks[0].left_at()>60 and not online.shared_race()):
 			if mode=="race" and not online.shared_race(): project_finishes()
 			update_results()
-			if mode=="race":
+			if mode=="race" and not spectate:
 				profile.last_race = "Last race · %d %s    %s" % [race_laps,"lap" if race_laps==1 else "laps",menu.summary]
 				profile.save_driver()
 			if championship and mode=="race" and not awarded: award_points(not clocks[0].retired.is_empty())
 			get_tree().paused = true
 			if not start_podium(): freeze_world()
+
+# Spectating: every car is classified, or the winner took the flag SPECTATE_WAIT seconds ago.
+func spectate_settled() -> bool:
+	if results.size()==cars.size(): return true
+	var winner := -1.0
+	for clock in clocks:
+		if clock.finished_at>=0 and (winner<0 or clock.finished_at<winner): winner = clock.finished_at
+	return winner>=0 and elapsed-winner>SPECTATE_WAIT
 
 # The results are made final with cars still running: each is given the finish its pace so
 # far would bring, the distance it has left to the flag at its average lap, so the whole
@@ -3499,6 +3611,9 @@ func finish_session() -> void:
 		menu.graph = telemetry_graph()
 		get_tree().paused = true
 		freeze_world()
+	elif spectate:
+		# A watched race is no one's result here: the Quick Race's last race stays the player's.
+		update_results()
 	else:
 		menu.summary = "P%d of %d    ·    %s" % [frozen_result,cars.size(),Profile.clock_time(clocks[0].total_time())]
 		if not clocks[0].retired.is_empty(): menu.summary = "Retired    ·    %s" % RETIRE_REASONS[clocks[0].retired]
@@ -3641,12 +3756,17 @@ func update_results() -> void:
 		if racing: row += "\t"+(Profile.clock_time(clocks[i].fastest_lap()) if clocks[i].fastest_lap()>0 else "")
 		row += "\t"+kmh(clocks[i].top_speed)+"\t"+kmh(clocks[i].average_speed(track.length_m),1)
 		rows.append(row+"\t"+menu.CELL_BREAK.join(notes))
-	if racing and clocks[0].lap_times.size()>1:
+	if racing and not spectate and clocks[0].lap_times.size()>1:
 		var laps := PackedStringArray()
 		for k in range(clocks[0].lap_times.size()): laps.append("%d  %s" % [k+1,Profile.clock_time(clocks[0].lap_times[k])])
 		rows.append("")
 		rows.append("Your laps    "+"     ".join(laps))
-	if mode=="race" and clocks[0].finished_at>=0:
+	if spectate and not order.is_empty():
+		# Watched: the winner and their time, or who led if no one has finished.
+		var first := order[0]
+		menu.summary = "Winner    %s    ·    %s" % [driver_name(first),Profile.clock_time(clocks[first].total_time())] if clocks[first].total_time()>=0 else "Leader    %s" % driver_name(first)
+		if menu.page=="results" and is_instance_valid(menu.summary_row): menu.summary_row.text = menu.summary
+	elif mode=="race" and clocks[0].finished_at>=0:
 		menu.summary = "P%d of %d    ·    %s" % [order.find(0)+1,cars.size(),Profile.clock_time(clocks[0].total_time())]
 	elif mode=="race" and not clocks[0].retired.is_empty():
 		menu.summary = "Retired    ·    %s" % RETIRE_REASONS[clocks[0].retired]
@@ -3820,10 +3940,11 @@ func refresh_watch_hud() -> void:
 	var banner := ""
 	if countdown>0: banner = air_report
 	elif elapsed<0.8: banner = "GO"
+	elif message_until>elapsed: banner = message
 	hud.show_start_lights(lit_lamps(),grid_intro<=0 and (countdown>0 or elapsed<1.0))
 	track.set_start_lights(lit_lamps())
 	hud.show_gaps("\n".join(rows))
-	hud.update_map(cars,elapsed)
+	hud.update_map(cars,elapsed,watch_car)
 	hud.show_side(false,false)
 	hud.show_hints("")
 	var keys := "pads" if hud.using_pad else "keys"
