@@ -356,6 +356,44 @@ func apply_dem_hills() -> void:
 			var blended := lerpf(hill_heights[k],dem_y,w*shore_w)
 			hill_heights[k] = minf(blended,ceiling[k])
 
+# Where two parts of the lap run side by side, as the leg from Turn 6 to Turn 7 does beside the
+# return to the line, each one's verge and bank end midway between them, where the median wall
+# stands, so the higher street's level verge does not spread over the lower one's asphalt. Each
+# station's limit on the left and right, in metres from the centreline; INF where no leg is near.
+var leg_limits: Array[PackedFloat32Array] = []
+
+func build_ground() -> void:
+	build_leg_limits()
+	super.build_ground()
+
+func build_leg_limits() -> void:
+	var count := centres.size()-1
+	leg_limits.clear()
+	for side in range(2):
+		var limit := PackedFloat32Array()
+		limit.resize(count+1)
+		limit.fill(INF)
+		leg_limits.append(limit)
+	for pair in side_by_side(count,2.0*embankment_most):
+		var away := centres[pair.y]-centres[pair.x]
+		away.y = 0.0
+		var lateral := away.dot(across(pair.x*STEP))
+		var limit := leg_limits[0 if lateral<0.0 else 1]
+		limit[pair.x] = minf(limit[pair.x],maxf(absf(lateral)*0.5,half_width+CarModel.CURB_WIDTH))
+	for limit in leg_limits: limit[count] = limit[0]
+
+func leg_limit(s: float, side: float) -> float:
+	if leg_limits.is_empty(): return INF
+	var limit := leg_limits[0 if side<0 else 1]
+	var i := mini(int(fposmod(s,length_m)/STEP),limit.size()-2)
+	return minf(limit[i],limit[i+1])
+
+func bank_start(s: float, side: float) -> float:
+	return minf(super.bank_start(s,side),leg_limit(s,side))
+
+func embankment_reach_at(s: float, side: float) -> float:
+	return minf(super.embankment_reach_at(s,side),leg_limit(s,side))
+
 # Paved escape roads beyond the heavy braking zones of Turns 1 to 4, 15 and 16.
 func has_outside_runoff(s: float) -> bool:
 	for i in [0, 1, 2, 3, 14, 15]:
@@ -482,15 +520,19 @@ func build_landmarks() -> void:
 		along = along.normalized()
 		var basis := Basis(right,Vector3.UP,-along)
 		var deck_y := mid.y+6.8
-		var half_span := WALL+2.2
+		# Each leg stands just off the road, or behind the garages where the pit lane runs beside it.
+		var reach: Dictionary[float,float] = {}
 		for side: float in [-1.0,1.0]:
-			var foot := forest_floor(mid+right*side*half_span)
+			reach[side] = WALL+2.2
+			if in_pits(mid+right*side*reach[side],1.5): reach[side] = PIT_EDGE+PIT_GARAGE_DEPTH+1.5
+			var foot := forest_floor(mid+right*side*reach[side])
 			var ph := maxf(2.0,deck_y+1.4-foot.y)
 			scenery.add_box(Vector3(1.5,ph,2.2),Transform3D(basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#d2cec4"))
-		var span_len := half_span*2.0+1.5
-		scenery.add_box(Vector3(span_len,2.1,2.4),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
+		var span_len: float = reach[-1.0]+reach[1.0]+1.5
+		var deck: Vector3 = Vector3(mid.x,deck_y,mid.z)+right*(reach[1.0]-reach[-1.0])*0.5
+		scenery.add_box(Vector3(span_len,2.1,2.4),Transform3D(basis,deck),paint,shade,false,span_c)
 		for face: float in [-1.24,1.24]:
-			scenery.add_box(Vector3(span_len-2.0,0.6,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat_shade,false,stripe_c)
+			scenery.add_box(Vector3(span_len-2.0,0.6,0.08),Transform3D(basis,deck+along*face),paint,flat_shade,false,stripe_c)
 	# Baku Eye (Ferris wheel) silhouette on the waterfront promenade south-west of Turn 16.
 	var wheel_plan := Vector2(560.0,2140.0)*plan_scale
 	var wheel_foot := forest_floor(Vector3(wheel_plan.x,0,wheel_plan.y))

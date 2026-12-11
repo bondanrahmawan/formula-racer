@@ -86,13 +86,25 @@ func build(track: Track, plan: PackedFloat32Array, style: int, aero := false) ->
 	mesh = null
 	visible = style>0
 	if style==0: return
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	# One mesh per stretch of track so distant stretches are culled; each is placed at the
-	# first corner drawn in it.
-	var chunks := {}
-	var drawn := 0
+	# first corner drawn in it. The vertices are gathered into packed arrays and each mesh is
+	# made in one call: adding them one by one took tens of milliseconds, a visible hitch
+	# whenever the weather or the tyres change the plan.
+	var verts := PackedVector3Array()
+	var local := PackedVector3Array()
+	var colors := PackedColorArray()
+	var uvs := PackedVector2Array()
+	var uv2s := PackedVector2Array()
+	# Per chunk: its first vertex and its origin.
+	var chunk_starts := PackedInt32Array()
+	var chunk_origins := PackedVector3Array()
+	var sector_now := -1
+	var origin := Vector3.ZERO
 	var lift := Vector3.UP*HEIGHT
+	var last_drawn := -2
+	var last_half_width := 0.0
+	var last_c := Vector3.ZERO
+	var last_d := Vector3.ZERO
 	for i in range(kinds.size()):
 		var kind := kinds[i]
 		var marked := marks.has(i)
@@ -109,42 +121,75 @@ func build(track: Track, plan: PackedFloat32Array, style: int, aero := false) ->
 		# A braking step is a wider quad; the shader draws a chevron pointing up-track in it and
 		# leaves daylight before the next one.
 		var half_width := CHEVRON_HALF_WIDTH if kind==2 else (AERO_HALF_WIDTH if marked else WIDTH*0.5)
-		var a := track.road(s,here-half_width)+lift
-		var b := track.road(s,here+half_width)+lift
+		# A step drawn as wide as the one before it starts where that one ended.
+		var a: Vector3
+		var b: Vector3
+		if i==last_drawn+1 and half_width==last_half_width:
+			a = last_c
+			b = last_d
+		else:
+			a = track.road(s,here-half_width)+lift
+			b = track.road(s,here+half_width)+lift
 		var c := track.road(s+Track.STEP,next-half_width)+lift
 		var d := track.road(s+Track.STEP,next+half_width)+lift
-		var corners: Array[Vector3] = [a,c,b,b,c,d]
-		var uvs: Array[Vector2] = [Vector2(0,0),Vector2(0,1),Vector2(1,0),Vector2(1,0),Vector2(0,1),Vector2(1,1)]
-		if (b-a).cross(c-a).y<0.0:
-			corners.reverse()
-			uvs.reverse()
+		last_drawn = i
+		last_half_width = half_width
+		last_c = c
+		last_d = d
+		# Triangles a,c,b and b,c,d, in the reverse order where that would face down.
+		var flip := (b-a).cross(c-a).y<0.0
 		var sector := i/CHUNK_STEPS
-		if not chunks.has(sector):
-			var tool := SurfaceTool.new()
-			tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-			chunks[sector] = [tool,a]
-		var chunk_tool: SurfaceTool = chunks[sector][0]
-		var origin: Vector3 = chunks[sector][1]
+		if sector!=sector_now:
+			sector_now = sector
+			origin = a
+			chunk_starts.append(verts.size())
+			chunk_origins.append(origin)
+		var corners := QUAD_BACK if flip else QUAD
+		var quad_uvs := QUAD_UVS_BACK if flip else QUAD_UVS
 		# UV2.x marks a braking step for the shader.
 		var marker := Vector2(1.0 if kind==2 else 0.0,0.0)
+		var points := PackedVector3Array([a,b,c,d])
 		for k in range(6):
-			for tool: SurfaceTool in [surface,chunk_tool]:
-				tool.set_color(color)
-				tool.set_normal(Vector3.UP)
-				tool.set_uv(uvs[k])
-				tool.set_uv2(marker)
-			surface.add_vertex(corners[k])
-			chunk_tool.add_vertex(corners[k]-origin)
-		drawn += 1
-	if drawn>0:
-		mesh = surface.commit()
-		for sector: int in chunks:
-			var chunk := MeshInstance3D.new()
-			chunk.position = chunks[sector][1]
-			chunk.mesh = (chunks[sector][0] as SurfaceTool).commit()
-			chunk.material_override = material_override
-			chunk.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			chunk.layers = 1
-			chunk.visibility_range_end = VISIBILITY_END
-			chunk.visibility_range_end_margin = 15.0
-			add_child(chunk)
+			var corner := points[corners[k]]
+			verts.append(corner)
+			local.append(corner-origin)
+			colors.append(color)
+			uvs.append(quad_uvs[k])
+			uv2s.append(marker)
+	if verts.is_empty(): return
+	mesh = surface_mesh(verts,colors,uvs,uv2s)
+	chunk_starts.append(verts.size())
+	for n in range(chunk_origins.size()):
+		var from := chunk_starts[n]
+		var to := chunk_starts[n+1]
+		var chunk := MeshInstance3D.new()
+		chunk.position = chunk_origins[n]
+		chunk.mesh = surface_mesh(local.slice(from,to),colors.slice(from,to),uvs.slice(from,to),uv2s.slice(from,to))
+		chunk.material_override = material_override
+		chunk.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		chunk.layers = 1
+		chunk.visibility_range_end = VISIBILITY_END
+		chunk.visibility_range_end_margin = 15.0
+		add_child(chunk)
+
+# Corner order of a step's two triangles (indices into a,b,c,d) and their UVs, and both
+# reversed for a quad that would otherwise face down.
+const QUAD: PackedByteArray = [0,2,1,1,2,3]
+const QUAD_BACK: PackedByteArray = [3,2,1,1,2,0]
+const QUAD_UVS: PackedVector2Array = [Vector2(0,0),Vector2(0,1),Vector2(1,0),Vector2(1,0),Vector2(0,1),Vector2(1,1)]
+const QUAD_UVS_BACK: PackedVector2Array = [Vector2(1,1),Vector2(0,1),Vector2(1,0),Vector2(1,0),Vector2(0,1),Vector2(0,0)]
+
+static func surface_mesh(verts: PackedVector3Array, colors: PackedColorArray, uvs: PackedVector2Array, uv2s: PackedVector2Array) -> ArrayMesh:
+	var normals := PackedVector3Array()
+	normals.resize(verts.size())
+	normals.fill(Vector3.UP)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_TEX_UV2] = uv2s
+	var result := ArrayMesh.new()
+	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	return result

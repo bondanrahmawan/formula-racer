@@ -95,8 +95,28 @@ func add_box(size: Vector3, pose: Transform3D, material: Material, shadows := Ge
 		mesh = tall_box if size.y*pose.basis.get_scale().y>TALL else low_box
 	add(mesh,pose*Transform3D(Basis.from_scale(size),Vector3.ZERO),material,shadows,tint,0.0,-1.0,extra,cell)
 
+# A batch drawn at any distance with at most MERGE_MOST pieces joins the others of its kind in
+# a block MERGE_SQUARES squares across. Its square only decides what is left out of view, so
+# this draws the same picture in fewer draw calls. Batches with a reach keep their square: their
+# distance is measured from its middle.
+const MERGE_MOST := 16
+const MERGE_SQUARES := 4
+
+func merge_small_batches() -> void:
+	for key: Array in groups.keys():
+		if key[5]!=0.0 or key[6]!=0.0 or groups[key][0].size()>MERGE_MOST: continue
+		var square: Vector2i = key[4]
+		var block := key.duplicate()
+		block[4] = Vector2i(floori(square.x/float(MERGE_SQUARES)),floori(square.y/float(MERGE_SQUARES)))
+		block.append("block")
+		if not groups.has(block): groups[block] = [[],[]]
+		groups[block][0].append_array(groups[key][0])
+		groups[block][1].append_array(groups[key][1])
+		groups.erase(key)
+
 # Builds the draw batches. Call once, after every piece is added.
 func finish() -> void:
+	merge_small_batches()
 	for key: Array in groups:
 		var poses: Array = groups[key][0]
 		var tints: Array = groups[key][1]

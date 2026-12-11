@@ -209,7 +209,7 @@ func check_menu_pages() -> void:
 func check_menu_structure() -> void:
 	var menu := race.menu
 	var keys := menu.rows().map(func(item: Button) -> String: return item.get_meta("key")).filter(func(key: String) -> bool: return key!="history")
-	check(keys==["race","championship","trial","sprint","school","online","circuit","race_options","setup","team","driver","settings","credits","quit"],"the main menu groups modes, the weekend, the garage and the app")
+	check(keys==["race","championship","trial","sprint","school","watch_race","online","circuit","race_options","setup","team","driver","settings","credits","quit"],"the main menu groups modes, the weekend, the garage and the app")
 	menu.find_row("race_options").grab_focus()
 	menu.find_row("race_options").pressed.emit()
 	check(menu.page=="race_options","Race options opens its own page")
