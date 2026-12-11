@@ -42,6 +42,8 @@ const OPTIONS := {
 	"traction_aid":["Traction control","Trims power when the rear wheels spin."],
 	"abs":["Anti-lock brakes","Stops the wheels from locking under braking."],
 	"stability_aid":["Stability aid","Counter-steers and brakes one front wheel when the car starts to spin."],
+	"aero_aid":["Active aero assist","With the 2026 hybrid, opens the wing flaps by itself in the active aero zones. Off, press Straight Mode in a zone to open them."],
+	"hybrid":["Power unit","2026 hybrid: every car runs the MGU-K electric motor, an energy store and active aero, and manages its energy. Engine only: the car without them. Applies from the next session."],
 	"racing_line":["Racing line","Full shows the whole line, Braking only its red and yellow parts."],
 	"sensitivity":["Steering response","How strongly the car answers your steering."],
 	"dead_zone":["Stick dead zone","How far the stick moves before the car starts to steer."],
@@ -775,12 +777,12 @@ func build_new_season() -> void:
 	button("Back",back,"back")
 
 func build_race_options() -> void:
-	for key in ["grid_size","start_tyre","laps","qualifying","weather","time_of_day","rival_skill"]: option(key)
+	for key in ["grid_size","start_tyre","laps","qualifying","weather","time_of_day","rival_skill","hybrid"]: option(key)
 	button("Back",back,"back")
 
 func build_settings() -> void:
 	section("DRIVING AIDS")
-	for key in ["steering_aid","traction_aid","abs","stability_aid","racing_line"]: option(key)
+	for key in ["steering_aid","traction_aid","abs","stability_aid","aero_aid","racing_line"]: option(key)
 	section("CONTROLS")
 	for key in ["sensitivity","dead_zone","vibration"]: option(key)
 	link("Remap driving controls   ›","controls","remap","Change the keys and controller buttons for driving.")
@@ -1087,7 +1089,8 @@ func option_values(key: String) -> Array:
 		"sensitivity": return [0.5,0.75,1.0,1.25,1.5]
 		"dead_zone": return [0.05,0.12,0.20,0.30]
 		"engine","radio_volume","effects","music": return [0.0,0.2,0.4,0.6,0.8,1.0]
-		"steering_aid","traction_aid","abs","stability_aid","vibration","camera_shake","name_tags","ghost","qualifying": return [true,false]
+		"steering_aid","traction_aid","abs","stability_aid","aero_aid","vibration","camera_shake","name_tags","ghost","qualifying": return [true,false]
+		"hybrid": return [false,true]
 		"fullscreen","fps_counter": return [false,true]
 	return []
 
@@ -1097,7 +1100,8 @@ func shown_value(key: String) -> String:
 		"start_tyre": return Profile.Tyres.description(int(val))
 		"detail": return str(Profile.DETAIL_NAMES[int(val)])
 		"rival_skill": return str(Profile.SKILL_NAMES[int(val)])
-		"fullscreen","steering_aid","traction_aid","abs","stability_aid","vibration","camera_shake","name_tags","ghost","fps_counter","qualifying": return "On" if val else "Off"
+		"fullscreen","steering_aid","traction_aid","abs","stability_aid","aero_aid","vibration","camera_shake","name_tags","ghost","fps_counter","qualifying": return "On" if val else "Off"
+		"hybrid": return "2026 hybrid" if val else "Engine only"
 		"frame_limit": return str(Profile.FRAME_NAMES[int(val)])
 		"radio_volume","effects","engine","dead_zone","music": return "%d%%" % roundi(float(val)*100)
 		"racing_line": return str(Profile.LINE_NAMES[int(val)])

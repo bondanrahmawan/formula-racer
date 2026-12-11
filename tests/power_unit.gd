@@ -59,12 +59,15 @@ func taper() -> void:
 	check(unit.taper(PowerUnit.TAPER_ZERO)==0.0 and unit.taper(80.0)==0.0,"no deployment from the taper's end")
 	check(unit.run(1000.0,omega(9000),PowerUnit.TAPER_ZERO+1.0,H)==0.0,"the MGU-K gives nothing above the taper's end")
 	var plain := unit.taper(65.0)
-	unit.override_armed = true
+	unit.set_override(true)
 	print("at 234 km/h: %.2f without Override, %.2f with it" % [plain,unit.taper(65.0)])
 	check(plain<1.0 and unit.taper(65.0)==1.0,"Manual Override holds full power to a higher speed")
 	check(unit.taper(PowerUnit.TAPER_ZERO)==0.0,"Manual Override still ends deployment at the same speed")
 	unit.new_lap()
-	check(not unit.override_armed,"Manual Override ends at the line")
+	check(unit.override_armed and unit.override_used,"an armed Manual Override runs on past the line to the end of its straight")
+	unit.set_override(false)
+	unit.new_lap()
+	check(not unit.override_used,"Manual Override's extra allowance ends with the lap after it")
 
 func deployment() -> void:
 	var unit := PowerUnit.new()
@@ -134,7 +137,7 @@ func lap_allowance() -> void:
 	check(most<=unit.harvest_cap+0.001 and most>unit.harvest_cap-1.0,"the store takes exactly the lap's allowance and no more")
 	check(unit.run(-1000.0,omega(9000),50.0,H)==0.0,"with the allowance used, braking harvests nothing")
 	unit.stored = 0.0
-	unit.override_armed = true
+	unit.set_override(true)
 	var extra := 0.0
 	for k in range(2000): extra += -unit.run(-1000.0,omega(9000),50.0,H)*omega(9000)*H*PowerUnit.K_EFFICIENCY*PowerUnit.STORE_EFFICIENCY
 	print("Manual Override lets the store take %.3f MJ more" % (extra/1e6))

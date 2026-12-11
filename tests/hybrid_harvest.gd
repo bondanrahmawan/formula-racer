@@ -172,35 +172,45 @@ func part_throttle() -> void:
 	check(ice/ticks>road*1.2,"at part throttle the engine runs above what the road needs")
 	check(highest-lowest<3.0/3.6,"the car holds its speed while the engine charges the store")
 
-# Flat out for 15 s on a long straight with the flaps open, from 225 km/h: with a full store the
-# MGU-K keeps deploying; with the store below the clipping line it harvests instead, once, and
-# holds that until the straight ends, so the car runs slower.
+# Flat out for 10 s on a long straight with the flaps open, from 225 km/h, the store at 60% and
+# held there by the map's plan, with the deployment map set by hand: where a joule buys much time
+# (high value) the MGU-K deploys, where it buys little it harvests (super-clipping) and the car
+# runs slower, and in between it does neither. Boost and an armed Manual Override deploy whatever
+# the map says.
 func super_clip() -> void:
 	car.set_hybrid(true)
 	car.set_active_aero(true)
-	var tops := []
-	var starts := 0
-	var first_speed := 0.0
-	for low in [false,true]:
-		car.power_unit.reset(not low)
-		if low: car.power_unit.stored = PowerUnit.STORE_WINDOW*0.2
+	var cases := {"deploy":[1.0,false,false],"clip":[1e-7,false,false],"neither":[1e-3,false,false],"clip, Boost":[1e-7,true,false],"clip, Override":[1e-7,false,true]}
+	var tops := {}
+	var clipped := {}
+	var gained := 0.0
+	for name in cases:
+		var setting: Array = cases[name]
+		car.power_unit.reset(false)
 		await reset(225.0/3.6)
 		car.aero_zone = true
+		car.map_value = setting[0]
+		car.map_price = 1e-3
+		car.power_unit.boost = setting[1]
+		car.power_unit.set_override(setting[2])
 		harvest_since()
-		var was := false
-		for k in range(900):
-			if not low: car.power_unit.stored = PowerUnit.STORE_WINDOW
+		var deployed := car.deployed_total
+		for k in range(600):
+			car.power_unit.stored = PowerUnit.STORE_WINDOW*0.6
+			car.map_target = car.power_unit.stored
 			await tick(1,0)
-			if low and car.clipping and not was:
-				starts += 1
-				if starts==1: first_speed = car.speed
-			was = car.clipping
-		tops.append(car.speed)
+		var since := harvest_since()
+		clipped[name] = since[Car.HARVEST_CLIP]
+		if name=="clip": gained = since[Car.HARVEST_CLIP]
+		tops[name] = car.speed
+		print("  map %s: %.1f km/h, clipped %.3f MJ, deployed %.3f MJ" % [name,car.speed*3.6,since[Car.HARVEST_CLIP],(car.deployed_total-deployed)/1e6])
+	car.power_unit.boost = false
+	car.power_unit.set_override(false)
+	car.map_value = -1.0
 	car.aero_zone = false
 	car.set_active_aero(false)
-	var gained := harvest_since()[Car.HARVEST_CLIP]
-	print("15 s flat out in Straight Mode from 225 km/h: %.1f km/h deploying, %.1f km/h super-clipping, %.3f MJ stored, clipping started %d times, first at %.1f km/h" % [tops[0]*3.6,tops[1]*3.6,gained,starts,first_speed*3.6])
-	check(gained>0.0,"super-clipping charges the store at full throttle")
-	check(tops[1]<tops[0]-3.0/3.6,"super-clipping costs top speed")
-	check(starts==1,"super-clipping holds once started, without switching back and forth")
-	check(first_speed>=PowerUnit.TAPER_FULL,"super-clipping only starts above the taper's start")
+	check(gained>0.0,"super-clipping charges the store at full throttle where the map says")
+	check(tops.clip<tops.neither-3.0/3.6 and tops.neither<tops.deploy-3.0/3.6,"deploying is fastest, super-clipping slowest")
+	check(clipped.neither==0.0 and clipped.deploy==0.0,"the MGU-K clips only where the map says")
+	check(clipped["clip, Boost"]==0.0 and tops["clip, Boost"]>tops.deploy-1.0/3.6,"Boost deploys whatever the map says")
+	check(clipped["clip, Override"]==0.0 and tops["clip, Override"]>=tops.deploy-0.5/3.6,"an armed Manual Override deploys whatever the map says, to a higher speed")

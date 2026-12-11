@@ -59,16 +59,22 @@ const SHIFT_FILL := 0.6
 # Harvest, until the deployment maps exist. From REGEN_PEDAL of brake pedal the MGU-K takes the
 # rear axle's share of the braking and the friction brakes make up the rest, following the regen
 # BRAKE_BY_WIRE_LAG seconds late. Between OVERLOAD_THROTTLE and DEPLOY_THROTTLE the engine runs
-# at full load and the MGU-K stores the surplus. Flat out above the taper's start with the store
-# below CLIP_BELOW of full, it harvests up to CLIP_POWER watts instead of deploying.
+# at full load and the MGU-K stores the surplus. Flat out, the circuit's deployment map (track.gd
+# build_ers_maps, passed in by the race as map_value, map_price and map_target) says whether the
+# MGU-K deploys or harvests CLIP_POWER watts (super-clipping); with no map it always deploys.
 const REGEN_PEDAL := 0.05
 const BRAKE_BY_WIRE_LAG := 0.03
 const OVERLOAD_THROTTLE := 0.05
-const CLIP_BELOW := 0.5
 const CLIP_POWER := 60000.0
-# Once clipping starts it holds until the driver lifts or brakes, or the store is back to
-# CLIP_UNTIL of full, so it does not switch back and forth around the taper's start.
-const CLIP_UNTIL := 0.65
+# How hard the car follows its mode's planned store along the lap: each tenth of the window
+# below the plan raises the price by a factor of e^(ERS_FOLLOW/10), so it deploys less and clips
+# more until it is back on plan, and the other way round above it.
+const ERS_FOLLOW := 8.0
+# A store that stays off the plan (the car slower or faster than planned, on worn tyres say) also
+# moves the price by ERS_SETTLE a second per window's worth of error, up to e^ERS_SETTLE_MOST either
+# way, until it is back on plan, so no error is left over from lap to lap.
+const ERS_SETTLE := 0.5
+const ERS_SETTLE_MOST := 3.0
 # Energy stored, by where it came from, as harvested reports it.
 enum { HARVEST_BRAKING, HARVEST_OVERRUN, HARVEST_PART, HARVEST_CLIP }
 # Active aerodynamics (2026), while it is being built: off by default. In Straight Mode the front
@@ -251,7 +257,15 @@ var harvested := PackedFloat64Array([0,0,0,0])
 var deployed_total := 0.0
 var regen_brake := 0.0
 var regen_share := 0.0
-var clipping := false
+# The deployment map where the car is: the value of a joule here (below zero: no map), the
+# mode's price here, the energy the store should hold here, and whether this is a Qualifying
+# lap's run to the line (spend everything, harvest nothing at part throttle). Set by the race.
+var map_value := -1.0
+var map_price := 0.0
+var map_target := 0.0
+var ers_dump := false
+# The settled part of the price correction (see ERS_SETTLE), as a power of e.
+var ers_settle := 0.0
 # Active aero: whether the car has it, whether it is in a zone (the race sets this each tick),
 # whether the assist opens the flaps by itself in a zone or waits for the driver's request, and
 # the flap position from 0 (Corner Mode) to 1 (Straight Mode).
@@ -272,6 +286,13 @@ var exhaust_voice := AudioStreamPlayer3D.new()
 var curb_voice := AudioStreamPlayer3D.new()
 var turbo_voice := AudioStreamPlayer3D.new()
 var spool := 0.0
+# The hybrid's MGU-K whine, which follows the motor's power, and how much of this tick the car
+# super-clipped (the engine note drops while it does). ers_source is the MGU-K's harvest source
+# at the last substep (HARVEST_BRAKING and so on), -1 when it deployed or did nothing.
+var mgu_voice := AudioStreamPlayer3D.new()
+var mgu_mix := 0.0
+var clip_mix := 0.0
+var ers_source := -1
 var load_mix := 0.0
 var settled_throttle := 0.0
 var heard_shifts := 0
@@ -523,7 +544,7 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 		wheel_nodes.append(holder)
 		spin_nodes.append(spinner)
 	for i in range(2): update_wishbones(i)
-	for voice in [engine_voice,engine_low_voice,engine_off_voice,shift_voice,pop_voice,tire_voice,impact_voice,exhaust_voice,curb_voice,turbo_voice]:
+	for voice in [engine_voice,engine_low_voice,engine_off_voice,shift_voice,pop_voice,tire_voice,impact_voice,exhaust_voice,curb_voice,turbo_voice,mgu_voice]:
 		add_child(voice)
 		voice.max_distance = 65
 		voice.unit_size = 6
@@ -532,6 +553,8 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 	set_voices_heard()
 	turbo_voice.stream = sounds.get("turbo")
 	turbo_voice.volume_db = -80
+	mgu_voice.stream = sounds.get("mgu")
+	mgu_voice.volume_db = -80
 	exhaust_voice.stream = sounds.exhaust
 	exhaust_voice.volume_db = -80
 	curb_voice.stream = sounds.curb
@@ -664,6 +687,30 @@ func set_hybrid(on: bool, lap_length_m := PowerUnit.REFERENCE_LAP_M) -> void:
 	power_unit.configure(lap_length_m)
 	power_unit.reset()
 	ice_scale = PowerUnit.ICE_POWER/engine_peak_power()
+
+# Fuel the car burns at this tick's power and speed, in kg a second.
+func fuel_flow() -> float:
+	# The hybrid's burn follows the engine's work, so it reads even where the session burns none.
+	if power_unit: return maxf(ice_power,0.0)/PowerUnit.FUEL_ENERGY
+	if burn_per_metre<=0.0: return 0.0
+	return speed*burn_per_metre*(0.35+0.65*gas)
+
+# Flat out, whether the MGU-K deploys (1), harvests (-1, super-clipping) or does neither (0).
+# Boost and an armed Manual Override deploy whatever the map says, and so does a car with no map
+# (a test, or the hybrid fitted before the race built its maps). Otherwise the deployment map
+# decides: deploy where a joule buys more time than the price, after the losses both ways; clip
+# where it buys less than the price before them. The price rises while the store is below the
+# mode's plan for this point of the lap, and falls while it is above; dt (the tick) lets an error
+# that lasts move it further (ERS_SETTLE).
+func ers_choice(dt := 0.0) -> int:
+	if power_unit.boost or power_unit.override_armed or ers_dump or map_value<0.0: return 1
+	var through := PowerUnit.K_EFFICIENCY*PowerUnit.STORE_EFFICIENCY
+	var error := (map_target-power_unit.stored)/PowerUnit.STORE_WINDOW
+	ers_settle = clampf(ers_settle+ERS_SETTLE*error*dt,-ERS_SETTLE_MOST,ERS_SETTLE_MOST)
+	var price := map_price*exp(ERS_FOLLOW*error+ers_settle)
+	if map_value*through>price: return 1
+	if map_value<price*through: return -1
+	return 0
 
 # Peak power of TORQUE_CURVE in watts, found once by stepping through the rev range.
 static func engine_peak_power() -> float:
@@ -871,7 +918,9 @@ func place(at: Vector3, ahead: Vector3, station: float, offset: float, up := Vec
 	flap = 0.0
 	regen_brake = 0.0
 	regen_share = 0.0
-	clipping = false
+	map_value = -1.0
+	ers_dump = false
+	ers_settle = 0.0
 	aero_request = false
 	delivered_load = 0.0
 	gas = 0
@@ -1450,6 +1499,8 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 	ice_power = 0.0
 	ers_power = 0.0
 	regen_share = 0.0
+	# Whether the MGU-K deploys (1), clips (-1) or does neither (0) when flat out this tick.
+	var choice := ers_choice(dt) if power_unit else 0
 	# Rear brake torque the pedal asks for, both wheels together.
 	var rear_request := pedal*BRAKE_TORQUE*(1.0-brake_front)
 	for step in range(steps):
@@ -1466,27 +1517,24 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 			# One MGU-K call a substep, at the crankshaft, so traction control trims its torque
 			# with the engine's. Braking: brake-by-wire asks it for the rear axle's share of the
 			# pedal, less when anti-lock releases a rear wheel. Flat out: it drives, filling part
-			# of a gear change's gap, or above the taper's start on a low store it harvests
-			# (super-clipping). Part throttle: the engine runs at full load and it stores what
+			# of a gear change's gap, or harvests (super-clipping) where the map says. Part throttle: the engine runs at full load and it stores what
 			# the driver did not ask for. Off the throttle: it takes the engine braking's place.
 			var request := 0.0
 			var shaft := crank_omega
 			var source := -1
 			var flat_out := command>DEPLOY_THROTTLE and not dry and pedal<REGEN_PEDAL
-			if not flat_out or power_unit.charge()>=CLIP_UNTIL: clipping = false
-			elif speed>=PowerUnit.TAPER_FULL and power_unit.charge()<CLIP_BELOW: clipping = true
 			if pedal>=REGEN_PEDAL:
 				var release := 0.35 if aids.abs and minf(slip_ratios[2],slip_ratios[3])<-PEAK_SLIP_RATIO*1.3 else 1.0
 				request = -rear_request*release/(ratio*DRIVELINE_EFFICIENCY)
 				shaft = maxf(wheel_rpm,0.0)*ratio*TAU/60.0
 				source = HARVEST_BRAKING
 			elif flat_out:
-				if clipping:
+				if choice<0:
 					if shift_timer<=0: request = -minf(PowerUnit.K_TORQUE,CLIP_POWER/crank_omega)
 					source = HARVEST_CLIP
-				else:
+				elif choice>0:
 					request = PowerUnit.K_TORQUE*command*traction_cut*(SHIFT_FILL if shift_timer>0 else 1.0)
-			elif command>OVERLOAD_THROTTLE and not dry and shift_timer<=0:
+			elif command>OVERLOAD_THROTTLE and not dry and shift_timer<=0 and not ers_dump:
 				request = -(full_ice-engine_out)
 				source = HARVEST_PART
 			elif engine_drag>0.0:
@@ -1494,6 +1542,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 				source = HARVEST_OVERRUN
 			var before := power_unit.stored
 			k = power_unit.run(request,shaft,speed,h)
+			ers_source = source
 			if source>=0: harvested[source] += power_unit.stored-before
 			elif k>0.0: deployed_total += k*shaft*h
 			if source==HARVEST_PART: engine_out -= k
@@ -1612,11 +1661,13 @@ func shift(dt: float) -> void:
 	var wheel_rpm := (spin[2]+spin[3])*0.5*60.0/TAU
 	# The hybrid's smaller engine cannot pull top gear at low revs, so flat out its gearbox picks
 	# the gear with the most engine drive at the wheels: it holds a gear past UPSHIFT_RPM while
-	# the next gives less, and changes down whenever the one below gives more within the revs.
+	# the next gives less, and changes down whenever the one below gives more and would run at least
+# 500 rpm below where it is held to (so a car slowing in a high gear, as when the store runs out,
+# drops back to the gear it would have held on the way up).
 	if power_unit and gas>DEPLOY_THROTTLE and shift_timer<=0:
 		if gear<GEAR_RATIOS.size() and wheel_rpm*gear_ratio(gear)>UPSHIFT_RPM and wheel_drive(gear+1,wheel_rpm)<wheel_drive(gear,wheel_rpm) and wheel_rpm*gear_ratio(gear)<LIMITER_RPM-100:
 			return
-		if gear>1 and wheel_rpm*gear_ratio(gear-1)<UPSHIFT_RPM-400 and wheel_drive(gear-1,wheel_rpm)>wheel_drive(gear,wheel_rpm)*1.03:
+		if gear>1 and wheel_rpm*gear_ratio(gear-1)<LIMITER_RPM-600 and wheel_drive(gear-1,wheel_rpm)>wheel_drive(gear,wheel_rpm)*1.03:
 			gear -= 1
 			shift_timer = SHIFT_TIME*0.5
 			shifts += 1
@@ -1669,21 +1720,21 @@ func set_tunnel_echo(amount: float) -> void:
 	var delay := _ensure_tunnel_bus()
 	if not tunnel_active:
 		tunnel_active = true
-		for voice in [engine_voice,engine_low_voice,engine_off_voice,exhaust_voice,shift_voice,pop_voice,turbo_voice]:
+		for voice in [engine_voice,engine_low_voice,engine_off_voice,exhaust_voice,shift_voice,pop_voice,turbo_voice,mgu_voice]:
 			voice.bus = TUNNEL_BUS
 	delay.tap1_level_db = linear_to_db(maxf(0.0001,0.26*amount))
 	delay.tap2_level_db = linear_to_db(maxf(0.0001,0.13*amount))
 
 func clear_tunnel_echo() -> void:
 	tunnel_active = false
-	for voice in [engine_voice,engine_low_voice,engine_off_voice,exhaust_voice,shift_voice,pop_voice,turbo_voice]:
+	for voice in [engine_voice,engine_low_voice,engine_off_voice,exhaust_voice,shift_voice,pop_voice,turbo_voice,mgu_voice]:
 		voice.bus = &"Master"
 
 func _exit_tree() -> void:
 	if tunnel_active: clear_tunnel_echo()
 
 func stop_audio() -> void:
-	for voice in [engine_voice,engine_low_voice,engine_off_voice,shift_voice,pop_voice,tire_voice,impact_voice,exhaust_voice,curb_voice,turbo_voice]:
+	for voice in [engine_voice,engine_low_voice,engine_off_voice,shift_voice,pop_voice,tire_voice,impact_voice,exhaust_voice,curb_voice,turbo_voice,mgu_voice]:
 		voice.stream_paused = false
 		voice.stop()
 	audio_culled = false
@@ -1692,6 +1743,8 @@ func stop_audio() -> void:
 	held_gas = 0.0
 	load_mix = 0.0
 	settled_throttle = 0.0
+	mgu_mix = 0.0
+	clip_mix = 0.0
 	spool = 0.0
 
 func _set_loop_voices_paused(paused_state: bool) -> void:
@@ -1700,6 +1753,7 @@ func _set_loop_voices_paused(paused_state: bool) -> void:
 	engine_off_voice.stream_paused = paused_state
 	exhaust_voice.stream_paused = paused_state
 	turbo_voice.stream_paused = paused_state
+	mgu_voice.stream_paused = paused_state
 	tire_voice.stream_paused = paused_state
 	if paused_state and curb_voice.playing:
 		curb_voice.stop()
@@ -1712,7 +1766,7 @@ func set_player_audio(value: bool) -> void:
 	set_voices_heard()
 
 func set_voices_heard() -> void:
-	for voice in [engine_voice,engine_low_voice,engine_off_voice,exhaust_voice,shift_voice,pop_voice,turbo_voice]:
+	for voice in [engine_voice,engine_low_voice,engine_off_voice,exhaust_voice,shift_voice,pop_voice,turbo_voice,mgu_voice]:
 		if player_audio:
 			# The camera moves between the nose and chase positions. Keep the driver's motor centred.
 			voice.attenuation_model = AudioStreamPlayer3D.ATTENUATION_DISABLED
@@ -1750,6 +1804,7 @@ func update_audio(curbed_section := false, dt := 0.016667, nose_view := false, l
 		engine_off_voice.play()
 		exhaust_voice.play()
 		if turbo_voice.stream: turbo_voice.play()
+		if mgu_voice.stream and power_unit: mgu_voice.play()
 		tire_voice.play()
 	var pitch := clampf(rpm/Sound.ENGINE_NOTE_RPM,0.85,3.4)
 	engine_low_voice.pitch_scale = pitch
@@ -1767,16 +1822,26 @@ func update_audio(curbed_section := false, dt := 0.016667, nose_view := false, l
 	# At a held RPM, opening the throttle brings the loaded register in earlier.
 	var register_rpm := rpm+lerpf(-550.0,400.0,load_mix)
 	var mid_weight := smoothstep(4900.0,7600.0,register_rpm) if engine_low_voice.stream else 1.0
-	var loaded_level := -7.0+revs*2.0+level
+	# Super-clipping, the MGU-K takes part of the engine's power at full throttle: the note drops.
+	clip_mix = move_toward(clip_mix,1.0 if ers_source==HARVEST_CLIP else 0.0,dt*4.0)
+	var loaded_level := -7.0+revs*2.0+level-5.0*clip_mix
 	engine_low_voice.volume_db = loaded_level+linear_to_db(maxf(load_mix*(1.0-mid_weight),0.00001))
 	engine_voice.volume_db = loaded_level+linear_to_db(maxf(load_mix*mid_weight,0.00001))
 	var overrun := 1.0-load_mix
 	if shift_timer>0 and last_shift_up: overrun *= 0.35
 	engine_off_voice.volume_db = -8.0+revs*2.0+level+linear_to_db(maxf(overrun,0.00001))
 	var boost_target := load_mix*smoothstep(4200.0,UPSHIFT_RPM,rpm)
-	spool = lerpf(spool,boost_target,1.0-exp(-dt*(5.0 if boost_target>spool else 3.0)))
+	# With no MGU-H to spin the turbocharger up, the hybrid's turbo spools up more slowly.
+	var spool_up := 1.6 if power_unit else 5.0
+	spool = lerpf(spool,boost_target,1.0-exp(-dt*(spool_up if boost_target>spool else 3.0)))
 	turbo_voice.pitch_scale = 0.63+0.91*spool
 	turbo_voice.volume_db = level-23.0+linear_to_db(maxf(spool,0.00001))
+	# The MGU-K whines with the crankshaft's speed, louder with its power either way.
+	if mgu_voice.stream and power_unit:
+		var motor := absf(ers_power)/PowerUnit.K_POWER
+		mgu_mix = lerpf(mgu_mix,motor,1.0-exp(-dt*12.0))
+		mgu_voice.pitch_scale = clampf(rpm/Sound.ENGINE_NOTE_RPM,0.5,3.4)
+		mgu_voice.volume_db = level-19.0+linear_to_db(maxf(mgu_mix,0.00001))
 	# Follow pedal movement so a gearbox torque cut cannot retrigger the exhaust accent.
 	settled_throttle = lerpf(settled_throttle,gas,1.0-exp(-dt/0.19))
 	var pickup := maxf(0.0,gas-settled_throttle)

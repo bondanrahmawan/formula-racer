@@ -123,6 +123,70 @@ class SideMarker extends Control:
 var side_left := SideMarker.new()
 var side_right := SideMarker.new()
 
+# The 2026 hybrid's energy, above the speed: the mode and the store's charge, a bar for the
+# store with the MGU-K's flow under it (deploying to the right, harvesting to the left of the
+# middle), and lamps for Straight Mode, Manual Override and Boost. It redraws only when what it
+# shows changes, at the resolution it shows.
+class EnergyPanel extends Control:
+	const MODE_NAMES := ["HARVEST","BALANCED","PUSH","QUALIFYING"]
+	const MODE_COLORS := [Color("#7ee08f"),Color("#fff2d2"),Color("#e86643"),Color("#ffcb64")]
+	const BAR := Rect2(12,28,179,12)
+	const LOW := 0.15
+	var bg_style: StyleBoxFlat
+	# [mode, charge in half percent, flow in 5 kW steps, lamps, Override key]
+	var shown := []
+	var charge := 0.0
+	var flow := 0.0
+	var mode := 1
+	var lamps := 0
+	var override_key := ""
+
+	func show_energy(new_mode: int, new_charge: float, kw: float, new_lamps: int, key: String) -> void:
+		var state := [new_mode,roundi(new_charge*200.0),roundi(kw/5.0),new_lamps,key]
+		if state==shown: return
+		shown = state
+		mode = new_mode
+		charge = clampf(new_charge,0.0,1.0)
+		flow = kw
+		lamps = new_lamps
+		override_key = key
+		queue_redraw()
+
+	func _draw() -> void:
+		draw_style_box(bg_style,Rect2(Vector2.ZERO,size))
+		var font := get_theme_default_font()
+		draw_string(font,Vector2(12,21),"ENERGY",HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("#9aa5b1"))
+		draw_string(font,Vector2(64,21),MODE_NAMES[mode],HORIZONTAL_ALIGNMENT_LEFT,-1,14,MODE_COLORS[mode])
+		draw_string(font,Vector2(12,21),"%d%%" % roundi(charge*100.0),HORIZONTAL_ALIGNMENT_RIGHT,179,14,Color("#fff2d2"))
+		draw_rect(BAR,Color("#05070ad0"))
+		var fill := Color("#ff8a7a") if charge<LOW else Color("#58c7f3")
+		if charge>0.0: draw_rect(Rect2(BAR.position,Vector2(BAR.size.x*charge,BAR.size.y)),fill)
+		for k in range(1,4): draw_line(BAR.position+Vector2(BAR.size.x*k*0.25,0),BAR.position+Vector2(BAR.size.x*k*0.25,BAR.size.y),Color("#10151c"),1.0)
+		# The flow: from the middle, gold for deployment, green for harvest, full width at the MGU-K's power.
+		var middle := BAR.position.x+BAR.size.x*0.5
+		draw_rect(Rect2(BAR.position.x,43,BAR.size.x,3),Color("#05070a90"))
+		var reach := clampf(flow/165.0,-1.0,1.0)*BAR.size.x*0.5
+		if absf(reach)>=1.0: draw_rect(Rect2(minf(middle,middle+reach),43,absf(reach),3),Color("#ffcb64") if reach>0.0 else Color("#7ee08f"))
+		draw_line(Vector2(middle,41),Vector2(middle,48),Color("#9aa5b1"),1.0)
+		var x := 12.0
+		x = lamp(font,x,"AERO",lamps&2!=0,lamps&1!=0,Color("#58c7f3"))
+		var ovr := "OVERRIDE" if lamps&8!=0 or override_key.is_empty() else "OVERRIDE  "+override_key
+		x = lamp(font,x,ovr,lamps&8!=0,lamps&4!=0,Color("#ffcb64"))
+		lamp(font,x,"BOOST",lamps&16!=0,false,Color("#e86643"))
+
+	# A lamp at x: lit (filled), offered (outlined) or dark. Returns where the next one starts.
+	func lamp(font: Font, x: float, text: String, lit: bool, offered: bool, color: Color) -> float:
+		var width := font.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,10).x+10.0
+		var box := Rect2(x,51,width,13)
+		if lit: draw_rect(box,color)
+		elif offered: draw_rect(box,color,false,1.5)
+		else: draw_rect(box,Color("#ffffff14"))
+		var ink := Color("#10151c") if lit else (color if offered else Color("#5b6570"))
+		draw_string(font,Vector2(x+5,61),text,HORIZONTAL_ALIGNMENT_LEFT,-1,10,ink)
+		return x+width+5.0
+
+var energy := EnergyPanel.new()
+
 func set_course(points: PackedVector3Array,title: String) -> void:
 	map_time = -1.0
 	map.markers.clear()
@@ -159,6 +223,12 @@ func _ready() -> void:
 		marker.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		marker.visible = false
 		add_child(marker)
+	energy.bg_style = make_card_style(INK)
+	energy.position = Vector2(24,528)
+	energy.size = Vector2(203,70)
+	energy.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	energy.visible = false
+	add_child(energy)
 	map.position = Vector2(1082,473)
 	map.size = Vector2(174,162)
 	map.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -359,6 +429,20 @@ func show_start_lights(count: int, shown: bool) -> void:
 	lamps_shown = count
 	for k in range(start_lamps.size()):
 		start_lamps[k].add_theme_stylebox_override("panel",lamp_on if k<count else lamp_off)
+
+# The hybrid's energy panel: hidden when car is null or has no power unit. override_key names the
+# Override control, shown while Override is offered.
+func show_energy(car: Node, override_offered := false, override_key := "") -> void:
+	var unit = car.power_unit if car!=null else null
+	energy.visible = unit!=null
+	if unit==null: return
+	var lamps := 0
+	if car.active_aero and car.aero_zone: lamps |= 1
+	if car.flap>0.5: lamps |= 2
+	if override_offered: lamps |= 4
+	if unit.override_armed: lamps |= 8
+	if unit.boost and unit.stored>0.0: lamps |= 16
+	energy.show_energy(int(unit.mode),unit.charge(),car.ers_power/1000.0,lamps,override_key if override_offered else "")
 
 func show_side(left: bool, right: bool) -> void:
 	side_left.visible = left

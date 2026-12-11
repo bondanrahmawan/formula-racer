@@ -10,12 +10,12 @@ The 2026 values are approximate. Check them against the FIA 2026 Technical Regul
 
 | Quantity | Real 2026 (approx.) | Game starting value | How it is scaled |
 |---|---|---|---|
-| ICE peak power | ~400 kW | 185 kW | Keep total peak ≈ today's 350 kW; electric share ≈ 47% |
+| ICE peak power | ~400 kW | 210 kW (185 kW until Phase 6) | Started at a total peak ≈ today's 350 kW with the real 47% electric share; raised in Phase 6 so hybrid laps are within 3% of today's (375 kW total, 44% electric) |
 | MGU-K peak power | 350 kW | 165 kW | Same split |
 | MGU-K torque at crank | — | 250 Nm (tunable) | Limits low-rpm deployment; tyres limit it anyway |
 | MGU-H | Removed | None | Turbo spool lag comes back |
-| Energy store usable window | ~4 MJ | 1.9 MJ | ≈ 11.5 s at full MGU-K power |
-| Harvest per lap (store charge cap) | ~8.5 MJ, FIA may adjust per circuit | 4.0 MJ per 5 km, scaled by lap length | ≈ 24 s at full MGU-K power |
+| Energy store usable window | ~4 MJ | 2.8 MJ (1.9 MJ until Phase 6) | Started at ≈ 11.5 s at full MGU-K power, as real; ≈ 17 s after Phase 6 |
+| Harvest per lap (store charge cap) | ~8.5 MJ, FIA may adjust per circuit | 6.0 MJ per 5 km, scaled by lap length (4.0 MJ until Phase 6) | Started at ≈ 24 s at full MGU-K power, as real; ≈ 36 s after Phase 6 |
 | Deployment taper | Full to ~290 km/h, zero by ~355 km/h | Full to 212 km/h, zero by 259 km/h | Real speeds × 0.73 (248 ÷ 340 km/h top speed) |
 | Manual Override | Within 1 s at a detection point: full power held to ~337 km/h, extra energy | Full power held to 246 km/h (still zero by 259 km/h), +0.25 MJ that lap | Same ratios |
 | MGU-K efficiency | ~95% | 0.95 each way | — |
@@ -243,6 +243,26 @@ Results:
 - Qualifying mode is the fastest lap and ends with an empty store.
 - Override arms only under its conditions.
 
+**Status (11 December 2026).** Built. Figures are on the Phase 6 energy budget (2.8 MJ store, 6 MJ harvest, 210 kW engine).
+- **How the maps are worked out** (`track.gd` `build_ers_maps`, at most about 0.45 s a circuit at session load):
+  - The lap is split into 8 m stretches. Each stretch's value is the time a joule of deployment saves there: (distance to the next braking point + 20 m) ÷ v³, from a quick simulated lap.
+  - Each mode has one price, found by bisection so its simulated lap ends with its planned store change: Harvest +0.5 MJ, Balanced level, Push −0.5 MJ (not below 20% of the store).
+  - The car deploys where value × 0.9 (the round-trip efficiency) beats the price, and super-clips where value is below price × 0.9. Between the two it does neither.
+  - Qualifying takes the price that gives the fastest lap from a full store. After the store first runs empty it uses a second price. From the last braking point to the line it deploys everything and harvests only under braking.
+- **The car follows its mode's planned store level through the lap.** The price is raised or lowered by how far the store is from that level, plus a slow correction for any lasting gap. Balanced aims at its plan from a half-full store, so it settles there from any start. Push never aims above Balanced, and Harvest never below it.
+- **Manual Override:**
+  - Detection points sit 150 m before the two longest active aero zones of 500 m or more. A circuit's longest zone always counts.
+  - Override arms within 1.0 s of the car ahead from lap 3, under green, outside yellow zones, in races and sprints only, and only once the leader is two laps past a restart.
+  - It ends where its zone ends, even past the line, and its extra harvest counts for the lap it ends in.
+- **Checks:**
+  - [tests/ers_maps.gd](../tests/ers_maps.gd) passes on all 25 circuits: Balanced ends level, Harvest fuller, Push emptier, and the mode laps are ordered Qualifying < Push < Balanced < Harvest.
+  - On the bigger store, a Qualifying lap can't empty 2.8 MJ at Monaco, Mexico or Austin, because braking puts back more than the straights can use. There the check is that it spends as much as a lap that deploys at every chance.
+  - [tests/hybrid_modes.gd](../tests/hybrid_modes.gd) checks all of Override's conditions. The Balanced store at the line stays within 5% over ten flying laps on Monza, Monaco, Suzuka, Las Vegas and Hungaroring.
+  - Driven flying laps from a full store: Monza Harvest 2:03.6, Balanced 1:57.2, Push 1:56.8, Qualifying 1:55.7 (ending with 0.008 MJ); Monaco 1:45.9, 1:42.9, 1:42.0 and 1:40.9 (ending with 0.002 MJ).
+- **Two findings:**
+  - At Monaco the store settles about 0.13 MJ below the plan's level. The test driver laps about 14% slower than the plan, so the store follows a different curve through the lap. It is steady from lap to lap.
+  - On worn tyres the car can't use the MGU-K's full drive, so the store settles higher (Monza: 1.14 MJ against 0.95 MJ on the 1.9 MJ store). It stays steady rather than drifting. The Balanced check runs with tyre wear off.
+
 ## Phase 6. Planning car and rivals
 
 1. Rework `track.gd`'s planning car:
@@ -265,6 +285,34 @@ Results:
 - `full_laps.gd`, `driving_regressions.gd`, `rival_mistakes.gd` and `pit_stops.gd` pass.
 - Rival race pace matches the player plan within today's tolerance.
 - Overtakes on straights still happen and are not one-sided.
+
+**Status (11 December 2026).** Built. It runs whenever the cars are hybrid: the Power unit race option from Phase 7, or the `RACER_HYBRID=1` environment variable for the test suite.
+- **Planning car** (`track.gd`):
+  - `drive_accel()` takes a station index. With it, the hybrid planning car drives with each 8 m stretch's power from the Balanced map: the engine plus the MGU-K with its taper, the engine alone, or the engine less 60 kW where it clips. It also uses Straight Mode drag in the aero zones.
+  - The lap estimates, the racing guide, the rivals' plans and the driving-school targets all follow it.
+  - Its top speed stays the engine-only car's. A top speed that changed along the lap acts as a speed limit, so the planned cars lifted mid-straight. The hybrid already reaches that speed in Straight Mode.
+- **Owner decision, 11 December 2026: tune the hybrid to within 3% of today's pace.**
+  - On the scaled real figures, the planning car was 1.4–5.4% slower (2.9% on average), and up to 6% in a driven race.
+  - Raising the harvest cap from 4 to 8 MJ changed nothing, because what the car can recover limits it first. Moving the taper changed nothing either.
+  - The engine went from 185 to 210 kW, the store from 1.9 to 2.8 MJ and the harvest cap from 4 to 6 MJ a reference lap.
+  - The planning car is now −0.2% to +2.6% against the engine-only car (+0.6% on average). Driven two-lap races: Monza +1.2–2.7%, Jeddah +0.6–3.5% across the six cars.
+  - The rest of the gap comes from fast bends outside the aero zones, where only the engine drives above the taper. ICE 215 kW barely moved it.
+- **Rivals** (`race.gd` `rival_energy`):
+  - They run Balanced, Harvest behind the safety car or VSC, and Qualifying in qualifying.
+  - Skill scales each stretch's value by up to e^±1.2 (Easy) down to e^±0.2 (Expert), so weaker rivals deploy and clip in worse places.
+  - In races they hold Boost while another car is within 6 m on a straight and their store is over 30%.
+  - They use Override as soon as they are offered it.
+- **Recalibration:**
+  - A rival with no qualifying time gets the planned lap × the ratio of the Qualifying map's lap to the Balanced map's.
+  - `RIVAL_LAP_FACTOR` stays 1.03: the hybrid's driven-to-planned ratio is about 1% higher, within the rivals' random variation.
+  - `car_handling.gd` is unchanged; it checks the engine-only car, and its output still matches the pre-hybrid baseline exactly.
+- **Gearbox fix.** Flat out, the hybrid's gearbox held a gear to the limiter on the way up but only changed down below 8,900 rpm in the lower gear. A car slowing in top gear after its store emptied stayed there, holding 200 km/h instead of 209.6. It now changes down when the lower gear gives 3% more drive below 9,200 rpm.
+- **Checks with every car hybrid:**
+  - Pass: `full_laps` (Monza, Monaco, Spa, Jeddah), `driving_regressions`, `rival_mistakes`, and every hybrid test (`power_unit`, `hybrid_harvest`, `hybrid_drive`, `active_aero`, `aero_zones`, `ers_maps`, `hybrid_fuel`, `hybrid_lap`, `hybrid_modes`).
+  - `pit_stops` passes with two exceptions:
+    - Baku's "no scenery stands in the pit lane" fails for the engine-only car too, and none of these changes touch scenery, so it was already failing at the last commit.
+    - The hybrid loses up to 0.9 s more per stop, because the lane's speed limit costs a faster car more. That put Portimão, the longest lane, at 32.2 s against the 32 s ceiling, so the ceiling is now 33 s.
+- **Overtakes still happen, but less often** in two-lap, six-car races (engine only → hybrid): Monza 2 → 2 place changes, Monaco 4 → 3, Spa 5 → 4, Jeddah 15 → 6. Whether they are one-sided is not measured yet.
 
 ## Phase 7. Player-facing pieces
 

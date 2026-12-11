@@ -4,11 +4,11 @@ const Teams := preload("res://src/data/team_grid.gd")
 const FILE := "user://driver.cfg"
 const Tyres := preload("res://src/car/tyres.gd")
 const CarSetup := preload("res://src/car/car_setup.gd")
-const DEFAULTS := {"sensitivity":1.0,"dead_zone":0.12,"engine":0.8,"radio_volume":0.8,"effects":0.8,"detail":1,"fullscreen":false,"steering_aid":true,"traction_aid":true,"abs":true,"stability_aid":true,"rival_skill":1,"laps":3,"start_tyre":Tyres.SOFT,"qualifying":false,"vibration":true,"camera":0,"weather":0,"time_of_day":0,"racing_line":2,"camera_shake":true,"name_tags":true,"ghost":true,"music":0.4,"team":0,"grid_size":6,"fps_counter":false,"frame_limit":0}
-const KEYS := {"gas":KEY_W,"brake":KEY_S,"left":KEY_A,"right":KEY_D,"restart":KEY_R,"recover":KEY_F,"camera":KEY_C,"pit":KEY_P,"radio":KEY_T}
+const DEFAULTS := {"sensitivity":1.0,"dead_zone":0.12,"engine":0.8,"radio_volume":0.8,"effects":0.8,"detail":1,"fullscreen":false,"steering_aid":true,"traction_aid":true,"abs":true,"stability_aid":true,"rival_skill":1,"laps":3,"start_tyre":Tyres.SOFT,"qualifying":false,"vibration":true,"camera":0,"weather":0,"time_of_day":0,"racing_line":2,"camera_shake":true,"name_tags":true,"ghost":true,"music":0.4,"team":0,"grid_size":6,"fps_counter":false,"frame_limit":0,"aero_aid":true,"hybrid":false}
+const KEYS := {"gas":KEY_W,"brake":KEY_S,"left":KEY_A,"right":KEY_D,"restart":KEY_R,"recover":KEY_F,"camera":KEY_C,"pit":KEY_P,"radio":KEY_T,"ers_mode":KEY_M,"boost":KEY_SPACE,"override":KEY_E,"aero":KEY_Q}
 # Axes are encoded above the controller button range, with direction in the low binary digit.
-const PADS := {"gas":111,"brake":109,"left":100,"right":101,"restart":JOY_BUTTON_X,"recover":JOY_BUTTON_Y,"camera":JOY_BUTTON_RIGHT_SHOULDER,"pit":JOY_BUTTON_LEFT_SHOULDER,"radio":JOY_BUTTON_RIGHT_STICK}
-const TITLES := {"gas":"Accelerate","brake":"Brake","left":"Steer left","right":"Steer right","restart":"Restart","recover":"Return to track","camera":"Change camera","radio":"Team radio","pit":"Pit stop"}
+const PADS := {"gas":111,"brake":109,"left":100,"right":101,"restart":JOY_BUTTON_X,"recover":JOY_BUTTON_Y,"camera":JOY_BUTTON_RIGHT_SHOULDER,"pit":JOY_BUTTON_LEFT_SHOULDER,"radio":JOY_BUTTON_RIGHT_STICK,"ers_mode":JOY_BUTTON_DPAD_RIGHT,"boost":JOY_BUTTON_A,"override":JOY_BUTTON_B,"aero":JOY_BUTTON_LEFT_STICK}
+const TITLES := {"gas":"Accelerate","brake":"Brake","left":"Steer left","right":"Steer right","restart":"Restart","recover":"Return to track","camera":"Change camera","radio":"Team radio","pit":"Pit stop","ers_mode":"Energy mode","boost":"Boost (hold)","override":"Manual Override","aero":"Straight Mode"}
 const ARROWS := {"gas":KEY_UP,"brake":KEY_DOWN,"left":KEY_LEFT,"right":KEY_RIGHT}
 const SKILL_NAMES := ["Easy","Medium","Hard","Expert"]
 const LAP_CHOICES := [1,2,3,5,8]
@@ -83,7 +83,7 @@ var _binding_cache := {}
 var _io_mutex := Mutex.new()
 var _pending_tasks: Array[int] = []
 
-const PAD_NAMES := {JOY_BUTTON_RIGHT_STICK:"Right stick click",JOY_BUTTON_A:"A",JOY_BUTTON_B:"B",JOY_BUTTON_X:"X",JOY_BUTTON_Y:"Y",JOY_BUTTON_LEFT_SHOULDER:"Left bumper",JOY_BUTTON_RIGHT_SHOULDER:"Right bumper",100:"Left stick ←",101:"Left stick →",109:"Left trigger",111:"Right trigger"}
+const PAD_NAMES := {JOY_BUTTON_RIGHT_STICK:"Right stick click",JOY_BUTTON_A:"A",JOY_BUTTON_B:"B",JOY_BUTTON_X:"X",JOY_BUTTON_Y:"Y",JOY_BUTTON_LEFT_SHOULDER:"Left bumper",JOY_BUTTON_LEFT_STICK:"Left stick click",JOY_BUTTON_DPAD_UP:"D-pad ↑",JOY_BUTTON_DPAD_DOWN:"D-pad ↓",JOY_BUTTON_DPAD_LEFT:"D-pad ←",JOY_BUTTON_DPAD_RIGHT:"D-pad →",JOY_BUTTON_RIGHT_SHOULDER:"Right bumper",100:"Left stick ←",101:"Left stick →",109:"Left trigger",111:"Right trigger"}
 
 func _reap_completed_io() -> void:
 	if _pending_tasks.is_empty(): return
@@ -134,14 +134,15 @@ func load_driver() -> void:
 			"team": options[key] = clampi(value,0,Teams.NAMES.size()-1)
 			"grid_size": options[key] = clampi(value,2,Teams.NAMES.size())
 			"music": options[key] = clampf(value,0,1)
-			"fullscreen","steering_aid","traction_aid","abs","stability_aid","qualifying","vibration","camera_shake","name_tags","ghost","fps_counter": options[key] = value
+			"fullscreen","steering_aid","traction_aid","abs","stability_aid","qualifying","vibration","camera_shake","name_tags","ghost","fps_counter","aero_aid","hybrid": options[key] = value
 	for group in ["keys","pads"]:
 		var defaults: Dictionary = KEYS if group=="keys" else PADS
 		var loaded := {}
 		for action in defaults:
 			var value: Variant = cfg.get_value(group,action,defaults[action])
-			# An older profile may already use the radio default for driving.
-			if action=="radio" and not cfg.has_section_key(group,action) and loaded.values().has(value):
+			# An older profile may already use a newer action's default for another action: the newer
+			# action takes the first free key or button instead.
+			if not cfg.has_section_key(group,action) and loaded.values().has(value):
 				var candidates := range(KEY_A,KEY_Z+1) if group=="keys" else range(JOY_BUTTON_MAX)
 				for candidate: int in candidates:
 					if allowed(group,candidate) and not loaded.values().has(candidate):

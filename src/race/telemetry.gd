@@ -7,9 +7,13 @@ extends RefCounted
 # air drag lost to a car ahead, and aero_front as the front share of the downforce.
 const BIN := 2.0
 const CHANNELS := ["speed","throttle","brake","steer","gear","rpm","lateral_g","long_g","slide","tow","aero_front"]
-# ALL_CHANNELS adds lane, though older saved laps lack it: the car's offset from the centreline
-# in metres (positive right), which the Time Trial ghost drives along.
-const ALL_CHANNELS := ["speed","throttle","brake","steer","gear","rpm","lateral_g","long_g","slide","tow","aero_front","lane"]
+# ALL_CHANNELS adds channels older saved laps lack, so a lap is valid without them: lane, the car's
+# offset from the centreline in metres (positive right), which the Time Trial ghost drives along;
+# and the 2026 hybrid's: ers_kw, the MGU-K's power in kW (positive deploying, negative
+# harvesting), store_mj, the energy in the store in MJ, ice_kw, the engine's power in kW,
+# fuel_flow, the fuel burnt in kg an hour, and aero_flap, the active aero flaps from 0 (Corner
+# Mode) to 1 (Straight Mode). Without the hybrid, ers_kw and store_mj are 0.
+const ALL_CHANNELS := ["speed","throttle","brake","steer","gear","rpm","lateral_g","long_g","slide","tow","aero_front","lane","ers_kw","store_mj","ice_kw","fuel_flow","aero_flap"]
 const G := 9.81
 # The lap being recorded, its number, and the session's best clean lap.
 var lap := {}
@@ -63,7 +67,9 @@ func record(car: Node, distance: float, before: float, length_m := INF) -> void:
 	for i in range(4): slide = maxf(slide,car.wheel_slide[i])
 	var now := {"speed":car.speed,"throttle":car.gas,"brake":car.brake_pedal,"steer":car.wheel_angle,
 		"gear":float(car.gear),"rpm":car.rpm,"lateral_g":car.lateral_accel/G,"long_g":car.long_accel/G,
-		"slide":slide,"tow":car.tow,"aero_front":car.aero_front,"lane":car.lane}
+		"slide":slide,"tow":car.tow,"aero_front":car.aero_front,"lane":car.lane,
+		"ers_kw":car.ers_power/1000.0,"store_mj":car.power_unit.stored/1e6 if car.power_unit else 0.0,
+		"ice_kw":car.ice_power/1000.0,"fuel_flow":car.fuel_flow()*3600.0,"aero_flap":car.flap}
 	var count := samples(lap)
 	while count*BIN<=distance and count*BIN<length_m:
 		var share := 1.0

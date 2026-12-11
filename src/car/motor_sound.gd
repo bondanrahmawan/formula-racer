@@ -92,6 +92,22 @@ static func turbo_sample() -> AudioStreamWAV:
 		raw[i] = 0.32*whistle+0.75*(white-air)
 	return loop_from(raw,fade,0.72)
 
+# The MGU-K: an electric motor's whine, a few clean harmonics with a faint inverter hiss. Every
+# tone fits a whole number of cycles in the loop, so it loops without a click.
+static func mgu_sample() -> AudioStreamWAV:
+	var raw := PackedFloat32Array()
+	var fade := RATE/5
+	raw.resize(RATE*2+fade)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 811
+	var hiss := 0.0
+	for i in range(raw.size()):
+		var t := float(i)/RATE
+		var white := rng.randf_range(-1,1)
+		hiss = lerpf(hiss,white,0.6)
+		raw[i] = 0.55*sin(TAU*420.0*t)+0.22*sin(TAU*840.0*t+0.4)+0.12*sin(TAU*1260.0*t+1.1)+0.08*(white-hiss)
+	return loop_from(raw,fade,0.6)
+
 static func road_sample() -> AudioStreamWAV:
 	var raw := PackedFloat32Array()
 	var fade := RATE/4

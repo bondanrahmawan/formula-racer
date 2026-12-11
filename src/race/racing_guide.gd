@@ -14,6 +14,12 @@ const VISIBILITY_END := 225.0
 const FADE_NEAR := 45.0
 const FADE_FAR := 150.0
 const CHEVRON_HALF_WIDTH := 0.54
+# With active aero, a bar across the line where each zone starts (blue) and ends (white), AERO_MARK
+# steps long and AERO_HALF_WIDTH either side of the line.
+const AERO_START := Color(0.35,0.72,1.0,0.72)
+const AERO_END := Color(0.92,0.95,1.0,0.62)
+const AERO_MARK := 2
+const AERO_HALF_WIDTH := 0.95
 # Plan kinds per 2 m step: 0 accelerate, 1 corner, 2 brake.
 var kinds := PackedByteArray()
 var reached := PackedFloat32Array()
@@ -42,7 +48,7 @@ static func reached_speeds(track: Track, plan: PackedFloat32Array) -> PackedFloa
 	reached.resize(n)
 	for lap in range(2):
 		for i in range(n):
-			var drive := track.drive_accel(v,track.tail_at(i))-track.climb(i)
+			var drive := track.drive_accel(v,track.tail_at(i),i)-track.climb(i)
 			v = minf(plan[i],sqrt(v*v+2.0*maxf(drive,0.0)*track.line_length[i]))
 			reached[i] = v
 	return reached
@@ -61,9 +67,19 @@ static func classify_speeds(track: Track, speeds: PackedFloat32Array) -> PackedB
 		else: result[i] = 0
 	return result
 
-func build(track: Track, plan: PackedFloat32Array, style: int) -> void:
+func build(track: Track, plan: PackedFloat32Array, style: int, aero := false) -> void:
 	reached = reached_speeds(track,plan)
 	kinds = classify_speeds(track,reached)
+	# Steps that mark an active aero zone's start or end, and their colours.
+	var marks := {}
+	var zones := track.aero_zones
+	if aero and zones.size()==kinds.size():
+		var n := zones.size()
+		for i in range(n):
+			if zones[i]==1 and zones[(i-1+n)%n]==0:
+				for k in range(AERO_MARK): marks[(i+k)%n] = AERO_START
+			if zones[i]==1 and zones[(i+1)%n]==0:
+				for k in range(AERO_MARK): marks[(i-k+n)%n] = AERO_END
 	for child in get_children():
 		remove_child(child)
 		child.free()
@@ -79,16 +95,20 @@ func build(track: Track, plan: PackedFloat32Array, style: int) -> void:
 	var lift := Vector3.UP*HEIGHT
 	for i in range(kinds.size()):
 		var kind := kinds[i]
-		if style==1 and kind==0: continue
+		var marked := marks.has(i)
+		if style==1 and kind==0 and not marked: continue
 		var color := ACCELERATE
 		if kind==1: color = CORNER
 		elif kind==2: color = BRAKE
+		if marked:
+			color = marks[i]
+			kind = 0
 		var s := i*Track.STEP
 		var here := track.line[i]
 		var next := track.line[(i+1)%track.line.size()]
 		# A braking step is a wider quad; the shader draws a chevron pointing up-track in it and
 		# leaves daylight before the next one.
-		var half_width := CHEVRON_HALF_WIDTH if kind==2 else WIDTH*0.5
+		var half_width := CHEVRON_HALF_WIDTH if kind==2 else (AERO_HALF_WIDTH if marked else WIDTH*0.5)
 		var a := track.road(s,here-half_width)+lift
 		var b := track.road(s,here+half_width)+lift
 		var c := track.road(s+Track.STEP,next-half_width)+lift

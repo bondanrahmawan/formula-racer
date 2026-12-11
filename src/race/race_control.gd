@@ -72,6 +72,9 @@ var sc_lane := 0.0
 var sc_gone := false
 var sc_entering := false
 var green_lap := 0
+# The leader's lap when racing last resumed after a safety car or VSC (Manual Override waits
+# two laps after it).
+var restart_lap := -100
 var passed_sc: Dictionary = {}
 var previous_s := PackedFloat32Array()
 var rng := RandomNumberGenerator.new()
@@ -161,6 +164,7 @@ func reset() -> void:
 	sc_entering = false
 	passed_sc.clear()
 	previous_s.clear()
+	restart_lap = -100
 	vsc_delta = VSC_DELTA_START
 	vsc_penalised = false
 	hide_safety_car()
@@ -390,6 +394,8 @@ func update_flags(dt: float) -> void:
 
 func go_green() -> void:
 	state = GREEN
+	var first := leader()
+	restart_lap = race.clocks[first].lap if first>=0 else 0
 	ending = false
 	hide_safety_car()
 	race.notify_driver("GREEN FLAG · racing resumes")

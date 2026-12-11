@@ -37,6 +37,8 @@ func begin() -> void:
 	race.hybrid_cars = true
 	race.profile.persist = false
 	race.profile.options = Profile.DEFAULTS.duplicate()
+	# Every session starts with the hybrid from the Power unit option.
+	race.profile.options.hybrid = true
 	race.profile.options.grid_size = 1
 	race.profile.options.laps = LAPS
 	race.profile.options.engine = 0.0

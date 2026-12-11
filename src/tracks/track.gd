@@ -396,13 +396,44 @@ func top_speed_at(s: float) -> float:
 # Deceleration in m/s² from air drag and the car's other speed-dependent losses. tail_wind is
 # the wind along the direction of travel: the air drag follows the car's speed through the air.
 # A crosswind adds under 1% to that speed at racing speeds and is left out.
-func air_drag(speed: float, tail_wind := 0.0) -> float:
+func air_drag(speed: float, tail_wind := 0.0, straight_mode := false) -> float:
 	var air := speed-tail_wind
-	return (speed*CarModel.DRAG_LINEAR+CarModel.DRAG_SQUARE*drag_scale*air_density*air*absf(air))/CAR_MASS
+	var flaps := CarModel.STRAIGHT_DRAG if straight_mode else 1.0
+	return (speed*CarModel.DRAG_LINEAR+CarModel.DRAG_SQUARE*drag_scale*air_density*flaps*air*absf(air))/CAR_MASS
 
-# The car's net acceleration on the throttle at a speed, in m/s², on level road.
-func drive_accel(speed: float, tail_wind := 0.0) -> float:
+# The car's net acceleration on the throttle at a speed, in m/s², on level road. Given a station
+# index i, the hybrid planning car (hybrid_plan) drives with that stretch's power from the
+# Balanced deployment map and Straight Mode drag in the active aero zones.
+func drive_accel(speed: float, tail_wind := 0.0, i := -1) -> float:
+	if hybrid_plan and i>=0 and not ers_drive.is_empty():
+		var power := hybrid_power(i,speed)*CarModel.DRIVELINE_EFFICIENCY
+		return minf(CAR_DRIVE_ACCEL,power*drive_pull/(CAR_MASS*maxf(speed,1.0)))-air_drag(speed,tail_wind,straight_at(i))
 	return minf(CAR_DRIVE_ACCEL,CAR_DRIVE_POWER*drive_pull/(CAR_MASS*maxf(speed,1.0)))-air_drag(speed,tail_wind)
+
+# The hybrid planning car (Phase 6), on when every car is a hybrid: it drives with the engine plus
+# what the Balanced map does at each stretch flat out (deploy with the taper, clip, or neither),
+# with Straight Mode drag in the active aero zones. Its top speed stays the engine-only car's:
+# Straight Mode was tuned so the hybrid reaches it (247.3 against 248.8 km/h), and a top speed
+# that changed along the lap would act as a limit and make the cars lift where it drops (the
+# planner's top is a speed limit). Cornering and braking stay on Corner Mode. ers_drive holds
+# the Balanced map's choice per stretch: 2 deploy, 1 neither, 0 clip.
+var hybrid_plan := false
+var ers_drive := PackedByteArray()
+
+func set_hybrid_plan(on: bool) -> void:
+	if on and ers_price.is_empty(): build_ers_maps()
+	hybrid_plan = on
+
+# Power at the crankshaft in watts the hybrid planning car drives with at station index i.
+func hybrid_power(i: int, speed: float) -> float:
+	var PowerUnit = CarModel.PowerUnit
+	var choice := ers_drive[mini(i/ERS_STRIDE,ers_drive.size()-1)]
+	if choice==2: return PowerUnit.ICE_POWER+PowerUnit.K_POWER*clampf((PowerUnit.TAPER_ZERO-speed)/(PowerUnit.TAPER_ZERO-PowerUnit.TAPER_FULL),0.0,1.0)
+	if choice==0: return PowerUnit.ICE_POWER-CarModel.CLIP_POWER
+	return PowerUnit.ICE_POWER
+
+func straight_at(i: int) -> bool:
+	return not aero_zones.is_empty() and aero_zones[i%aero_zones.size()]==1
 
 # Active aero zones (2026 Straight Mode): stretches where a car may open its wing flaps for less
 # drag, worked out once a session from the racing line and the circuit's usual setup. A station
@@ -419,6 +450,9 @@ const AERO_ZONE_BRAKING := 0.15
 var aero_zones := PackedByteArray()
 
 func build_aero_zones() -> void:
+	# The deployment maps use the zones, so they are worked out again after them.
+	ers_price.clear()
+	ers_drive.clear()
 	var plan := speed_plan(1.0,1.0)
 	var n := plan.size()
 	aero_zones.resize(n)
@@ -452,6 +486,319 @@ func build_aero_zones() -> void:
 			run.clear()
 			run_length = 0.0
 
+# Deployment maps (2026 energy management), worked out once a session from the racing line, the
+# circuit's usual setup and Straight Mode drag in the active aero zones. A quick lap of the
+# planning car, ERS_STRIDE stations at a time, gives each stretch a value: the time a joule buys
+# there, (metres to the next braking point + ERS_RUN_ON) / speed³ (a joule's extra speed lasts
+# until the car brakes, and is worth most where the car is slow). Each mode has a price: flat out,
+# the MGU-K deploys where the value beats the price and harvests (super-clips) where it falls
+# below it, both after their losses, so it spends where energy buys most time and clips at the
+# ends of straights where it costs least. The price is found by bisection so the lap ends with the
+# mode's change in the store: ERS_MODE_CHANGE joules from half full (Qualifying: from full to
+# empty). Each mode also keeps the store's planned change since the line along the lap, which the
+# car follows (car.gd ers_choice), so modelling errors do not add up from lap to lap.
+const ERS_STRIDE := 4
+const ERS_RUN_ON := 20.0
+const ERS_MODE_CHANGE := [0.5e6,0.0,-0.5e6,0.0]
+# Push spends down to this share of the store and no further.
+const ERS_PUSH_FLOOR := 0.2
+const ERS_BISECTIONS := 30
+# The value of each stretch, the price of each mode, each mode's planned change in the store
+# since the line (per stretch, in joules) and its simulated lap time. Empty until built.
+var ers_value := PackedFloat32Array()
+var ers_price := PackedFloat32Array()
+var ers_change: Array[PackedFloat32Array] = []
+var ers_lap := PackedFloat32Array()
+# Each mode's price from ers_split stretches past the line (in lap order) to the line: on a
+# Qualifying lap, once the store has run empty, the rest of the lap is priced on its own so the
+# energy harvested after that is spent by the line. Other modes keep one price.
+var ers_late_price := PackedFloat32Array()
+var ers_split := PackedInt32Array()
+# Manual Override: (detection station, straight's start, straight's end) in metres for the longest
+# straights, at most OVERRIDE_POINTS of them, each at least OVERRIDE_STRAIGHT metres long (the
+# longest counts whatever its length). The detection point lies OVERRIDE_DETECT metres before
+# the straight starts.
+const OVERRIDE_POINTS := 2
+const OVERRIDE_STRAIGHT := 500.0
+const OVERRIDE_DETECT := 150.0
+var override_points: Array[Vector3] = []
+# The quick lap's stretches: length, speed limit, tail wind, slope, drag factor.
+var ers_length := PackedFloat32Array()
+var ers_limit := PackedFloat32Array()
+var ers_tail := PackedFloat32Array()
+var ers_climb := PackedFloat32Array()
+var ers_drag := PackedFloat32Array()
+var ers_entry := 0.0
+# On a Qualifying lap the MGU-K spends what is left from the lap's last braking point to the line,
+# whatever the price: ers_dump_from is that stretch's place in lap order from the line.
+var ers_dump_from := 0
+# 1 for each stretch where the latest quick lap braked.
+var ers_braking := PackedByteArray()
+
+func build_ers_maps() -> void:
+	var PowerUnit = CarModel.PowerUnit
+	if aero_zones.is_empty(): build_aero_zones()
+	var plan := speed_plan(1.0,1.0)
+	var n := plan.size()
+	var blocks := ceili(float(n)/ERS_STRIDE)
+	ers_length.resize(blocks)
+	ers_length.fill(0.0)
+	ers_limit.resize(blocks)
+	ers_limit.fill(INF)
+	ers_tail.resize(blocks)
+	ers_tail.fill(0.0)
+	ers_climb.resize(blocks)
+	ers_climb.fill(0.0)
+	ers_drag.resize(blocks)
+	ers_drag.fill(0.0)
+	for i in range(n):
+		var b := i/ERS_STRIDE
+		var share := 1.0/mini(ERS_STRIDE,n-b*ERS_STRIDE)
+		ers_length[b] += line_length[i]
+		ers_limit[b] = minf(ers_limit[b],plan[i])
+		ers_tail[b] += tail_at(i)*share
+		ers_climb[b] += climb(i)*share
+		ers_drag[b] += (CarModel.STRAIGHT_DRAG if aero_zones[i]==1 else 1.0)*share
+	var power_unit = PowerUnit.new()
+	power_unit.configure(length_m)
+	var window: float = PowerUnit.STORE_WINDOW
+	ers_entry = plan[floori(LINE/STEP)%n]
+	ers_value.resize(blocks)
+	ers_change.clear()
+	ers_price.resize(PowerUnit.Mode.size())
+	ers_lap.resize(PowerUnit.Mode.size())
+	ers_late_price.resize(PowerUnit.Mode.size())
+	ers_split.resize(PowerUnit.Mode.size())
+	ers_split.fill(1<<30)
+	# Values from a lap without the hybrid's help, then again from a Balanced lap.
+	var speeds := PackedFloat32Array()
+	speeds.resize(blocks)
+	var unused := PackedFloat32Array()
+	unused.resize(blocks)
+	ers_run(-1.0,window*0.5,power_unit,unused,speeds)
+	for pass_number in range(2):
+		set_ers_values(speeds)
+		var price := ers_solve(window*0.5,window*0.5,power_unit)
+		ers_run(price,window*0.5,power_unit,unused,speeds)
+	for mode in range(PowerUnit.Mode.size()):
+		var start := window if mode==PowerUnit.Mode.QUALIFYING else window*0.5
+		var end := window*0.01 if mode==PowerUnit.Mode.QUALIFYING else start+float(ERS_MODE_CHANGE[mode])
+		if mode==PowerUnit.Mode.PUSH: end = maxf(end,window*ERS_PUSH_FLOOR)
+		if mode==PowerUnit.Mode.QUALIFYING: ers_price[mode] = ers_fastest(start,power_unit)
+		else: ers_price[mode] = ers_solve(start,end,power_unit)
+		ers_late_price[mode] = ers_price[mode]
+		if mode==PowerUnit.Mode.QUALIFYING: ers_price_late(mode,start,end,power_unit)
+		var change := PackedFloat32Array()
+		change.resize(blocks)
+		var result := ers_run(ers_price[mode],start,power_unit,change,speeds,mode==PowerUnit.Mode.QUALIFYING,ers_late_price[mode],ers_split[mode])
+		ers_lap[mode] = result.x
+		ers_change.append(change)
+	# The Balanced map's choice per stretch, for the hybrid planning car.
+	var through: float = PowerUnit.K_EFFICIENCY*PowerUnit.STORE_EFFICIENCY
+	var balanced: float = ers_price[PowerUnit.Mode.BALANCED]
+	ers_drive.resize(blocks)
+	for b in range(blocks):
+		ers_drive[b] = 2 if ers_value[b]*through>balanced else (0 if ers_value[b]<balanced*through else 1)
+	build_override_points()
+
+# Each stretch's value from the speeds along a lap: metres to the next braking point, plus
+# ERS_RUN_ON, over speed cubed. A stretch where the car brakes starts a new run.
+func set_ers_values(speeds: PackedFloat32Array) -> void:
+	var blocks := speeds.size()
+	var first := floori(LINE/STEP)/ERS_STRIDE
+	ers_dump_from = 0
+	for k in range(blocks):
+		var b := (first+k)%blocks
+		if ers_braking[b]==1: ers_dump_from = k+1
+	var run := 0.0
+	for k in range(blocks*2-1,-1,-1):
+		var b := k%blocks
+		run = 0.0 if ers_braking[b]==1 else run+ers_length[b]
+		ers_value[b] = (run+ERS_RUN_ON)/pow(maxf(speeds[b],10.0),3.0)
+# Qualifying's price: the one that gives the fastest lap from a store of start joules, whatever is
+# left at the end (a full store cannot take the first braking zones' energy, so emptying it
+# exactly is not always fastest). Searched over the same range as ers_solve, then refined.
+func ers_fastest(start: float, power_unit) -> float:
+	var unused := PackedFloat32Array()
+	unused.resize(ers_value.size())
+	var entry := ers_entry
+	var best := 0.0
+	var best_time := INF
+	var step := (log(1.0)-log(1e-9))/24.0
+	var centre := (log(1.0)+log(1e-9))*0.5
+	var span := 12
+	for round in range(3):
+		for k in range(-span,span+1):
+			var candidate := centre+k*step
+			ers_entry = entry
+			var time := ers_run(exp(candidate),start,power_unit,unused,unused,true).x
+			if time<best_time:
+				best_time = time
+				best = candidate
+		centre = best
+		step /= 6.0
+		span = 4
+	ers_entry = entry
+	return exp(best)
+
+# Prices the rest of a Qualifying lap after the store last runs empty, so the lap ends with end
+# joules: the store's limit splits the lap, and each part can have its own price.
+func ers_price_late(mode: int, start: float, end: float, power_unit) -> void:
+	var blocks := ers_value.size()
+	var change := PackedFloat32Array()
+	change.resize(blocks)
+	var unused := PackedFloat32Array()
+	unused.resize(blocks)
+	var entry := ers_entry
+	var result := ers_run(ers_price[mode],start,power_unit,change,unused,true)
+	if result.y<=end*2.0:
+		ers_entry = entry
+		return
+	var first := floori(LINE/STEP)/ERS_STRIDE
+	var split := -1
+	for k in range(blocks):
+		if start+change[(first+k)%blocks]<=1.0: split = k+1
+	if split<0 or split>=blocks:
+		ers_entry = entry
+		return
+	var low := log(1e-9)
+	var high := log(ers_price[mode])
+	for k in range(ERS_BISECTIONS):
+		var middle := (low+high)*0.5
+		ers_entry = entry
+		if ers_run(ers_price[mode],start,power_unit,unused,unused,true,exp(middle),split).y<end: low = middle
+		else: high = middle
+	ers_entry = entry
+	ers_late_price[mode] = exp((low+high)*0.5)
+	ers_split[mode] = split
+
+# The price for which a lap that starts with start joules in the store ends with end joules.
+# A higher price deploys less and clips more, so the store ends fuller.
+func ers_solve(start: float, end: float, power_unit) -> float:
+	var low := log(1e-9)
+	var high := log(1.0)
+	var unused := PackedFloat32Array()
+	unused.resize(ers_value.size())
+	var entry := ers_entry
+	for k in range(ERS_BISECTIONS):
+		var middle := (low+high)*0.5
+		ers_entry = entry
+		if ers_run(exp(middle),start,power_unit,unused,unused).y<end: low = middle
+		else: high = middle
+	ers_entry = entry
+	return exp((low+high)*0.5)
+
+# One lap of the planning car from the line with the hybrid following a price (below zero: no
+# hybrid), the store starting at start joules. Fills change with the store's change since the line
+# at the end of each stretch and speeds with the speed entering it. Returns (lap time, store at
+# the end, speed at the end). The next lap starts at that speed.
+func ers_run(early_price: float, start: float, power_unit, change: PackedFloat32Array, speeds: PackedFloat32Array, dump := false, late_price := -1.0, split := 1<<30) -> Vector3:
+	var PowerUnit = CarModel.PowerUnit
+	var blocks := ers_length.size()
+	var through: float = PowerUnit.K_EFFICIENCY*PowerUnit.STORE_EFFICIENCY
+	var window: float = PowerUnit.STORE_WINDOW
+	var driveline: float = CarModel.DRIVELINE_EFFICIENCY
+	var rear: float = 1.0-CarModel.BRAKE_FRONT_SHARE
+	var first := floori(LINE/STEP)/ERS_STRIDE
+	var soc := start
+	var harvested := 0.0
+	var time := 0.0
+	if ers_braking.size()!=blocks: ers_braking.resize(blocks)
+	var v := ers_entry
+	for k in range(blocks):
+		var b := (first+k)%blocks
+		speeds[b] = v
+		var price := late_price if k>=split else early_price
+		ers_braking[b] = 0
+		var length := ers_length[b]
+		var limit := ers_limit[b]
+		var air := maxf(v-ers_tail[b],0.0)
+		var resist := (v*CarModel.DRAG_LINEAR+CarModel.DRAG_SQUARE*drag_scale*air_density*ers_drag[b]*air*air)/CAR_MASS+ers_climb[b]
+		var room := minf(window-soc,power_unit.harvest_cap-harvested)
+		var gained := 0.0
+		var after := 0.0
+		if limit<v-0.01:
+			# Braking: the MGU-K takes the rear axle's share of the kinetic energy, up to its power.
+			after = limit
+			ers_braking[b] = 1
+			var spent := length*2.0/(v+after)
+			gained = minf(rear*0.5*CAR_MASS*(v*v-after*after),PowerUnit.K_POWER*spent)*through
+		else:
+			var ice: float = PowerUnit.ICE_POWER*driveline*drive_pull
+			var free := minf(CAR_DRIVE_ACCEL,ice/(CAR_MASS*maxf(v,1.0)))-resist
+			if sqrt(maxf(v*v+2.0*free*length,0.0))>=limit:
+				# Held at the limit at part throttle: the engine runs at full load and the MGU-K stores
+				# what the road does not need. Not on a Qualifying lap's run to the line, where the
+				# energy could not be spent.
+				after = limit
+				var spent := length*2.0/(v+after)
+				var need := maxf(resist*CAR_MASS*v/(driveline*drive_pull),0.0)
+				if not (dump and k>=ers_dump_from): gained = minf(PowerUnit.K_POWER,maxf(PowerUnit.ICE_POWER-need,0.0))*spent*through
+			else:
+				var k_power := 0.0
+				if price>=0.0:
+					if (ers_value[b]*through>price or (dump and k>=ers_dump_from)) and soc>0.0:
+						k_power = PowerUnit.K_POWER*power_unit.taper(v)
+						# Past the tyres' grip the extra power is not used.
+						k_power = clampf(CAR_DRIVE_ACCEL*CAR_MASS*maxf(v,1.0)/(driveline*drive_pull)-PowerUnit.ICE_POWER,0.0,k_power)
+					elif ers_value[b]<price*through and room>0.0 and not (dump and k>=ers_dump_from):
+						k_power = -CarModel.CLIP_POWER
+				var push := minf(CAR_DRIVE_ACCEL,(PowerUnit.ICE_POWER+k_power)*driveline*drive_pull/(CAR_MASS*maxf(v,1.0)))-resist
+				after = minf(limit,sqrt(maxf(v*v+2.0*push*length,1.0)))
+				var spent := length*2.0/(v+after)
+				if k_power>0.0: soc = maxf(soc-k_power*spent/through,0.0)
+				else: gained = -k_power*spent*through
+		gained = minf(gained,maxf(room,0.0))
+		soc += gained
+		harvested += gained
+		time += length*2.0/maxf(v+after,0.5)
+		change[b] = soc-start
+		v = after
+	ers_entry = v
+	return Vector3(time,soc,v)
+
+# The stretch of the deployment maps at a station in metres.
+func ers_block(s: float) -> int:
+	return mini(floori(fposmod(s,length_m)/STEP)/ERS_STRIDE,ers_value.size()-1)
+
+# The value of deploying at station s (below zero when there are no maps).
+func ers_value_at(s: float) -> float:
+	if ers_value.is_empty(): return -1.0
+	return ers_value[ers_block(s)]
+
+# A mode's planned change in the store since the line, at station s, in joules.
+func ers_change_at(mode: int, s: float) -> float:
+	if ers_change.is_empty(): return 0.0
+	return ers_change[mode][ers_block(s)]
+
+# A mode's price at station s (below zero when there are no maps).
+func ers_price_at(mode: int, s: float) -> float:
+	if ers_price.is_empty(): return -1.0
+	var blocks := ers_value.size()
+	var k := (ers_block(s)-floori(LINE/STEP)/ERS_STRIDE+blocks)%blocks
+	return ers_late_price[mode] if k>=ers_split[mode] else ers_price[mode]
+
+# Whether station s lies on the run from the lap's last braking point to the line.
+func ers_dump_at(s: float) -> bool:
+	if ers_value.is_empty(): return false
+	var blocks := ers_value.size()
+	return (ers_block(s)-floori(LINE/STEP)/ERS_STRIDE+blocks)%blocks>=ers_dump_from
+
+# A mode's planned change in the store over a whole lap from the line, in joules.
+func ers_lap_change(mode: int) -> float:
+	if ers_change.is_empty(): return 0.0
+	var blocks := ers_value.size()
+	return ers_change[mode][(floori(LINE/STEP)/ERS_STRIDE+blocks-1)%blocks]
+
+func build_override_points() -> void:
+	override_points.clear()
+	var zones := aero_zone_list()
+	zones.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.y-a.x>b.y-b.x)
+	for zone in zones:
+		if override_points.size()>=OVERRIDE_POINTS: break
+		if zone.y-zone.x<OVERRIDE_STRAIGHT and not override_points.is_empty(): break
+		override_points.append(Vector3(fposmod(zone.x-OVERRIDE_DETECT,length_m),fposmod(zone.x,length_m),fposmod(zone.y,length_m)))
+
 # Fuel in kilograms the hybrid burns on one flying lap that follows a plan. Its engine runs at
 # full load whenever the driver is on the throttle (the MGU-K stores what the road does not
 # need), so the fuel follows the time on the throttle: everywhere the car does not slow. The
@@ -471,7 +818,7 @@ func hybrid_fuel_per_lap(plan: PackedFloat32Array) -> float:
 		for i in range(n):
 			var k: float = PowerUnit.K_POWER*power_unit.taper(v) if left>0.0 else 0.0
 			var wheel_power: float = (PowerUnit.ICE_POWER+k)*CarModel.DRIVELINE_EFFICIENCY
-			var push := minf(CAR_DRIVE_ACCEL,wheel_power*drive_pull/(CAR_MASS*maxf(v,1.0)))-air_drag(v,tail_at(i))-climb(i)
+			var push := minf(CAR_DRIVE_ACCEL,wheel_power*drive_pull/(CAR_MASS*maxf(v,1.0)))-air_drag(v,tail_at(i),straight_at(i))-climb(i)
 			var after := minf(plan[i],sqrt(v*v+2.0*maxf(push,0.0)*line_length[i]))
 			if after>=v-0.01:
 				var spent := line_length[i]*2.0/maxf(v+after,0.5)
@@ -609,7 +956,7 @@ func estimate_run(plan: PackedFloat32Array, from_s: float, distance: float, star
 	var i := floori(fposmod(from_s,length_m)/STEP)
 	for step in range(ceili(distance/STEP)):
 		var j := (i+step)%n
-		var drive := drive_accel(v,tail_at(j))-climb(j)
+		var drive := drive_accel(v,tail_at(j),j)-climb(j)
 		var after := minf(plan[(j+1)%n],sqrt(v*v+2.0*maxf(drive,0.0)*line_length[j]))
 		seconds += line_length[j]*2.0/maxf(v+after,0.5)
 		v = after
@@ -643,7 +990,7 @@ func estimate_plan(plan: PackedFloat32Array, lengths: PackedFloat32Array) -> flo
 	reached.resize(n)
 	for lap in range(2):
 		for i in range(n):
-			var drive := drive_accel(v,tail_at(i))-climb(i)
+			var drive := drive_accel(v,tail_at(i),i)-climb(i)
 			v = minf(plan[i],sqrt(v*v+2.0*maxf(drive,0.0)*lengths[i]))
 			reached[i] = v
 	var seconds := 0.0

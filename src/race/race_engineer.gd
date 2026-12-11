@@ -3,9 +3,16 @@ extends PanelContainer
 const Tyres := preload("res://src/car/tyres.gd")
 const Track := preload("res://src/tracks/track.gd")
 const Flags := preload("res://src/race/race_control.gd")
-const QUESTIONS := ["Gap ahead", "Gap behind", "Tyre condition", "Weather and grip", "Check the car", "Can these tyres finish?", "Where am I losing time?", "Where would I rejoin?", "Should I box?", "Pit orders"]
+const PowerUnit := preload("res://src/car/power_unit.gd")
+const QUESTIONS := ["Gap ahead", "Gap behind", "Tyre condition", "Weather and grip", "Check the car", "Can these tyres finish?", "Where am I losing time?", "Where would I rejoin?", "Should I box?", "Energy", "Pit orders"]
 const WHEELS := ["Front left", "Front right", "Rear left", "Rear right"]
 const ORDERS := ["Close radio", "Box for soft", "Box for hard", "Box for intermediate", "Box for wet", "Stay out"]
+const MODE_NAMES := ["Harvest","Balanced","Push","Qualifying"]
+# The engineer calls a store below LOW_STORE of the window low, tells the driver to spend a store
+# above FINAL_STORE on the last lap, and calls the store off plan beyond PLAN_MARGIN of the window.
+const LOW_STORE := 0.15
+const FINAL_STORE := 0.3
+const PLAN_MARGIN := 0.1
 var race: Node
 var header := Label.new()
 var body := Label.new()
@@ -204,6 +211,7 @@ func answer(question: int) -> String:
 		6: return pace_reply if pace_reply!="" else "Need a clean flying lap in matching conditions for a pace comparison."
 		7: return rejoin()
 		8: return strategy()
+		9: return energy_report()
 	return ""
 
 func flat_report() -> String:
@@ -288,6 +296,43 @@ func lap_crossed() -> void:
 				references[lap_conditions] = sectors
 	lap_conditions = conditions()
 	lap_ok = race.pit_phase[0]==0 and race.control.state==Flags.GREEN
+	energy_call()
+
+# The hybrid's store, mode and plan, and whether Override is on offer.
+func energy_report() -> String:
+	var car = race.cars[0]
+	var unit = car.power_unit
+	if unit==null: return "This car runs without the hybrid."
+	var report := "Store %d percent, %s mode." % [roundi(unit.charge()*100.0),MODE_NAMES[unit.mode]]
+	if car.map_value>=0.0 and unit.mode!=PowerUnit.Mode.QUALIFYING:
+		var off: float = (unit.stored-car.map_target)/PowerUnit.STORE_WINDOW
+		if off>PLAN_MARGIN: report += " Above plan. Push mode would spend it."
+		elif off<-PLAN_MARGIN: report += " Below plan. Harvest mode would build it back."
+		else: report += " On plan."
+	if race.override_offer>=0.0: report += " Override available."
+	return report
+
+# At the line: on the last lap, use the whole store; on any other, a low store calls for Harvest.
+func energy_call() -> void:
+	var unit = race.cars[0].power_unit
+	if unit==null or selecting or race.control.state!=Flags.GREEN or race.pit_phase[0]>0: return
+	if race.clocks[0].lap==race.race_laps:
+		if unit.charge()>FINAL_STORE and unit.mode!=PowerUnit.Mode.QUALIFYING:
+			say("Last lap. Qualifying mode, use the whole store.")
+	elif unit.charge()<LOW_STORE and unit.mode in [PowerUnit.Mode.BALANCED,PowerUnit.Mode.PUSH]:
+		say("Store low, %d percent. Harvest this lap." % roundi(unit.charge()*100.0))
+
+# Said when the player is offered Manual Override for the next straight.
+func override_offered() -> void:
+	if selecting: return
+	offer_orders = false
+	say("Override available.")
+
+# Added to the safety car and VSC calls: a car not harvesting is told to fill its store.
+func caution_note() -> String:
+	var unit = race.cars[0].power_unit
+	if unit==null or unit.mode==PowerUnit.Mode.HARVEST: return ""
+	return " Harvest mode, fill the store."
 
 func signed_gap(i: int) -> float:
 	var player = race.cars[0]

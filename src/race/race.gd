@@ -90,9 +90,21 @@ const RIVAL_LAP_FACTOR := 1.03
 # Race condition: fuel burnt and tyre wear per lap at racing speed, whatever the circuit's
 # length, so that longer races end on heavier-worn tyres and start heavier.
 const FUEL_PER_LAP_KG := 6.0
-# Every car runs the 2026 hybrid power unit and active aero (car.gd set_hybrid, set_active_aero).
-# Off while they are being built; the rivals' plans still assume the engine-only car.
+# Every car runs the 2026 hybrid power unit and active aero (car.gd set_hybrid, set_active_aero),
+# and the rivals plan with the hybrid planning car (track.gd set_hybrid_plan). Set at each session
+# start from the Power unit race option (the host's, online), or always when the RACER_HYBRID
+# environment variable is 1 (to run the test suite on hybrid cars).
 var hybrid_cars := false
+var hybrid_forced := OS.get_environment("RACER_HYBRID")=="1"
+# The player's Manual Override offer: the station where the straight it was offered for ends, or
+# -1 with none. The player uses it with the Override control.
+var override_offer := -1.0
+# Manual Override: a car within OVERRIDE_GAP seconds of the car ahead at a detection point has
+# it for the straight after. Not before lap OVERRIDE_FROM_LAP, nor until the leader has done
+# OVERRIDE_AFTER_RESTART laps after a safety car or VSC, nor under flags.
+const OVERRIDE_GAP := 1.0
+const OVERRIDE_FROM_LAP := 3
+const OVERRIDE_AFTER_RESTART := 2
 const Tyres := preload("res://src/car/tyres.gd")
 const CarSetup := preload("res://src/car/car_setup.gd")
 const WEAR_PER_LAP := 0.26
@@ -196,6 +208,14 @@ const PACE := [1.0,0.995,1.015,0.985,1.008,1.0]
 # Rival skill levels: share of the car's measured grip and braking, and random pace change per lap.
 const SKILL_GRIP := [0.72,0.82,0.90,0.95]
 const SKILL_BRAKING := [0.66,0.76,0.84,0.90]
+# How far off the best places a rival at each skill level deploys and clips: each stretch's value
+# in its map is scaled by e^(noise × a fixed random number from -1 to 1), so weaker rivals spend
+# energy where it buys less time and clip where it costs more.
+const SKILL_ERS_NOISE := [1.2,0.8,0.45,0.2]
+# A rival defends with Boost when another car is within DEFEND_GAP metres either way on a straight
+# and its store holds more than DEFEND_STORE of the window.
+const DEFEND_GAP := 6.0
+const DEFEND_STORE := 0.3
 const SKILL_WOBBLE := [0.025,0.015,0.008,0.004]
 var rival_bias := PackedFloat32Array()
 # Scratch for rival_input: metres from the rival being driven to each other car (gap_to), by index.
@@ -421,7 +441,7 @@ func _ready() -> void:
 	replay.finished.connect(replay_finished)
 	menu.replay_ready = replay.has_frames
 	menu.crash_ready = replay.has_crash
-	sounds = {"engine":Sound.engine_sample(true),"engine_low":Sound.engine_sample(true,true),"engine_off":Sound.engine_sample(false),"exhaust":Sound.exhaust_sample(),"turbo":Sound.turbo_sample(),"curb":Sound.curb_sample(),"shift":Sound.shift_sample(),"pop":Sound.pop_sample(),"tires":Sound.tire_sample(),"impact":Sound.impact_sample()}
+	sounds = {"engine":Sound.engine_sample(true),"engine_low":Sound.engine_sample(true,true),"engine_off":Sound.engine_sample(false),"exhaust":Sound.exhaust_sample(),"turbo":Sound.turbo_sample(),"mgu":Sound.mgu_sample(),"curb":Sound.curb_sample(),"shift":Sound.shift_sample(),"pop":Sound.pop_sample(),"tires":Sound.tire_sample(),"impact":Sound.impact_sample()}
 	configure_grid()
 	add_child(camera)
 	camera.fov = 65
@@ -609,13 +629,14 @@ func refresh_guide() -> void:
 	guide_water_step = roundi(line_wetness*20.0)
 	var compound := cars[0].compound if mode=="race" and session_active and not cars.is_empty() else Tyres.suited(line_wetness)
 	var own := player_setup()
-	var key := "%d %d %d %d %s %s" % [track.get_instance_id(),guide_water_step,int(profile.options.racing_line),compound,air_key(),str(own)]
+	# The hybrid changes the plan's acceleration and adds the active aero marks.
+	var key := "%d %d %d %d %s %s %s" % [track.get_instance_id(),guide_water_step,int(profile.options.racing_line),compound,air_key(),str(own),str(hybrid_cars)]
 	if key==guide_key: return
 	guide_key = key
 	var grip := Tyres.road_grip(compound,guide_water_step/20.0)
 	track.set_setup(own)
 	player_plan = track.speed_plan(PLAYER_GRIP*grip,PLAYER_BRAKING*grip)
-	guide.build(track,player_plan,int(profile.options.racing_line))
+	guide.build(track,player_plan,int(profile.options.racing_line),hybrid_cars)
 	track.set_setup(track.default_setup())
 
 # The driver's setup for the selected circuit: the one saved in the profile, or the circuit's
@@ -667,9 +688,13 @@ func play_crowd(voice: AudioStreamPlayer3D) -> void:
 
 func plan_rivals() -> void:
 	var skill := int(profile.options.rival_skill)
-	var key := "%d %d %s %s" % [skill,int(session_wet),str(team_ids),air_key()]
+	var key := "%d %d %s %s %s" % [skill,int(session_wet),str(team_ids),air_key(),str(hybrid_cars)]
 	# The active aero zones follow the circuit's line, usual setup and air.
 	if key!=planned_key or track.aero_zones.is_empty(): track.build_aero_zones()
+	# So do the hybrid's deployment maps, built at load when the cars are hybrids (otherwise the
+	# first hybrid on track builds them).
+	if hybrid_cars and track.ers_price.is_empty(): track.build_ers_maps()
+	if track.hybrid_plan!=hybrid_cars or (hybrid_cars and track.ers_drive.is_empty()): track.set_hybrid_plan(hybrid_cars)
 	if key==planned_key: return
 	planned_key = key
 	var grip := Car.WET_GRIP if session_wet else 1.0
@@ -685,13 +710,122 @@ func plan_rivals() -> void:
 			driver_pedal[i] = 0.40
 			continue
 		var style: Vector4 = Teams.STYLE[team_ids[i]]
-		var cache_key := "%d %d %d %s" % [skill,int(session_wet),team_ids[i],air_key()]
+		var cache_key := "%d %d %d %s %s" % [skill,int(session_wet),team_ids[i],air_key(),str(hybrid_cars)]
 		if not style_cache.has(cache_key):
 			var braking := minf(SKILL_BRAKING[skill]*style.z,0.95)*grip
 			style_cache[cache_key] = track.styled_driver(style.x,style.y,SKILL_GRIP[skill]*grip,braking,lap)
 		driver_lines[i] = style_cache[cache_key][0]
 		driver_plans[i] = style_cache[cache_key][1]
 		driver_pedal[i] = style.w
+
+# The hybrid's map where the car is, for its mode, and Manual Override: it ends where its
+# straight ends, and arms at a detection point when the car may use it and is close enough.
+func update_hybrid(i: int, previous: float) -> void:
+	var car := cars[i]
+	var unit := car.power_unit
+	if track.ers_price.is_empty(): track.build_ers_maps()
+	var Mode = Car.PowerUnit.Mode
+	car.map_value = track.ers_value_at(car.s)
+	car.map_price = track.ers_price_at(unit.mode,car.s)
+	var window: float = Car.PowerUnit.STORE_WINDOW
+	# Balanced follows the plan's own level (it is planned from a half-full store), so it settles
+	# there from any start. Harvest and Push follow their plan's change from where the lap began,
+	# but Harvest never aims below that level and Push never above it (down to its floor).
+	# Qualifying follows its plan from where the lap began.
+	var change := track.ers_change_at(unit.mode,car.s)
+	var target := unit.lap_start+change
+	if unit.mode==Mode.BALANCED: target = window*0.5+change
+	elif unit.mode==Mode.HARVEST: target = maxf(target,window*0.5+change)
+	elif unit.mode==Mode.PUSH: target = maxf(minf(target,window*0.5+change),window*Track.ERS_PUSH_FLOOR)
+	car.map_target = clampf(target,0.0,window)
+	car.ers_dump = unit.mode==Mode.QUALIFYING and track.ers_dump_at(car.s)
+	if is_ai(i): rival_energy(i)
+	var player := player_drives(i)
+	# The player holds Boost; not while choosing on the team radio, which uses the same button.
+	if player: unit.boost = (Input.is_action_pressed("key_boost") or Input.is_action_pressed("pad_boost")) and not radio.selecting and countdown<=0
+	for point in track.override_points:
+		if passed(previous,car.s,point.z):
+			if unit.override_armed: unit.set_override(false)
+			if player: override_offer = -1.0
+		if not unit.override_armed and passed(previous,car.s,point.x) and override_allowed(i) and seconds_behind(i)<OVERRIDE_GAP:
+			# A rival uses Override at once; the player is offered it for this straight.
+			if player:
+				override_offer = point.z
+				if mode=="race": radio.override_offered()
+			else: unit.set_override(true)
+
+# Whether the player drives car i here: car 0, not handed to the AI or to another computer.
+func player_drives(i: int) -> bool:
+	return i==0 and not is_ai(0) and not is_remote(0)
+
+# The player's energy controls: cycle the mode, use an offered Override, ask for Straight Mode.
+func energy_control(event: InputEvent) -> bool:
+	var car := cars[0]
+	if event.is_action_pressed("key_aero") or event.is_action_pressed("pad_aero"):
+		if not car.active_aero: return false
+		car.aero_request = true
+		return true
+	if not car.power_unit: return false
+	if event.is_action_pressed("key_ers_mode") or event.is_action_pressed("pad_ers_mode"):
+		var unit := car.power_unit
+		unit.mode = posmod(unit.mode+1,Car.PowerUnit.Mode.size()) as Car.PowerUnit.Mode
+		car.map_price = track.ers_price_at(unit.mode,car.s)
+		return true
+	if event.is_action_pressed("key_override") or event.is_action_pressed("pad_override"):
+		if override_offer>=0.0 and override_allowed(0):
+			car.power_unit.set_override(true)
+			override_offer = -1.0
+		return true
+	return false
+
+# A rival's energy management: Qualifying in qualifying; in other sessions Balanced, but Harvest
+# behind the safety car or VSC. Its skill sets how well it follows its map (SKILL_ERS_NOISE), and
+# in a race it defends with Boost when another car is alongside on a straight.
+func rival_energy(i: int) -> void:
+	var car := cars[i]
+	var unit := car.power_unit
+	var Mode = Car.PowerUnit.Mode
+	var wanted: int = Mode.BALANCED if control.state==RaceControl.GREEN else Mode.HARVEST
+	if mode=="qualify": wanted = Mode.QUALIFYING
+	if unit.mode!=wanted:
+		unit.mode = wanted
+		car.map_price = track.ers_price_at(unit.mode,car.s)
+	var noise: float = SKILL_ERS_NOISE[int(profile.options.rival_skill)]
+	if car.map_value>0.0 and noise>0.0:
+		var hashed := fposmod(sin(track.ers_block(car.s)*12.9898+i*78.233)*43758.5453,1.0)*2.0-1.0
+		car.map_value *= exp(noise*hashed)
+	var defend := false
+	if car.aero_zone and unit.charge()>DEFEND_STORE and control.racing_session() and control.state==RaceControl.GREEN:
+		for j in range(cars.size()):
+			if j==i or not cars[j].visible or clocks[j].out_of_race(): continue
+			if absf(gap_to(car,cars[j]))<DEFEND_GAP:
+				defend = true
+				break
+	unit.boost = defend
+
+# Whether a car that moved from station previous to now passed station point.
+func passed(previous: float, now: float, point: float) -> bool:
+	var moved := wrapf(now-previous,-track.length_m/2,track.length_m/2)
+	return moved>0.0 and fposmod(point-previous,track.length_m)<=moved
+
+# Whether car i may use Manual Override now, whatever the gap: only racing, from lap
+# OVERRIDE_FROM_LAP, under green flags, and once the leader has done OVERRIDE_AFTER_RESTART laps
+# since the last restart.
+func override_allowed(i: int) -> bool:
+	if not control.racing_session() or control.state!=RaceControl.GREEN: return false
+	if clocks[i].lap<OVERRIDE_FROM_LAP or control.yellow_at(cars[i].s): return false
+	var first := control.leader()
+	return first<0 or clocks[first].lap>=control.restart_lap+OVERRIDE_AFTER_RESTART
+
+# Seconds car i runs behind the nearest car ahead on track (lapped or not), INF with none.
+func seconds_behind(i: int) -> float:
+	var car := cars[i]
+	var nearest := INF
+	for j in range(cars.size()):
+		if j==i or not cars[j].visible or clocks[j].out_of_race(): continue
+		var gap := gap_to(car,cars[j])
+		if gap>0.0: nearest = minf(nearest,gap)
+	return nearest/maxf(car.speed,10.0)
 
 # Metres from car to other along the track, negative when other is behind. Near by, the
 # straight distance between the cars is used when it is shorter: on the inside of a hairpin
@@ -765,6 +899,7 @@ func apply_options() -> void:
 	# Rivals always drive with every aid; the player chooses in Settings.
 	if not cars.is_empty():
 		cars[0].aids = {"steering":profile.options.steering_aid,"traction":profile.options.traction_aid,"abs":profile.options.abs,"stability":profile.options.stability_aid}
+		cars[0].aero_assist = bool(profile.options.aero_aid)
 
 func apply_frame_limit() -> void:
 	if not window_focused and DisplayServer.get_name()!="headless":
@@ -1124,6 +1259,8 @@ func start_session(kind: String) -> void:
 	configure_grid()
 	mode = kind
 	race_laps = int(online_setup.get("laps",profile.options.laps))
+	hybrid_cars = hybrid_forced or bool(online_setup.get("hybrid",profile.options.hybrid))
+	override_offer = -1.0
 	online.before_grid()
 	menu.mode = mode
 	menu.visible = false
@@ -1279,6 +1416,9 @@ func reset_grid() -> void:
 		else:
 			car.prepare(lap_fuel,0.0,0.0,suited_tyre(Tyres.SOFT))
 			car.set_tyre_temperature(Tyres.window_centre(car.compound))
+		# The player starts a qualifying session or time trial in Qualifying mode; prepare() leaves
+		# every other car in Balanced.
+		if car.power_unit and i==0 and mode in ["qualify","trial"]: car.power_unit.mode = Car.PowerUnit.Mode.QUALIFYING
 		next_compound[i] = car.compound
 		var clock := Timing.new()
 		clock.sector_splits = track.sector_splits
@@ -1589,6 +1729,13 @@ func qualifying_start() -> float:
 	cached_qualifying_start = slowest
 	return slowest
 
+# How much faster a qualifying lap is than the planned lap: with hybrid cars, by the ratio of the
+# Qualifying map's lap to the Balanced map's (track.gd build_ers_maps); otherwise the same.
+func qualifying_scale() -> float:
+	if not hybrid_cars or track.ers_lap.size()<4: return 1.0
+	var Mode = Car.PowerUnit.Mode
+	return track.ers_lap[Mode.QUALIFYING]/track.ers_lap[Mode.BALANCED]
+
 # Ends qualifying now. A rival that has not finished keeps its best clean lap so far, or is
 # given an estimate from the planned lap and its pace.
 func finish_qualifying() -> void:
@@ -1600,7 +1747,7 @@ func finish_qualifying() -> void:
 	for i in range(1,cars.size()):
 		if qualifying_done[i]: continue
 		var best := clocks[i].session_best
-		qualifying_times[i] = best if best>0 else track.estimate_lap()*RIVAL_LAP_FACTOR/cars[i].pace*(1.0+qualifying_rng.randf_range(-wobble,wobble))
+		qualifying_times[i] = best if best>0 else track.estimate_lap()*qualifying_scale()*RIVAL_LAP_FACTOR/cars[i].pace*(1.0+qualifying_rng.randf_range(-wobble,wobble))
 	show_qualifying(true)
 	hud.visible = false
 	get_tree().paused = true
@@ -2039,7 +2186,7 @@ func course_outlines() -> Dictionary:
 # A saved option changed in the menu: laps and qualifying take effect at the next start.
 func option_changed(key: String) -> void:
 	match key:
-		"laps","qualifying": pass
+		"laps","qualifying","hybrid": pass
 		"weather": roll_weather()
 		"time_of_day": refresh_night()
 		_: apply_options()
@@ -2137,6 +2284,8 @@ func _input(event: InputEvent) -> void:
 		toggle_camera()
 	elif event.is_action_pressed("key_pit") or event.is_action_pressed("pad_pit"):
 		call_pit()
+	elif player_drives(0) and not clocks[0].out_of_race() and energy_control(event):
+		pass
 	elif (event is InputEventKey and event.pressed and event.physical_keycode==KEY_ESCAPE) or (event is InputEventJoypadButton and event.pressed and (event.button_index==JOY_BUTTON_BACK or event.button_index==JOY_BUTTON_START)):
 		# Escape, controller Back and controller Start pause every mode; restarting has its own binding.
 		open_pause()
@@ -2928,7 +3077,9 @@ func notify_driver(value: String) -> void:
 	if watching(): return
 	if session_active and mode=="race" and (value=="Pit entry" or value.to_upper().begins_with("SAFETY CAR") or value.to_upper().begins_with("VSC") or value.begins_with("VIRTUAL SAFETY CAR")):
 		radio.offer_orders = false
-		radio.say(value)
+		# Sent out, the safety car and the VSC come with energy advice for the hybrid.
+		var deployed := value.begins_with("SAFETY CAR ·") or value.begins_with("VIRTUAL SAFETY CAR")
+		radio.say(value+(radio.caution_note() if deployed else ""))
 	message = value
 	message_until = elapsed+2.5
 
@@ -2950,6 +3101,7 @@ func update_progress(i: int,dt: float) -> void:
 	car.runoff_side = track.runoff_at(car.s)
 	car.runoff_paved = track.runoff_paved_at(car.s)
 	car.aero_zone = track.aero_zone_at(car.s)
+	if car.power_unit: update_hybrid(i,previous)
 	car.wetness = wetness
 	car.line_wetness = line_wetness
 	car.line_lane = track.line_at(car.s)
@@ -3648,6 +3800,7 @@ func refresh_watch_hud() -> void:
 	var condition := "WATCHING   %s / %s  CHANGE CAR     %s" % [profile.binding_name(keys,"left"),profile.binding_name(keys,"right"),Tyres.SHORT_NAMES[car.compound]]
 	if clocks[watch_car].penalty>0: condition += "     PENALTY +%d S" % roundi(clocks[watch_car].penalty)
 	var lap := clampi(watched_lap(watch_car),1,race_laps)
+	hud.show_energy(car)
 	update_lens(car)
 	hud.show_race("P%d / %d" % [order.find(watch_car)+1,cars.size()],"LAP %d / %d" % [lap,race_laps],Profile.clock_time(maxf(elapsed,0.0)),
 		driver_name(watch_car).to_upper(),banner,car.speed,car.gear,car.rpm,condition)
@@ -3722,6 +3875,7 @@ func refresh_hud() -> void:
 	var damage := player.damage_text()
 	if not clock.retired.is_empty(): damage = "RETIRED · "+str(RETIRE_REASONS[clock.retired]).to_upper()
 	if not damage.is_empty(): condition += ("     " if not condition.is_empty() else "")+damage
+	hud.show_energy(player,override_offer>=0.0,profile.binding_name("pads" if hud.using_pad else "keys","override"))
 	update_lens(player)
 	hud.show_race(pos_label,lap_label,Profile.clock_time(timing),record,banner,player.speed,player.gear,player.rpm,condition)
 

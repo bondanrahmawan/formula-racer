@@ -2,9 +2,11 @@ extends RefCounted
 
 # A 2026-style hybrid power unit: a turbo engine (ICE) and a motor-generator on the crankshaft
 # (MGU-K), with no exhaust generator (no MGU-H), feeding a small energy store. The real figures
-# are scaled to this car: total peak power stays about where the engine-only car was, split in
-# the 2026 ratio (about 47% electric), and the energy figures keep the same number of seconds
-# at full MGU-K power. See docs/HYBRID_POWER_UNIT_PLAN.md for the real values and the scaling.
+# are scaled to this car, then the engine and the energy were raised (Phase 6) so a hybrid lap is
+# within 3% of the engine-only car's on every circuit: on the real figures it was up to 5.4%
+# slower, as the real 2026 cars are expected to be. Peak power is 375 kW (44% electric) against
+# the engine-only car's 315 kW; the store and harvest allowance hold about 1.5 times the real
+# number of seconds at full MGU-K power. See docs/HYBRID_POWER_UNIT_PLAN.md for the real values and the scaling.
 #
 # The MGU-K works at the crankshaft: positive torque drives the car (deployment), negative
 # torque brakes it and charges the store (harvest). Energy is in joules, power in watts,
@@ -12,18 +14,19 @@ extends RefCounted
 # with no nodes, so every car can carry one at no rendering or physics cost.
 
 # Peak power of the engine and of the MGU-K, and the MGU-K's most torque at the crankshaft.
-const ICE_POWER := 185000.0
+const ICE_POWER := 210000.0
 const K_POWER := 165000.0
 const K_TORQUE := 250.0
 # Efficiency of the MGU-K and of the store, each way: a joule harvested and deployed again
 # returns about 0.81 J.
 const K_EFFICIENCY := 0.95
 const STORE_EFFICIENCY := 0.95
-# Usable energy window of the store (real 2026: about 4 MJ at 350 kW, about 11.5 s of full power).
-const STORE_WINDOW := 1.9e6
+# Usable energy window of the store (real 2026: about 4 MJ at 350 kW, about 11.5 s of full power;
+# here 17 s).
+const STORE_WINDOW := 2.8e6
 # Most energy the store may take in one lap, per REFERENCE_LAP_M metres of lap (real 2026: about
-# 8.5 MJ at 350 kW, about 24 s of full power). Very short and very long laps are capped.
-const HARVEST_PER_REFERENCE_LAP := 4.0e6
+# 8.5 MJ at 350 kW, about 24 s of full power; here 36 s). Very short and very long laps are capped.
+const HARVEST_PER_REFERENCE_LAP := 6.0e6
 const REFERENCE_LAP_M := 5000.0
 const LAP_SCALE_RANGE := Vector2(0.6,1.5)
 # Deployment tapers with road speed: full MGU-K power up to TAPER_FULL, falling linearly to none
@@ -42,8 +45,9 @@ const FUEL_ENERGY := ICE_EFFICIENCY*FUEL_HEAT
 # Below this crankshaft speed (about 500 rpm) the MGU-K cannot harvest.
 const HARVEST_MIN_OMEGA := 50.0
 
-# Deployment modes. The deployment maps that use them come later; the mode is kept with the
-# car's state now so replays and online play carry it from the start.
+# Deployment modes, each with its own deployment map (track.gd build_ers_maps): Harvest ends a lap
+# fuller, Balanced level, Push emptier (down to a floor), and Qualifying empties the store in one
+# flying lap.
 enum Mode { HARVEST, BALANCED, PUSH, QUALIFYING }
 
 # Energy in the store, from 0 to STORE_WINDOW.
@@ -53,10 +57,16 @@ var harvested_lap := 0.0
 var deployed_lap := 0.0
 # Most energy the store may take this lap, set from the lap length.
 var harvest_cap := HARVEST_PER_REFERENCE_LAP
+# Energy in the store when the car last crossed the line: the maps plan the lap from it.
+var lap_start := STORE_WINDOW
 var mode := Mode.BALANCED
-# Boost: full deployment on demand. Override: Manual Override armed for this lap.
+# Boost: full deployment on demand, ignoring the map, until released or the store is empty.
+# Override: Manual Override armed, from a detection point to the end of the straight after it
+# (which may cross the line); override_used: armed at some point this lap, which gives the
+# lap its extra harvest allowance.
 var boost := false
 var override_armed := false
+var override_used := false
 # Mechanical power of the latest MGU-K call: positive deploying, negative harvesting.
 var power := 0.0
 
@@ -70,14 +80,22 @@ func reset(full := true) -> void:
 	mode = Mode.BALANCED
 	boost = false
 	override_armed = false
+	override_used = false
 	power = 0.0
 	new_lap()
 
-# The car crossed the line: the lap's counters start again and Override is used up.
+# The car crossed the line: the lap's counters and its Override allowance start again. An armed
+# Override runs on to the end of its straight.
 func new_lap() -> void:
 	harvested_lap = 0.0
 	deployed_lap = 0.0
-	override_armed = false
+	lap_start = stored
+	override_used = override_armed
+
+# Arms or ends Manual Override.
+func set_override(on: bool) -> void:
+	override_armed = on
+	if on: override_used = true
 
 # Share of MGU-K power the regulations allow at a road speed.
 func taper(speed: float) -> float:
@@ -87,7 +105,7 @@ func taper(speed: float) -> float:
 
 # Energy the store may still take this lap.
 func harvest_room() -> float:
-	var cap := harvest_cap+(OVERRIDE_HARVEST if override_armed else 0.0)
+	var cap := harvest_cap+(OVERRIDE_HARVEST if override_used else 0.0)
 	return maxf(0.0,minf(STORE_WINDOW-stored,cap-harvested_lap))
 
 # Most driving torque at the crankshaft now, before the store's energy runs out.
@@ -134,7 +152,7 @@ func charge() -> float:
 	return stored/STORE_WINDOW
 
 func state() -> Dictionary:
-	return {"stored":stored,"harvested":harvested_lap,"deployed":deployed_lap,"mode":mode,"boost":boost,"override":override_armed,"power":power}
+	return {"stored":stored,"harvested":harvested_lap,"deployed":deployed_lap,"lap_start":lap_start,"mode":mode,"boost":boost,"override":override_armed,"override_used":override_used,"power":power}
 
 func apply_state(values: Dictionary) -> void:
 	stored = clampf(float(values.get("stored",stored)),0.0,STORE_WINDOW)
@@ -143,4 +161,6 @@ func apply_state(values: Dictionary) -> void:
 	mode = clampi(int(values.get("mode",mode)),0,Mode.size()-1) as Mode
 	boost = bool(values.get("boost",boost))
 	override_armed = bool(values.get("override",override_armed))
+	override_used = bool(values.get("override_used",override_used))
+	lap_start = clampf(float(values.get("lap_start",lap_start)),0.0,STORE_WINDOW)
 	power = float(values.get("power",power))

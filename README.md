@@ -4,7 +4,7 @@ An offline Windows open-wheel racing game with Monza, Spa-Francorchamps, Suzuka,
 
 ## Drive
 
-The main menu lists the ways to drive (Quick Race, Championship, Time Trial, the opening-sector sprint and the driving school), then the weekend (Circuit and Race options), the garage (Car setup, Team car and Driver), and Settings, Credits and Quit. It opens on Quick Race, or on the Championship row when a championship is in progress. **Race options** holds Cars including you, Starting tyres, Race laps, Qualifying, Weather, Time of day and Rival skill. A line under the menu explains the highlighted row; on the modes it shows your latest result, best lap or championship points. **Circuit** opens a list of Monza, Spa-Francorchamps, Suzuka, Imola, Interlagos, Silverstone, Monaco, Zandvoort, Mexico City, Bahrain, Jeddah, Red Bull Ring, Circuit of the Americas, Hungaroring, Barcelona-Catalunya, Montreal, Albert Park, Las Vegas, Baku, Singapore and Abu Dhabi with each circuit's outline and your best lap there; the circuit you confirm is loaded. Quick Race, Time Trial, the opening sprint and the driving school use the selected circuit. Each circuit keeps its own best lap and latest race result.
+The main menu lists the ways to drive (Quick Race, Championship, Time Trial, the opening-sector sprint and the driving school), then the weekend (Circuit and Race options), the garage (Car setup, Team car and Driver), and Settings, Credits and Quit. It opens on Quick Race, or on the Championship row when a championship is in progress. **Race options** holds Cars including you, Starting tyres, Race laps, Qualifying, Weather, Time of day, Rival skill and Power unit. A line under the menu explains the highlighted row; on the modes it shows your latest result, best lap or championship points. **Circuit** opens a list of Monza, Spa-Francorchamps, Suzuka, Imola, Interlagos, Silverstone, Monaco, Zandvoort, Mexico City, Bahrain, Jeddah, Red Bull Ring, Circuit of the Americas, Hungaroring, Barcelona-Catalunya, Montreal, Albert Park, Las Vegas, Baku, Singapore and Abu Dhabi with each circuit's outline and your best lap there; the circuit you confirm is loaded. Quick Race, Time Trial, the opening sprint and the driving school use the selected circuit. Each circuit keeps its own best lap and latest race result.
 
 | Mode | Objective |
 |---|---|
@@ -30,7 +30,7 @@ The air behind a car is disturbed. Right behind another car and in line with it 
 
 Each session has a wind of up to 18 km/h from any direction. Drag and downforce follow the car's speed through the air, so a headwind lowers the top speed on that straight and adds grip in the next bend, and a tailwind does the opposite. The racing-line plan and the rivals allow for the wind along every part of the lap. While the start lights count down, the banner gives the air temperature, the wind's speed, and whether it is a headwind, tailwind or crosswind on the main straight. The driving school always runs in still air at the usual temperature, so its targets stay fixed.
 
-Races start on new tyres with fuel for the distance, 6 kg for each lap. Fuel burns with distance and throttle, so the car gets lighter as the race goes on. Choose **Starting tyres** in Race options before a race or championship round: soft, hard, intermediate or wet. Soft tyres give more cornering and braking grip. Hards start with 4% less grip and wear at half the soft rate for the same slip and distance. The setup screen estimates about four clean laps on softs or eight on hards before grip begins to fall steeply. Sliding brings that point forward. On a wet road every car starts on the rain tyre that suits it, yours too if you chose slicks.
+Races start on new tyres with fuel for the distance, 6 kg for each lap (the 2026 hybrid carries much less; see its section). Fuel burns with distance and throttle, so the car gets lighter as the race goes on. Choose **Starting tyres** in Race options before a race or championship round: soft, hard, intermediate or wet. Soft tyres give more cornering and braking grip. Hards start with 4% less grip and wear at half the soft rate for the same slip and distance. The setup screen estimates about four clean laps on softs or eight on hards before grip begins to fall steeply. Sliding brings that point forward. On a wet road every car starts on the rain tyre that suits it, yours too if you chose slicks.
 
 The two rain tyres have treads that clear water. With the road's water share running from dry to standing water, a soft keeps 100% to 55% of its grip, a hard 96% to 49%, an intermediate 88% to 66% and a full wet 80% to 72%. So slicks are quickest on a dry or nearly dry road, intermediates from about a quarter water and wets from about two thirds. In standing water a tyre can also aquaplane, losing up to 45% of its grip: slicks from 144 km/h, intermediates from 198 km/h and wets from 252 km/h. Water lowers wear, up to half in standing water.
 
@@ -213,13 +213,73 @@ The road follows USGS 3DEP heights from the 10 m national dataset, sampled every
 | Restart session | R | X |
 | Chase or nose camera | C | Right bumper |
 | Pit stop this lap, or cancel it | P | Left bumper |
+| Energy mode (2026 hybrid) | M | D-pad right |
+| Boost, held (2026 hybrid) | Space | A |
+| Manual Override when offered (2026 hybrid) | E | B |
+| Straight Mode, with the active aero assist off (2026 hybrid) | Q | Left stick click |
 | Pause or resume | Escape | Start or Back |
 
-The panel at the bottom right shows your controls for the device you last used: the driving controls before the start, then pause, return to the track and restart. When a rival is alongside, a gold marker lights at that edge of the screen until there is room to move across. Use the arrow keys and Enter, or the controller's directional controls and confirm button, to navigate menus. On a row with a choice (shown as ‹ value ›), Left and Right, or a click on ‹ or ›, step through the choices, and Enter steps forward; the change applies at once and the menu keeps its place. Escape or the controller's cancel button returns to the row the page was opened from. **Settings** groups its rows under Driving aids, Controls, Audio and Display, and includes driving control bindings, steering response, stick dead zone, engine and effects volume, fullscreen, graphics quality, controller vibration, four driving aids, the racing line, camera shake, rival name tags, the Time Trial ghost, menu music volume, a frame limit (VSync, 30 FPS, 60 FPS or Unlimited) and a frame counter that shows frames per second with the average and slowest frame time over the last two seconds. The aids are on by default. The steering aid limits steering to what the front tyres can grip at the current speed. Traction control trims power when the rear wheels spin. Anti-lock brakes stop the wheels from locking. The stability aid counter-steers and brakes one front wheel when the car starts to spin. Rivals always drive with every aid. Standard graphics casts real shadows. Low graphics turns shadows off, shows a dark pad under each car, and reduces the internal 3D resolution while keeping the dashboard at the window resolution. It also leaves out most of the trees, the standing spectators, the paddock, the car park, the lamp posts on the service roads, the far blocks of the towns at Monaco and Jeddah, and about a third of the distant towers.
+The panel at the bottom right shows your controls for the device you last used: the driving controls before the start, then pause, return to the track and restart. When a rival is alongside, a gold marker lights at that edge of the screen until there is room to move across. Use the arrow keys and Enter, or the controller's directional controls and confirm button, to navigate menus. On a row with a choice (shown as ‹ value ›), Left and Right, or a click on ‹ or ›, step through the choices, and Enter steps forward; the change applies at once and the menu keeps its place. Escape or the controller's cancel button returns to the row the page was opened from. **Settings** groups its rows under Driving aids, Controls, Audio and Display, and includes driving control bindings, steering response, stick dead zone, engine and effects volume, fullscreen, graphics quality, controller vibration, five driving aids, the racing line, camera shake, rival name tags, the Time Trial ghost, menu music volume, a frame limit (VSync, 30 FPS, 60 FPS or Unlimited) and a frame counter that shows frames per second with the average and slowest frame time over the last two seconds. The aids are on by default. The steering aid limits steering to what the front tyres can grip at the current speed. Traction control trims power when the rear wheels spin. Anti-lock brakes stop the wheels from locking. The stability aid counter-steers and brakes one front wheel when the car starts to spin. With the 2026 hybrid, the active aero assist opens the wing flaps by itself in the active aero zones. Rivals always drive with every aid. Standard graphics casts real shadows. Low graphics turns shadows off, shows a dark pad under each car, and reduces the internal 3D resolution while keeping the dashboard at the window resolution. It also leaves out most of the trees, the standing spectators, the paddock, the car park, the lamp posts on the service roads, the far blocks of the towns at Monaco and Jeddah, and about a third of the distant towers.
 
 ## Racing line
 
 A coloured line on the road follows the racing line: red where you should brake, yellow through the slow part of a corner, and green where you can accelerate. It comes from a speed plan for your car, which allows for climbs and descents, the extra grip in a dip and the lost grip over a crest, and it moves its braking points earlier in the rain. The line is clear near the car and fades out ahead. **Racing line** in Settings chooses Full, Braking (red and yellow parts only) or Off.
+
+With the 2026 hybrid, a blue bar across the line marks where each active aero zone starts and a white bar where it ends.
+
+## 2026 hybrid power unit
+
+**Power unit** in Race options chooses Engine only, the default, or 2026 hybrid. It applies from the next session; online, the host's choice applies to every car. With the hybrid, every car has:
+- a 210 kW turbo engine;
+- a 165 kW electric motor-generator on the crankshaft (the MGU-K), feeding a 2.8 MJ energy store;
+- active aero.
+
+There is no exhaust generator, so the turbo is heard spooling up more slowly.
+
+- **Recharging:**
+  - Under braking, the motor brakes the rear wheels before the friction brakes do.
+  - Off the throttle, it takes the place of engine braking.
+  - At part throttle, the engine runs at full load and the motor stores what you didn't ask for.
+  - Flat out on a straight, the car can also "super-clip": the motor takes up to 60 kW from the engine where the circuit's deployment map says it costs least, and the engine note drops.
+  - The store can take about 6 MJ a lap at a 5 km circuit, more at a longer one and less at a shorter one.
+- **Deployment.** Flat out, the motor drives the car where the map says a joule saves the most time. Its power tapers from 212 km/h to nothing at 259 km/h. You hear it as a whine that follows its power.
+- **Energy modes.** **Energy mode** steps through four modes:
+  - Harvest: the lap ends with a fuller store.
+  - Balanced: the store ends the lap level.
+  - Push: the store ends emptier, down to a fifth.
+  - Qualifying: empties the store in one flying lap.
+
+  Races and sprints start in Balanced; Time Trial and qualifying start in Qualifying.
+- **Boost.** Hold **Boost** for the motor's full power anywhere, until you let go or the store is empty.
+- **Manual Override.** You're offered Override for a straight when all of these hold:
+  - you're in a race or sprint, from lap 3, under green;
+  - you're within a second of the car ahead at a detection point, 150 m before one of the two longest active aero zones;
+  - there's no safety car or yellow zone, and it isn't the lap after a restart.
+
+  Press **Manual Override** to keep the motor's full power up to 246 km/h and store 0.25 MJ more that lap. An unused offer ends where the straight ends.
+- **Active aero.** In each active aero zone the front and rear wing flaps open to Straight Mode: 35% less air drag and 45% less downforce. They close when you brake, lift or turn the wheel, and at the zone's end. **Active aero assist** in Settings opens them automatically; with it off, press **Straight Mode** in the zone.
+- **Fuel.** The engine burns fuel for the work it does, so a race starts with fuel for that circuit: about 0.6 kg a lap at Monaco to 1.1 kg at Spa.
+
+**Energy panel.** It sits above the speed and shows:
+- the mode;
+- the store's charge, as a percentage and as a bar;
+- the motor's flow under the bar: gold to the right while it drives the car, green to the left while it recharges;
+- three lamps:
+  - AERO: outlined in a zone, lit with the flaps open.
+  - OVERRIDE: outlined with its key while offered, lit while on.
+  - BOOST: lit while on.
+
+**Rivals** run the same cars:
+- They use Balanced, switch to Harvest behind the safety car and the VSC, and use Qualifying in qualifying.
+- Weaker rivals spend their energy where it buys less time.
+- They use Override whenever they're offered it, and Boost to defend when a car is alongside on a straight.
+
+**The engineer**, in a race:
+- calls Override when you're offered it;
+- tells you to harvest when a lap starts with less than 15% in the store, and to use it all on the last lap;
+- adds Harvest mode to the safety car and VSC calls.
+
+**Energy** on the team radio reports the store, the mode, and whether you're above or below the plan.
 
 ## Driving feedback
 
