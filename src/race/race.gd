@@ -1062,6 +1062,15 @@ func save_podium_picture() -> void:
 	# Only the file name: the folder (Pictures\Formula Racer) is the same every time.
 	menu.picture_saved("Saved  "+path.get_file() if path!="" else "The picture could not be saved.")
 
+# Saves the results, or the championship table, whole, with the podium beside them as they
+# stand on the page.
+func save_results_picture() -> void:
+	var still: Image = results_backdrop.get_image() if results_backdrop!=null else podium_picture
+	var card: Image = await menu.results_card(still)
+	var path := podium.save_picture(card,"results")
+	last_picture_path = path
+	menu.picture_saved("Saved  "+path.get_file() if path!="" else "The picture could not be saved.")
+
 # The championship table after the finale: each round's top three, then the final standings.
 func season_report() -> String:
 	var rows := PackedStringArray(["Round	Circuit	P1	P2	P3"])
@@ -2256,6 +2265,7 @@ func menu_command(action: String) -> void:
 		"end_trial": finish_session()
 		"finale": play_finale()
 		"podium_picture": save_podium_picture()
+		"results_picture": save_results_picture()
 		"replay","replay_crash":
 			unfreeze_world()
 			replay_page = menu.page

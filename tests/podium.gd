@@ -167,8 +167,22 @@ func check_pictures() -> void:
 	check(race.menu.picture_label.visible and race.menu.picture_label.text==race.menu.picture_note,"where the picture went shows under the button")
 	key(KEY_F12)
 	check(race.last_picture_path!=saved and FileAccess.file_exists(race.last_picture_path) and race.menu.page=="season_final","F12 saves another picture without overwriting the first or leaving the page")
+	var sheet: Button = race.menu.results_button
+	check(sheet.visible and sheet.text=="" and sheet.icon!=null and sheet.offset_top>corner.offset_top+40.0,"a second corner button, under the camera, saves the results with the podium")
+	sheet.mouse_entered.emit()
+	check(sheet.text.begins_with("Save results picture") and sheet.offset_right==right_edge,"pointing at it names it")
+	sheet.mouse_exited.emit()
+	var shifted := InputEventKey.new()
+	shifted.physical_keycode = KEY_F12
+	shifted.keycode = KEY_F12
+	shifted.shift_pressed = true
+	shifted.pressed = true
+	Input.parse_input_event(shifted)
+	Input.flush_buffered_events()
+	check(race.menu.picture_note=="The picture could not be saved." and race.menu.page=="season_final","Shift+F12 asks for the results picture, which a headless run cannot draw")
+	check(race.podium.save_picture(picture,"results").get_file().begins_with("championship-results-"),"the results picture is named apart from the podium picture")
 	race.menu.show_page("pause")
-	check(not corner.visible,"the corner button is only on the results and the championship table")
+	check(not corner.visible and not sheet.visible,"the corner buttons are only on the results and the championship table")
 	race.menu.show_page("season_final")
 	for file in DirAccess.get_files_at(folder): DirAccess.remove_absolute(folder.path_join(file))
 	DirAccess.remove_absolute(folder)

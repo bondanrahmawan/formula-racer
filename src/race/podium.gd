@@ -495,9 +495,9 @@ func take_picture() -> void:
 	note_until = clock+3.0
 	hint_layer.visible = playing
 
-# Saves a picture as a PNG named after the show and the time; returns its path, or "" when it
-# could not be saved.
-func save_picture(img: Image) -> String:
+# Saves a picture as a PNG named after the show, its kind ("results" for the results picture)
+# and the time; returns its path, or "" when it could not be saved.
+func save_picture(img: Image, kind := "") -> String:
 	if img==null or img.is_empty(): return ""
 	var folder := picture_dir
 	if folder=="":
@@ -506,10 +506,11 @@ func save_picture(img: Image) -> String:
 		folder = folder.path_join("Formula Racer")
 	if not DirAccess.dir_exists_absolute(folder) and DirAccess.make_dir_recursive_absolute(folder)!=OK: return ""
 	var stamp := Time.get_datetime_string_from_system().replace("-","").replace(":","").replace("T","-")
-	var path := folder.path_join("%s-%s.png" % [picture_name,stamp])
+	var file_name := picture_name+("-"+kind if kind!="" else "")
+	var path := folder.path_join("%s-%s.png" % [file_name,stamp])
 	var copy := 2
 	while FileAccess.file_exists(path):
-		path = folder.path_join("%s-%s-%d.png" % [picture_name,stamp,copy])
+		path = folder.path_join("%s-%s-%d.png" % [file_name,stamp,copy])
 		copy += 1
 	var picture := img.duplicate() as Image
 	picture.convert(Image.FORMAT_RGB8)

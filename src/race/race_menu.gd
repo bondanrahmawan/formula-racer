@@ -116,12 +116,18 @@ var season_next := ""
 var finale_ready := false
 var picture_ready := false
 var picture_note := ""
-# Save podium picture is a see-through round button in the top right corner, over the podium
-# beside the table: a camera icon, named only while the pointer is on it. F12 or controller Y
-# presses it too. Where the picture went shows under it for a few seconds.
+# Two see-through round buttons in the top right corner, over the podium beside the table,
+# each named only while the pointer is on it: a camera saves the podium alone (F12 or
+# controller Y), and a table saves the results with the podium beside them (Shift+F12 or
+# controller RB). The file name shows under them for a few seconds.
 var picture_button := Button.new()
+var results_button := Button.new()
 var picture_label := Label.new()
 const PICTURE_TITLE := "Save podium picture   F12"
+const RESULTS_TITLE := "Save results picture   Shift+F12"
+# Space from the top of one corner button to the next.
+const CORNER_STEP := 56
+var carding := false
 const PICTURE_MARGIN := 24
 const PICTURE_PAGES := ["results","season_final"]
 var season_report := ""
@@ -361,14 +367,14 @@ func add_pad_menu_buttons() -> void:
 func read(value: Variant) -> String:
 	return str(value.call()) if value is Callable else str(value)
 
-func text_row(value: Variant, size: int, color: Color) -> Label:
+func text_row(value: Variant, size: int, color: Color, into: Container = null) -> Label:
 	var item := Label.new()
 	item.text = read(value)
 	if value is Callable: item.set_meta("caption",value)
 	item.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	item.add_theme_font_size_override("font_size",size)
 	item.add_theme_color_override("font_color",color)
-	column.add_child(item)
+	(into if into!=null else column).add_child(item)
 	return item
 
 # A small spaced title in racing orange over a group of rows.
@@ -497,6 +503,15 @@ func show_page(which: String) -> void:
 	if which!=page or not visible: trail.clear()
 	build(which)
 
+# The small game name and the page's title over a page, or over the results picture.
+func page_header(into: Container = null) -> Label:
+	text_row("FORMULA RACER",12,MUTED,into).add_theme_font_override("font",spaced)
+	var title := text_row(TITLES.get(page,extra_titles.get(page,"Formula Racer")),40,CREAM,into)
+	title.add_theme_font_override("font",italic)
+	title.uppercase = true
+	title.add_theme_constant_override("line_spacing",-6)
+	return title
+
 # Back to the page this one was opened from, on the row that opened it.
 func close_page() -> void:
 	if trail.is_empty():
@@ -549,11 +564,7 @@ func build(which: String, restore_scroll := -1) -> void:
 		logo.custom_minimum_size = Vector2(440,78)
 		column.add_child(logo)
 	else:
-		text_row("FORMULA RACER",12,MUTED).add_theme_font_override("font",spaced)
-		heading = text_row(TITLES.get(page,extra_titles.get(page,"Formula Racer")),40,CREAM)
-		heading.add_theme_font_override("font",italic)
-		heading.uppercase = true
-		heading.add_theme_constant_override("line_spacing",-6)
+		heading = page_header()
 	if notice!="":
 		text_row(notice,16,GOLD)
 	if profile.save_error:
@@ -841,16 +852,33 @@ func build_results() -> void:
 	if not (championship and mode=="race" and awaiting!=""): command("Main menu","home")
 
 func build_picture_button() -> void:
+	corner_button(picture_button,CAMERA_ICON,PICTURE_TITLE,0,press_picture)
+	corner_button(results_button,TABLE_ICON,RESULTS_TITLE,1,press_results_picture)
+	picture_label.add_theme_font_size_override("font_size",14)
+	picture_label.add_theme_color_override("font_color",CREAM)
+	picture_label.add_theme_color_override("font_outline_color",Color("#07090c"))
+	picture_label.add_theme_constant_override("outline_size",6)
+	picture_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	picture_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	picture_label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	picture_label.offset_right = -PICTURE_MARGIN
+	picture_label.offset_top = PICTURE_MARGIN+CORNER_STEP*2+2
+	picture_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	picture_label.visible = false
+	backdrop.add_child(picture_label)
+
+# A round corner button: its icon, its name while the pointer is on it, its row from the top.
+func corner_button(item: Button, icon: String, title: String, row: int, action: Callable) -> void:
 	var drawing := Image.new()
-	drawing.load_svg_from_string(CAMERA_ICON,0.6)
-	picture_button.icon = ImageTexture.create_from_image(drawing)
-	picture_button.focus_mode = Control.FOCUS_NONE
-	picture_button.add_theme_font_size_override("font_size",17)
-	for colour in ["font_color","font_hover_color","font_pressed_color"]: picture_button.add_theme_color_override(colour,CREAM)
-	picture_button.add_theme_color_override("icon_normal_color",Color(CREAM,0.8))
-	picture_button.add_theme_color_override("icon_hover_color",CREAM)
-	picture_button.add_theme_color_override("icon_pressed_color",GOLD)
-	picture_button.add_theme_constant_override("h_separation",10)
+	drawing.load_svg_from_string(icon,0.6)
+	item.icon = ImageTexture.create_from_image(drawing)
+	item.focus_mode = Control.FOCUS_NONE
+	item.add_theme_font_size_override("font_size",17)
+	for colour in ["font_color","font_hover_color","font_pressed_color"]: item.add_theme_color_override(colour,CREAM)
+	item.add_theme_color_override("icon_normal_color",Color(CREAM,0.8))
+	item.add_theme_color_override("icon_hover_color",CREAM)
+	item.add_theme_color_override("icon_pressed_color",GOLD)
+	item.add_theme_constant_override("h_separation",10)
 	for state in ["normal","hover","pressed"]:
 		var style := StyleBoxFlat.new()
 		style.bg_color = Color("#07090c",0.3 if state=="normal" else 0.78)
@@ -861,42 +889,37 @@ func build_picture_button() -> void:
 		style.content_margin_right = 12
 		style.content_margin_top = 10
 		style.content_margin_bottom = 10
-		picture_button.add_theme_stylebox_override(state,style)
-	picture_button.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	picture_button.mouse_entered.connect(name_picture_button.bind(true))
-	picture_button.mouse_exited.connect(name_picture_button.bind(false))
-	picture_button.pressed.connect(press_picture)
-	picture_button.visible = false
-	backdrop.add_child(picture_button)
-	picture_label.add_theme_font_size_override("font_size",14)
-	picture_label.add_theme_color_override("font_color",CREAM)
-	picture_label.add_theme_color_override("font_outline_color",Color("#07090c"))
-	picture_label.add_theme_constant_override("outline_size",6)
-	picture_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	picture_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	picture_label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	picture_label.offset_right = -PICTURE_MARGIN
-	picture_label.offset_top = PICTURE_MARGIN+58
-	picture_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	picture_label.visible = false
-	backdrop.add_child(picture_label)
-	name_picture_button(false)
+		item.add_theme_stylebox_override(state,style)
+	item.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	item.set_meta("title",title)
+	item.set_meta("row",row)
+	item.mouse_entered.connect(name_picture_button.bind(item,true))
+	item.mouse_exited.connect(name_picture_button.bind(item,false))
+	item.pressed.connect(action)
+	item.visible = false
+	backdrop.add_child(item)
+	name_picture_button(item,false)
+
+# A results sheet: a title bar and table rows on a page, with a corner folded over, in white.
+const TABLE_ICON := "<svg xmlns='http://www.w3.org/2000/svg' width='48' height='48' viewBox='0 0 48 48'><path d='M9 5 H31 L39 13 V43 H9 Z' fill='none' stroke='#ffffff' stroke-width='3' stroke-linejoin='round'/><path d='M31 5 V13 H39' fill='none' stroke='#ffffff' stroke-width='3' stroke-linejoin='round'/><rect x='14' y='18' width='14' height='3.5' rx='1' fill='#ffffff'/><rect x='14' y='26' width='20' height='3' rx='1' fill='#ffffff'/><rect x='14' y='32' width='20' height='3' rx='1' fill='#ffffff'/><rect x='14' y='38' width='20' height='3' rx='1' fill='#ffffff'/></svg>"
 
 # A camera: body with its top bump, lens and flash, in white for the icon colours to tint.
 const CAMERA_ICON := "<svg xmlns='http://www.w3.org/2000/svg' width='48' height='48' viewBox='0 0 48 48'><path d='M17 10 H31 L34 15 H41 A4 4 0 0 1 45 19 V37 A4 4 0 0 1 41 41 H7 A4 4 0 0 1 3 37 V19 A4 4 0 0 1 7 15 H14 Z' fill='none' stroke='#ffffff' stroke-width='3' stroke-linejoin='round'/><circle cx='24' cy='27.5' r='8' fill='none' stroke='#ffffff' stroke-width='3'/><circle cx='38.5' cy='21' r='2' fill='#ffffff'/></svg>"
 
 # Shows the title while the pointer is on the button; the button stays in the corner and
 # widens to the left.
-func name_picture_button(named: bool) -> void:
-	picture_button.text = PICTURE_TITLE if named else ""
-	var fit := picture_button.get_minimum_size()
-	picture_button.offset_right = -PICTURE_MARGIN
-	picture_button.offset_left = -PICTURE_MARGIN-fit.x
-	picture_button.offset_top = PICTURE_MARGIN
-	picture_button.offset_bottom = PICTURE_MARGIN+fit.y
+func name_picture_button(item: Button, named: bool) -> void:
+	item.text = str(item.get_meta("title")) if named else ""
+	var fit := item.get_minimum_size()
+	var top := PICTURE_MARGIN+CORNER_STEP*int(item.get_meta("row"))
+	item.offset_right = -PICTURE_MARGIN
+	item.offset_left = -PICTURE_MARGIN-fit.x
+	item.offset_top = top
+	item.offset_bottom = top+fit.y
 
 func update_picture_button() -> void:
 	picture_button.visible = picture_ready and page in PICTURE_PAGES
+	results_button.visible = picture_button.visible
 	picture_label.visible = picture_button.visible and picture_note!=""
 	picture_label.text = picture_note
 
@@ -904,6 +927,63 @@ func press_picture() -> void:
 	if not picture_button.visible: return
 	play_ui("confirm")
 	requested.emit("podium_picture")
+
+func press_results_picture() -> void:
+	if not results_button.visible or carding: return
+	play_ui("confirm")
+	requested.emit("results_picture")
+
+# The results picture: the page's title, summary and whole table, however long, on the menu's
+# panel beside still (the podium as it stands behind the page), drawn off screen at the
+# window's width and as tall as the table needs. null when it cannot be drawn (headless).
+func results_card(still: Image) -> Image:
+	if carding or DisplayServer.get_name()=="headless": return null
+	carding = true
+	var screen := Vector2i(get_viewport().get_visible_rect().size)
+	var width: int = STANDINGS_WIDTH if page=="season_final" else RESULTS_WIDTH
+	var view := SubViewport.new()
+	view.disable_3d = true
+	view.transparent_bg = false
+	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	view.size = screen
+	add_child(view)
+	var ground := ColorRect.new()
+	ground.color = Color("#0b0f15")
+	view.add_child(ground)
+	var photo := TextureRect.new()
+	if still!=null and not still.is_empty(): photo.texture = ImageTexture.create_from_image(still)
+	photo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	photo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	view.add_child(photo)
+	var panel := Shade.new()
+	panel.body = width
+	view.add_child(panel)
+	var sheet := VBoxContainer.new()
+	sheet.add_theme_constant_override("separation",6)
+	sheet.position = Vector2(44,28)
+	sheet.size = Vector2(width-84,0)
+	view.add_child(sheet)
+	page_header(sheet)
+	text_row(summary,22,GOLD,sheet)
+	var table := VBoxContainer.new()
+	table.add_theme_constant_override("separation",4)
+	sheet.add_child(table)
+	fill_report(table,season_report if page=="season_final" else report)
+	await RenderingServer.frame_post_draw
+	# As tall as the table needs; the podium stays its own shape, centred down the right.
+	var tall := maxi(screen.y,ceili(sheet.get_combined_minimum_size().y)+28+28)
+	view.size = Vector2i(screen.x,tall)
+	ground.size = Vector2(screen.x,tall)
+	panel.size = Vector2(width+Shade.FADE,tall)
+	photo.size = Vector2(screen)
+	photo.position = Vector2(0,(tall-screen.y)*0.5)
+	panel.queue_redraw()
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	var card := view.get_texture().get_image()
+	view.queue_free()
+	carding = false
+	return card
 
 # Where the picture went, under the button, fading after a few seconds.
 func picture_saved(note: String) -> void:
@@ -1022,6 +1102,10 @@ func draw_report(content: String) -> void:
 	for child in details.get_children():
 		details.remove_child(child)
 		child.queue_free()
+	fill_report(details,content)
+
+# The report's lines into target: runs of lines with tabs become tables, others plain text.
+func fill_report(target: Container, content: String) -> void:
 	var lines := content.split("\n")
 	var k := 0
 	while k<lines.size():
@@ -1031,7 +1115,7 @@ func draw_report(content: String) -> void:
 			item.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			item.add_theme_font_size_override("font_size",17 if lines[k]!="" else 6)
 			item.add_theme_color_override("font_color",CREAM)
-			details.add_child(item)
+			target.add_child(item)
 			k += 1
 			continue
 		var rows: Array[PackedStringArray] = []
@@ -1068,7 +1152,7 @@ func draw_report(content: String) -> void:
 				grid.add_child(cell)
 		var card := table_card()
 		card.add_child(grid)
-		details.add_child(card)
+		target.add_child(card)
 
 # A saved option as a choice row, named and explained by OPTIONS.
 func option(key: String) -> Button:
@@ -1266,7 +1350,10 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif event is InputEventKey and event.echo:
 		return
-	elif picture_button.visible and ((event is InputEventKey and event.pressed and event.physical_keycode==KEY_F12) or (event is InputEventJoypadButton and event.pressed and event.button_index==JOY_BUTTON_Y)):
+	elif results_button.visible and ((event is InputEventKey and event.pressed and event.physical_keycode==KEY_F12 and event.shift_pressed) or (event is InputEventJoypadButton and event.pressed and event.button_index==JOY_BUTTON_RIGHT_SHOULDER and not event.is_action_pressed("pad_restart"))):
+		press_results_picture()
+		get_viewport().set_input_as_handled()
+	elif picture_button.visible and ((event is InputEventKey and event.pressed and event.physical_keycode==KEY_F12) or (event is InputEventJoypadButton and event.pressed and event.button_index==JOY_BUTTON_Y and not event.is_action_pressed("pad_restart"))):
 		press_picture()
 		get_viewport().set_input_as_handled()
 	elif page=="results" and (event.is_action_pressed("key_restart") or event.is_action_pressed("pad_restart")):
