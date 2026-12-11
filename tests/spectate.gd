@@ -63,6 +63,11 @@ func run() -> void:
 	var pole := race.grid_order[0]
 	check(race.watch_car==pole,"the camera starts on the car on pole")
 
+	while race.grid_intro>0: await physics_frame
+	await process_frame
+	if race.watch_car==0: race.watch_next(1)
+	race.update_tags()
+	check(race.own_tag.visible and race.own_tag.text==race.driver_name(0).to_upper(),"car 0 carries its name tag on the grid: "+race.own_tag.text)
 	while race.countdown>0: await physics_frame
 	for t in range(60*8): await physics_frame
 	check(race.cars[0].speed>20.0 and race.clocks[0].lap>=1,"car 0 races off the line with no input (%.0f m/s)" % race.cars[0].speed)
@@ -90,6 +95,7 @@ func run() -> void:
 	await process_frame
 	check(not race.spectate and not race.watching() and not race.menu.spectating,"the main menu ends spectating")
 	check(race.drivers[0]==Race.Driver.LOCAL and race.driver_name(0)=="Tester","the player drives car 0 again")
+	check(not race.own_tag.visible,"the player's own car carries no tag again")
 	check(race.cars[0].aids.steering==false and race.cars[0].aids.abs==false,"the player's own aids come back")
 	print("FAILURES ",failures)
 	quit(1 if failures else 0)

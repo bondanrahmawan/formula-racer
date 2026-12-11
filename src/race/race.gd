@@ -371,6 +371,8 @@ var school_index := 0
 var spark_pairs := {}
 # Rival name tags, the menu showroom, menu music, crowd and wind.
 var name_tags: Array[Label3D] = []
+# Car 0's tag, shown only when spectating: the player's own car carries none.
+var own_tag: Label3D
 var orbit := 0.6
 var showroom_clock := 0.0
 var music_voice := AudioStreamPlayer.new()
@@ -543,19 +545,8 @@ func configure_grid() -> void:
 		car.struck.connect(contact_burst.bind(car))
 		car.part_lost.connect(wing_debris.bind(car))
 		car_pool.append(car)
-		if car_pool.size()>1:
-			var tag := Label3D.new()
-			tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-			tag.no_depth_test = true
-			tag.font_size = 44
-			tag.pixel_size = 0.011
-			tag.outline_size = 10
-			tag.modulate = Color("#fff2d2")
-			tag.outline_modulate = Color("#10151c")
-			tag.position = Vector3(0,1.75,0)
-			tag.visible = false
-			car.add_child(tag)
-			name_tags.append(tag)
+		if car_pool.size()>1: name_tags.append(new_tag(car))
+		else: own_tag = new_tag(car)
 		var shadow := MeshInstance3D.new()
 		var pad := PlaneMesh.new()
 		pad.size = Vector2(1.95,4.24)
@@ -1174,6 +1165,7 @@ func show_showroom() -> void:
 	shadow_pads[0].visible = not sun.shadow_enabled
 	for i in range(1,cars.size()): cars[i].visible = false
 	for tag in name_tags: tag.visible = false
+	if own_tag!=null: own_tag.visible = false
 	var car := cars[0]
 	car.visible = true
 	var station := Track.LINE-16.0
@@ -2322,6 +2314,7 @@ func set_spectate(on: bool) -> void:
 	menu.spectating = on
 	# configure_grid() keeps the drivers when the field is unchanged, so car 0 changes hands here.
 	if not drivers.is_empty() and not is_remote(0): drivers[0] = Driver.AI if on else Driver.LOCAL
+	if own_tag!=null and not on: own_tag.visible = false
 	set_driver_aids()
 
 # Watch a race: a Quick Race on the selected circuit with the race options, every car driven by
@@ -2345,6 +2338,7 @@ func start_spectating() -> void:
 		for i in range(cars.size()): grid_order.append(i)
 		grid_order.sort_custom(func(a: int,b: int) -> bool: return qualifying_times[a]<qualifying_times[b])
 	start_session("race")
+	if own_tag!=null: own_tag.text = driver_name(0).to_upper()
 	# The camera starts on the car on pole: the highest grid slot.
 	watch_car = 0
 	for i in range(cars.size()): if grid_slot(i)>grid_slot(watch_car): watch_car = i
@@ -3823,14 +3817,29 @@ func _process(dt: float) -> void:
 	if is_instance_valid(track): track.update_lights(camera.global_position)
 	if wet and session_active: rain.global_position = camera.global_position+camera_direction*10.0+Vector3.UP*16.0
 
-# Rival names float over the cars near the player in a race.
+func new_tag(car: Car) -> Label3D:
+	var tag := Label3D.new()
+	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	tag.no_depth_test = true
+	tag.font_size = 44
+	tag.pixel_size = 0.011
+	tag.outline_size = 10
+	tag.modulate = Color("#fff2d2")
+	tag.outline_modulate = Color("#10151c")
+	tag.position = Vector3(0,1.75,0)
+	tag.visible = false
+	car.add_child(tag)
+	return tag
+
+# Rival names float over the cars near the player in a race; spectating, car 0's too.
 func update_tags() -> void:
 	var shown := grid_intro<=0 and bool(profile.options.name_tags) and (mode=="race" or mode=="sprint") and clocks.size()==cars.size()
-	for k in range(cars.size()-1):
+	for k in range(-1,cars.size()-1):
 		var car := cars[k+1]
-		var tag := name_tags[k]
+		var tag := own_tag if k<0 else name_tags[k]
+		if tag==null: continue
 		var distance := car.global_position.distance_to(cars[watch_car].global_position)
-		tag.visible = shown and car.visible and not clocks[k+1].out_of_race() and distance>3.0 and distance<45.0
+		tag.visible = shown and (k>=0 or spectate) and car.visible and not clocks[k+1].out_of_race() and distance>3.0 and distance<45.0
 		# A changed colour rebuilds the tag's text mesh: fade only a tag that is shown, and only
 		# when its fade changes (it holds at 1 within 33 m).
 		if not tag.visible: continue
