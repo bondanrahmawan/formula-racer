@@ -90,6 +90,9 @@ const RIVAL_LAP_FACTOR := 1.03
 # Race condition: fuel burnt and tyre wear per lap at racing speed, whatever the circuit's
 # length, so that longer races end on heavier-worn tyres and start heavier.
 const FUEL_PER_LAP_KG := 6.0
+# Every car runs the 2026 hybrid power unit and active aero (car.gd set_hybrid, set_active_aero).
+# Off while they are being built; the rivals' plans still assume the engine-only car.
+var hybrid_cars := false
 const Tyres := preload("res://src/car/tyres.gd")
 const CarSetup := preload("res://src/car/car_setup.gd")
 const WEAR_PER_LAP := 0.26
@@ -355,7 +358,7 @@ var podium_picture: Image = null
 # Where the last saved picture went, in full; "" when the last save failed.
 var last_picture_path := ""
 # The podium still beside the results is shown at full brightness, without the menu's tint.
-const PODIUM_TINT := Color("#10282e00")
+const PODIUM_TINT := Color("#0a0d1200")
 var world_frozen := false
 var frozen_car_vis: Array[bool] = []
 var window_focused := true
@@ -518,7 +521,7 @@ func configure_grid() -> void:
 			tag.pixel_size = 0.011
 			tag.outline_size = 10
 			tag.modulate = Color("#fff2d2")
-			tag.outline_modulate = Color("#132c30")
+			tag.outline_modulate = Color("#10151c")
 			tag.position = Vector3(0,1.75,0)
 			tag.visible = false
 			car.add_child(tag)
@@ -999,7 +1002,7 @@ func show_showroom() -> void:
 	car.place(track.road(station),track.direction(station),station,0.0,track.surface_up(station))
 	car.stop_audio()
 	hud.visible = false
-	menu.backdrop.color = Color("#10282e26")
+	menu.backdrop.color = Color("#0a0d1226")
 	showroom_clock = Time.get_ticks_msec()/1000.0
 	showroom_frame()
 
@@ -1125,7 +1128,7 @@ func start_session(kind: String) -> void:
 	menu.mode = mode
 	menu.visible = false
 	menu.notice = ""
-	menu.backdrop.color = Color("#10282e80")
+	menu.backdrop.color = Color("#0a0d1280")
 	hud.visible = true
 	session_active = true
 	get_tree().paused = false
@@ -1261,15 +1264,20 @@ func reset_grid() -> void:
 		car.line_wetness = line_wetness
 		# The driver runs their own setup for this circuit; the rivals run the circuit's usual one.
 		car.set_setup(player_setup() if i==0 else track.default_setup())
+		# The 2026 hybrid power unit and active aero, while they are being built: off unless
+		# hybrid_cars is set. The hybrid starts with fuel for its own consumption at the circuit.
+		car.set_hybrid(hybrid_cars,track.length_m)
+		car.set_active_aero(hybrid_cars)
+		var lap_fuel := track.hybrid_fuel_per_lap(track.speed_limits) if hybrid_cars else FUEL_PER_LAP_KG
 		car.curb_at_contact = track.curb_at_contact
 		if mode=="race":
 			var compound := int(profile.options.start_tyre) if i==0 else Tyres.SOFT
 			if i>0 and i%3==0 and race_laps>Tyres.estimated_laps(Tyres.SOFT): compound = Tyres.HARD
 			if Tyres.is_slick(compound): compound = suited_tyre(compound)
-			car.prepare(FUEL_PER_LAP_KG*(race_laps*1.02+0.1),FUEL_PER_LAP_KG/track.length_m,WEAR_PER_LAP/track.length_m,compound)
+			car.prepare(lap_fuel*(race_laps*1.02+0.1),lap_fuel/track.length_m,WEAR_PER_LAP/track.length_m,compound)
 			car.set_tyre_temperature(Tyres.window_centre(compound)-FORMATION_BELOW)
 		else:
-			car.prepare(FUEL_PER_LAP_KG,0.0,0.0,suited_tyre(Tyres.SOFT))
+			car.prepare(lap_fuel,0.0,0.0,suited_tyre(Tyres.SOFT))
 			car.set_tyre_temperature(Tyres.window_centre(car.compound))
 		next_compound[i] = car.compound
 		var clock := Timing.new()
@@ -3025,6 +3033,8 @@ func update_progress(i: int,dt: float) -> void:
 	if own and mode=="race" and not new_lap and gate_before!=clock.next_gate and clock.sector_done>=0:
 		radio.sector_crossed(clock.sector_done)
 	if new_lap:
+		# The hybrid's lap counters (its harvest allowance) start again at the line.
+		if car.power_unit: car.power_unit.new_lap()
 		if mode=="race" and own: radio.lap_crossed()
 		if is_ai(i):
 			var wobble: float = SKILL_WOBBLE[int(profile.options.rival_skill)]

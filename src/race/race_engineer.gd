@@ -33,7 +33,7 @@ func _ready() -> void:
 	custom_minimum_size.x = 380
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color("#132c30f5")
+	style.bg_color = Color("#10151cf5")
 	style.border_color = Color("#ffcb64")
 	style.border_width_left = 3
 	style.content_margin_left = 14

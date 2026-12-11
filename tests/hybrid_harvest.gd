@@ -1,0 +1,206 @@
+extends SceneTree
+
+# Recharging the hybrid's store (Phase 3 of docs/HYBRID_POWER_UNIT_PLAN.md), one car on flat
+# ground: braking regen through brake-by-wire on the rear axle, harvest on the overrun, the
+# engine running above demand at part throttle, and super-clipping flat out at speed. Braking
+# must stop the car as the engine-only car does whether the store takes energy or not, and the
+# hand-back from regen to the friction brakes when the store fills must not lock the rears.
+const Car := preload("res://src/car/car.gd")
+const Sound := preload("res://src/car/motor_sound.gd")
+const PowerUnit := preload("res://src/car/power_unit.gd")
+const DT := 1.0/60
+const START := 250.0/3.6
+var car: Car
+var failures := 0
+
+func _initialize() -> void:
+	var ground := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(30000,1,30000)
+	shape.shape = box
+	shape.position = Vector3(0,-0.5,0)
+	ground.add_child(shape)
+	root.add_child(ground)
+	car = Car.new()
+	car.setup(Color.RED,{"engine":Sound.engine_sample(true),"engine_off":Sound.engine_sample(false),"exhaust":Sound.exhaust_sample(),"curb":Sound.curb_sample(),"shift":Sound.shift_sample(),"pop":Sound.pop_sample(),"tires":Sound.tire_sample(),"impact":Sound.impact_sample()})
+	root.add_child(car)
+	run.call_deferred()
+
+func check(ok: bool, description: String) -> void:
+	if ok:
+		print("PASS ",description)
+	else:
+		push_error(description)
+		failures += 1
+
+func reset(start_speed := 0.0) -> void:
+	car.place(Vector3.ZERO,Vector3.FORWARD,0,0)
+	car.set_tyre_temperature(Car.Tyres.window_centre(car.compound))
+	await physics_frame
+	await physics_frame
+	car.brake_heat = 0.0
+	if start_speed>0.0: car.launch_at(start_speed)
+
+func tick(throttle: float, pedal: float) -> void:
+	car.drive(0,throttle,pedal,DT)
+	await physics_frame
+
+# Energy stored from each source since the last call, in megajoules.
+var last_harvest := PackedFloat64Array([0,0,0,0])
+func harvest_since() -> PackedFloat64Array:
+	var gained := PackedFloat64Array()
+	for k in range(4):
+		gained.append((car.harvested[k]-last_harvest[k])/1e6)
+		last_harvest[k] = car.harvested[k]
+	return gained
+
+# Full braking from START to a stop. Returns the distance, the energy stored, the largest rear
+# lock-up (lowest slip ratio), the largest body slip and the brake heat reached.
+func stop() -> Dictionary:
+	await reset(START)
+	harvest_since()
+	var start := car.global_position
+	var lowest := 0.0
+	var drift := 0.0
+	var heat := 0.0
+	var peak_kw := 0.0
+	var t := 0.0
+	while car.speed>1.0 and t<10.0:
+		await tick(0,1)
+		t += DT
+		if t>0.15: lowest = minf(lowest,minf(car.slip_ratios[2],car.slip_ratios[3]))
+		drift = maxf(drift,absf(car.body_slip))
+		heat = maxf(heat,car.brake_heat)
+		peak_kw = maxf(peak_kw,-car.ers_power/1000.0)
+	return {"distance":start.distance_to(car.global_position),"stored":harvest_since()[Car.HARVEST_BRAKING],"lowest":lowest,"drift":drift,"heat":heat,"peak_kw":peak_kw}
+
+func describe(name: String, r: Dictionary) -> void:
+	print("%s: %.1f m, stored %.3f MJ, regen peak %.0f kW, rear slip %.2f, body slip %.2f deg, brake heat %.2f" % [name,r.distance,r.stored,r.peak_kw,r.lowest,rad_to_deg(r.drift),r.heat])
+
+func run() -> void:
+	car.aids = {"steering":true,"traction":true,"abs":true,"stability":true}
+	await braking()
+	await handover()
+	await overrun()
+	await part_throttle()
+	await super_clip()
+	print("FAILURES ",failures)
+	quit(1 if failures else 0)
+
+func braking() -> void:
+	car.set_hybrid(false)
+	var engine_only := await stop()
+	describe("engine-only car",engine_only)
+	car.set_hybrid(true)
+	car.power_unit.reset(true)
+	var full := await stop()
+	describe("hybrid, full store",full)
+	car.power_unit.reset(false)
+	var empty := await stop()
+	describe("hybrid, empty store",empty)
+	car.power_unit.reset(false)
+	car.power_unit.harvested_lap = car.power_unit.harvest_cap
+	var capped := await stop()
+	describe("hybrid, lap allowance used",capped)
+	check(full.stored==0.0 and capped.stored==0.0,"a full store or a used lap allowance takes nothing")
+	check(empty.stored>0.2,"braking from 250 km/h charges an empty store")
+	check(empty.peak_kw<=PowerUnit.K_POWER/1000.0*1.01,"regen stays within the MGU-K's power")
+	for r in [full,empty,capped]:
+		check(absf(r.distance-engine_only.distance)<engine_only.distance*0.02,"braking distance within 2%% of the engine-only car (%.1f m)" % r.distance)
+		check(r.lowest>-0.35 and r.drift<0.05,"anti-lock brakes keep the rears turning and the car straight (%.1f m)" % r.distance)
+	check(empty.heat<full.heat,"brakes heat less when the MGU-K takes part of the braking")
+
+# The store fills part-way through each stop, so regen hands back to the friction brakes while
+# braking hard. Twenty stops from 250 km/h, starting a little further from full each time.
+func handover() -> void:
+	car.set_hybrid(true)
+	var lowest := 0.0
+	var drift := 0.0
+	var spread := Vector2(INF,0.0)
+	for k in range(20):
+		car.power_unit.reset(false)
+		car.power_unit.stored = PowerUnit.STORE_WINDOW-0.02e6*(k+1)
+		var r := await stop()
+		lowest = minf(lowest,r.lowest)
+		drift = maxf(drift,r.drift)
+		spread = Vector2(minf(spread.x,r.distance),maxf(spread.y,r.distance))
+	print("store filling mid-stop, 20 stops: %.1f to %.1f m, lowest rear slip %.2f, largest body slip %.2f deg" % [spread.x,spread.y,lowest,rad_to_deg(drift)])
+	check(lowest>-0.35,"the hand-back to the friction brakes never locks the rears")
+	check(drift<0.05,"the hand-back to the friction brakes keeps the car straight")
+	check(spread.y-spread.x<spread.x*0.03,"the hand-back changes the stopping distance by under 3%")
+
+# Coasting off the throttle from 200 km/h for 3 s: the MGU-K takes the engine braking's place, so
+# the car slows as the engine-only car does.
+func overrun() -> void:
+	var lost := []
+	for hybrid in [false,true]:
+		car.set_hybrid(hybrid)
+		if hybrid: car.power_unit.reset(false)
+		await reset(200.0/3.6)
+		harvest_since()
+		for k in range(180): await tick(0,0)
+		lost.append(200.0/3.6-car.speed)
+	var gained := harvest_since()[Car.HARVEST_OVERRUN]
+	print("coasting 3 s from 200 km/h: engine-only loses %.2f m/s, hybrid %.2f m/s and stores %.3f MJ" % [lost[0],lost[1],gained])
+	check(gained>0.0,"coasting charges the store")
+	check(absf(lost[1]-lost[0])<lost[0]*0.05,"coasting slows the hybrid as much as the engine-only car")
+
+# Holding 160 km/h on part throttle: the engine runs above what the road needs and the MGU-K
+# stores the rest, while the car holds its speed.
+func part_throttle() -> void:
+	car.set_hybrid(true)
+	car.power_unit.reset(false)
+	await reset(160.0/3.6)
+	harvest_since()
+	var ice := 0.0
+	var ticks := 0
+	var lowest := INF
+	var highest := 0.0
+	for k in range(300):
+		var throttle := clampf(0.4+(160.0/3.6-car.speed)*0.3,0.06,0.85)
+		await tick(throttle,0)
+		if k>=120:
+			ice += car.ice_power
+			ticks += 1
+			lowest = minf(lowest,car.speed)
+			highest = maxf(highest,car.speed)
+	var gained := harvest_since()[Car.HARVEST_PART]
+	var road := (Car.DRAG_LINEAR*car.speed+Car.DRAG_SQUARE*car.speed*car.speed)*car.speed
+	print("holding 160 km/h: engine %.0f kW against about %.0f kW of air drag, %.3f MJ stored, speed %.1f to %.1f km/h" % [ice/ticks/1000.0,road/1000.0,gained,lowest*3.6,highest*3.6])
+	check(gained>0.0,"part throttle charges the store")
+	check(ice/ticks>road*1.2,"at part throttle the engine runs above what the road needs")
+	check(highest-lowest<3.0/3.6,"the car holds its speed while the engine charges the store")
+
+# Flat out for 15 s on a long straight with the flaps open, from 225 km/h: with a full store the
+# MGU-K keeps deploying; with the store below the clipping line it harvests instead, once, and
+# holds that until the straight ends, so the car runs slower.
+func super_clip() -> void:
+	car.set_hybrid(true)
+	car.set_active_aero(true)
+	var tops := []
+	var starts := 0
+	var first_speed := 0.0
+	for low in [false,true]:
+		car.power_unit.reset(not low)
+		if low: car.power_unit.stored = PowerUnit.STORE_WINDOW*0.2
+		await reset(225.0/3.6)
+		car.aero_zone = true
+		harvest_since()
+		var was := false
+		for k in range(900):
+			if not low: car.power_unit.stored = PowerUnit.STORE_WINDOW
+			await tick(1,0)
+			if low and car.clipping and not was:
+				starts += 1
+				if starts==1: first_speed = car.speed
+			was = car.clipping
+		tops.append(car.speed)
+	car.aero_zone = false
+	car.set_active_aero(false)
+	var gained := harvest_since()[Car.HARVEST_CLIP]
+	print("15 s flat out in Straight Mode from 225 km/h: %.1f km/h deploying, %.1f km/h super-clipping, %.3f MJ stored, clipping started %d times, first at %.1f km/h" % [tops[0]*3.6,tops[1]*3.6,gained,starts,first_speed*3.6])
+	check(gained>0.0,"super-clipping charges the store at full throttle")
+	check(tops[1]<tops[0]-3.0/3.6,"super-clipping costs top speed")
+	check(starts==1,"super-clipping holds once started, without switching back and forth")
+	check(first_speed>=PowerUnit.TAPER_FULL,"super-clipping only starts above the taper's start")

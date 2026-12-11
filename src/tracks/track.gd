@@ -412,7 +412,7 @@ func drive_accel(speed: float, tail_wind := 0.0) -> float:
 # aero_zones holds 1 for each station inside a zone; it is empty until built.
 const AERO_ZONE_MIN := 250.0
 const AERO_ZONE_BRAKE_GAP := 40.0
-const AERO_ZONE_GRIP := 0.6
+const AERO_ZONE_GRIP := 0.7
 # The plan slows by more than this many m/s from one station to the next where braking starts;
 # smaller changes are the top speed following the wind.
 const AERO_ZONE_BRAKING := 0.15
@@ -451,6 +451,34 @@ func build_aero_zones() -> void:
 				for j in run: aero_zones[j] = 1
 			run.clear()
 			run_length = 0.0
+
+# Fuel in kilograms the hybrid burns on one flying lap that follows a plan. Its engine runs at
+# full load whenever the driver is on the throttle (the MGU-K stores what the road does not
+# need), so the fuel follows the time on the throttle: everywhere the car does not slow. The
+# MGU-K helps it accelerate, from the line, until it has given back the lap's harvest less its
+# losses both ways, as a car in Balanced mode does.
+func hybrid_fuel_per_lap(plan: PackedFloat32Array) -> float:
+	var PowerUnit = CarModel.PowerUnit
+	var power_unit = PowerUnit.new()
+	power_unit.configure(length_m)
+	var budget: float = power_unit.harvest_cap*PowerUnit.STORE_EFFICIENCY*PowerUnit.K_EFFICIENCY
+	var n := plan.size()
+	var v := plan[0]
+	var on_throttle := 0.0
+	for lap in range(2):
+		on_throttle = 0.0
+		var left := budget
+		for i in range(n):
+			var k: float = PowerUnit.K_POWER*power_unit.taper(v) if left>0.0 else 0.0
+			var wheel_power: float = (PowerUnit.ICE_POWER+k)*CarModel.DRIVELINE_EFFICIENCY
+			var push := minf(CAR_DRIVE_ACCEL,wheel_power*drive_pull/(CAR_MASS*maxf(v,1.0)))-air_drag(v,tail_at(i))-climb(i)
+			var after := minf(plan[i],sqrt(v*v+2.0*maxf(push,0.0)*line_length[i]))
+			if after>=v-0.01:
+				var spent := line_length[i]*2.0/maxf(v+after,0.5)
+				on_throttle += spent
+				if after>v+0.01: left -= k*spent
+			v = after
+	return PowerUnit.ICE_POWER*on_throttle/PowerUnit.FUEL_ENERGY
 
 # Whether a station in metres lies in an active aero zone.
 func aero_zone_at(s: float) -> bool:

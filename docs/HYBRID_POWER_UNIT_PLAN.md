@@ -142,6 +142,18 @@ Every driver can use Straight Mode on every lap, whatever the gap. The gap-based
 
 `car_handling.gd` is unchanged with active aero off.
 
+**Status (11 December 2026).** Built, and off by default (`car.set_active_aero(true)`).
+- **Car checks pass** ([tests/active_aero.gd](../tests/active_aero.gd), 17 checks):
+  - With unlimited energy, Straight Mode reaches 247.3 km/h, within 0.6% of the 248.8 km/h baseline; Corner Mode reaches 231.8 km/h. The starting shares (drag 0.65, downforce 0.55) needed no tuning.
+  - From 240 km/h with the flaps open at the brake point, the car stops in 94.7 m against 94.1 m in Corner Mode. The flaps close in 0.30 s and the car stays straight.
+  - Cornering at 60 m/s drops from 27.7 to 24.3 m/s² with the flaps open. The aids' estimate is within 2% of the car in both modes.
+- **Zones pass on all 25 circuits** ([tests/aero_zones.gd](../tests/aero_zones.gd)):
+  - Between 1 and 6 zones each, covering 8–52% of the lap.
+  - `AERO_ZONE_GRIP` was raised from 0.6 to 0.7 so Monaco's start/finish straight counts; one kink there needs 63% of Straight Mode's grip. Monaco now has one zone, from 3,250 m to 190 m past the line.
+  - The zones still need a review by hand against the real ones.
+- **The braking check changed.** "Fully closed by peak deceleration" can't be met, because in this game braking is strongest the instant the pedal goes down. The test checks instead that the flaps close within their 0.3 s travel and that braking distance stays within 3%.
+- **No visible flap yet.** Each wing is one mesh, so a moving flap needs a separate part: about 2 more draw calls per car, 12 with six cars. That's a decision for the owner, deferred to Phase 7.
+
 ## Phase 3. Recharging (harvest)
 
 1. **Braking regen with brake-by-wire.** The pedal sets total rear brake torque from `brake_front`, as today. The MGU-K takes what it can and the friction brakes add the rest, so the brake balance stays the same while harvest is available.
@@ -159,6 +171,28 @@ Every driver can use Straight Mode on every lap, whatever the gap. The gap-based
 - Harvest per lap never exceeds the cap.
 - On Monza and Las Vegas, braking alone does not refill the store, and super-clipping does.
 
+**Status (11 December 2026).** Built, still off by default. The harvest rules are interim, in `car.gd`, until the Phase 5 maps replace them:
+- From 5% brake pedal, regen takes the rear axle's share of the braking, and the friction brakes follow 30 ms late.
+- Between 5% and 90% throttle, the engine runs at full load.
+- Super-clipping: flat out above 212 km/h with the store under 50%, the MGU-K harvests up to 60 kW. It holds until the driver lifts, brakes, or the store reaches 65%.
+
+Results:
+- **Braking passes** ([tests/hybrid_harvest.gd](../tests/hybrid_harvest.gd)):
+  - From 250 km/h: 100.4 m with an empty store (0.36 MJ harvested, 165 kW peak), against 100.8 m for the engine-only car. With a full store or the lap allowance used up, the stop is identical to the engine-only car.
+  - Across 20 stops where the store fills partway through, distance stays within 100.4–100.8 m. The rears never lock and the car stays straight.
+  - Brake heat peaks at 0.42 with regen, against 0.53 without.
+- **Overrun:** lifting at 200 km/h slows the car exactly as much as the engine-only car (13.12 m/s in 3 s) and stores 0.13 MJ.
+- **Part throttle:** holding 160 km/h, the engine runs at 185 kW against about 76 kW of road load, and the car holds its speed.
+- **Whole laps pass** ([tests/hybrid_lap.gd](../tests/hybrid_lap.gd)). In MJ per lap:
+
+  | Circuit | Braking | Overrun | Part throttle | Super-clip | Deployed | Allowance |
+  |---|---|---|---|---|---|---|
+  | Monza | 1.91 | 0.05 | 0.47 | 1.88 | 3.89 | 4.64 |
+  | Las Vegas | 2.44 | 0.06 | 0.65 | 1.81 | 4.48 | 4.96 |
+
+  On both, braking gives back about half of what a lap deploys, and super-clipping makes up most of the rest. Monza's store settles at 0.35 MJ at the line; Las Vegas ends each lap empty.
+- **Super-clipping is too strong for now.** Over a 15 s straight it pulls the car from 247 to 200 km/h. Real super-clipping lasts a few seconds at the end of a straight. The Phase 5 maps decide where and how much to clip.
+
 ## Phase 4. Fuel follows engine work
 
 1. Replace burn-per-metre in `drive()` with fuel mass = ICE work ÷ (0.50 × 43 MJ/kg).
@@ -166,6 +200,23 @@ Every driver can use Straight Mode on every lap, whatever the gap. The gap-based
 3. Harvesting through ICE overload costs fuel; lift-and-coast saves both fuel and energy.
 
 **Completion check.** Fuel per lap differs by circuit and a race ends with the expected small margin on every circuit in `full_laps.gd`.
+
+**Status (11 December 2026).** Built. Every car runs the hybrid and active aero when `race.hybrid_cars` is set; it is off by default.
+- **Fuel burn.** The hybrid burns fuel at the engine's crankshaft work ÷ 21.5 MJ/kg. The engine-only car keeps its old burn.
+- **Start fuel.** It comes from `track.hybrid_fuel_per_lap()`, which works it out from the racing line's speed plan instead of driving a simulated lap: the engine runs at full load whenever the car isn't slowing, and the MGU-K helps it accelerate until it has given back the lap's harvest. The race's existing margin (2% plus a tenth of a lap) stays.
+- **Lift and coast saves fuel:** with the throttle at 5% or less, the engine burns nothing. Part-throttle harvest costs fuel, because the engine runs at full load.
+- **The check passes on all 25 circuits** ([tests/hybrid_fuel.gd](../tests/hybrid_fuel.gd), a two-lap race on each):
+  - A flying lap burns 0.55 kg (Monaco) to 1.05 kg (Spa).
+  - The estimate is 1–8% above what the lap burns on 24 circuits. Spa is the exception: 0.6% under, so it relies on the race's 2% margin.
+  - Every car finishes with 0.10–0.23 kg left.
+  - The check runs in `hybrid_fuel.gd` rather than `full_laps.gd`, because `full_laps.gd` drives the engine-only car without burning fuel.
+- **Owner decision: race fuel loads drop a lot.** At 6 kg a lap, the old load made the start of a long race much heavier. With the hybrid, a 20-lap race at Monza starts with about 17.4 kg instead of 123 kg, so fuel weight now barely changes the car over a race. The scaled-down engine burns about 0.15 kg a km, against about 0.23 for a real 2026 car. Decided 11 December 2026: keep the lighter loads.
+- **Faster test runs.** `--fixed-fps 60` keeps the 60 Hz physics but stops waiting for real time. A two-lap race takes about 25 s instead of about 4 minutes. It also makes race tests repeatable. Run in real time, Monaco's `full_laps.gd` changes from run to run (cars swap places, laps differ by up to 3.7 s), so the December baseline can only be matched to within that noise.
+- **Regression passes:**
+  - `power_unit`, `hybrid_drive`, `active_aero`, `hybrid_harvest`, `aero_zones` (all 25 circuits) and `season` all pass.
+  - `car_handling` passes, and its output is identical to the pre-hybrid baseline.
+  - `full_laps` on Monza, Monaco and Spa passes. Monza matches the baseline exactly; Monaco and Spa are within 0.06 s, which is inside the real-time noise.
+  - Two `hybrid_drive` checks from Phase 2 were rewritten for super-clipping. Flat out on an endless straight, the store now falls to 0.61 MJ (32%) and starts clipping instead of running empty. The car then holds 187 km/h, against 201 km/h on an empty store.
 
 ## Phase 5. Deployment maps, modes, Boost and Override
 

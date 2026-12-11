@@ -11,12 +11,17 @@ const Sound := preload("res://src/car/motor_sound.gd")
 const CarSetup := preload("res://src/car/car_setup.gd")
 # The race display's card look (rounded corners, light top edge, soft shadow) is shared here.
 const Display := preload("res://src/race/race_display.gd")
-const ROW := Color("#285055")
-const ROW_LIT := Color("#396467")
+const ROW := Color("#ffffff0b")
+const ROW_LIT := Color("#ffffff17")
+const ACCENT := Display.ACCENT
+const MUTED := Display.MUTED
+const INK := Display.INK
 const OWN_ROW := Color("#ffe3a0")
 const CREAM := Color("#fff2d2")
 const GOLD := Color("#ffcb64")
 const WIDTH := 600
+# The pause list is short: a narrower panel keeps more of the race in view.
+const PAUSE_WIDTH := 480
 # The standings table needs more room than the menu column.
 const STANDINGS_WIDTH := 760
 # The results pane; the podium still behind the results is framed to the right of it.
@@ -94,6 +99,9 @@ var card_outline: CourseOutline
 var card_name: Label
 var card_best: Label
 var help := Label.new()
+# Under the help line: the keys that choose and go back.
+var key_hints := Label.new()
+var shade: Shade
 # Set by the race: a championship round is in progress, and the circuit of the next round.
 var championship := false
 # Whether there is a replay of the last seconds to offer, on the pause and results pages.
@@ -134,10 +142,14 @@ var building := false
 var builds := 0
 # Headings and the logo use the interface font made heavier.
 var heavy := FontVariation.new()
+# Titles lean forward like the logo's bars; small capitals over sections are spaced out.
+var italic := FontVariation.new()
+var spaced := FontVariation.new()
 
 # The title on the main menu: three slanted bars, as on the icon, and the game's name.
 class Logo extends Control:
 	var font: Font
+	var small: Font
 
 	func _draw() -> void:
 		var colours := [Color("#ffcb64"),Color("#e86643"),Color("#fff2d2")]
@@ -145,8 +157,22 @@ class Logo extends Control:
 			var y := 10.0+k*15.0
 			var x := 2.0+k*9.0
 			draw_colored_polygon(PackedVector2Array([Vector2(x+12,y),Vector2(x+74,y),Vector2(x+68,y+10),Vector2(x+6,y+10)]),colours[k])
-		draw_string(font,Vector2(102,40),"FORMULA RACER",HORIZONTAL_ALIGNMENT_LEFT,-1,36,Color("#fff2d2"))
-		draw_string(font,Vector2(104,60),"TWENTY-FIVE CIRCUITS  ·  ONE SEASON",HORIZONTAL_ALIGNMENT_LEFT,-1,13,Color("#ffcb64"))
+		draw_string(font,Vector2(100,42),"FORMULA RACER",HORIZONTAL_ALIGNMENT_LEFT,-1,40,Color("#fff2d2"))
+		draw_string(small,Vector2(104,63),"TWENTY-FIVE CIRCUITS  ·  ONE SEASON",HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("#9aa5b1"))
+
+# The dark side panel behind the menu: carbon over the scene, fading out past its right edge,
+# with a racing-orange stripe down the left.
+class Shade extends Control:
+	const FADE := 150.0
+	var body := 600.0
+
+	func _draw() -> void:
+		var ink := Color("#0b0f15",0.97)
+		var clear := Color(ink,0.0)
+		draw_rect(Rect2(0,0,body,size.y),ink)
+		draw_polygon(PackedVector2Array([Vector2(body,0),Vector2(body+FADE,0),Vector2(body+FADE,size.y),Vector2(body,size.y)]),PackedColorArray([ink,clear,clear,ink]))
+		draw_rect(Rect2(0,0,5,size.y),Color("#e86643"))
+		draw_rect(Rect2(5,0,2,size.y),Color("#ffcb64",0.55))
 
 # Set by the race: the selected circuit's usual setup, and what the driver's setup gives.
 # Pages built elsewhere (the online lobby's), by name, with their titles; rows added to the home
@@ -179,8 +205,8 @@ class CourseOutline extends Control:
 		var shape := PackedVector2Array()
 		for point in points: shape.append(middle+(point-bounds.get_center())*fit)
 		shape.append(shape[0])
-		if width>3.0: draw_polyline(shape,Color("#091618d0"),width+3.0,true)
-		draw_polyline(shape,Color("#ffcb64") if selected else Color("#a5c1b4"),width,true)
+		if width>3.0: draw_polyline(shape,Color("#05070ad0"),width+3.0,true)
+		draw_polyline(shape,Color("#ffcb64") if selected else Color("#c3cbd4"),width,true)
 		draw_circle(shape[0],3.5,Color("#fff2d2"))
 
 # Car data along a lap: speed in km/h in the upper panel, throttle and brake below, against
@@ -208,8 +234,8 @@ class TelemetryGraph extends Control:
 		var middle := Rect2(plot.position+Vector2(0,plot.size.y*shares.x),Vector2(plot.size.x,plot.size.y*shares.y-6.0))
 		var lower := Rect2(plot.position+Vector2(0,plot.size.y*(shares.x+shares.y)),Vector2(plot.size.x,plot.size.y*shares.z))
 		var faint := Color("#fff2d2")
-		draw_rect(upper,Color("#0d2226"))
-		draw_rect(lower,Color("#0d2226"))
+		draw_rect(upper,Color("#0b0f15"))
+		draw_rect(lower,Color("#0b0f15"))
 		if gaps.size()>=2: draw_gaps(gaps,float(data.get("delta_bin",10.0)),middle,length,font,faint)
 		var top := 0.0
 		for value in speeds: top = maxf(top,value)
@@ -247,7 +273,7 @@ class TelemetryGraph extends Control:
 	# Seconds behind (above the middle line) or ahead of the personal best along the lap, on a
 	# scale that fits the largest gap, in steps of a tenth of a second.
 	func draw_gaps(gaps: PackedFloat32Array, spacing: float, area: Rect2, length: float, font: Font, faint: Color) -> void:
-		draw_rect(area,Color("#0d2226"))
+		draw_rect(area,Color("#0b0f15"))
 		var widest := 0.1
 		for value in gaps:
 			if is_finite(value): widest = maxf(widest,absf(value))
@@ -264,33 +290,32 @@ func _ready() -> void:
 	layer = 4
 	heavy.base_font = load("res://assets/ui_font.tres")
 	heavy.variation_embolden = 0.55
+	italic.base_font = (heavy.base_font as FontVariation).base_font
+	italic.variation_embolden = 0.6
+	italic.opentype_features = (heavy.base_font as FontVariation).opentype_features
+	italic.variation_transform = Transform2D(Vector2(1,0.2),Vector2(0,1),Vector2.ZERO)
+	spaced.base_font = heavy
+	spaced.spacing_glyph = 2
 	ui_voice.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(ui_voice)
 	for kind in ["move","confirm","back"]: ui_sounds[kind] = Sound.ui_sample(kind)
 	add_child(backdrop)
 	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	backdrop.color = Color("#10282e80")
+	backdrop.color = Color("#0a0d1280")
+	shade = Shade.new()
+	shade.anchor_bottom = 1
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	backdrop.add_child(shade)
 	backdrop.add_child(pane)
 	build_picture_button()
 	pane.anchor_bottom = 1
-	pane.offset_right = WIDTH
-	# The pane is a tall card like the race display's: its outer corners rounded, a light edge
-	# and a soft shadow over the scene beside it.
-	var skin := Display.make_card_style(Color("#142e32f5"))
-	skin.corner_radius_top_left = 0
-	skin.corner_radius_bottom_left = 0
-	skin.corner_radius_top_right = 12
-	skin.corner_radius_bottom_right = 12
-	skin.border_width_left = 0
-	skin.border_width_top = 0
-	skin.border_width_bottom = 0
-	skin.border_width_right = 2
-	skin.shadow_size = 10
-	skin.shadow_offset = Vector2(3,0)
+	set_pane_width(WIDTH)
+	# The pane itself is clear: the shade behind it draws the panel.
+	var skin := StyleBoxEmpty.new()
 	skin.content_margin_left = 44
 	skin.content_margin_right = 40
 	skin.content_margin_top = 28
-	skin.content_margin_bottom = 24
+	skin.content_margin_bottom = 20
 	pane.add_theme_stylebox_override("panel",skin)
 	var frame := VBoxContainer.new()
 	frame.add_theme_constant_override("separation",10)
@@ -302,12 +327,22 @@ func _ready() -> void:
 	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	column.add_theme_constant_override("separation",6)
 	scroll.add_child(column)
-	# The help line under the list explains the row that has focus.
+	# The help line under the list explains the row that has focus; a hairline sets it apart.
+	var rule := ColorRect.new()
+	rule.color = Display.EDGE
+	rule.custom_minimum_size.y = 1
+	rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	frame.add_child(rule)
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	help.custom_minimum_size.y = 40
 	help.add_theme_font_size_override("font_size",15)
 	help.add_theme_color_override("font_color",Color(CREAM,0.8))
 	frame.add_child(help)
+	key_hints.text = "ENTER / A   SELECT        ESC / B   BACK"
+	key_hints.add_theme_font_override("font",spaced)
+	key_hints.add_theme_font_size_override("font_size",11)
+	key_hints.add_theme_color_override("font_color",MUTED)
+	frame.add_child(key_hints)
 	get_viewport().gui_focus_changed.connect(show_help)
 	add_pad_menu_buttons()
 
@@ -334,11 +369,11 @@ func text_row(value: Variant, size: int, color: Color) -> Label:
 	column.add_child(item)
 	return item
 
-# A small gold title over a group of rows.
+# A small spaced title in racing orange over a group of rows.
 func section(title: String) -> void:
-	var item := text_row(title,14,GOLD)
-	item.add_theme_font_override("font",heavy)
-	item.custom_minimum_size.y = 20
+	var item := text_row(title,13,ACCENT)
+	item.add_theme_font_override("font",spaced)
+	item.custom_minimum_size.y = 28
 	item.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 
 # A row the player can press. key names the row for focus and Back; hint (text or a Callable)
@@ -353,6 +388,8 @@ func button(caption: Variant, callback: Callable, key := "", hint: Variant = "")
 	item.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	item.custom_minimum_size.y = 38
 	item.add_theme_font_size_override("font_size",19)
+	item.add_theme_color_override("font_color",Color(CREAM,0.86))
+	for colour in ["font_hover_color","font_focus_color","font_pressed_color","font_hover_pressed_color"]: item.add_theme_color_override(colour,Color.WHITE)
 	for state in ["normal","hover","pressed","focus"]:
 		item.add_theme_stylebox_override(state,row_style(state))
 	item.focus_entered.connect(play_ui.bind("move"))
@@ -488,7 +525,10 @@ func build(which: String, restore_scroll := -1) -> void:
 	update_picture_button()
 	if is_instance_valid(circuit_card): circuit_card.visible = which=="circuits"
 	# Results tables need more room than the menu column.
-	pane.offset_right = 900 if which=="history" else (RESULTS_WIDTH if which=="results" else (STANDINGS_WIDTH if which in ["standings","season_final"] else WIDTH))
+	set_pane_width(900 if which=="history" else (RESULTS_WIDTH if which=="results" else (STANDINGS_WIDTH if which in ["standings","season_final"] else (PAUSE_WIDTH if which in ["pause","pit_tyres"] else WIDTH))))
+	# The short pause list sits in the middle of the screen's height.
+	column.alignment = BoxContainer.ALIGNMENT_CENTER if which in ["pause","pit_tyres"] else BoxContainer.ALIGNMENT_BEGIN
+	column.custom_minimum_size.y = scroll.size.y if which in ["pause","pit_tyres"] else 0.0
 	if not new_page:
 		var focused := column.get_viewport().gui_get_focus_owner()
 		if focus_key=="" and focused!=null and column.is_ancestor_of(focused): focus_key = focused.get_meta("key","")
@@ -502,13 +542,16 @@ func build(which: String, restore_scroll := -1) -> void:
 	heading = null
 	if page=="home":
 		var logo := Logo.new()
-		logo.font = heavy
-		logo.custom_minimum_size = Vector2(440,70)
+		logo.font = italic
+		logo.small = spaced
+		logo.custom_minimum_size = Vector2(440,78)
 		column.add_child(logo)
 	else:
-		text_row("FORMULA RACER",16,GOLD)
-		heading = text_row(TITLES.get(page,extra_titles.get(page,"Formula Racer")),39,CREAM)
-		heading.add_theme_font_override("font",heavy)
+		text_row("FORMULA RACER",12,MUTED).add_theme_font_override("font",spaced)
+		heading = text_row(TITLES.get(page,extra_titles.get(page,"Formula Racer")),40,CREAM)
+		heading.add_theme_font_override("font",italic)
+		heading.uppercase = true
+		heading.add_theme_constant_override("line_spacing",-6)
 	if notice!="":
 		text_row(notice,16,GOLD)
 	if profile.save_error:
@@ -808,7 +851,7 @@ func build_picture_button() -> void:
 	picture_button.add_theme_constant_override("h_separation",10)
 	for state in ["normal","hover","pressed"]:
 		var style := StyleBoxFlat.new()
-		style.bg_color = Color("#08191c",0.3 if state=="normal" else 0.78)
+		style.bg_color = Color("#07090c",0.3 if state=="normal" else 0.78)
 		style.border_color = Color(CREAM,0.3 if state=="normal" else 0.65)
 		style.set_border_width_all(1)
 		style.set_corner_radius_all(26)
@@ -825,7 +868,7 @@ func build_picture_button() -> void:
 	backdrop.add_child(picture_button)
 	picture_label.add_theme_font_size_override("font_size",14)
 	picture_label.add_theme_color_override("font_color",CREAM)
-	picture_label.add_theme_color_override("font_outline_color",Color("#08191c"))
+	picture_label.add_theme_color_override("font_outline_color",Color("#07090c"))
 	picture_label.add_theme_constant_override("outline_size",6)
 	picture_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	picture_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
@@ -1229,27 +1272,35 @@ func _input(event: InputEvent) -> void:
 		back()
 		get_viewport().set_input_as_handled()
 
-# A menu row in the race display's card style; focus draws a gold ring with the same corners.
+# A menu row: a faint slanted bar, like the logo's. Focus lays a racing-orange wash over it with
+# a solid orange edge on the left; hover brightens it.
 static var row_styles := {}
 static func row_style(state: String) -> StyleBoxFlat:
 	if row_styles.has(state): return row_styles[state]
-	var style := Display.make_card_style(ROW if state=="normal" else ROW_LIT)
-	style.set_corner_radius_all(6)
-	style.shadow_size = 0
-	style.border_width_top = 1
-	style.content_margin_left = 15
+	var style := StyleBoxFlat.new()
+	style.bg_color = {"normal":ROW,"hover":ROW_LIT,"pressed":Color(ACCENT,0.75),"focus":Color(ACCENT,0.6)}[state]
+	style.set_corner_radius_all(2)
+	style.skew = Vector2(0.16,0)
+	style.content_margin_left = 18
 	style.content_margin_right = 15
 	if state=="focus":
-		style.draw_center = false
-		style.set_border_width_all(2)
-		style.border_color = GOLD
+		style.border_width_left = 4
+		style.border_color = ACCENT
 	row_styles[state] = style
 	return style
+
+# The menu's width on the current page; the shade behind it follows.
+func set_pane_width(width: int) -> void:
+	pane.offset_right = width
+	shade.body = width
+	shade.offset_right = width+Shade.FADE
+	shade.queue_redraw()
 
 # A table in a card of its own, as the race display's panels are.
 static func table_card() -> PanelContainer:
 	var card := PanelContainer.new()
-	var style := Display.make_card_style(Color("#0f2427e6"))
+	var style := Display.make_card_style(Color("#0c1016e0"))
+	style.set_border_width_all(0)
 	style.content_margin_left = 14
 	style.content_margin_right = 14
 	style.content_margin_top = 8
@@ -1262,7 +1313,7 @@ static func table_card() -> PanelContainer:
 func show_circuit(id: String) -> void:
 	if not is_instance_valid(circuit_card):
 		circuit_card = PanelContainer.new()
-		var style := Display.make_card_style(Color("#132c30ed"))
+		var style := Display.make_card_style(INK)
 		style.set_corner_radius_all(12)
 		style.content_margin_left = 26
 		style.content_margin_right = 26
@@ -1278,12 +1329,12 @@ func show_circuit(id: String) -> void:
 		var kicker := Label.new()
 		kicker.text = "CIRCUIT"
 		kicker.add_theme_font_size_override("font_size",14)
-		kicker.add_theme_font_override("font",heavy)
-		kicker.add_theme_color_override("font_color",GOLD)
+		kicker.add_theme_font_override("font",spaced)
+		kicker.add_theme_color_override("font_color",ACCENT)
 		stack.add_child(kicker)
 		card_name = Label.new()
 		card_name.add_theme_font_size_override("font_size",32)
-		card_name.add_theme_font_override("font",heavy)
+		card_name.add_theme_font_override("font",italic)
 		card_name.add_theme_color_override("font_color",CREAM)
 		stack.add_child(card_name)
 		card_outline = CourseOutline.new()

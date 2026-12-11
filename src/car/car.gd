@@ -56,6 +56,21 @@ const SHIFT_TIME := 0.06
 # during a gear change it fills SHIFT_FILL of the torque gap the shift leaves.
 const DEPLOY_THROTTLE := 0.9
 const SHIFT_FILL := 0.6
+# Harvest, until the deployment maps exist. From REGEN_PEDAL of brake pedal the MGU-K takes the
+# rear axle's share of the braking and the friction brakes make up the rest, following the regen
+# BRAKE_BY_WIRE_LAG seconds late. Between OVERLOAD_THROTTLE and DEPLOY_THROTTLE the engine runs
+# at full load and the MGU-K stores the surplus. Flat out above the taper's start with the store
+# below CLIP_BELOW of full, it harvests up to CLIP_POWER watts instead of deploying.
+const REGEN_PEDAL := 0.05
+const BRAKE_BY_WIRE_LAG := 0.03
+const OVERLOAD_THROTTLE := 0.05
+const CLIP_BELOW := 0.5
+const CLIP_POWER := 60000.0
+# Once clipping starts it holds until the driver lifts or brakes, or the store is back to
+# CLIP_UNTIL of full, so it does not switch back and forth around the taper's start.
+const CLIP_UNTIL := 0.65
+# Energy stored, by where it came from, as harvested reports it.
+enum { HARVEST_BRAKING, HARVEST_OVERRUN, HARVEST_PART, HARVEST_CLIP }
 # Active aerodynamics (2026), while it is being built: off by default. In Straight Mode the front
 # and rear wing flaps open for STRAIGHT_DRAG of the air drag and STRAIGHT_DOWNFORCE of the
 # downforce of Corner Mode, the car's usual aero for its setup. The flaps take FLAP_TIME seconds
@@ -229,6 +244,14 @@ var ice_scale := 1.0
 var ice_power := 0.0
 var ers_power := 0.0
 static var peak_engine_power := 0.0
+# Harvest bookkeeping: joules stored from each source (HARVEST_BRAKING and so on) and joules
+# deployed at the crankshaft since the hybrid was fitted; the rear braking torque the friction
+# brakes are leaving to the MGU-K; and this tick's share of the pedal's braking the MGU-K did.
+var harvested := PackedFloat64Array([0,0,0,0])
+var deployed_total := 0.0
+var regen_brake := 0.0
+var regen_share := 0.0
+var clipping := false
 # Active aero: whether the car has it, whether it is in a zone (the race sets this each tick),
 # whether the assist opens the flaps by itself in a zone or waits for the driver's request, and
 # the flap position from 0 (Corner Mode) to 1 (Straight Mode).
@@ -282,6 +305,8 @@ var impact := 0.0
 # Race condition: fuel in kilograms adds to the mass; tyre wear runs from 0 (new) to 1.
 var fuel := 0.0
 var burn_per_metre := 0.0
+# Fuel burnt since the car was last prepared, in kilograms.
+var fuel_used := 0.0
 var wear := PackedFloat32Array([0,0,0,0])
 var compound := Tyres.SOFT
 var sidewall := StandardMaterial3D.new()
@@ -599,6 +624,7 @@ func launch_at(value: float) -> void:
 # Sets the fuel load and the burn and wear rates for a session, on new tyres.
 func prepare(fuel_kg: float, burn: float, wear_rate: float, starting_compound := Tyres.SOFT) -> void:
 	fuel = fuel_kg
+	fuel_used = 0.0
 	burn_per_metre = burn
 	wear_per_metre = wear_rate
 	fit_new_tyres(starting_compound)
@@ -624,9 +650,9 @@ func aero_downforce_share() -> float:
 # driver's pedals this tick.
 func move_flaps(throttle: float, pedal: float, dt: float) -> void:
 	var can_open := active_aero and aero_zone and pedal<0.05 and throttle>=FLAP_CLOSE_THROTTLE and absf(wheel_angle)<FLAP_CLOSE_STEER and front_wing<FLAP_WING_DAMAGE and rear_wing<FLAP_WING_DAMAGE and retired.is_empty()
-	# A driver's request lasts until the flaps close again.
+	# A driver's request lasts until something closes the flaps; then it takes a new one.
 	if not can_open: aero_request = false
-	var open := can_open and (aero_assist or aero_request or flap>0.0)
+	var open := can_open and (aero_assist or aero_request)
 	flap = move_toward(flap,1.0 if open else 0.0,dt/FLAP_TIME)
 
 func set_hybrid(on: bool, lap_length_m := PowerUnit.REFERENCE_LAP_M) -> void:
@@ -843,6 +869,9 @@ func place(at: Vector3, ahead: Vector3, station: float, offset: float, up := Vec
 	rpm = IDLE_RPM
 	wheel_angle = 0.0
 	flap = 0.0
+	regen_brake = 0.0
+	regen_share = 0.0
+	clipping = false
 	aero_request = false
 	delivered_load = 0.0
 	gas = 0
@@ -1420,22 +1449,62 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 	var dry := burn_per_metre>0 and fuel<=0.0
 	ice_power = 0.0
 	ers_power = 0.0
+	regen_share = 0.0
+	# Rear brake torque the pedal asks for, both wheels together.
+	var rear_request := pedal*BRAKE_TORQUE*(1.0-brake_front)
 	for step in range(steps):
 		var wheel_rpm := (spin[2]+spin[3])*0.5*60.0/TAU
 		rpm = maxf(IDLE_RPM,wheel_rpm*ratio)
 		delivered_load = 0.0 if shift_timer>0 or dry else command*traction_cut
-		var torque := delivered_load*engine_torque(rpm)*ice_scale*(1.0-COOLING_TORQUE*cooling)
+		var full_ice := engine_torque(rpm)*ice_scale*(1.0-COOLING_TORQUE*cooling)
+		var engine_out := delivered_load*full_ice
 		var crank_omega := rpm*TAU/60.0
-		ice_power += torque*crank_omega/steps
+		var engine_drag := (1.0-command)*(30.0+rpm*0.004) if wheel_rpm*ratio>IDLE_RPM else 0.0
+		var k := 0.0
+		var regen_now := 0.0
 		if power_unit:
-			# The MGU-K adds its torque at the crankshaft, so traction control trims both. It keeps
-			# driving through a gear change, filling part of the gap the shift leaves.
-			var deploy := 0.0
-			if command>DEPLOY_THROTTLE and not dry:
-				deploy = PowerUnit.K_TORQUE*command*traction_cut*(SHIFT_FILL if shift_timer>0 else 1.0)
-			torque += power_unit.run(deploy,crank_omega,speed,h)
+			# One MGU-K call a substep, at the crankshaft, so traction control trims its torque
+			# with the engine's. Braking: brake-by-wire asks it for the rear axle's share of the
+			# pedal, less when anti-lock releases a rear wheel. Flat out: it drives, filling part
+			# of a gear change's gap, or above the taper's start on a low store it harvests
+			# (super-clipping). Part throttle: the engine runs at full load and it stores what
+			# the driver did not ask for. Off the throttle: it takes the engine braking's place.
+			var request := 0.0
+			var shaft := crank_omega
+			var source := -1
+			var flat_out := command>DEPLOY_THROTTLE and not dry and pedal<REGEN_PEDAL
+			if not flat_out or power_unit.charge()>=CLIP_UNTIL: clipping = false
+			elif speed>=PowerUnit.TAPER_FULL and power_unit.charge()<CLIP_BELOW: clipping = true
+			if pedal>=REGEN_PEDAL:
+				var release := 0.35 if aids.abs and minf(slip_ratios[2],slip_ratios[3])<-PEAK_SLIP_RATIO*1.3 else 1.0
+				request = -rear_request*release/(ratio*DRIVELINE_EFFICIENCY)
+				shaft = maxf(wheel_rpm,0.0)*ratio*TAU/60.0
+				source = HARVEST_BRAKING
+			elif flat_out:
+				if clipping:
+					if shift_timer<=0: request = -minf(PowerUnit.K_TORQUE,CLIP_POWER/crank_omega)
+					source = HARVEST_CLIP
+				else:
+					request = PowerUnit.K_TORQUE*command*traction_cut*(SHIFT_FILL if shift_timer>0 else 1.0)
+			elif command>OVERLOAD_THROTTLE and not dry and shift_timer<=0:
+				request = -(full_ice-engine_out)
+				source = HARVEST_PART
+			elif engine_drag>0.0:
+				request = -engine_drag
+				source = HARVEST_OVERRUN
+			var before := power_unit.stored
+			k = power_unit.run(request,shaft,speed,h)
+			if source>=0: harvested[source] += power_unit.stored-before
+			elif k>0.0: deployed_total += k*shaft*h
+			if source==HARVEST_PART: engine_out -= k
+			elif source==HARVEST_OVERRUN: engine_drag += k
+			elif source==HARVEST_BRAKING: regen_now = -k*ratio*DRIVELINE_EFFICIENCY
 			ers_power += power_unit.power/steps
-		if wheel_rpm*ratio>IDLE_RPM: torque -= (1.0-command)*(30.0+rpm*0.004)
+		# The friction brakes follow the regen they make up for a moment late, as brake-by-wire does.
+		regen_brake = lerpf(regen_brake,regen_now,minf(1.0,h/BRAKE_BY_WIRE_LAG))
+		if pedal>0.0: regen_share += minf(1.0,regen_brake/(pedal*BRAKE_TORQUE))/steps
+		ice_power += engine_out*crank_omega/steps
+		var torque := engine_out+k-engine_drag
 		var axle_torque := torque*ratio*DRIVELINE_EFFICIENCY
 		var lock := clampf(DIFF_LOCKING*(spin[2]-spin[3])*0.5,-absf(axle_torque)*0.4-60.0,absf(axle_torque)*0.4+60.0)
 		for i in range(4):
@@ -1444,7 +1513,9 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 			if i>=2:
 				inertia += ENGINE_INERTIA*ratio*ratio*0.5
 				drive_torque = axle_torque*0.5+(-lock if i==2 else lock)
-			var brake := pedal*BRAKE_TORQUE*(brake_front if i<2 else 1.0-brake_front)*0.5+corrective[i]
+			var friction := pedal*BRAKE_TORQUE*(brake_front if i<2 else 1.0-brake_front)*0.5
+			if i>=2: friction = maxf(0.0,friction-regen_brake*0.5)
+			var brake := friction+corrective[i]
 			if aids.abs and slip_ratios[i]<-PEAK_SLIP_RATIO*1.3: brake *= 0.35
 			if not grounded[i]:
 				spin[i] = move_toward(spin[i]+h*drive_torque/inertia,0.0,h*(brake+5.0)/inertia)
@@ -1494,12 +1565,16 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		wheel_contact[i] = contacts[i]
 		wheel_normal[i] = normals[i]
 		if not grounded[i]: wheel_slide[i] = 0
-	# Fuel burns with distance and throttle. Tyres wear with distance, much faster when sliding.
+	# Fuel burns with distance and throttle; the hybrid's engine burns it by the work it does.
+	# Tyres wear with distance, much faster when sliding.
 	var travelled := velocity.length()*dt
 	weather_grip = Tyres.road_grip(compound,line_wetness)
 	heat_tyres(grounded,dt)
 	if burn_per_metre>0:
-		fuel = maxf(0.0,fuel-travelled*burn_per_metre*(0.35+0.65*throttle))
+		var burnt := travelled*burn_per_metre*(0.35+0.65*throttle)
+		if power_unit: burnt = maxf(ice_power,0.0)*dt/PowerUnit.FUEL_ENERGY
+		fuel = maxf(0.0,fuel-burnt)
+		fuel_used += burnt
 		if absf(mass-(MASS_KG+fuel))>0.2: mass = MASS_KG+fuel
 	# An overheating engine fails after a distance; a flat tyre at speed breaks the floor.
 	if cooling>COOLING_SAFE and retired.is_empty():
@@ -1521,7 +1596,8 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 			update_wishbones(i)
 		turned[i] = fposmod(turned[i]+spin[i]*dt,TAU)
 		spin_nodes[i].rotation.x = turned[i]
-	brake_heat = clampf(brake_heat+(brake_pedal*absf(speed)*HEAT_RATE-brake_heat*COOLING)*dt,0.0,1.0)
+	# Only the friction brakes heat up; the MGU-K's share of the braking does not.
+	brake_heat = clampf(brake_heat+(brake_pedal*(1.0-regen_share)*absf(speed)*HEAT_RATE-brake_heat*COOLING)*dt,0.0,1.0)
 	# Material and lamp changes go to the renderer, so they are made only when the value changes.
 	var glow := 3.0*smoothstep(GLOW_HEAT,1.0,brake_heat)
 	if discs.emission_energy_multiplier!=glow: discs.emission_energy_multiplier = glow

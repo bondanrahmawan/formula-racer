@@ -34,6 +34,11 @@ const TAPER_ZERO := 259.0/3.6
 const OVERRIDE_FULL := 246.0/3.6
 # Extra energy the store may take in a lap with Manual Override (real: about 0.5 MJ).
 const OVERRIDE_HARVEST := 0.25e6
+# Fuel: the engine turns ICE_EFFICIENCY of the fuel's energy (FUEL_HEAT joules a kilogram, the
+# lower heating value) into work, so each kilogram gives FUEL_ENERGY joules at the crankshaft.
+const ICE_EFFICIENCY := 0.50
+const FUEL_HEAT := 43.0e6
+const FUEL_ENERGY := ICE_EFFICIENCY*FUEL_HEAT
 # Below this crankshaft speed (about 500 rpm) the MGU-K cannot harvest.
 const HARVEST_MIN_OMEGA := 50.0
 

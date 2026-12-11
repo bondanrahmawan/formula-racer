@@ -1,7 +1,12 @@
 extends CanvasLayer
 
 const CREAM := Color("#fff2d2")
-const INK := Color("#132c30ed")
+const INK := Color("#10151ced")
+# The game's shared palette: carbon cards with a faint light edge, the logo's racing orange as
+# the accent and a cool grey for secondary text.
+const EDGE := Color("#ffffff1f")
+const ACCENT := Color("#e86643")
+const MUTED := Color("#9aa5b1")
 const GOLD := Color("#ffcb64")
 var speed_label := Label.new()
 var gear_label := Label.new()
@@ -84,9 +89,9 @@ class CourseMap extends Control:
 	func _draw() -> void:
 		if outline.size()<2: return
 		if bg_style!=null: draw_style_box(bg_style,Rect2(Vector2.ZERO,size))
-		else: draw_rect(Rect2(Vector2.ZERO,size),Color("#132c30dc"))
-		draw_polyline(outline,Color("#091618d0"),5.5,true)
-		draw_polyline(outline,Color("#a5c1b4"),2.8,true)
+		else: draw_rect(Rect2(Vector2.ZERO,size),Color("#10151cdc"))
+		draw_polyline(outline,Color("#05070ad0"),5.5,true)
+		draw_polyline(outline,Color("#c3cbd4"),2.8,true)
 		# Crisp start/finish tick mark perpendicular to the first segment.
 		var tangent := (outline[1]-outline[0]).normalized()
 		var across := Vector2(-tangent.y,tangent.x)*5.5
@@ -94,7 +99,7 @@ class CourseMap extends Control:
 		for i in range(markers.size()-1,-1,-1):
 			var col := marker_colors[i] if i<marker_colors.size() else (Color("#ffcb64") if i==0 else Color("#fff2d2"))
 			var r := 4.8 if i==0 else 3.2
-			draw_circle(markers[i],r+1.3,Color("#091618e0"))
+			draw_circle(markers[i],r+1.3,Color("#05070ae0"))
 			draw_circle(markers[i],r,col)
 			if i==0: draw_arc(markers[i],r+1.6,0.0,TAU,16,Color("#ffcb64"),1.3,true)
 
@@ -108,7 +113,7 @@ class SideMarker extends Control:
 	func _draw() -> void:
 		var w := size.x
 		var h := size.y
-		draw_rect(Rect2(Vector2.ZERO,size),Color("#132c30c8"))
+		draw_rect(Rect2(Vector2.ZERO,size),Color("#10151cc8"))
 		var edge := 6.0 if facing<0 else w-6.0
 		draw_rect(Rect2(Vector2(minf(edge,edge-6.0*facing),8),Vector2(6,h-16)),Color("#ffcb64"))
 		var tip := Vector2(w*0.5+facing*13.0,h*0.5)
@@ -139,7 +144,7 @@ func update_map(cars: Array,time: float) -> void:
 
 func _ready() -> void:
 	card_style = make_card_style(INK)
-	map.bg_style = make_card_style(Color("#132c30dc"))
+	map.bg_style = make_card_style(Color("#10151cdc"))
 	# The screen-edge effects sit under every card.
 	lens.size = Vector2(1280,720)
 	lens.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -193,7 +198,7 @@ func _ready() -> void:
 	for style in [lamp_on,lamp_off]:
 		style.set_corner_radius_all(20)
 		style.set_border_width_all(3)
-		style.border_color = Color("#0b1a1c")
+		style.border_color = Color("#07090c")
 	lamp_on.bg_color = Color("#ff3b2f")
 	lamp_off.bg_color = Color("#3a2422")
 	for k in range(5):
@@ -302,7 +307,7 @@ static func make_card_style(color: Color) -> StyleBoxFlat:
 	s.border_width_right = 1
 	s.border_width_bottom = 1
 	s.border_width_top = 2
-	s.border_color = Color("#3d6870aa")
+	s.border_color = EDGE
 	s.shadow_color = Color(0,0,0,0.34)
 	s.shadow_size = 5
 	s.shadow_offset = Vector2(0,2)

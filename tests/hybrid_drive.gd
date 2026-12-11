@@ -63,7 +63,7 @@ func flat_out(seconds: float, keep_full := false, throttle := 1.0) -> Dictionary
 	return result
 
 func describe(name: String, r: Dictionary) -> void:
-	print("%s: 0-100 %.2f s, 0-200 %.2f s, top %.1f km/h, peak engine %.0f kW, peak MGU-K %.0f kW, store empty at %.1f s, launch slip %.2f" % [name,r.to_100,r.to_200,r.top*3.6,r.ice_kw,r.ers_kw,r.empty_at,r.launch_slip])
+	print("%s: 0-100 %.2f s, 0-200 %.2f s, top %.1f km/h, peak engine %.0f kW, peak MGU-K %.0f kW, store empty at %.1f s, lowest store %.2f MJ, launch slip %.2f" % [name,r.to_100,r.to_200,r.top*3.6,r.ice_kw,r.ers_kw,r.empty_at,r.lowest_store/1e6,r.launch_slip])
 
 func run() -> void:
 	car.aids = {"steering":true,"traction":true,"abs":true,"stability":true}
@@ -87,7 +87,10 @@ func run() -> void:
 
 	check(full.ice_kw<=PowerUnit.ICE_POWER/1000.0*1.01 and endless.ice_kw<=PowerUnit.ICE_POWER/1000.0*1.01,"the hybrid's engine stays within its power")
 	check(full.ers_kw<=PowerUnit.K_POWER/1000.0*1.01 and full.ers_kw>PowerUnit.K_POWER/1000.0*0.9,"the MGU-K reaches its power and stays within it")
-	check(full.lowest_store>=0.0 and full.empty_at>0.0,"flat out, the store runs down to empty and no further")
+	# Since Phase 3, once the store falls below the super-clipping line above the taper's start,
+	# the MGU-K harvests instead, so flat out on an endless straight the store never empties and
+	# the car runs slower than on an empty store.
+	check(full.lowest_store>0.0 and full.lowest_store<PowerUnit.STORE_WINDOW*Car.CLIP_BELOW and full.empty_at<0.0,"flat out, the store runs below the super-clipping line but never empties")
 	check(endless.above_taper_kw==0.0,"the MGU-K gives nothing above the taper's end")
 	check(full.launch_slip<0.35,"traction control limits launch wheelspin with the MGU-K's torque")
 	check(full.shift_fill_kw>0.0,"the MGU-K keeps driving through a gear change")
@@ -95,7 +98,7 @@ func run() -> void:
 	check(empty.to_200<0.0 or empty.to_200>full.to_200*1.15,"on an empty store the hybrid is clearly slower")
 	check(empty.to_100>0.0 and empty.to_100<6.0 and empty.top>190/3.6,"on an empty store the car is still drivable")
 	check(part.ers_kw==0.0,"part throttle does not deploy")
-	check(absf(full.top-empty.top)<empty.top*0.02,"once the store runs out, the car holds the same speed as on an empty store")
+	check(full.top<empty.top,"super-clipping on an endless straight holds the car below an empty store's top speed")
 	check(endless.top>empty.top+5.0,"deployment that never runs out gives a higher top speed")
 	print("FAILURES ",failures)
 	quit(1 if failures else 0)
