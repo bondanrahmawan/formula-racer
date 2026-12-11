@@ -30,9 +30,15 @@ const CIRCUITS := {"monza":"Monza","spa":"Spa-Francorchamps","suzuka":"Suzuka","
 var circuit := "monza"
 var best_laps := {}
 var race_results := {}
+# The 2026 hybrid laps far faster than today's car, so its records are kept apart: its best
+# laps, best-lap traces and telemetry sit under the circuit's id with HYBRID_RECORDS appended,
+# chosen by the Power unit option. Records set before the hybrid stay as they were.
+const HYBRID_RECORDS := "@2026"
+func record_key(id: String) -> String:
+	return id+HYBRID_RECORDS if bool(options.get("hybrid",false)) else id
 var best: float:
-	get: return best_laps.get(circuit,0.0)
-	set(value): best_laps[circuit] = value
+	get: return best_laps.get(record_key(circuit),0.0)
+	set(value): best_laps[record_key(circuit)] = value
 var last_race: String:
 	get: return race_results.get(circuit,"")
 	set(value): race_results[circuit] = value
@@ -218,15 +224,18 @@ func load_driver() -> void:
 	var boxes: Variant = cfg.get_value("championship","pit_order",[])
 	pit_order = boxes.duplicate() if boxes is Array and boxes.size()>=2 and Teams.valid(boxes,boxes.size()) else []
 	for course: String in CIRCUITS:
-		var record: Variant = cfg.get_value(course,"best",0.0)
-		if (typeof(record)==TYPE_FLOAT or typeof(record)==TYPE_INT) and is_finite(float(record)) and float(record)>0:
-			best_laps[course] = float(record)
+		for key: String in ["best","best_2026"]:
+			var record: Variant = cfg.get_value(course,key,0.0)
+			if (typeof(record)==TYPE_FLOAT or typeof(record)==TYPE_INT) and is_finite(float(record)) and float(record)>0:
+				best_laps[course if key=="best" else course+HYBRID_RECORDS] = float(record)
 		var last: Variant = cfg.get_value(course,"last_race","")
 		if last is String:
 			race_results[course] = last.left(90)
 		var trace: Variant = cfg.get_value(course,"trace",PackedFloat32Array())
 		if trace is PackedFloat32Array and valid_trace(trace) and (course!="mexico" or cfg.get_value(course,"grid_aligned",false)==true):
 			best_traces[course] = trace
+		var hybrid_trace: Variant = cfg.get_value(course,"trace_2026",PackedFloat32Array())
+		if hybrid_trace is PackedFloat32Array and valid_trace(hybrid_trace): best_traces[course+HYBRID_RECORDS] = hybrid_trace
 		var school: Variant = cfg.get_value(course,"school",[])
 		if school is Array and school.size()==3 and school.all(func(value: Variant) -> bool: return (value is float or value is int) and is_finite(float(value)) and float(value)>=0):
 			school_best[course] = [float(school[0]),float(school[1]),float(school[2])]
@@ -246,6 +255,7 @@ func load_telemetry() -> void:
 	for course: String in CIRCUITS:
 		if course=="mexico" and not best_traces.has(course): continue
 		if Telemetry.valid(data.get(course)): best_telemetry[course] = data[course]
+		if Telemetry.valid(data.get(course+HYBRID_RECORDS)): best_telemetry[course+HYBRID_RECORDS] = data[course+HYBRID_RECORDS]
 
 # Writes every circuit's personal-best telemetry. Returns false when the file could not be written.
 func save_telemetry() -> bool:
@@ -302,7 +312,9 @@ func _build_driver_config() -> ConfigFile:
 		if course=="mexico": cfg.set_value(course,"grid_aligned",true)
 		cfg.set_value(course,"best",best_laps.get(course,0.0))
 		cfg.set_value(course,"last_race",race_results.get(course,""))
+		if best_laps.has(course+HYBRID_RECORDS): cfg.set_value(course,"best_2026",best_laps[course+HYBRID_RECORDS])
 		if best_traces.has(course): cfg.set_value(course,"trace",best_traces[course])
+		if best_traces.has(course+HYBRID_RECORDS): cfg.set_value(course,"trace_2026",best_traces[course+HYBRID_RECORDS])
 		if school_best.has(course): cfg.set_value(course,"school",school_best[course])
 		if setups.has(course): cfg.set_value(course,"setup",setups[course])
 	return cfg

@@ -230,18 +230,27 @@ With the 2026 hybrid, a blue bar across the line marks where each active aero zo
 ## 2026 hybrid power unit
 
 **Power unit** in Race options chooses Engine only, the default, or 2026 hybrid. It applies from the next session; online, the host's choice applies to every car. With the hybrid, every car has:
-- a 210 kW turbo engine;
-- a 165 kW electric motor-generator on the crankshaft (the MGU-K), feeding a 2.8 MJ energy store;
-- active aero.
+- a 185 kW turbo engine;
+- a 162 kW electric motor-generator on the crankshaft (the MGU-K), feeding a 2.6 MJ energy store;
+- active aero;
+- the 2026 chassis: 4% lighter (the real minimum mass fell from 800 to 768 kg), with 30% less downforce in Corner Mode (the FIA's figure).
 
 There is no exhaust generator, so the turbo is heard spooling up more slowly.
+
+These are the real 2026 figures, as amended during the season, scaled to this car. Power is scaled by 0.46 (this car's 347 kW against about 750 kW). Energy is also scaled by 1.42, because this car's laps take that much longer than the real ones. The active aero zones stay where they are with the new chassis, as the FIA sets them for the circuit.
+
+How the pace compares with the real cars:
+- On these figures, the hybrid qualifies about 0.8% slower than the engine-only car, and its race pace is about 2.4% slower.
+- The real 2026 cars qualified 2.9% slower than the 2025 cars on average, across the 19 circuits with a dry pole both years (1.2% at Mexico to 5.9% in Bahrain).
+- The game's gap is smaller because this car takes less of its cornering grip from downforce than a real F1 car, so the downforce cut costs it less.
+- The narrower 2026 tyres keep today's grip: Pirelli designed them to lose very little, and there is no published figure for the loss.
 
 - **Recharging:**
   - Under braking, the motor brakes the rear wheels before the friction brakes do.
   - Off the throttle, it takes the place of engine braking.
   - At part throttle, the engine runs at full load and the motor stores what you didn't ask for.
   - Flat out on a straight, the car can also "super-clip": the motor takes up to 60 kW from the engine where the circuit's deployment map says it costs least, and the engine note drops.
-  - The store can take about 6 MJ a lap at a 5 km circuit, more at a longer one and less at a shorter one.
+  - The store can take 5.3 MJ a lap in a race and 4.6 MJ in qualifying and Time Trial, on every circuit.
 - **Deployment.** Flat out, the motor drives the car where the map says a joule saves the most time. Its power tapers from 212 km/h to nothing at 259 km/h. You hear it as a whine that follows its power.
 - **Energy modes.** **Energy mode** steps through four modes:
   - Harvest: the lap ends with a fuller store.
@@ -250,13 +259,13 @@ There is no exhaust generator, so the turbo is heard spooling up more slowly.
   - Qualifying: empties the store in one flying lap.
 
   Races and sprints start in Balanced; Time Trial and qualifying start in Qualifying.
-- **Boost.** Hold **Boost** for the motor's full power anywhere, until you let go or the store is empty.
+- **Boost.** Hold **Boost** for more power anywhere, until you let go or the store is empty: the motor's full power in qualifying and Time Trial, and in a race at most 69 kW more than the energy mode would give there.
 - **Manual Override.** You're offered Override for a straight when all of these hold:
   - you're in a race or sprint, from lap 3, under green;
   - you're within a second of the car ahead at a detection point, 150 m before one of the two longest active aero zones;
   - there's no safety car or yellow zone, and it isn't the lap after a restart.
 
-  Press **Manual Override** to keep the motor's full power up to 246 km/h and store 0.25 MJ more that lap. An unused offer ends where the straight ends.
+  Press **Manual Override** to keep the motor's full power up to 246 km/h and store 0.33 MJ more that lap. An unused offer ends where the straight ends.
 - **Active aero.** In each active aero zone the front and rear wing flaps open to Straight Mode: 35% less air drag and 45% less downforce. They close when you brake, lift or turn the wheel, and at the zone's end. **Active aero assist** in Settings opens them automatically; with it off, press **Straight Mode** in the zone.
 - **Fuel.** The engine burns fuel for the work it does, so a race starts with fuel for that circuit: about 0.6 kg a lap at Monaco to 1.1 kg at Spa.
 

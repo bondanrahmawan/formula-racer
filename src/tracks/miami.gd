@@ -108,7 +108,7 @@ func build_layout() -> void:
 	# Typical air temperature at the race, on a May afternoon in south Florida, in °C.
 	usual_temp_c = 29.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
-	setup_wing = 3
+	setup_wing = 1
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	# Real Formula 1 sectors: Sector 1 ends after Turn 8 onto the long curved back straight,
 	# Sector 2 ends on the back straight approaching the Turn 17 hairpin.

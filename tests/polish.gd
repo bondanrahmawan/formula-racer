@@ -96,6 +96,13 @@ func check_profile() -> void:
 	for k in range(40): trace.append(k*0.2)
 	saved.best_traces["monza"] = trace
 	saved.school_best["spa"] = [12.5,0.0,141.25]
+	# The 2026 hybrid's records are kept apart from the engine-only car's.
+	saved.circuit = "monza"
+	saved.best = 81.0
+	saved.options.hybrid = true
+	saved.best = 70.5
+	saved.best_traces[saved.record_key("monza")] = trace
+	saved.options.hybrid = false
 	saved.save_driver()
 	var loaded := Profile.new()
 	loaded.file = TEST_FILE
@@ -103,6 +110,11 @@ func check_profile() -> void:
 	check(loaded.driver_name=="Ana" and loaded.shown_name()=="Ana","the driver's name is saved")
 	check(loaded.options.team==3 and loaded.options.racing_line==1,"team and racing line are saved")
 	check(loaded.best_traces.get("monza",PackedFloat32Array())==trace,"the personal-best lap trace is saved")
+	loaded.circuit = "monza"
+	var engine_best := loaded.best
+	loaded.options.hybrid = true
+	check(engine_best==81.0 and loaded.best==70.5 and loaded.best_traces.get(loaded.record_key("monza"),PackedFloat32Array())==trace,"the hybrid's best lap and trace are saved apart from the engine-only car's")
+	loaded.options.hybrid = false
 	loaded.circuit = "spa"
 	check(loaded.school_times()==[12.5,0.0,141.25],"driving-school best times are saved per circuit")
 	for suffix in ["",".bak",".new"]:

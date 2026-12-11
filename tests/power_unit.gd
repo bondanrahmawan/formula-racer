@@ -53,15 +53,17 @@ func taper() -> void:
 	var unit := PowerUnit.new()
 	unit.reset()
 	var middle := (PowerUnit.TAPER_FULL+PowerUnit.TAPER_ZERO)*0.5
-	print("taper: %.2f at 200 km/h, %.2f at %.0f km/h, %.2f at 259 km/h" % [unit.taper(200/3.6),unit.taper(middle),middle*3.6,unit.taper(PowerUnit.TAPER_ZERO)])
+	print("taper: %.2f at 200 km/h, %.2f at %.0f km/h, %.2f at %.0f km/h" % [unit.taper(200/3.6),unit.taper(middle),middle*3.6,unit.taper(PowerUnit.TAPER_ZERO),PowerUnit.TAPER_ZERO*3.6])
 	check(unit.taper(PowerUnit.TAPER_FULL)==1.0 and unit.taper(30.0)==1.0,"full deployment up to the taper's start")
 	check(is_equal_approx(unit.taper(middle),0.5),"deployment falls linearly through the taper")
-	check(unit.taper(PowerUnit.TAPER_ZERO)==0.0 and unit.taper(80.0)==0.0,"no deployment from the taper's end")
+	check(unit.taper(PowerUnit.TAPER_ZERO)==0.0 and unit.taper(PowerUnit.TAPER_ZERO+5.0)==0.0,"no deployment from the taper's end")
 	check(unit.run(1000.0,omega(9000),PowerUnit.TAPER_ZERO+1.0,H)==0.0,"the MGU-K gives nothing above the taper's end")
-	var plain := unit.taper(65.0)
+	# Between the taper's start and where Override holds full power to.
+	var between := (PowerUnit.TAPER_FULL+PowerUnit.OVERRIDE_FULL)*0.5
+	var plain := unit.taper(between)
 	unit.set_override(true)
-	print("at 234 km/h: %.2f without Override, %.2f with it" % [plain,unit.taper(65.0)])
-	check(plain<1.0 and unit.taper(65.0)==1.0,"Manual Override holds full power to a higher speed")
+	print("at %.0f km/h: %.2f without Override, %.2f with it" % [between*3.6,plain,unit.taper(between)])
+	check(plain<1.0 and unit.taper(between)==1.0,"Manual Override holds full power to a higher speed")
 	check(unit.taper(PowerUnit.TAPER_ZERO)==0.0,"Manual Override still ends deployment at the same speed")
 	unit.new_lap()
 	check(unit.override_armed and unit.override_used,"an armed Manual Override runs on past the line to the end of its straight")
@@ -87,7 +89,7 @@ func deployment() -> void:
 
 func harvest() -> void:
 	var unit := PowerUnit.new()
-	unit.configure(PowerUnit.REFERENCE_LAP_M)
+	unit.configure()
 	unit.reset(false)
 	var seconds := 0.0
 	var highest := 0.0
@@ -114,17 +116,15 @@ func round_trip() -> void:
 
 func lap_allowance() -> void:
 	var unit := PowerUnit.new()
-	unit.configure(3337.0)
-	var monaco := unit.harvest_cap
-	unit.configure(1000.0)
-	var short := unit.harvest_cap
-	unit.configure(20000.0)
-	var long := unit.harvest_cap
-	print("harvest per lap: %.2f MJ at Monaco's length, %.2f MJ at 1 km, %.2f MJ at 20 km" % [monaco/1e6,short/1e6,long/1e6])
-	check(is_equal_approx(monaco,PowerUnit.HARVEST_PER_REFERENCE_LAP*3337.0/PowerUnit.REFERENCE_LAP_M),"the harvest allowance follows the lap length")
-	check(is_equal_approx(short,PowerUnit.HARVEST_PER_REFERENCE_LAP*PowerUnit.LAP_SCALE_RANGE.x) and is_equal_approx(long,PowerUnit.HARVEST_PER_REFERENCE_LAP*PowerUnit.LAP_SCALE_RANGE.y),"very short and very long laps are capped")
+	unit.configure(true)
+	var qualifying := unit.harvest_cap
+	unit.configure()
+	var racing := unit.harvest_cap
+	print("harvest per lap: %.2f MJ in a race, %.2f MJ in qualifying" % [racing/1e6,qualifying/1e6])
+	check(is_equal_approx(racing,PowerUnit.HARVEST_PER_LAP) and is_equal_approx(qualifying,PowerUnit.HARVEST_QUALIFYING) and qualifying<racing,"qualifying allows less harvest a lap than a race, as the real 7 and 8 MJ")
+	check(unit.race_rules,"a race runs race rules")
 	# Harvest and deploy in turns, so the lap allowance binds before the store's window does.
-	unit.configure(PowerUnit.REFERENCE_LAP_M)
+	unit.configure()
 	unit.reset(false)
 	var most := 0.0
 	for k in range(40000):

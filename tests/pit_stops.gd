@@ -207,9 +207,10 @@ func step() -> void:
 			check(absf(box_error)<2.0,"%s the car stops at its own box" % id)
 			check(fastest_in_lane<Track.PIT_SPEED+0.5,"%s the car keeps to 80 km/h in the lane" % id)
 			check(lane_in_pit<Track.PIT_EDGE-1.0,"%s the car stays inside the paved pit lane" % id)
-			# The lane's speed limit makes a faster car lose more: the 2026 hybrid loses up to a second
-			# more than the engine-only car (Portimão, the longest lane: 31.3 s, 32.2 s with the hybrid).
-			check(lost>10.0 and lost<33.0,"%s a stop costs 10 to 33 s" % id)
+			# The lane's speed limit makes a faster car lose more: the 2026 hybrid at real speed loses
+			# a few seconds more than the engine-only car (Portimão, the longest lane: 31.7 s, 35.3 s
+			# with the hybrid).
+			check(lost>10.0 and lost<37.0,"%s a stop costs 10 to 37 s" % id)
 			check(contacts==0,"%s the stop touches nothing" % id)
 			check(race.clocks[0].recoveries==0 and race.clocks[0].strikes==0,"%s the stop breaks no track limits" % id)
 			check(race.pit_phase[0]==0,"%s control returns after the pit exit" % id)

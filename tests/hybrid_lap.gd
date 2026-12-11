@@ -31,6 +31,8 @@ func begin() -> void:
 	race.profile.persist = false
 	race.profile.options = Profile.DEFAULTS.duplicate()
 	race.profile.options.grid_size = 1
+	# The race plans for the hybrid the car runs as.
+	race.profile.options.hybrid = true
 	race.profile.options.laps = LAPS
 	race.profile.options.engine = 0.0
 	race.profile.options.effects = 0.0
@@ -65,8 +67,6 @@ func next_circuit() -> void:
 	race.select_circuit(circuits[index],false)
 	race.start_session("race")
 	var car := race.cars[0]
-	car.set_hybrid(true,race.track.length_m)
-	car.set_active_aero(true)
 	laps = []
 	lap_seen = race.clocks[0].lap
 	ticks = 0

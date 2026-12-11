@@ -119,9 +119,14 @@ func circuit() -> void:
 	check(control.state==RaceControl.GREEN and control.yellow_at(race.cars[2].s) and control.yellow_at(race.cars[2].s-150.0) and not control.yellow_at(race.cars[2].s+60.0),"a car that stops shows yellow flags from 200 m before it")
 	check(control.hazards.size()>=1 and control.hazards[0].flag.visible,"a marshal waves a yellow flag before the hazard")
 	check(control.rival_speed(race.cars[2].s,50.0)<50.0,"rivals slow in a yellow zone")
+	check(not race.straight_mode_allowed(2),"race control closes Straight Mode in a yellow zone")
 	await wait(9.0)
 	check(race.cars[2].visible,"a stopped car stays until marshals clear it")
 	control.reset()
+	check(race.straight_mode_allowed(0),"Straight Mode is open under green on a dry road")
+	race.line_wetness = 0.5
+	check(not race.straight_mode_allowed(0),"race control closes Straight Mode on a wet road")
+	race.line_wetness = 0.0
 	# Passing: green racing is free; a yellow zone, unless the car ahead is crawling, is not.
 	var saved := [race.cars[0].s,race.cars[1].s]
 	var penalty := race.clocks[0].penalty
@@ -187,6 +192,7 @@ func circuit() -> void:
 	race.refresh_hud()
 	check(control.state==RaceControl.VSC and race.hud.condition_label.text.contains("VSC"),"the dashboard shows the virtual safety car and its delta")
 	check(control.rival_speed(s+400.0,90.0)<=control.vsc_speed(s+400.0),"rivals keep to the VSC speed")
+	check(not race.straight_mode_allowed(0) and race.cars.all(func(other: Car) -> bool: return not other.aero_zone),"Straight Mode is closed under the virtual safety car")
 	penalty = race.clocks[0].penalty
 	control.vsc_delta = -0.9
 	player.speed = control.vsc_speed(player.s)*3.0
@@ -211,6 +217,7 @@ func circuit() -> void:
 		if race.cars[i].visible and not race.clocks[i].out_of_race() and race.cars[i].s>=control.sc_s: behind = false
 	check(control.state==RaceControl.SAFETY_CAR and control.safety_car.visible and behind,"an accident brings the safety car out ahead of the field")
 	check(race.pit_called[4],"a rival on worn tyres stops under the safety car")
+	check(not race.straight_mode_allowed(1) and race.cars.all(func(other: Car) -> bool: return not other.visible or not other.aero_zone),"Straight Mode is closed behind the safety car")
 	race.refresh_hud()
 	check(race.hud.condition_label.text.contains("SAFETY CAR"),"the dashboard shows the safety car")
 	var rival_penalties := 0.0

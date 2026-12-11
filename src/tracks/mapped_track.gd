@@ -63,9 +63,16 @@ func build_mapped_layout(points: Array, corner_ranges: Array, lap_metres: float)
 		var point := path.sample_baked(fraction*raw_length)*(lap_metres/raw_length)
 		centres.append(point)
 		bounds = bounds.expand(point)
+	# Where each survey point falls along the lap, in metres from the start of the station list.
+	var survey := PackedFloat32Array()
+	for k in range(points.size()): survey.append(fposmod(point_station(path,k,raw_length),length_m))
+	survey.sort()
+	spread_survey_bends(count,survey)
 	smooth_centreline(count)
 	relax_tight_bends(count)
 	adjust_centreline(count)
+	# A circuit's own adjustment may bend a leg tighter again.
+	relax_tight_bends(count)
 	centres.append(centres[0])
 	for i in range(count):
 		var heading := centres[(i+1)%count]-centres[posmod(i-1,count)]
@@ -79,6 +86,69 @@ func build_mapped_layout(points: Array, corner_ranges: Array, lap_metres: float)
 	sprint_finish = bends[0].y+50
 	ground_centre = bounds.get_center()
 	ground_size = Vector3(bounds.size.x+520,1,bounds.size.z+520)
+
+# The map trace turns at its survey points; between them it is nearly straight. A real bend turns
+# all along its arc, so each station is averaged over a Gaussian whose spread is SURVEY_SPREAD
+# times the local spacing between survey points (the shortest of the segment it lies on and the
+# two beside it), kept from SPREAD_RANGE.x to SPREAD_RANGE.y metres. Sparse points get spread over their
+# gap; a densely surveyed bend, such as a real hairpin, keeps its shape.
+const SURVEY_SPREAD := 1.5
+const SPREAD_RANGE := Vector2(2.0,25.0)
+const TIGHT_KEEP := 1.0
+const SPREAD_EASE := 10
+const KEEP_FADE := 12
+
+func spread_survey_bends(count: int, survey: PackedFloat32Array) -> void:
+	if survey.size()<3: return
+	var m := survey.size()
+	var spacing := PackedFloat32Array()
+	spacing.resize(count)
+	var seg := 0
+	for i in range(count):
+		var s := i*STEP
+		while seg<m and survey[seg]<=s: seg += 1
+		# Survey points a and b bracket the station; the segments either side count too.
+		var a := posmod(seg-1,m)
+		var b := seg%m
+		var lengths := [fposmod(survey[b]-survey[a],length_m),fposmod(survey[a]-survey[posmod(a-1,m)],length_m),fposmod(survey[(b+1)%m]-survey[b],length_m)]
+		spacing[i] = minf(lengths[0],minf(lengths[1],lengths[2]))
+	# The spread changes gradually along the lap: the narrowest within SPREAD_EASE stations, then
+	# averaged over as many, so a change in survey spacing does not itself put a kink in the road.
+	var narrowest := PackedFloat32Array()
+	narrowest.resize(count)
+	for i in range(count):
+		var least := INF
+		for k in range(-SPREAD_EASE,SPREAD_EASE+1): least = minf(least,spacing[posmod(i+k,count)])
+		narrowest[i] = clampf(SURVEY_SPREAD*least,SPREAD_RANGE.x,SPREAD_RANGE.y)/STEP
+	var sigmas := PackedFloat32Array()
+	sigmas.resize(count)
+	for i in range(count):
+		var sum := 0.0
+		for k in range(-SPREAD_EASE,SPREAD_EASE+1): sum += narrowest[posmod(i+k,count)]
+		sigmas[i] = sum/(2*SPREAD_EASE+1)
+	var source := centres.duplicate()
+	for i in range(count):
+		var sigma := sigmas[i]
+		var reach := ceili(sigma*3.0)
+		var total := Vector3.ZERO
+		var weights := 0.0
+		for k in range(-reach,reach+1):
+			var w := exp(-k*k/(2.0*sigma*sigma))
+			total += source[posmod(i+k,count)]*w
+			weights += w
+		centres[i] = total/weights
+	# A hairpin surveyed point by point is already a real arc: where spreading would bend the
+	# centreline tighter than TIGHT_KEEP times the folding radius, it keeps the trace, fading back
+	# over KEEP_FADE stations either side.
+	var keep := PackedFloat32Array()
+	keep.resize(count)
+	keep.fill(0.0)
+	for i in range(count):
+		if bend_radius(centres[posmod(i-1,count)],centres[i],centres[(i+1)%count])<min_radius()*TIGHT_KEEP:
+			for k in range(-KEEP_FADE,KEEP_FADE+1):
+				var j := posmod(i+k,count)
+				keep[j] = maxf(keep[j],1.0-smoothstep(KEEP_FADE*0.5,float(KEEP_FADE),absf(k)))
+	for i in range(count): centres[i] = centres[i].lerp(source[i],keep[i])
 
 func smooth_centreline(count: int) -> void:
 	# The map trace bends at its survey points. Binomial passes spread each bend over

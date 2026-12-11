@@ -596,7 +596,7 @@ func build(which: String, restore_scroll := -1) -> void:
 			column.add_child(grid)
 			strip = grid
 			for id: String in Profile.CIRCUITS:
-				var best: float = profile.best_laps.get(id,0.0)
+				var best: float = profile.best_laps.get(profile.record_key(id),0.0)
 				var item := button("%s\n%s" % [Profile.CIRCUITS[id],"Best  "+Profile.clock_time(best) if best>0 else "No lap set"],func(): requested.emit("circuit_"+id),"circuit_"+id)
 				item.custom_minimum_size = Vector2(0,44)
 				item.add_theme_font_size_override("font_size",15)
@@ -1355,5 +1355,5 @@ func show_circuit(id: String) -> void:
 	card_name.text = str(Profile.CIRCUITS.get(id,id))
 	card_outline.points = outlines.get(id,PackedVector2Array())
 	card_outline.queue_redraw()
-	var best: float = profile.best_laps.get(id,0.0)
+	var best: float = profile.best_laps.get(profile.record_key(id),0.0)
 	card_best.text = ("Best lap   "+Profile.clock_time(best) if best>0 else "No lap set yet")+("     ·     Selected" if id==profile.circuit else "")

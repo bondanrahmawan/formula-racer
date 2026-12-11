@@ -88,7 +88,7 @@ func build_layout() -> void:
 	# Typical air temperature at the race, late on a September evening, in °C.
 	usual_temp_c = 29.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
-	setup_wing = 9
+	setup_wing = 5
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	# Real 2023+ Formula 1 sectors: Sector 1 ends after Turn 7 (Memorial) approaching Turn 8,
 	# Sector 2 ends on Esplanade Bridge between Turn 13 and Turn 14.

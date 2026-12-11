@@ -65,7 +65,8 @@ const SHIFT_FILL := 0.6
 const REGEN_PEDAL := 0.05
 const BRAKE_BY_WIRE_LAG := 0.03
 const OVERLOAD_THROTTLE := 0.05
-const CLIP_POWER := 60000.0
+const CLIP_POWER := 130000.0
+var boost_power := INF
 # How hard the car follows its mode's planned store along the lap: each tenth of the window
 # below the plan raises the price by a factor of e^(ERS_FOLLOW/10), so it deploys less and clips
 # more until it is back on plan, and the other way round above it.
@@ -82,10 +83,48 @@ enum { HARVEST_BRAKING, HARVEST_OVERRUN, HARVEST_PART, HARVEST_CLIP }
 # downforce of Corner Mode, the car's usual aero for its setup. The flaps take FLAP_TIME seconds
 # to move. They open only in an active aero zone (track.gd), and close at once on the brake
 # pedal, steering past FLAP_CLOSE_STEER radians, a lift below FLAP_CLOSE_THROTTLE, or a wing
-# damaged to FLAP_WING_DAMAGE or more.
-const STRAIGHT_DRAG := 0.65
+# damaged to FLAP_WING_DAMAGE or more. Straight Mode has 55% less drag than today's car, the real
+# 2026 figure against 2025.
+const STRAIGHT_DRAG := 0.45
 const STRAIGHT_DOWNFORCE := 0.55
 const FLAP_TIME := 0.3
+# The 2026 chassis, fitted with the hybrid. The engine-only car is a scaled-down car (347 kW,
+# about 248 km/h); the hybrid runs at real 2026 speed:
+# - the real minimum mass, HYBRID_MASS_KG with the driver (CHASSIS_MASS of this car's);
+# - CHASSIS_DOWNFORCE times this car's downforce in Corner Mode, set so its laps match the real
+#   2026 average lap speeds (Monza 253.6 km/h to Monaco 163.0 km/h at pole);
+# - gears HYBRID_GEARING as long, so sixth reaches 355 km/h at the limiter, where the MGU-K's
+#   deployment ends;
+# - HYBRID_BRAKE times the brake torque, so the brakes can use the grip the downforce gives;
+# - super-clipping at CLIP_POWER (the real limit reaches 350 kW for 2 to 4 s a lap; the
+#   maps cannot plan that limit, so it clips at a lower power wherever they say).
+# The narrower 2026 tyres keep today's grip, as Pirelli designed them to lose very little.
+const HYBRID_MASS_KG := 768.0
+const CHASSIS_MASS := HYBRID_MASS_KG/MASS_KG
+const CHASSIS_DOWNFORCE := 2.3
+const HYBRID_GEARING := 74.0/(355.0/3.6)
+const HYBRID_BRAKE := 2.2
+# The planning car's grip from the hybrid's downforce, as a share of what the downforce per unit
+# of weight would give: the tyres return less grip for the extra load (.tools/hybrid_limits.gd
+# measures it against the car).
+const PLAN_AERO_GRIP := 0.81
+# Traction control lets the rear wheels slip to TRACTION_SLIP of the tyres' peak slip ratio. The
+# 2026 hybrid's 750 kW also slides the rears past their grip on the throttle mid-corner with little
+# wheel spin, so its traction control trims torque too once their combined slide passes
+# HYBRID_TRACTION_SLIDE of the peak, by TRACTION_SLIDE_GAIN per unit beyond it.
+const TRACTION_SLIP := 1.1
+const HYBRID_TRACTION_SLIDE := 0.9
+const TRACTION_SLIDE_GAIN := 4.0
+# The 2026 tyres are built for the 2026 car's loads: they heat by the load over this many times
+# the nominal load, which gives the hybrid the engine-only car's wear and temperatures at Monza
+# (.tools/drive_probe.gd).
+const HYBRID_TYRE_LOAD := 2.2
+var dry_mass := MASS_KG
+var chassis_downforce := 1.0
+var gearing_scale := 1.0
+var brake_torque := BRAKE_TORQUE
+var tyre_load := NOMINAL_LOAD
+var traction_slide := INF
 const FLAP_CLOSE_STEER := 0.04
 const FLAP_CLOSE_THROTTLE := 0.5
 const FLAP_WING_DAMAGE := 0.35
@@ -216,6 +255,13 @@ const PUNCTURE_FLOOR := 0.00015
 # ENGINE_LIFE_M metres, faster at full throttle, and the engine fails at 1.
 const COOLING_SAFE := 0.35
 const ENGINE_LIFE_M := 4000.0
+# The hybrid's energy store and MGU-K sit in the floor beside the driver: side hits damage them
+# (ERS_HIT), and an engine past ERS_HEAT overheats them too. At ERS_LIMP the system shuts down
+# and the car runs on its engine alone; at 1, rarely reached short of a hit that breaks the car,
+# it is destroyed and the car retires.
+const ERS_HIT := Vector2(6.0,12.0)
+const ERS_HEAT := 0.6
+const ERS_LIMP := 0.5
 # A wing at or past this damage has broken off.
 const WING_LOST := 0.8
 
@@ -410,6 +456,7 @@ var front_wing := 0.0
 var rear_wing := 0.0
 var floor_damage := 0.0
 var cooling := 0.0
+var ers_fault := 0.0
 var engine_heat := 0.0
 var suspension := PackedFloat32Array([0,0,0,0])
 var toe := PackedFloat32Array([0,0,0,0])
@@ -431,7 +478,7 @@ var last_hit_at := Vector3.ZERO
 var hardest_hit := 0.0
 
 func setup(paint: Color, sounds: Dictionary) -> void:
-	mass = MASS_KG
+	mass = dry_mass
 	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
 	# 45% of the weight on the front axle.
 	center_of_mass = Vector3(0,COM_HEIGHT,-0.12)
@@ -627,9 +674,9 @@ func gear_ratio(in_gear: int) -> float:
 
 func set_setup(setup: Dictionary) -> void:
 	car_setup = setup.duplicate()
-	downforce_scale = CarSetup.downforce(setup)
+	downforce_scale = CarSetup.downforce(setup)*chassis_downforce
 	drag_scale = CarSetup.drag(setup)
-	gear_scale = CarSetup.gear_scale(setup)
+	gear_scale = CarSetup.gear_scale(setup)*gearing_scale
 	brake_front = float(setup.brake)
 
 func launch_at(value: float) -> void:
@@ -644,6 +691,10 @@ func launch_at(value: float) -> void:
 		gear += 1
 	rpm = maxf(IDLE_RPM,wheel_rpm*gear_ratio(gear))
 
+# Whether the hybrid's MGU-K still drives and harvests; failed, the car runs on its engine alone.
+func ers_working() -> bool:
+	return power_unit!=null and ers_fault<ERS_LIMP
+
 # Sets the fuel load and the burn and wear rates for a session, on new tyres.
 func prepare(fuel_kg: float, burn: float, wear_rate: float, starting_compound := Tyres.SOFT) -> void:
 	fuel = fuel_kg
@@ -651,12 +702,11 @@ func prepare(fuel_kg: float, burn: float, wear_rate: float, starting_compound :=
 	burn_per_metre = burn
 	wear_per_metre = wear_rate
 	fit_new_tyres(starting_compound)
-	mass = MASS_KG+fuel
+	mass = dry_mass+fuel
 	repair_all()
 	if power_unit: power_unit.reset()
 
-# Fits the hybrid power unit (on) or goes back to the engine-only car. lap_length_m sets the
-# power unit's harvest allowance per lap.
+# Fits the active aero flaps (on) or takes them away.
 func set_active_aero(on: bool) -> void:
 	active_aero = on
 	flap = 0.0
@@ -678,15 +728,33 @@ func move_flaps(throttle: float, pedal: float, dt: float) -> void:
 	var open := can_open and (aero_assist or aero_request)
 	flap = move_toward(flap,1.0 if open else 0.0,dt/FLAP_TIME)
 
-func set_hybrid(on: bool, lap_length_m := PowerUnit.REFERENCE_LAP_M) -> void:
+# Fits the hybrid power unit and the 2026 chassis (on) or goes back to the engine-only car.
+# qualifying runs the session under qualifying's rules (power_unit.gd configure).
+func set_hybrid(on: bool, qualifying := false) -> void:
+	# The 2026 chassis comes with the hybrid.
+	dry_mass = MASS_KG*(CHASSIS_MASS if on else 1.0)
+	chassis_downforce = CHASSIS_DOWNFORCE if on else 1.0
+	downforce_scale = CarSetup.downforce(car_setup)*chassis_downforce
+	gearing_scale = HYBRID_GEARING if on else 1.0
+	gear_scale = CarSetup.gear_scale(car_setup)*gearing_scale
+	brake_torque = BRAKE_TORQUE*(HYBRID_BRAKE if on else 1.0)
+	tyre_load = NOMINAL_LOAD*(HYBRID_TYRE_LOAD if on else 1.0)
+	traction_slide = HYBRID_TRACTION_SLIDE if on else INF
+	mass = dry_mass+fuel
 	if not on:
 		power_unit = null
 		ice_scale = 1.0
 		return
 	power_unit = PowerUnit.new()
-	power_unit.configure(lap_length_m)
+	power_unit.configure(qualifying)
 	power_unit.reset()
 	ice_scale = PowerUnit.ICE_POWER/engine_peak_power()
+
+# Anti-lock brakes release a locking wheel to ABS_RELEASE of today's brake torque: the same
+# torque whatever the brakes, so the 2026 car's stronger brakes let a light wheel turn again too.
+const ABS_RELEASE := 0.35
+func abs_release() -> float:
+	return ABS_RELEASE*BRAKE_TORQUE/brake_torque
 
 # Fuel the car burns at this tick's power and speed, in kg a second.
 func fuel_flow() -> float:
@@ -696,21 +764,29 @@ func fuel_flow() -> float:
 	return speed*burn_per_metre*(0.35+0.65*gas)
 
 # Flat out, whether the MGU-K deploys (1), harvests (-1, super-clipping) or does neither (0).
-# Boost and an armed Manual Override deploy whatever the map says, and so does a car with no map
+# An armed Manual Override deploys whatever the map says, and so does a car with no map
 # (a test, or the hybrid fitted before the race built its maps). Otherwise the deployment map
 # decides: deploy where a joule buys more time than the price, after the losses both ways; clip
 # where it buys less than the price before them. The price rises while the store is below the
 # mode's plan for this point of the lap, and falls while it is above; dt (the tick) lets an error
 # that lasts move it further (ERS_SETTLE).
+#
+# Boost deploys too, but under a race's rules at most PowerUnit.BOOST_RACE_POWER more than the map
+# would give here; boost_power holds that limit in watts for the tick (INF when there is none).
 func ers_choice(dt := 0.0) -> int:
-	if power_unit.boost or power_unit.override_armed or ers_dump or map_value<0.0: return 1
+	boost_power = INF
+	if power_unit.override_armed or ers_dump or map_value<0.0: return 1
 	var through := PowerUnit.K_EFFICIENCY*PowerUnit.STORE_EFFICIENCY
 	var error := (map_target-power_unit.stored)/PowerUnit.STORE_WINDOW
 	ers_settle = clampf(ers_settle+ERS_SETTLE*error*dt,-ERS_SETTLE_MOST,ERS_SETTLE_MOST)
 	var price := map_price*exp(ERS_FOLLOW*error+ers_settle)
-	if map_value*through>price: return 1
-	if map_value<price*through: return -1
-	return 0
+	var choice := 0
+	if map_value*through>price: choice = 1
+	elif map_value<price*through: choice = -1
+	if power_unit.boost:
+		if power_unit.race_rules and choice<1: boost_power = PowerUnit.BOOST_RACE_POWER-(CLIP_POWER if choice<0 else 0.0)
+		return 1
+	return choice
 
 # Peak power of TORQUE_CURVE in watts, found once by stepping through the rev range.
 static func engine_peak_power() -> float:
@@ -728,6 +804,7 @@ func repair_all() -> void:
 	floor_damage = 0.0
 	cooling = 0.0
 	engine_heat = 0.0
+	ers_fault = 0.0
 	suspension.fill(0.0)
 	toe.fill(0.0)
 	retired = ""
@@ -777,7 +854,7 @@ func heat_tyres(grounded: Array, dt: float) -> void:
 	for i in range(4):
 		var gained := 0.0
 		if grounded[i]:
-			var load := loads[i]/NOMINAL_LOAD
+			var load := loads[i]/tyre_load
 			var slide := minf(wheel_slide[i],3.0)
 			gained = (TYRE_ROLL_HEAT+TYRE_SLIDE_HEAT*slide*slide*load)*speed*heat_share
 		var lost := TYRE_COOLING*(tyre_temp[i]-road_c)*(1.0+speed/TYRE_COOLING_SPEED)*(1.0+WATER_COOLING*wheel_water[i])
@@ -802,7 +879,7 @@ func fit_new_tyres(new_compound: int) -> void:
 # How much slower than the speed plan this car can corner: worn tyres grip less, fuel adds
 # weight that the tyres carry but the downforce does not help with, and damage costs grip.
 func condition_pace() -> float:
-	return sqrt(tyre_grip())*(1.0-0.5*fuel/MASS_KG)*damage_pace()
+	return sqrt(tyre_grip())*(1.0-0.5*fuel/dry_mass)*damage_pace()
 
 # Share of a wheel's grip its damage leaves.
 func wheel_keep(i: int) -> float:
@@ -846,6 +923,8 @@ func damage_text() -> String:
 		elif suspension[i]>=0.05: parts.append("SUSPENSION %s %d%%" % [corners[i],roundi(suspension[i]*100.0)])
 	if engine_heat>0.0: parts.append("ENGINE HOT %d%%" % roundi(engine_heat*100.0))
 	elif cooling>=0.05: parts.append("COOLING %d%%" % roundi(cooling*100.0))
+	if ers_fault>=ERS_LIMP: parts.append("ERS FAILED")
+	elif ers_fault>=0.05: parts.append("ERS %d%%" % roundi(ers_fault*100.0))
 	return "   ".join(parts)
 
 func retire(reason: String) -> void:
@@ -1140,6 +1219,7 @@ func take_hit(at: Vector3, push: Vector3, before: float, size: float, other: Obj
 		if corner<0:
 			floor_damage = minf(1.0,floor_damage+dose(before,size,FLOOR_HIT))
 			cooling = minf(1.0,cooling+dose(before,size,COOLING_HIT))
+			if power_unit: ers_fault = minf(1.0,ers_fault+dose(before,size,ERS_HIT))
 		else:
 			bend(corner,dose(before,size,WHEEL_HIT))
 			if corner<2: front_wing = minf(1.0,front_wing+dose(before,size,ENDPLATE_HIT))
@@ -1148,6 +1228,7 @@ func take_hit(at: Vector3, push: Vector3, before: float, size: float, other: Obj
 				punctured[corner] = true
 	for i in range(4):
 		if suspension[i]>=1.0: retire("suspension")
+	if ers_fault>=1.0: retire("ERS")
 	show_wings()
 
 func bend(corner: int, amount: float) -> void:
@@ -1502,7 +1583,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 	# Whether the MGU-K deploys (1), clips (-1) or does neither (0) when flat out this tick.
 	var choice := ers_choice(dt) if power_unit else 0
 	# Rear brake torque the pedal asks for, both wheels together.
-	var rear_request := pedal*BRAKE_TORQUE*(1.0-brake_front)
+	var rear_request := pedal*brake_torque*(1.0-brake_front)
 	for step in range(steps):
 		var wheel_rpm := (spin[2]+spin[3])*0.5*60.0/TAU
 		rpm = maxf(IDLE_RPM,wheel_rpm*ratio)
@@ -1513,7 +1594,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		var engine_drag := (1.0-command)*(30.0+rpm*0.004) if wheel_rpm*ratio>IDLE_RPM else 0.0
 		var k := 0.0
 		var regen_now := 0.0
-		if power_unit:
+		if ers_working():
 			# One MGU-K call a substep, at the crankshaft, so traction control trims its torque
 			# with the engine's. Braking: brake-by-wire asks it for the rear axle's share of the
 			# pedal, less when anti-lock releases a rear wheel. Flat out: it drives, filling part
@@ -1524,7 +1605,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 			var source := -1
 			var flat_out := command>DEPLOY_THROTTLE and not dry and pedal<REGEN_PEDAL
 			if pedal>=REGEN_PEDAL:
-				var release := 0.35 if aids.abs and minf(slip_ratios[2],slip_ratios[3])<-PEAK_SLIP_RATIO*1.3 else 1.0
+				var release := abs_release() if aids.abs and minf(slip_ratios[2],slip_ratios[3])<-PEAK_SLIP_RATIO*1.3 else 1.0
 				request = -rear_request*release/(ratio*DRIVELINE_EFFICIENCY)
 				shaft = maxf(wheel_rpm,0.0)*ratio*TAU/60.0
 				source = HARVEST_BRAKING
@@ -1533,7 +1614,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 					if shift_timer<=0: request = -minf(PowerUnit.K_TORQUE,CLIP_POWER/crank_omega)
 					source = HARVEST_CLIP
 				elif choice>0:
-					request = PowerUnit.K_TORQUE*command*traction_cut*(SHIFT_FILL if shift_timer>0 else 1.0)
+					request = minf(PowerUnit.K_TORQUE,boost_power/crank_omega)*command*traction_cut*(SHIFT_FILL if shift_timer>0 else 1.0)
 			elif command>OVERLOAD_THROTTLE and not dry and shift_timer<=0 and not ers_dump:
 				request = -(full_ice-engine_out)
 				source = HARVEST_PART
@@ -1551,21 +1632,22 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 			ers_power += power_unit.power/steps
 		# The friction brakes follow the regen they make up for a moment late, as brake-by-wire does.
 		regen_brake = lerpf(regen_brake,regen_now,minf(1.0,h/BRAKE_BY_WIRE_LAG))
-		if pedal>0.0: regen_share += minf(1.0,regen_brake/(pedal*BRAKE_TORQUE))/steps
+		if pedal>0.0: regen_share += minf(1.0,regen_brake/(pedal*brake_torque))/steps
 		ice_power += engine_out*crank_omega/steps
 		var torque := engine_out+k-engine_drag
 		var axle_torque := torque*ratio*DRIVELINE_EFFICIENCY
 		var lock := clampf(DIFF_LOCKING*(spin[2]-spin[3])*0.5,-absf(axle_torque)*0.4-60.0,absf(axle_torque)*0.4+60.0)
+		var rear_slide := 0.0
 		for i in range(4):
 			var inertia := WHEEL_INERTIA
 			var drive_torque := 0.0
 			if i>=2:
 				inertia += ENGINE_INERTIA*ratio*ratio*0.5
 				drive_torque = axle_torque*0.5+(-lock if i==2 else lock)
-			var friction := pedal*BRAKE_TORQUE*(brake_front if i<2 else 1.0-brake_front)*0.5
+			var friction := pedal*brake_torque*(brake_front if i<2 else 1.0-brake_front)*0.5
 			if i>=2: friction = maxf(0.0,friction-regen_brake*0.5)
 			var brake := friction+corrective[i]
-			if aids.abs and slip_ratios[i]<-PEAK_SLIP_RATIO*1.3: brake *= 0.35
+			if aids.abs and slip_ratios[i]<-PEAK_SLIP_RATIO*1.3: brake *= abs_release()
 			if not grounded[i]:
 				spin[i] = move_toward(spin[i]+h*drive_torque/inertia,0.0,h*(brake+5.0)/inertia)
 				slip_ratios[i] = (spin[i]*WHEEL_RADIUS-forward_speed)/maxf(absf(forward_speed),SLIP_REFERENCE_SPEED)
@@ -1583,16 +1665,21 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 			sum_long[i] += force.x
 			sum_side[i] += force.y
 			most_slip = maxf(most_slip,force.z)
+			if i>=2: rear_slide = maxf(rear_slide,force.z)
 			if step==steps-1: wheel_slide[i] = force.z
 		# Traction control trims engine torque within the substep where the rear wheels pass peak slip.
 		var rear_slip := maxf(slip_ratios[2],slip_ratios[3])
 		var allowed := 1.0
-		if aids.traction and rear_slip>PEAK_SLIP_RATIO*1.1:
-			allowed = clampf(1.0-(rear_slip-PEAK_SLIP_RATIO*1.1)*8.0,0.05,1.0)
+		if aids.traction and rear_slip>PEAK_SLIP_RATIO*TRACTION_SLIP:
+			allowed = clampf(1.0-(rear_slip-PEAK_SLIP_RATIO*TRACTION_SLIP)*8.0,0.05,1.0)
+		# Driving through a corner the rears slide past their grip with little wheel spin: the 2026
+		# hybrid's traction control also trims torque by their combined slide.
+		if aids.traction and torque>0.0 and rear_slide>traction_slide:
+			allowed = minf(allowed,clampf(1.0-(rear_slide-traction_slide)*TRACTION_SLIDE_GAIN,0.05,1.0))
 		traction_cut = allowed if allowed<traction_cut else move_toward(traction_cut,1.0,h*2.5)
 	# Apply the averaged tyre forces. At very low speed each force is limited to what
 	# stops that corner of the car within one tick, so a parked car does not creep or jitter.
-	var corner_mass := MASS_KG*0.25
+	var corner_mass := dry_mass*0.25
 	var scrub := 0.0
 	for i in range(4):
 		if not grounded[i]: continue
@@ -1624,11 +1711,12 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		if power_unit: burnt = maxf(ice_power,0.0)*dt/PowerUnit.FUEL_ENERGY
 		fuel = maxf(0.0,fuel-burnt)
 		fuel_used += burnt
-		if absf(mass-(MASS_KG+fuel))>0.2: mass = MASS_KG+fuel
+		if absf(mass-(dry_mass+fuel))>0.2: mass = dry_mass+fuel
 	# An overheating engine fails after a distance; a flat tyre at speed breaks the floor.
 	if cooling>COOLING_SAFE and retired.is_empty():
 		engine_heat = minf(1.0,engine_heat+travelled*(cooling-COOLING_SAFE)*(0.4+0.6*throttle)/ENGINE_LIFE_M)
 		if engine_heat>=1.0: retire("engine")
+		if power_unit and engine_heat>ERS_HEAT: ers_fault = maxf(ers_fault,ERS_LIMP)
 	if speed>PUNCTURE_FLOOR_SPEED:
 		for i in range(4):
 			if punctured[i] and grounded[i]: floor_damage = minf(1.0,floor_damage+travelled*PUNCTURE_FLOOR)

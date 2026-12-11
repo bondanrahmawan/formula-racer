@@ -1,42 +1,40 @@
 extends RefCounted
 
-# A 2026-style hybrid power unit: a turbo engine (ICE) and a motor-generator on the crankshaft
-# (MGU-K), with no exhaust generator (no MGU-H), feeding a small energy store. The real figures
-# are scaled to this car, then the engine and the energy were raised (Phase 6) so a hybrid lap is
-# within 3% of the engine-only car's on every circuit: on the real figures it was up to 5.4%
-# slower, as the real 2026 cars are expected to be. Peak power is 375 kW (44% electric) against
-# the engine-only car's 315 kW; the store and harvest allowance hold about 1.5 times the real
-# number of seconds at full MGU-K power. See docs/HYBRID_POWER_UNIT_PLAN.md for the real values and the scaling.
+# A 2026 hybrid power unit: a turbo engine (ICE) and a motor-generator on the crankshaft (MGU-K),
+# with no exhaust generator (no MGU-H), feeding a small energy store. Every figure is the real 2026
+# one, from the FIA regulations as amended during the 2026 season: the hybrid car runs at real
+# speed, unlike the engine-only car, which is a scaled-down car (see car.gd HYBRID_MASS_KG).
 #
 # The MGU-K works at the crankshaft: positive torque drives the car (deployment), negative
 # torque brakes it and charges the store (harvest). Energy is in joules, power in watts,
 # torque in newton-metres, speeds in m/s and shaft speeds in rad/s. This is plain arithmetic
 # with no nodes, so every car can carry one at no rendering or physics cost.
 
-# Peak power of the engine and of the MGU-K, and the MGU-K's most torque at the crankshaft.
-const ICE_POWER := 210000.0
-const K_POWER := 165000.0
-const K_TORQUE := 250.0
+# Peak power of the engine and of the MGU-K, and the MGU-K's most torque at the crankshaft
+# (enough for its full power from about 6,700 rpm).
+const ICE_POWER := 400000.0
+const K_POWER := 350000.0
+const K_TORQUE := 500.0
 # Efficiency of the MGU-K and of the store, each way: a joule harvested and deployed again
 # returns about 0.81 J.
 const K_EFFICIENCY := 0.95
 const STORE_EFFICIENCY := 0.95
-# Usable energy window of the store (real 2026: about 4 MJ at 350 kW, about 11.5 s of full power;
-# here 17 s).
-const STORE_WINDOW := 2.8e6
-# Most energy the store may take in one lap, per REFERENCE_LAP_M metres of lap (real 2026: about
-# 8.5 MJ at 350 kW, about 24 s of full power; here 36 s). Very short and very long laps are capped.
-const HARVEST_PER_REFERENCE_LAP := 6.0e6
-const REFERENCE_LAP_M := 5000.0
-const LAP_SCALE_RANGE := Vector2(0.6,1.5)
+# Usable energy window of the store.
+const STORE_WINDOW := 4.0e6
+# Most energy the store may take in one lap, the same on every circuit: 8 MJ in a race and 7 MJ in
+# qualifying, from the Australian Grand Prix on. Time Trial runs qualifying's rules.
+const HARVEST_PER_LAP := 8.0e6
+const HARVEST_QUALIFYING := 7.0e6
 # Deployment tapers with road speed: full MGU-K power up to TAPER_FULL, falling linearly to none
-# at TAPER_ZERO (real 2026: about 290 and 355 km/h, scaled by this car's top speed, 248 of 340
-# km/h). Manual Override keeps full power up to OVERRIDE_FULL instead (real: about 337 km/h).
-const TAPER_FULL := 212.0/3.6
-const TAPER_ZERO := 259.0/3.6
-const OVERRIDE_FULL := 246.0/3.6
-# Extra energy the store may take in a lap with Manual Override (real: about 0.5 MJ).
-const OVERRIDE_HARVEST := 0.25e6
+# at TAPER_ZERO. Manual Override keeps full power up to OVERRIDE_FULL instead.
+const TAPER_FULL := 290.0/3.6
+const TAPER_ZERO := 355.0/3.6
+const OVERRIDE_FULL := 337.0/3.6
+# Extra energy the store may take in a lap with Manual Override (8.5 MJ in all).
+const OVERRIDE_HARVEST := 0.5e6
+# Boost in a race adds at most this much to what the deployment map would give at that moment
+# (from the Miami Grand Prix on); in qualifying it gives the MGU-K's full power.
+const BOOST_RACE_POWER := 150000.0
 # Fuel: the engine turns ICE_EFFICIENCY of the fuel's energy (FUEL_HEAT joules a kilogram, the
 # lower heating value) into work, so each kilogram gives FUEL_ENERGY joules at the crankshaft.
 const ICE_EFFICIENCY := 0.50
@@ -55,8 +53,10 @@ var stored := STORE_WINDOW
 # Energy the store has taken this lap, and the mechanical energy deployed this lap.
 var harvested_lap := 0.0
 var deployed_lap := 0.0
-# Most energy the store may take this lap, set from the lap length.
-var harvest_cap := HARVEST_PER_REFERENCE_LAP
+# Most energy the store may take this lap, and whether the session runs a race's rules (its
+# harvest allowance and Boost limit) or qualifying's.
+var harvest_cap := HARVEST_PER_LAP
+var race_rules := true
 # Energy in the store when the car last crossed the line: the maps plan the lap from it.
 var lap_start := STORE_WINDOW
 var mode := Mode.BALANCED
@@ -70,9 +70,10 @@ var override_used := false
 # Mechanical power of the latest MGU-K call: positive deploying, negative harvesting.
 var power := 0.0
 
-# Sets the lap's harvest allowance from the lap length in metres.
-func configure(lap_length_m: float) -> void:
-	harvest_cap = HARVEST_PER_REFERENCE_LAP*clampf(lap_length_m/REFERENCE_LAP_M,LAP_SCALE_RANGE.x,LAP_SCALE_RANGE.y)
+# Sets the session's rules: a race's (the default) or qualifying's.
+func configure(qualifying := false) -> void:
+	race_rules = not qualifying
+	harvest_cap = HARVEST_QUALIFYING if qualifying else HARVEST_PER_LAP
 
 # A new session: the store full or empty, the lap's counters clear, Balanced mode.
 func reset(full := true) -> void:

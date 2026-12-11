@@ -144,7 +144,7 @@ func build_layout() -> void:
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 22.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
-	setup_wing = 9
+	setup_wing = 1
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	# Real Formula 1 2022+ sectors: Sector 1 ends exiting Turn 6 onto the lakeside fast section,
 	# Sector 2 ends exiting the Turn 9/10 chicane approaching Turn 11.

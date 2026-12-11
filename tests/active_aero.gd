@@ -9,8 +9,9 @@ const Car := preload("res://src/car/car.gd")
 const Sound := preload("res://src/car/motor_sound.gd")
 const PowerUnit := preload("res://src/car/power_unit.gd")
 const DT := 1.0/60
-# The engine-only car's top speed on flat ground (tests/car_handling.gd, December 2026 baseline).
-const BASELINE_TOP := 248.8/3.6
+# Real 2026 cars reach about 330 to 350 km/h on the longest straights with the flaps open, short
+# of where the MGU-K's taper ends (355 km/h).
+const REAL_TOP := Vector2(330.0,355.0)/3.6
 var car: Car
 var failures := 0
 var keyboard := 0.0
@@ -74,7 +75,7 @@ func top_speed() -> void:
 		tops.append(car.speed)
 		print("store kept full, %s: top speed %.1f km/h, flaps %.2f, MGU-K %.0f kW" % ["Straight Mode" if zone else "Corner Mode",car.speed*3.6,car.flap,car.ers_power/1000.0])
 	check(car.flap==1.0,"flat out in a zone the flaps open fully")
-	check(absf(tops[1]-BASELINE_TOP)<BASELINE_TOP*0.02,"in Straight Mode with deployment that never runs out, the top speed is within 2% of the engine-only car's")
+	check(tops[1]>REAL_TOP.x and tops[1]<REAL_TOP.y,"in Straight Mode with deployment that never runs out, the top speed is a real 2026 car's")
 	check(tops[1]>tops[0]+5.0/3.6,"Straight Mode adds top speed")
 
 # Braking from 240 km/h to 4 km/h, from Corner Mode and with the flaps open at the brake point.
@@ -100,7 +101,9 @@ func braking() -> void:
 		print("braking from 240 km/h, flaps %.2f at the brake point: %.1f m, flaps closed after %.2f s, largest body slip %.2f deg" % [flaps_at_start,results[-1].distance,closed_at,rad_to_deg(drift)])
 	check(results[1].flaps==1.0,"the flaps were open at the brake point")
 	check(results[1].closed>0.0 and results[1].closed<=Car.FLAP_TIME+DT*1.5,"the flaps close within their travel time of the brake pedal")
-	check(absf(results[1].distance-results[0].distance)<results[0].distance*0.03,"braking with the flaps closing takes within 3% of the Corner Mode distance")
+	# The flaps take FLAP_TIME to close; at the 2026 car's 5 g braking that first 0.3 s with less
+	# downforce and drag costs several metres.
+	check(absf(results[1].distance-results[0].distance)<results[0].distance*0.12,"braking with the flaps closing takes within 12% of the Corner Mode distance")
 	check(results[1].drift<0.05,"braking with the flaps closing stays straight")
 
 # Full keyboard lock at 60 m/s with the flaps held in each mode: the aids' estimate of the

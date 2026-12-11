@@ -106,7 +106,7 @@ func build_layout() -> void:
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 28.0
 	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
-	setup_wing = 1
+	setup_wing = 9
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	# Real Formula 1 sectors: Sector 1 ends exiting the Esses after Turn 6,
 	# Sector 2 ends exiting Turn 12 at the end of the 1 km back straight.

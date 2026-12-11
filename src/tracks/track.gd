@@ -24,6 +24,12 @@ const CAR_BRAKING_AERO := 0.0045
 const CAR_TOP_SPEED := 69.0
 const CAR_DRIVE_ACCEL := 10.5
 const CAR_DRIVE_POWER := 315000.0
+# The 2026 chassis (set_chassis): its rear tyres' traction grows with downforce by
+# HYBRID_DRIVE_AERO v² (m/s² at the usual setup), and it delivers HYBRID_PLAN_POWER of the power
+# unit's rated power at the wheels after the driveline, as the car does flat out from a standstill
+# (.tools/hybrid_limits.gd).
+const HYBRID_DRIVE_AERO := 0.006
+const HYBRID_PLAN_POWER := 0.87
 # In another car's wake the cornering grip from downforce falls by CAR_WAKE_LOSS times the wake
 # share: more than the wake share itself, because the front loses most and limits the car.
 const CAR_WAKE_LOSS := 1.7
@@ -227,9 +233,11 @@ func build_curb_reference() -> void:
 		curb_reference[j] = minf(curb_reference[j],sqrt(next*next+2*5.8*STEP))
 
 func build_racing_line() -> void:
-	# Each point is pulled toward the midpoint of its neighbours and kept within the
-	# road. Repeating this at long then short spacings gives a minimum-curvature line:
-	# wide on entry, tight at the apex, wide on exit.
+	# Each point moves to where the line through its neighbours at k and 2k stations either side
+	# bends least (x = (4(a+b)-(a2+b2))/6, the minimum-curvature condition), kept within the road.
+	# Repeating this at long then short spacings gives a line wide on entry, tight at the apex and
+	# wide on exit. Pulling toward the neighbours' midpoint alone would give the shortest path,
+	# which hugs the inside of a bend and makes it tighter than the road allows.
 	var n := centres.size()-1
 	var cx := PackedFloat32Array()
 	var cz := PackedFloat32Array()
@@ -250,6 +258,10 @@ func build_racing_line() -> void:
 				var b := (i+k)%n
 				var mx := (cx[a]+nx[a]*line[a]+cx[b]+nx[b]*line[b])*0.5
 				var mz := (cz[a]+nz[a]*line[a]+cz[b]+nz[b]*line[b])*0.5
+				var a2 := posmod(i-2*k,n)
+				var b2 := (i+2*k)%n
+				mx = (mx*8.0-(cx[a2]+nx[a2]*line[a2]+cx[b2]+nx[b2]*line[b2]))/6.0
+				mz = (mz*8.0-(cz[a2]+nz[a2]*line[a2]+cz[b2]+nz[b2]*line[b2]))/6.0
 				var target := (mx-cx[i])*nx[i]+(mz-cz[i])*nz[i]
 				line[i] = clampf(line[i]+(target-line[i])*0.7,-line_limit,line_limit)
 	var shape := line_shape(line)
@@ -336,7 +348,9 @@ static func density_at(metres: float, celsius := NAN) -> float:
 func set_air(celsius: float, wind_velocity: Vector3) -> void:
 	air_temp_c = celsius
 	air_density = density_at(altitude_m,celsius)
-	top_speed = minf(CAR_TOP_SPEED*pow(air_density*drag_scale,-1.0/3.0),geared_top)
+	# The 2026 hybrid's top is its gearing: its drive, which the plans integrate, sets the speed it
+	# reaches on each straight.
+	top_speed = geared_top if chassis_2026 else minf(CAR_TOP_SPEED*pow(air_density*drag_scale,-1.0/3.0),geared_top)
 	wind = Vector3(wind_velocity.x,0,wind_velocity.z)
 	# Trees sway a little in still air and more as the wind rises; cloud shadows drift with it.
 	tree_material.set_shader_parameter("sway",0.012+0.004*wind.length())
@@ -354,7 +368,7 @@ func set_air(celsius: float, wind_velocity: Vector3) -> void:
 		var along := centres[i+1]-centres[i]
 		along.y = 0.0
 		tailwinds[i] = wind.dot(along.normalized())
-		top_speeds[i] = minf(top_speed*model_top_speed(tailwinds[i])/still,geared_top)
+		top_speeds[i] = geared_top if chassis_2026 else minf(top_speed*model_top_speed(tailwinds[i])/still,geared_top)
 
 # The circuit's usual setup: the one the rivals run.
 func default_setup() -> Dictionary:
@@ -364,9 +378,9 @@ func default_setup() -> Dictionary:
 func set_setup(setup: Dictionary) -> void:
 	if setup==car_setup: return
 	car_setup = setup.duplicate()
-	downforce_scale = CarSetup.downforce(setup)
+	downforce_scale = CarSetup.downforce(setup)*chassis_aero
 	drag_scale = CarSetup.drag(setup)
-	geared_top = GEARED_TOP_SPEED/CarSetup.gear_scale(setup)
+	geared_top = GEARED_TOP_SPEED/(CarSetup.gear_scale(setup)*chassis_gearing())
 	brake_keep = CarSetup.brake_keep(setup)
 	drive_pull = CarSetup.pull(setup)
 	set_air(air_temp_c,wind)
@@ -377,7 +391,7 @@ func model_top_speed(tail_wind: float) -> float:
 	var high := 120.0
 	for step in range(30):
 		var middle := (low+high)*0.5
-		if CAR_DRIVE_POWER/(CAR_MASS*middle)>air_drag(middle,tail_wind): low = middle
+		if CAR_DRIVE_POWER/(car_mass*middle)>air_drag(middle,tail_wind): low = middle
 		else: high = middle
 	return (low+high)*0.5
 
@@ -399,30 +413,63 @@ func top_speed_at(s: float) -> float:
 func air_drag(speed: float, tail_wind := 0.0, straight_mode := false) -> float:
 	var air := speed-tail_wind
 	var flaps := CarModel.STRAIGHT_DRAG if straight_mode else 1.0
-	return (speed*CarModel.DRAG_LINEAR+CarModel.DRAG_SQUARE*drag_scale*air_density*flaps*air*absf(air))/CAR_MASS
+	return (speed*CarModel.DRAG_LINEAR+CarModel.DRAG_SQUARE*drag_scale*air_density*flaps*air*absf(air))/car_mass
+
+# Most the rear tyres can drive the planning car forward at a speed, in m/s².
+func drive_grip(speed: float) -> float:
+	if not chassis_2026: return CAR_DRIVE_ACCEL
+	return CAR_DRIVE_ACCEL+HYBRID_DRIVE_AERO*downforce_scale/chassis_aero*speed*speed
+
+# Share of the power unit's power the planning car puts down at the wheels.
+func plan_driveline() -> float:
+	return CarModel.DRIVELINE_EFFICIENCY*(HYBRID_PLAN_POWER if chassis_2026 else 1.0)
 
 # The car's net acceleration on the throttle at a speed, in m/s², on level road. Given a station
 # index i, the hybrid planning car (hybrid_plan) drives with that stretch's power from the
 # Balanced deployment map and Straight Mode drag in the active aero zones.
 func drive_accel(speed: float, tail_wind := 0.0, i := -1) -> float:
 	if hybrid_plan and i>=0 and not ers_drive.is_empty():
-		var power := hybrid_power(i,speed)*CarModel.DRIVELINE_EFFICIENCY
-		return minf(CAR_DRIVE_ACCEL,power*drive_pull/(CAR_MASS*maxf(speed,1.0)))-air_drag(speed,tail_wind,straight_at(i))
-	return minf(CAR_DRIVE_ACCEL,CAR_DRIVE_POWER*drive_pull/(CAR_MASS*maxf(speed,1.0)))-air_drag(speed,tail_wind)
+		var power := hybrid_power(i,speed)*plan_driveline()
+		return minf(drive_grip(speed),power*drive_pull/(car_mass*maxf(speed,1.0)))-air_drag(speed,tail_wind,straight_at(i))
+	return minf(CAR_DRIVE_ACCEL,CAR_DRIVE_POWER*drive_pull/(car_mass*maxf(speed,1.0)))-air_drag(speed,tail_wind)
 
 # The hybrid planning car (Phase 6), on when every car is a hybrid: it drives with the engine plus
 # what the Balanced map does at each stretch flat out (deploy with the taper, clip, or neither),
-# with Straight Mode drag in the active aero zones. Its top speed stays the engine-only car's:
-# Straight Mode was tuned so the hybrid reaches it (247.3 against 248.8 km/h), and a top speed
-# that changed along the lap would act as a limit and make the cars lift where it drops (the
-# planner's top is a speed limit). Cornering and braking stay on Corner Mode. ers_drive holds
+# with Straight Mode drag in the active aero zones. With the 2026 chassis its top is the gearing
+# (set_chassis), so its drive sets the speed each straight reaches. Cornering and braking stay on
+# Corner Mode. ers_drive holds
 # the Balanced map's choice per stretch: 2 deploy, 1 neither, 0 clip.
 var hybrid_plan := false
 var ers_drive := PackedByteArray()
 
 func set_hybrid_plan(on: bool) -> void:
+	set_chassis(on)
 	if on and ers_price.is_empty(): build_ers_maps()
 	hybrid_plan = on
+
+# The 2026 chassis (car.gd CHASSIS_MASS and CHASSIS_DOWNFORCE) for the plans, or today's. Its
+# lighter car carries less downforce, so the grip and braking from downforce per unit of weight
+# change by chassis_aero. The active aero zones and deployment maps follow the chassis, so a
+# change clears them to be built again; the caller plans the speeds again afterwards.
+var car_mass := CAR_MASS
+var chassis_aero := 1.0
+var chassis_2026 := false
+
+func set_chassis(on: bool) -> void:
+	if on==chassis_2026: return
+	chassis_2026 = on
+	car_mass = CAR_MASS*(CarModel.CHASSIS_MASS if on else 1.0)
+	chassis_aero = CarModel.CHASSIS_DOWNFORCE/CarModel.CHASSIS_MASS*CarModel.PLAN_AERO_GRIP if on else 1.0
+	downforce_scale = CarSetup.downforce(car_setup)*chassis_aero
+	aero_zones.clear()
+	ers_price.clear()
+	ers_drive.clear()
+	geared_top = GEARED_TOP_SPEED/(CarSetup.gear_scale(car_setup)*chassis_gearing())
+	set_air(air_temp_c,wind)
+
+# The chassis's gears against today's: the 2026 hybrid's are longer.
+func chassis_gearing() -> float:
+	return CarModel.HYBRID_GEARING if chassis_2026 else 1.0
 
 # Power at the crankshaft in watts the hybrid planning car drives with at station index i.
 func hybrid_power(i: int, speed: float) -> float:
@@ -460,10 +507,12 @@ func build_aero_zones() -> void:
 	if n==0: return
 	var open := PackedByteArray()
 	open.resize(n)
+	# Found for the cars that race: their top speed and their Straight Mode downforce.
+	var circuit_downforce := downforce_scale
 	for i in range(n):
 		var v := top_at(i)
 		var air := maxf(v-tail_at(i),0.0)
-		var grip := CAR_LATERAL+CAR_LATERAL_AERO*downforce_scale*CarModel.STRAIGHT_DOWNFORCE*air_density*air*air
+		var grip := CAR_LATERAL+CAR_LATERAL_AERO*circuit_downforce*CarModel.STRAIGHT_DOWNFORCE*air_density*air*air
 		open[i] = 1 if v*v*absf(line_curvature[i])<=AERO_ZONE_GRIP*grip else 0
 	var gap := ceili(AERO_ZONE_BRAKE_GAP/STEP)
 	for i in range(n):
@@ -500,8 +549,11 @@ func build_aero_zones() -> void:
 const ERS_STRIDE := 4
 const ERS_RUN_ON := 20.0
 const ERS_MODE_CHANGE := [0.5e6,0.0,-0.5e6,0.0]
-# Push spends down to this share of the store and no further.
-const ERS_PUSH_FLOOR := 0.2
+# Each mode's plan sits as low in the store as it can: its lowest point along the lap is this
+# share of the window. A plan anchored higher never uses the bottom of the store, overfills it
+# where the car brakes and throws that harvest away, and has to clip on the straights instead.
+# Push spends down to this level and no further.
+const ERS_LOW := 0.1
 const ERS_BISECTIONS := 30
 # The value of each stretch, the price of each mode, each mode's planned change in the store
 # since the line (per stretch, in joules) and its simulated lap time. Empty until built.
@@ -509,6 +561,8 @@ var ers_value := PackedFloat32Array()
 var ers_price := PackedFloat32Array()
 var ers_change: Array[PackedFloat32Array] = []
 var ers_lap := PackedFloat32Array()
+# Each mode's store level at the line, in joules, that its planned change is counted from.
+var ers_level := PackedFloat32Array()
 # Each mode's price from ers_split stretches past the line (in lap order) to the line: on a
 # Qualifying lap, once the store has run empty, the rest of the lap is priced on its own so the
 # energy harvested after that is spent by the line. Other modes keep one price.
@@ -560,7 +614,7 @@ func build_ers_maps() -> void:
 		ers_climb[b] += climb(i)*share
 		ers_drag[b] += (CarModel.STRAIGHT_DRAG if aero_zones[i]==1 else 1.0)*share
 	var power_unit = PowerUnit.new()
-	power_unit.configure(length_m)
+	power_unit.configure()
 	var window: float = PowerUnit.STORE_WINDOW
 	ers_entry = plan[floori(LINE/STEP)%n]
 	ers_value.resize(blocks)
@@ -580,10 +634,27 @@ func build_ers_maps() -> void:
 		set_ers_values(speeds)
 		var price := ers_solve(window*0.5,window*0.5,power_unit)
 		ers_run(price,window*0.5,power_unit,unused,speeds)
+	# The level for Balanced (and Harvest), found from its own plan's lowest point; Push starts
+	# its 0.5 MJ higher, Qualifying full.
+	var level := window*0.5
+	for attempt in range(3):
+		var price := ers_solve(level,level,power_unit)
+		var low_change := PackedFloat32Array()
+		low_change.resize(blocks)
+		ers_run(price,level,power_unit,low_change,speeds)
+		var lowest := 0.0
+		for value in low_change: lowest = minf(lowest,value)
+		level = clampf(window*ERS_LOW-lowest,window*ERS_LOW,window*0.5)
+	ers_level.resize(PowerUnit.Mode.size())
+	ers_level.fill(level)
+	ers_level[PowerUnit.Mode.PUSH] = minf(level-float(ERS_MODE_CHANGE[PowerUnit.Mode.PUSH]),window)
+	ers_level[PowerUnit.Mode.QUALIFYING] = window
 	for mode in range(PowerUnit.Mode.size()):
-		var start := window if mode==PowerUnit.Mode.QUALIFYING else window*0.5
+		# Qualifying mode plans a qualifying session's lap, with its smaller harvest allowance.
+		power_unit.configure(mode==PowerUnit.Mode.QUALIFYING)
+		var start := ers_level[mode]
 		var end := window*0.01 if mode==PowerUnit.Mode.QUALIFYING else start+float(ERS_MODE_CHANGE[mode])
-		if mode==PowerUnit.Mode.PUSH: end = maxf(end,window*ERS_PUSH_FLOOR)
+		if mode==PowerUnit.Mode.PUSH: end = maxf(end,window*ERS_LOW)
 		if mode==PowerUnit.Mode.QUALIFYING: ers_price[mode] = ers_fastest(start,power_unit)
 		else: ers_price[mode] = ers_solve(start,end,power_unit)
 		ers_late_price[mode] = ers_price[mode]
@@ -697,7 +768,7 @@ func ers_run(early_price: float, start: float, power_unit, change: PackedFloat32
 	var blocks := ers_length.size()
 	var through: float = PowerUnit.K_EFFICIENCY*PowerUnit.STORE_EFFICIENCY
 	var window: float = PowerUnit.STORE_WINDOW
-	var driveline: float = CarModel.DRIVELINE_EFFICIENCY
+	var driveline: float = plan_driveline()
 	var rear: float = 1.0-CarModel.BRAKE_FRONT_SHARE
 	var first := floori(LINE/STEP)/ERS_STRIDE
 	var soc := start
@@ -713,7 +784,7 @@ func ers_run(early_price: float, start: float, power_unit, change: PackedFloat32
 		var length := ers_length[b]
 		var limit := ers_limit[b]
 		var air := maxf(v-ers_tail[b],0.0)
-		var resist := (v*CarModel.DRAG_LINEAR+CarModel.DRAG_SQUARE*drag_scale*air_density*ers_drag[b]*air*air)/CAR_MASS+ers_climb[b]
+		var resist := (v*CarModel.DRAG_LINEAR+CarModel.DRAG_SQUARE*drag_scale*air_density*ers_drag[b]*air*air)/car_mass+ers_climb[b]
 		var room := minf(window-soc,power_unit.harvest_cap-harvested)
 		var gained := 0.0
 		var after := 0.0
@@ -722,17 +793,17 @@ func ers_run(early_price: float, start: float, power_unit, change: PackedFloat32
 			after = limit
 			ers_braking[b] = 1
 			var spent := length*2.0/(v+after)
-			gained = minf(rear*0.5*CAR_MASS*(v*v-after*after),PowerUnit.K_POWER*spent)*through
+			gained = minf(rear*0.5*car_mass*(v*v-after*after),PowerUnit.K_POWER*spent)*through
 		else:
 			var ice: float = PowerUnit.ICE_POWER*driveline*drive_pull
-			var free := minf(CAR_DRIVE_ACCEL,ice/(CAR_MASS*maxf(v,1.0)))-resist
+			var free := minf(drive_grip(v),ice/(car_mass*maxf(v,1.0)))-resist
 			if sqrt(maxf(v*v+2.0*free*length,0.0))>=limit:
 				# Held at the limit at part throttle: the engine runs at full load and the MGU-K stores
 				# what the road does not need. Not on a Qualifying lap's run to the line, where the
 				# energy could not be spent.
 				after = limit
 				var spent := length*2.0/(v+after)
-				var need := maxf(resist*CAR_MASS*v/(driveline*drive_pull),0.0)
+				var need := maxf(resist*car_mass*v/(driveline*drive_pull),0.0)
 				if not (dump and k>=ers_dump_from): gained = minf(PowerUnit.K_POWER,maxf(PowerUnit.ICE_POWER-need,0.0))*spent*through
 			else:
 				var k_power := 0.0
@@ -740,10 +811,10 @@ func ers_run(early_price: float, start: float, power_unit, change: PackedFloat32
 					if (ers_value[b]*through>price or (dump and k>=ers_dump_from)) and soc>0.0:
 						k_power = PowerUnit.K_POWER*power_unit.taper(v)
 						# Past the tyres' grip the extra power is not used.
-						k_power = clampf(CAR_DRIVE_ACCEL*CAR_MASS*maxf(v,1.0)/(driveline*drive_pull)-PowerUnit.ICE_POWER,0.0,k_power)
+						k_power = clampf(drive_grip(v)*car_mass*maxf(v,1.0)/(driveline*drive_pull)-PowerUnit.ICE_POWER,0.0,k_power)
 					elif ers_value[b]<price*through and room>0.0 and not (dump and k>=ers_dump_from):
 						k_power = -CarModel.CLIP_POWER
-				var push := minf(CAR_DRIVE_ACCEL,(PowerUnit.ICE_POWER+k_power)*driveline*drive_pull/(CAR_MASS*maxf(v,1.0)))-resist
+				var push := minf(drive_grip(v),(PowerUnit.ICE_POWER+k_power)*driveline*drive_pull/(car_mass*maxf(v,1.0)))-resist
 				after = minf(limit,sqrt(maxf(v*v+2.0*push*length,1.0)))
 				var spent := length*2.0/(v+after)
 				if k_power>0.0: soc = maxf(soc-k_power*spent/through,0.0)
@@ -807,7 +878,7 @@ func build_override_points() -> void:
 func hybrid_fuel_per_lap(plan: PackedFloat32Array) -> float:
 	var PowerUnit = CarModel.PowerUnit
 	var power_unit = PowerUnit.new()
-	power_unit.configure(length_m)
+	power_unit.configure()
 	var budget: float = power_unit.harvest_cap*PowerUnit.STORE_EFFICIENCY*PowerUnit.K_EFFICIENCY
 	var n := plan.size()
 	var v := plan[0]
@@ -817,12 +888,16 @@ func hybrid_fuel_per_lap(plan: PackedFloat32Array) -> float:
 		var left := budget
 		for i in range(n):
 			var k: float = PowerUnit.K_POWER*power_unit.taper(v) if left>0.0 else 0.0
-			var wheel_power: float = (PowerUnit.ICE_POWER+k)*CarModel.DRIVELINE_EFFICIENCY
-			var push := minf(CAR_DRIVE_ACCEL,wheel_power*drive_pull/(CAR_MASS*maxf(v,1.0)))-air_drag(v,tail_at(i),straight_at(i))-climb(i)
+			var wheel_power: float = (PowerUnit.ICE_POWER+k)*plan_driveline()
+			var resist := air_drag(v,tail_at(i),straight_at(i))+climb(i)
+			var full := wheel_power*drive_pull/(car_mass*maxf(v,1.0))
+			var push := minf(drive_grip(v),full)-resist
 			var after := minf(plan[i],sqrt(v*v+2.0*maxf(push,0.0)*line_length[i]))
 			if after>=v-0.01:
 				var spent := line_length[i]*2.0/maxf(v+after,0.5)
-				on_throttle += spent
+				# Held by the tyres or by the plan, the engine runs at part throttle.
+				var need := (after*after-v*v)/(2.0*line_length[i])+resist
+				on_throttle += spent*clampf(need/maxf(full,0.01),0.0,1.0)
 				if after>v+0.01: left -= k*spent
 			v = after
 	return PowerUnit.ICE_POWER*on_throttle/PowerUnit.FUEL_ENERGY
@@ -934,7 +1009,7 @@ func plan_for(curvature: PackedFloat32Array, lengths: PackedFloat32Array, grip: 
 		var next := plan[(j+1)%n]
 		var cornering := clampf(next*next*curvature[j]/lateral_limit(next,grip,bank_into[j] if banked else 0.0,dip(j),tail_at(j)),0.0,1.0)
 		var air := maxf(next-tail_at(j),0.0)
-		var decel := braking*brake_keep*(CAR_BRAKING*dip_load(next,dip(j))+CAR_BRAKING_AERO*air_density*air*air)*sqrt(1.0-cornering*cornering)
+		var decel := braking*brake_keep*(CAR_BRAKING*dip_load(next,dip(j))+CAR_BRAKING_AERO*downforce_scale*air_density*air*air)*sqrt(1.0-cornering*cornering)
 		# Air drag and an uphill slope help the brakes; a downhill slope works against them.
 		decel = maxf(decel+air_drag(next,tail_at(j))+climb(j),1.0)
 		plan[j] = minf(plan[j],sqrt(next*next+2.0*decel*lengths[j]))

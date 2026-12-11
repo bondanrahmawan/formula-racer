@@ -10,20 +10,25 @@ The 2026 values are approximate. Check them against the FIA 2026 Technical Regul
 
 | Quantity | Real 2026 (approx.) | Game starting value | How it is scaled |
 |---|---|---|---|
-| ICE peak power | ~400 kW | 210 kW (185 kW until Phase 6) | Started at a total peak ≈ today's 350 kW with the real 47% electric share; raised in Phase 6 so hybrid laps are within 3% of today's (375 kW total, 44% electric) |
-| MGU-K peak power | 350 kW | 165 kW | Same split |
+| ICE peak power | ~400 kW | 185 kW | Real × POWER_SCALE 0.463 (this car's 347 kW peak over about 750 kW real). Was raised to 210 kW in Phase 6 for pace, then set back to the real figure on 11 December 2026 |
+| MGU-K peak power | 350 kW | 162 kW | Real × POWER_SCALE |
 | MGU-K torque at crank | — | 250 Nm (tunable) | Limits low-rpm deployment; tyres limit it anyway |
 | MGU-H | Removed | None | Turbo spool lag comes back |
-| Energy store usable window | ~4 MJ | 2.8 MJ (1.9 MJ until Phase 6) | Started at ≈ 11.5 s at full MGU-K power, as real; ≈ 17 s after Phase 6 |
-| Harvest per lap (store charge cap) | ~8.5 MJ, FIA may adjust per circuit | 6.0 MJ per 5 km, scaled by lap length (4.0 MJ until Phase 6) | Started at ≈ 24 s at full MGU-K power, as real; ≈ 36 s after Phase 6 |
+| Energy store usable window | 4 MJ | 2.63 MJ | Real × ENERGY_SCALE = POWER_SCALE × TIME_SCALE 1.42 (this car's planned lap over the real 2025 pole, mean of 22 circuits, 1.27 to 1.54), so the store covers the same share of a lap as in reality |
+| Harvest per lap (store charge cap) | 8 MJ in a race, 7 MJ in qualifying (cut from 8.5 and 8 after the Australian GP); the FIA may lower it per circuit | 5.26 MJ in a race, 4.60 MJ in qualifying and Time Trial, every circuit | Real × ENERGY_SCALE |
 | Deployment taper | Full to ~290 km/h, zero by ~355 km/h | Full to 212 km/h, zero by 259 km/h | Real speeds × 0.73 (248 ÷ 340 km/h top speed) |
-| Manual Override | Within 1 s at a detection point: full power held to ~337 km/h, extra energy | Full power held to 246 km/h (still zero by 259 km/h), +0.25 MJ that lap | Same ratios |
+| Manual Override | Within 1 s at a detection point: full power held to ~337 km/h, +0.5 MJ harvest that lap | Full power held to 246 km/h (still zero by 259 km/h), +0.33 MJ that lap | Speeds × 0.73, energy × ENERGY_SCALE |
+| Boost (race) | At most +150 kW over the power the car would use at that moment, from the Miami GP | At most +69 kW over the map's power in races; full MGU-K power in qualifying | Real × POWER_SCALE |
+| Super clip | Up to 350 kW (250 kW before Miami), aimed at 2 to 4 s a lap | 60 kW, wherever the map says | Not on the real figure: see the retune status |
 | MGU-K efficiency | ~95% | 0.95 each way | — |
 | Store efficiency | ~95% | 0.95 each way | Round trip ≈ 0.81 |
 | ICE thermal efficiency | ~50% | 0.50 | Fuel burn follows ICE work |
 | Fuel lower heating value | ~43 MJ/kg | 43 MJ/kg | — |
 | Active aero, Straight Mode | Front and rear wing flaps open in FIA-designated zones, for every driver on every lap (not gap-based, unlike DRS) | Air drag × 0.65, downforce × 0.55 of Corner Mode | Tuned so a car whose store never empties reaches today's 248.8 km/h top speed |
 | Active aero, Corner Mode | Flaps closed; the normal downforce level | Today's car and setup, unchanged | Cornering limits and plans stay as measured |
+| Chassis mass | 768 kg minimum, from 800 kg | Today's mass × 0.96 | Real ratio |
+| Chassis downforce (Corner Mode) | About 30% less (FIA); other sources 15 to 30% | Today's × 0.70 | Real ratio; see the real-figure retune |
+| Tyres | 25 mm narrower at the front, 30 mm at the rear | Today's grip | No published grip figure |
 | Mode change | Back to Corner Mode when the driver brakes or the zone ends | Flaps take 0.3 s to move (tunable) | Must be fully closed before peak braking |
 
 All of these go in one constants table so the circuit and balance tuning stays in one place.
@@ -313,6 +318,40 @@ Results:
     - Baku's "no scenery stands in the pit lane" fails for the engine-only car too, and none of these changes touch scenery, so it was already failing at the last commit.
     - The hybrid loses up to 0.9 s more per stop, because the lane's speed limit costs a faster car more. That put Portimão, the longest lane, at 32.2 s against the 32 s ceiling, so the ceiling is now 33 s.
 - **Overtakes still happen, but less often** in two-lap, six-car races (engine only → hybrid): Monza 2 → 2 place changes, Monaco 4 → 3, Spa 5 → 4, Jeddah 15 → 6. Whether they are one-sided is not measured yet.
+
+**Real-figure retune (11 December 2026).** The owner asked to tune the hybrid to the real 2026 numbers rather than to today's pace, and to add the 2026 chassis. This replaces the Phase 6 budget above.
+- **Sources:**
+  - [FIA refinements, 20 April 2026](https://api.fia.com/news/refinements-2026-fia-formula-1-regulations-agreed-all-stakeholders): from Miami, super clip up to 350 kW (2 to 4 s a lap), race Boost at most +150 kW, qualifying recharge 7 MJ.
+  - [Autosport, Melbourne](https://www.autosport.com/f1/news/f1-melbourne-fia-cuts-recoverable-energy-in-qualifying-to-stop-extreme-tactics/10802294/): race recharge 8 MJ, 8.5 MJ with Overtake.
+  - Pole times for every 2025 and 2026 Grand Prix: formula1.com pole position awards ([2025](https://formula1.com/en/results/2025/awards/pole-positions), [2026](https://www.formula1.com/en/results/2026/awards/pole-positions)).
+  - Chassis: [McLaren](https://www.mclaren.com/racing/formula-1/2026/explaining-f1s-new-2026-regulations/) and [Motor Sport](https://www.motorsportmagazine.com/articles/single-seaters/f1/how-the-f1-chassis-is-changing-under-2026-regulations/): minimum mass 800 → 768 kg, about 30% less downforce, tyres 25 mm (front) and 30 mm (rear) narrower.
+- **Scaling:**
+  - Power uses POWER_SCALE = 347 ÷ 750 kW.
+  - Energy uses POWER_SCALE × TIME_SCALE. TIME_SCALE 1.42 is this car's planned lap over the real 2025 pole, the mean over 22 circuits (1.27 to 1.54).
+  - Scaling energy by time as well keeps the store and the harvest covering the same share of a lap as in reality. Scaled by power alone, they would cover the same seconds, which is a smaller share of this car's longer laps.
+  - The harvest allowance is now the same on every circuit, as the real one is, instead of following the lap length.
+- **Power unit:**
+  - Engine 185 kW, MGU-K 162 kW, store 2.63 MJ, harvest 5.26 MJ a lap in races and 4.60 MJ in qualifying and Time Trial, Override +0.33 MJ.
+  - Race Boost adds at most 69 kW to what the map gives.
+  - Not on the real figure: super clipping stays at 60 kW wherever the map says. The real 350 kW is limited to a few seconds a lap, which the maps cannot plan yet.
+  - Also not modelled: the 250 kW deployment limit outside the FIA's "key acceleration zones", which have no public definition.
+- **Chassis** (car.gd `CHASSIS_MASS`, `CHASSIS_DOWNFORCE`; track.gd `set_chassis`):
+  - Hybrid cars weigh 768/800 of today's car and keep 70% of today's Corner Mode downforce.
+  - The planning car follows: its mass, and its grip and braking from downforce per unit of weight. So corner speeds, braking points, maps, rivals and the guide all follow the 2026 car.
+  - The active aero zones are still found with today's downforce, because the FIA fixes them for the circuit. Built with the 2026 chassis, they shrank at Spa and Jeddah, and race pace there jumped 3 points.
+  - Tyres keep today's grip. Pirelli designed the narrower tyres to lose very little, and there is no published figure.
+- **Pace against reality** (`.tools/real_pace_probe.gd`; hybrid qualifying lap against the engine-only lap, compared with 2026 pole against 2025 pole):
+
+  | Hybrid | Game qualifying gap | Real gap | Game race pace |
+  |---|---|---|---|
+  | Phase 6 budget (ICE 210 kW, 2.8 MJ, 6 MJ per 5 km) | −0.8% | +2.9% | +0.5% |
+  | Real power unit, today's chassis | −0.2% | +2.9% | +1.6% |
+  | Real power unit, 2026 chassis (downforce × 0.70) | +0.8% | +2.9% | +2.4% |
+
+  - The real gap ranges from +1.2% at Mexico to +5.9% in Bahrain.
+  - Downforce barely moves this car's laps: each 10% less costs 0.1 to 0.3% of lap time. This car's mechanical grip (17.2 m/s²) is about twice its downforce grip at 200 km/h, where a real F1 car is the other way round. So the real 30% cut cannot reach the real lap-time gap. No level inside the published 15 to 30% range does.
+  - The FIA's 30% also follows the real circuit-to-circuit pattern best (correlation 0.25, against −0.10 with no cut).
+  - Closing the remaining 2.1% needs a figure with no published source, such as the tyres' grip loss. That is left for the owner to decide.
 
 ## Phase 7. Player-facing pieces
 

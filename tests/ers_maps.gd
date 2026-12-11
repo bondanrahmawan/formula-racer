@@ -34,6 +34,8 @@ func go() -> void:
 	for id in circuits:
 		race.select_circuit(id,false)
 		var track: Track = race.track
+		# Hybrids race the 2026 chassis, which the maps are planned for.
+		track.set_chassis(true)
 		track.build_aero_zones()
 		var started := Time.get_ticks_msec()
 		track.build_ers_maps()
@@ -48,7 +50,7 @@ func go() -> void:
 		# Where braking puts back more than the straights can use, a lap cannot empty the store: then
 		# Qualifying must spend about what a lap deploying at every chance does.
 		var unit := PowerUnit.new()
-		unit.configure(track.length_m)
+		unit.configure(true)
 		var unused := PackedFloat32Array()
 		unused.resize(track.ers_value.size())
 		var entry := track.ers_entry

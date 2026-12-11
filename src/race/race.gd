@@ -122,7 +122,7 @@ const RELEASE_GAP := 2.0
 const WING_CHANGE := 7.0
 const WING_CHANGE_FROM := 0.1
 # What a retired car's damage is called in the results.
-const RETIRE_REASONS := {"accident":"accident damage","suspension":"broken suspension","engine":"engine failure","beached":"stuck in the gravel"}
+const RETIRE_REASONS := {"accident":"accident damage","suspension":"broken suspension","engine":"engine failure","ERS":"ERS failure","beached":"stuck in the gravel"}
 # A car stopped this many seconds with two wheels in a gravel trap is stuck there.
 const BEACHED_AFTER := 3.0
 # A rival plans a stop when its tyres would pass this wear before the flag, plus its own margin.
@@ -688,9 +688,15 @@ func play_crowd(voice: AudioStreamPlayer3D) -> void:
 
 func plan_rivals() -> void:
 	var skill := int(profile.options.rival_skill)
+	# Hybrid cars have the 2026 chassis; the plans, aero zones and maps below follow it.
+	track.set_chassis(hybrid_cars)
 	var key := "%d %d %s %s %s" % [skill,int(session_wet),str(team_ids),air_key(),str(hybrid_cars)]
 	# The active aero zones follow the circuit's line, usual setup and air.
-	if key!=planned_key or track.aero_zones.is_empty(): track.build_aero_zones()
+	if key!=planned_key or track.aero_zones.is_empty():
+		track.build_aero_zones()
+		# A session that starts wet runs without Straight Mode (straight_mode_allowed), and is
+		# planned and fuelled so.
+		if session_wet: track.aero_zones.fill(0)
 	# So do the hybrid's deployment maps, built at load when the cars are hybrids (otherwise the
 	# first hybrid on track builds them).
 	if hybrid_cars and track.ers_price.is_empty(): track.build_ers_maps()
@@ -728,15 +734,16 @@ func update_hybrid(i: int, previous: float) -> void:
 	car.map_value = track.ers_value_at(car.s)
 	car.map_price = track.ers_price_at(unit.mode,car.s)
 	var window: float = Car.PowerUnit.STORE_WINDOW
-	# Balanced follows the plan's own level (it is planned from a half-full store), so it settles
-	# there from any start. Harvest and Push follow their plan's change from where the lap began,
-	# but Harvest never aims below that level and Push never above it (down to its floor).
+	# Balanced follows the plan's own level (track.ers_level, as low in the store as the lap allows),
+	# so it settles there from any start. Harvest and Push follow their plan's change from where the
+	# lap began, but Harvest never aims below its level and Push never above it (down to its floor).
 	# Qualifying follows its plan from where the lap began.
 	var change := track.ers_change_at(unit.mode,car.s)
 	var target := unit.lap_start+change
-	if unit.mode==Mode.BALANCED: target = window*0.5+change
-	elif unit.mode==Mode.HARVEST: target = maxf(target,window*0.5+change)
-	elif unit.mode==Mode.PUSH: target = maxf(minf(target,window*0.5+change),window*Track.ERS_PUSH_FLOOR)
+	var level := track.ers_level[unit.mode]
+	if unit.mode==Mode.BALANCED: target = level+change
+	elif unit.mode==Mode.HARVEST: target = maxf(target,level+change)
+	elif unit.mode==Mode.PUSH: target = maxf(minf(target,level+change),window*Track.ERS_LOW)
 	car.map_target = clampf(target,0.0,window)
 	car.ers_dump = unit.mode==Mode.QUALIFYING and track.ers_dump_at(car.s)
 	if is_ai(i): rival_energy(i)
@@ -816,6 +823,13 @@ func override_allowed(i: int) -> bool:
 	if clocks[i].lap<OVERRIDE_FROM_LAP or control.yellow_at(cars[i].s): return false
 	var first := control.leader()
 	return first<0 or clocks[first].lap>=control.restart_lap+OVERRIDE_AFTER_RESTART
+
+# Race control closes Straight Mode on a wet road, under yellow flags and behind the safety car
+# or the virtual one.
+const STRAIGHT_MODE_WET := 0.3
+func straight_mode_allowed(i: int) -> bool:
+	if line_wetness>STRAIGHT_MODE_WET or control.state!=RaceControl.GREEN: return false
+	return not control.yellow_at(cars[i].s)
 
 # Seconds car i runs behind the nearest car ahead on track (lapped or not), INF with none.
 func seconds_behind(i: int) -> float:
@@ -1256,10 +1270,12 @@ func start_session(kind: String) -> void:
 	camera.environment = null
 	shadow_pads[0].visible = not sun.shadow_enabled
 	reset_trackside()
+	# The car is chosen before the grid is built: the plans, aero zones and fuel follow it.
+	hybrid_cars = hybrid_forced or bool(online_setup.get("hybrid",profile.options.hybrid))
 	configure_grid()
+	if is_instance_valid(track): plan_rivals()
 	mode = kind
 	race_laps = int(online_setup.get("laps",profile.options.laps))
-	hybrid_cars = hybrid_forced or bool(online_setup.get("hybrid",profile.options.hybrid))
 	override_offer = -1.0
 	online.before_grid()
 	menu.mode = mode
@@ -1307,12 +1323,12 @@ func reset_grid() -> void:
 	replay.clear()
 	menu.graph = {}
 	if mode=="trial" and not wet:
-		var saved: PackedFloat32Array = profile.best_traces.get(profile.circuit,PackedFloat32Array())
+		var saved: PackedFloat32Array = profile.best_traces.get(profile.record_key(profile.circuit),PackedFloat32Array())
 		if profile.best>0 and saved.size()>=floori(track.length_m/TRACE_BIN)-2:
 			trial_reference = saved.duplicate()
 			trial_reference_best = profile.best
-			if Telemetry.valid(profile.best_telemetry.get(profile.circuit),track.length_m):
-				telemetry_reference = profile.best_telemetry[profile.circuit].duplicate(true)
+			if Telemetry.valid(profile.best_telemetry.get(profile.record_key(profile.circuit)),track.length_m):
+				telemetry_reference = profile.best_telemetry[profile.record_key(profile.circuit)].duplicate(true)
 	spark_pairs.clear()
 	elapsed = 0
 	finished = false
@@ -1403,7 +1419,7 @@ func reset_grid() -> void:
 		car.set_setup(player_setup() if i==0 else track.default_setup())
 		# The 2026 hybrid power unit and active aero, while they are being built: off unless
 		# hybrid_cars is set. The hybrid starts with fuel for its own consumption at the circuit.
-		car.set_hybrid(hybrid_cars,track.length_m)
+		car.set_hybrid(hybrid_cars,mode in ["qualify","trial"])
 		car.set_active_aero(hybrid_cars)
 		var lap_fuel := track.hybrid_fuel_per_lap(track.speed_limits) if hybrid_cars else FUEL_PER_LAP_KG
 		car.curb_at_contact = track.curb_at_contact
@@ -1610,15 +1626,15 @@ func update_ghost() -> void:
 		return
 	ghost.learn_ride(track,player,player.s,player.lane)
 	var times := best_trace()
-	var saved: PackedFloat32Array = profile.best_traces.get(profile.circuit,PackedFloat32Array())
-	var data: Dictionary = profile.best_telemetry.get(profile.circuit,{}) if saved.size()>=floori(track.length_m/TRACE_BIN)-2 else telemetry.best
+	var saved: PackedFloat32Array = profile.best_traces.get(profile.record_key(profile.circuit),PackedFloat32Array())
+	var data: Dictionary = profile.best_telemetry.get(profile.record_key(profile.circuit),{}) if saved.size()>=floori(track.length_m/TRACE_BIN)-2 else telemetry.best
 	ghost.set_team(team_ids[0])
 	var start := Track.LINE+(clock.lap-1)*track.length_m
 	ghost.follow(track,times,TRACE_BIN,data.get("lane",PackedFloat32Array()),Telemetry.BIN,elapsed-clock.lap_start,start,player)
 
 # The saved personal-best lap when it covers this circuit, otherwise this session's best lap.
 func best_trace() -> PackedFloat32Array:
-	var saved: PackedFloat32Array = profile.best_traces.get(profile.circuit,PackedFloat32Array())
+	var saved: PackedFloat32Array = profile.best_traces.get(profile.record_key(profile.circuit),PackedFloat32Array())
 	if saved.size()>=floori(track.length_m/TRACE_BIN)-2: return saved
 	return session_trace
 
@@ -2464,14 +2480,18 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 	var aim_lane := line_ahead+rival_bias[index]
 	# Leave room for the sideways motion already carrying the car toward the verge.
 	var outward_speed := car.linear_velocity.dot(car.road_right)*signf(car.lane)
-	var predicted_lane := absf(car.lane)+maxf(outward_speed,0.0)*0.35
+	var predicted_lane := absf(car.lane)+maxf(outward_speed,0.0)*0.6
 	var overshoot := maxf(predicted_lane-track.line_limit,0.0)
 	aim_lane = clampf(aim_lane-signf(car.lane)*overshoot,lowest,highest)
 	var aim := track.road(car.s+lookahead,clampf(aim_lane,-track.line_limit,track.line_limit))
 	var local := car.to_local(aim)
 	var error := atan2(-local.x,local.z)
 	var pedal := driver_pedal[index] if index<driver_pedal.size() else 0.40
-	return apply_mistake(index,Vector3(car.aim_turn(error),clampf((target_speed-car.speed)*0.42,0,1),clampf((car.speed-target_speed)*pedal,0,1)),dt)
+	var throttle := clampf((target_speed-car.speed)*0.42,0,1)
+	# Running out of road on a corner's exit, the driver lifts so the tyres can turn the car,
+	# without braking, which would unsettle it.
+	if overshoot>0.3: throttle *= clampf(1.0-(overshoot-0.3)*3.0,0.0,1.0)
+	return apply_mistake(index,Vector3(car.aim_turn(error),throttle,clampf((car.speed-target_speed)*pedal,0,1)),dt)
 
 # The chance a rival makes a mistake at the next braking zone.
 func mistake_chance(i: int) -> float:
@@ -3100,7 +3120,7 @@ func update_progress(i: int,dt: float) -> void:
 	car.curb_beside = track.curb_at(car.s)
 	car.runoff_side = track.runoff_at(car.s)
 	car.runoff_paved = track.runoff_paved_at(car.s)
-	car.aero_zone = track.aero_zone_at(car.s)
+	car.aero_zone = track.aero_zone_at(car.s) and straight_mode_allowed(i)
 	if car.power_unit: update_hybrid(i,previous)
 	car.wetness = wetness
 	car.line_wetness = line_wetness
@@ -3212,9 +3232,9 @@ func update_progress(i: int,dt: float) -> void:
 				var label := "Lap   "+Profile.clock_time(clock.last_lap)
 				if profile.best<=0 or clock.last_lap<profile.best:
 					profile.best = clock.last_lap
-					profile.best_traces[profile.circuit] = lap_trace.duplicate()
+					profile.best_traces[profile.record_key(profile.circuit)] = lap_trace.duplicate()
 					var with_data := Telemetry.valid(telemetry.lap,track.length_m)
-					if with_data: profile.best_telemetry[profile.circuit] = telemetry.lap.duplicate(true)
+					if with_data: profile.best_telemetry[profile.record_key(profile.circuit)] = telemetry.lap.duplicate(true)
 					profile.save_driver_async()
 					if with_data: profile.save_telemetry_async()
 					label = "Personal best   "+Profile.clock_time(profile.best)

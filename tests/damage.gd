@@ -165,6 +165,40 @@ func open_ground(car: Car) -> void:
 	car.engine_heat = 0.98
 	await drive([car],4.0,0.0,1.0)
 	check(car.retired=="engine","an overheated engine fails")
+	await ers_faults(car)
+
+# The hybrid's ERS sits in the floor beside the driver: side hits damage it, a hard one shuts it
+# down and the car runs on its engine alone, and only a hit close to breaking the car destroys it.
+# An overheating engine shuts it down too.
+func ers_faults(car: Car) -> void:
+	var side := Vector3(0.9,0,0)
+	var push := Vector3(-1,0,0)
+	await start(car,AREA+Vector3(-900,0,-1500),Vector3(0,0,1),60.0)
+	car.take_hit(side,push,0.0,8.0,null)
+	check(car.ers_fault==0.0,"the engine-only car has no ERS to damage")
+	car.set_hybrid(true)
+	await start(car,AREA+Vector3(-900,0,-1500),Vector3(0,0,1),60.0)
+	car.take_hit(side,push,0.0,8.0,null)
+	print("ERS after an 8 m/s side hit: %.2f" % car.ers_fault)
+	check(car.ers_fault>0.05 and car.ers_working() and car.damage_text().contains("ERS "),"an 8 m/s side hit damages the ERS, which keeps working")
+	await drive([car],1.0,0.0,1.0)
+	check(car.ers_power>0.0,"a damaged ERS still deploys")
+	car.take_hit(side,push,8.0,14.0,null)
+	print("ERS after a 14 m/s side hit: %.2f, retired '%s'" % [car.ers_fault,car.retired])
+	check(not car.ers_working() and car.retired.is_empty() and car.damage_text().contains("ERS FAILED"),"a 14 m/s side hit shuts the ERS down and the car runs on")
+	var stored := car.power_unit.stored
+	await drive([car],1.0,0.0,1.0)
+	check(car.ers_power==0.0 and car.delivered_load>0.0 and car.power_unit.stored==stored,"with the ERS down the engine drives alone and nothing is stored or deployed")
+	car.take_hit(side,push,14.0,21.0,null)
+	check(car.retired=="ERS","a 21 m/s side hit destroys the ERS and retires the car")
+	await start(car,AREA+Vector3(-900,0,-1500),Vector3(0,0,1),60.0)
+	check(car.ers_working() and car.retired.is_empty(),"a new session starts with a working ERS")
+	car.cooling = 1.0
+	car.engine_heat = Car.ERS_HEAT-0.01
+	await drive([car],4.0,0.0,1.0)
+	print("engine heat %.3f, ERS %.2f, retired '%s'" % [car.engine_heat,car.ers_fault,car.retired])
+	check(not car.ers_working() and car.retired.is_empty(),"an overheating engine shuts the ERS down before the engine fails")
+	car.set_hybrid(false)
 
 func on_struck(_other: Node, closing: float) -> void:
 	strongest = maxf(strongest,closing)

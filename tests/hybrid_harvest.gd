@@ -106,8 +106,11 @@ func braking() -> void:
 	check(full.stored==0.0 and capped.stored==0.0,"a full store or a used lap allowance takes nothing")
 	check(empty.stored>0.2,"braking from 250 km/h charges an empty store")
 	check(empty.peak_kw<=PowerUnit.K_POWER/1000.0*1.01,"regen stays within the MGU-K's power")
+	# The 2026 chassis brakes harder than the engine-only car; the MGU-K must not change that:
+	# against the same car with a full store, which takes nothing.
+	for r in [empty,capped]:
+		check(absf(r.distance-full.distance)<full.distance*0.02,"braking distance within 2%% of the hybrid that harvests nothing (%.1f m)" % r.distance)
 	for r in [full,empty,capped]:
-		check(absf(r.distance-engine_only.distance)<engine_only.distance*0.02,"braking distance within 2%% of the engine-only car (%.1f m)" % r.distance)
 		check(r.lowest>-0.35 and r.drift<0.05,"anti-lock brakes keep the rears turning and the car straight (%.1f m)" % r.distance)
 	check(empty.heat<full.heat,"brakes heat less when the MGU-K takes part of the braking")
 
@@ -131,20 +134,20 @@ func handover() -> void:
 	check(spread.y-spread.x<spread.x*0.03,"the hand-back changes the stopping distance by under 3%")
 
 # Coasting off the throttle from 200 km/h for 3 s: the MGU-K takes the engine braking's place, so
-# the car slows as the engine-only car does.
+# the car slows as it does with a full store, when only the engine brakes it.
 func overrun() -> void:
 	var lost := []
-	for hybrid in [false,true]:
-		car.set_hybrid(hybrid)
-		if hybrid: car.power_unit.reset(false)
+	car.set_hybrid(true)
+	for charging in [false,true]:
+		car.power_unit.reset(not charging)
 		await reset(200.0/3.6)
 		harvest_since()
 		for k in range(180): await tick(0,0)
 		lost.append(200.0/3.6-car.speed)
 	var gained := harvest_since()[Car.HARVEST_OVERRUN]
-	print("coasting 3 s from 200 km/h: engine-only loses %.2f m/s, hybrid %.2f m/s and stores %.3f MJ" % [lost[0],lost[1],gained])
+	print("coasting 3 s from 200 km/h: with a full store the hybrid loses %.2f m/s, charging %.2f m/s and stores %.3f MJ" % [lost[0],lost[1],gained])
 	check(gained>0.0,"coasting charges the store")
-	check(absf(lost[1]-lost[0])<lost[0]*0.05,"coasting slows the hybrid as much as the engine-only car")
+	check(absf(lost[1]-lost[0])<lost[0]*0.05,"coasting slows the hybrid as much as engine braking does")
 
 # Holding 160 km/h on part throttle: the engine runs above what the road needs and the MGU-K
 # stores the rest, while the car holds its speed.
@@ -175,17 +178,19 @@ func part_throttle() -> void:
 # Flat out for 10 s on a long straight with the flaps open, from 225 km/h, the store at 60% and
 # held there by the map's plan, with the deployment map set by hand: where a joule buys much time
 # (high value) the MGU-K deploys, where it buys little it harvests (super-clipping) and the car
-# runs slower, and in between it does neither. Boost and an armed Manual Override deploy whatever
-# the map says.
+# runs slower, and in between it does neither. An armed Manual Override, and Boost under
+# qualifying rules, deploy whatever the map says; under race rules Boost adds at most
+# PowerUnit.BOOST_RACE_POWER to what the map gives (the real +150 kW limit).
 func super_clip() -> void:
 	car.set_hybrid(true)
 	car.set_active_aero(true)
-	var cases := {"deploy":[1.0,false,false],"clip":[1e-7,false,false],"neither":[1e-3,false,false],"clip, Boost":[1e-7,true,false],"clip, Override":[1e-7,false,true]}
+	var cases := {"deploy":[1.0,false,false,true],"clip":[1e-7,false,false,true],"neither":[1e-3,false,false,true],"clip, Boost":[1e-7,true,false,false],"clip, Override":[1e-7,false,true,true],"clip, race Boost":[1e-7,true,false,true],"neither, race Boost":[1e-3,true,false,true]}
 	var tops := {}
 	var clipped := {}
 	var gained := 0.0
 	for name in cases:
 		var setting: Array = cases[name]
+		car.power_unit.configure(not setting[3])
 		car.power_unit.reset(false)
 		await reset(225.0/3.6)
 		car.aero_zone = true
@@ -212,5 +217,8 @@ func super_clip() -> void:
 	check(gained>0.0,"super-clipping charges the store at full throttle where the map says")
 	check(tops.clip<tops.neither-3.0/3.6 and tops.neither<tops.deploy-3.0/3.6,"deploying is fastest, super-clipping slowest")
 	check(clipped.neither==0.0 and clipped.deploy==0.0,"the MGU-K clips only where the map says")
-	check(clipped["clip, Boost"]==0.0 and tops["clip, Boost"]>tops.deploy-1.0/3.6,"Boost deploys whatever the map says")
+	car.power_unit.configure()
+	check(clipped["clip, Boost"]==0.0 and tops["clip, Boost"]>tops.deploy-1.0/3.6,"Boost in qualifying deploys whatever the map says")
+	check(clipped["clip, race Boost"]==0.0 and tops["clip, race Boost"]<tops["neither, race Boost"]-1.0/3.6,"race Boost lifts a clipping car by at most its limit")
+	check(tops["neither, race Boost"]>tops.neither+1.0/3.6 and tops["neither, race Boost"]<tops.deploy-1.0/3.6,"race Boost adds its limit, short of full deployment")
 	check(clipped["clip, Override"]==0.0 and tops["clip, Override"]>=tops.deploy-0.5/3.6,"an armed Manual Override deploys whatever the map says, to a higher speed")
