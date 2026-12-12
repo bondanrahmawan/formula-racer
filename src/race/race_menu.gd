@@ -7,6 +7,7 @@ signal option_changed(key: String)
 signal setup_changed
 
 const Profile := preload("res://src/data/driver_profile.gd")
+const RaceStats := preload("res://src/data/player_race_stats.gd")
 const Timing := preload("res://src/race/lap_timing.gd")
 const Sound := preload("res://src/car/motor_sound.gd")
 const CarSetup := preload("res://src/car/car_setup.gd")
@@ -27,10 +28,13 @@ const PAUSE_WIDTH := 480
 const STANDINGS_WIDTH := 760
 # The results pane; the podium still behind the results is framed to the right of it.
 const RESULTS_WIDTH := 640
-const CIRCUIT_RESULTS_PER_PAGE := 8
+const CIRCUIT_RESULTS_PER_PAGE := 6
+const PERFORMANCE_ROWS_PER_PAGE := 8
+const PERFORMANCE_VIEWS := ["Recent form","Difficulty","Team","Power unit","Conditions"]
+const PERFORMANCE_GROUPS := ["","difficulty","team","power_unit","conditions"]
 # Breaks a report's table cell into lines, as a line break would end the table row.
 const CELL_BREAK := " "
-const TITLES := {"home":"Race weekend","history":"Championship history","standings":"Championship standings","pause":"Paused","settings":"Settings","controls":"Controls","results":"Results","season_final":"Championship","credits":"Credits","school":"Driving school","driver":"Driver","circuits":"Circuit","circuit_stats":"Circuit stats","lap_details":"Lap details","teams":"Team car","pit_tyres":"Choose pit tyres","setup":"Car setup","race_options":"Race options","new_season":"Championship"}
+const TITLES := {"home":"Race weekend","history":"Championship history","standings":"Championship standings","pause":"Paused","settings":"Settings","controls":"Controls","results":"Results","season_final":"Championship","credits":"Credits","school":"Driving school","driver":"Driver","circuits":"Circuit","circuit_stats":"Circuit stats","recent_performance":"Recent performance","lap_details":"Lap details","teams":"Team car","pit_tyres":"Choose pit tyres","setup":"Car setup","race_options":"Race options","new_season":"Championship"}
 # Each saved option's row title and the help shown while it has focus.
 const OPTIONS := {
 	"grid_size":["Cars including you","Cars in a Quick Race, sprint or new championship, yours included. Each team enters once. A championship in progress keeps the field and team it started with; continuing it after a change offers a new one."],
@@ -106,6 +110,9 @@ var circuit_card: PanelContainer
 var focused_circuit := ""
 var stats_circuit := ""
 var circuit_results_page := 0
+var performance_circuit := ""
+var performance_view := 0
+var performance_page := 0
 var final_player_result := {}
 var lap_detail_result := {}
 var card_outline: CourseOutline
@@ -574,6 +581,7 @@ func parent_page() -> String:
 	match page:
 		"controls": return "settings"
 		"circuit_stats": return "circuits"
+		"recent_performance": return "driver" if performance_circuit.is_empty() else "circuit_stats"
 		"lap_details": return "results"
 		"settings": return return_page
 		"history": return history_return
@@ -592,7 +600,7 @@ func build(which: String, restore_scroll := -1) -> void:
 	update_picture_button()
 	if is_instance_valid(circuit_card): circuit_card.visible = which=="circuits"
 	# Results tables need more room than the menu column.
-	set_pane_width(900 if which in ["history","circuit_stats"] else (RESULTS_WIDTH if which=="results" else (STANDINGS_WIDTH if which in ["standings","season_final","lap_details"] else (PAUSE_WIDTH if which in ["pause","pit_tyres"] else WIDTH))))
+	set_pane_width(900 if which in ["history","circuit_stats"] else (RESULTS_WIDTH if which=="results" else (STANDINGS_WIDTH if which in ["standings","season_final","lap_details","recent_performance"] else (PAUSE_WIDTH if which in ["pause","pit_tyres"] else WIDTH))))
 	# The short pause list sits in the middle of the screen's height.
 	column.alignment = BoxContainer.ALIGNMENT_CENTER if which in ["pause","pit_tyres"] else BoxContainer.ALIGNMENT_BEGIN
 	column.custom_minimum_size.y = scroll.size.y if which in ["pause","pit_tyres"] else 0.0
@@ -672,6 +680,7 @@ func build(which: String, restore_scroll := -1) -> void:
 			strip = null
 			button("Back",back,"back")
 		"circuit_stats": draw_circuit_stats()
+		"recent_performance": draw_recent_performance()
 		"lap_details": draw_lap_details()
 		"school":
 			text_row("Short challenges on "+str(Profile.CIRCUITS[profile.circuit])+". Beat the target time without leaving the track. Driven in the dry.",16,CREAM)
@@ -713,8 +722,8 @@ func build(which: String, restore_scroll := -1) -> void:
 			)
 			entry.text_submitted.connect(func(_value: String) -> void: profile.save_driver())
 			column.add_child(entry)
-			section("RACES SINCE TRACKING BEGAN")
-			text_row(race_totals_text(profile.player_race_totals),17,CREAM)
+			draw_race_totals(profile.player_race_totals)
+			button("Recent performance   ›",open_recent_performance.bind(""),"recent_performance")
 			button("Back",back,"back")
 		"results": build_results()
 		"season_final": build_season_final()
@@ -1187,7 +1196,7 @@ func fill_report(target: Container, content: String, races: Array = []) -> void:
 			rows.append(lines[k].split("	"))
 			columns = maxi(columns,rows[rows.size()-1].size())
 			k += 1
-		var header := rows[0][0] in ["Pos","Sector","Round","Date (UTC)","Lap"]
+		var header := rows[0][0] in ["Pos","Sector","Round","Date (UTC)","Lap","Group"]
 		var numeric: Array[bool] = []
 		for c in range(columns):
 			var all_numbers := c>0
@@ -1530,9 +1539,95 @@ func open_circuit_stats() -> void:
 	circuit_results_page = 0
 	open("circuit_stats","circuit_"+stats_circuit)
 
-func race_totals_text(totals: Dictionary) -> String:
-	return "%d recorded   ·   %d wins   ·   %d podiums   ·   %d DNF   ·   Best %s" % [
-		totals.recorded,totals.wins,totals.podiums,totals.dnf,"P%d" % totals.best_finish if totals.best_finish>0 else "—"]
+func draw_race_totals(totals: Dictionary) -> void:
+	var stats := RaceStats.lifetime(totals)
+	section("RACES SINCE TRACKING BEGAN")
+	text_row("%d recorded   ·   %d wins   ·   %d podiums   ·   %d DNF   ·   Best %s" % [
+		stats.recorded,stats.wins,stats.podiums,stats.dnf,"P%d" % stats.best_finish if stats.best_finish>0 else "—"],17,CREAM)
+	text_row("Win %s   ·   Podium %s   ·   DNF %s   ·   Finish %s" % [
+		stat_value(stats.win_pct,"%.1f%%"),stat_value(stats.podium_pct,"%.1f%%"),
+		stat_value(stats.dnf_pct,"%.1f%%"),stat_value(stats.finish_pct,"%.1f%%")],17,CREAM)
+
+func stat_value(value: Variant, format: String) -> String:
+	return format % value if value!=null else "—"
+
+func open_recent_performance(circuit: String) -> void:
+	performance_circuit = circuit
+	performance_view = 0
+	performance_page = 0
+	open("recent_performance","recent_performance")
+
+func draw_recent_performance() -> void:
+	var stats := RaceStats.recent(profile.player_race_history,performance_circuit)
+	text_row(Profile.CIRCUITS.get(performance_circuit,"All circuits"),25,GOLD)
+	var retained := profile.player_race_history.size()
+	var limit := Profile.PLAYER_RACE_HISTORY_LIMIT
+	var scope := "%d of %d retained results match this circuit" % [stats.samples,retained]
+	if performance_circuit.is_empty(): scope = "%d retained results" % retained
+	text_row("%s   ·   Latest %d races kept across all circuits" % [scope,limit],15,MUTED)
+	if stats.samples==0:
+		text_row("No recent race results in this view.",17,CREAM)
+		button("Back",back,"back")
+		return
+	text_row("Mean grid %s   ·   Mean finish %s   ·   Net positions gained %s" % [
+		stat_value(stats.mean_grid,"P%.1f"),stat_value(stats.mean_finish,"P%.1f"),
+		stat_value(stats.net_positions_gained,"%+d")],17,CREAM)
+	text_row("%d classified   ·   Mean stops %s   ·   Total penalties %s" % [stats.classified,
+		stat_value(stats.mean_stops,"%.1f"),stat_value(stats.total_penalty_seconds,"%.3f s")],17,CREAM)
+	choice("View",func(): return PERFORMANCE_VIEWS[performance_view],step_performance_view,"performance_view")
+	var lines := PackedStringArray()
+	var entries: Array
+	var groups: Dictionary
+	if performance_view==0:
+		lines.append("Date (UTC)\tCircuit\tGrid\tFinish\tGain")
+		entries = stats.form
+	else:
+		lines.append("Group\tRaces\tWins\tPodiums\tDNF\tMean finish")
+		groups = stats.breakdowns[PERFORMANCE_GROUPS[performance_view]]
+		entries = groups.keys()
+		entries.sort()
+	var page_count := ceili(float(entries.size())/PERFORMANCE_ROWS_PER_PAGE)
+	performance_page = clampi(performance_page,0,page_count-1)
+	if page_count>1:
+		choice("Page",func(): return "%d of %d" % [performance_page+1,page_count],
+			step_performance_page.bind(page_count),"performance_page")
+	var start := performance_page*PERFORMANCE_ROWS_PER_PAGE
+	for i in range(start,mini(start+PERFORMANCE_ROWS_PER_PAGE,entries.size())):
+		if performance_view==0:
+			var row: Dictionary = entries[i]
+			lines.append("%s\t%s\tP%d\t%s\t%s" % [Time.get_date_string_from_unix_time(int(row.timestamp)),
+				Profile.CIRCUITS[row.circuit],row.grid_position,"DNF" if row.finish_position==null else "P%d" % row.finish_position,
+				stat_value(row.positions_gained,"%+d")])
+		else:
+			var key: Variant = entries[i]
+			var bucket: Dictionary = groups[key]
+			lines.append("%s\t%d\t%d\t%d\t%d\t%s" % [performance_group_name(key),bucket.samples,
+				bucket.wins,bucket.podiums,bucket.dnf,stat_value(bucket.mean_finish,"P%.1f")])
+	details = VBoxContainer.new()
+	column.add_child(details)
+	draw_report("\n".join(lines))
+	button("Back",back,"back")
+
+func performance_group_name(key: Variant) -> String:
+	match PERFORMANCE_GROUPS[performance_view]:
+		"difficulty": return Profile.SKILL_NAMES[key]
+		"team": return Profile.Teams.NAMES[key]
+		"power_unit": return power_unit_name(key)
+	return str(key)
+
+func power_unit_name(unit: String) -> String:
+	return "2026 Hybrid" if unit=="hybrid" else "Standard"
+
+func step_performance_view(direction: int) -> void:
+	performance_view = posmod(performance_view+direction,PERFORMANCE_VIEWS.size())
+	performance_page = 0
+	focus_key = "performance_view"
+	show_page("recent_performance")
+
+func step_performance_page(direction: int, page_count: int) -> void:
+	performance_page = posmod(performance_page+direction,page_count)
+	focus_key = "performance_page"
+	show_page("recent_performance")
 
 func draw_circuit_stats() -> void:
 	var id := stats_circuit if Profile.CIRCUITS.has(stats_circuit) else profile.circuit
@@ -1540,8 +1635,8 @@ func draw_circuit_stats() -> void:
 	var best: float = profile.best_laps.get(profile.record_key(id),0.0)
 	var unit := "2026 Hybrid" if profile.options.hybrid else "Standard"
 	text_row("Time Trial PB   ·   %s   ·   %s" % [unit,Profile.clock_time(best) if best>0 else "No lap set"],18,CREAM)
-	section("RACES SINCE TRACKING BEGAN")
-	text_row(race_totals_text(profile.player_circuit_totals.get(id,Profile.empty_player_race_totals())),17,CREAM)
+	draw_race_totals(profile.player_circuit_totals.get(id,{}))
+	button("Recent performance   ›",open_recent_performance.bind(id),"recent_performance")
 	var history := profile.player_race_history.filter(func(row: Dictionary) -> bool: return row.circuit==id)
 	section("RECENT RESULTS")
 	if history.is_empty():
@@ -1564,12 +1659,19 @@ func draw_circuit_stats() -> void:
 		draw_report("\n".join(lines),races)
 		if history.size()>CIRCUIT_RESULTS_PER_PAGE:
 			text_row("Results %d–%d of %d" % [start+1,stop,history.size()],15,MUTED)
+			side_by_side()
 			if start>0: button("Newer results",browse_circuit_results.bind(-1),"newer")
 			if stop<history.size(): button("Older results",browse_circuit_results.bind(1),"older")
+			strip = null
 	button("Back",back,"back")
 
 func browse_circuit_results(direction: int) -> void:
 	circuit_results_page += direction
+	var id := stats_circuit if Profile.CIRCUITS.has(stats_circuit) else profile.circuit
+	var count := profile.player_race_history.filter(func(row: Dictionary) -> bool: return row.circuit==id).size()
+	focus_key = "older" if direction>0 else "newer"
+	if circuit_results_page==0: focus_key = "older"
+	elif (circuit_results_page+1)*CIRCUIT_RESULTS_PER_PAGE>=count: focus_key = "newer"
 	show_page("circuit_stats")
 
 func open_lap_details(record: Dictionary) -> void:
@@ -1581,9 +1683,15 @@ func draw_lap_details() -> void:
 	if row.is_empty():
 		button("Back",back,"back")
 		return
-	text_row("%s   ·   %s" % [Profile.CIRCUITS[row.circuit],"Championship" if row.mode=="championship" else "Quick Race"],21,GOLD)
+	var stats := RaceStats.individual(row)
+	var event := "Championship · Round %d" % row.round if row.mode=="championship" else "Quick Race"
+	text_row("%s   ·   %s" % [Profile.CIRCUITS[row.circuit],event],21,GOLD)
+	var classification := grid_to_finish(row)
+	if stats.positions_gained!=null: classification += "   ·   Positions gained %+d" % stats.positions_gained
 	text_row("%s   ·   %d cars   ·   %d/%d laps" % [
-		grid_to_finish(row),row.field_size,row.completed_laps,row.scheduled_laps],19,CREAM)
+		classification,row.field_size,row.completed_laps,row.scheduled_laps],19,CREAM)
+	text_row("%s   ·   %s   ·   Weather setting %s   ·   Actual %s" % [Profile.Teams.NAMES[row.team],
+		power_unit_name(row.power_unit),Profile.WEATHER_NAMES[row.weather],RaceStats.conditions(row)],17,CREAM)
 	text_row("Started %s   ·   Recorded %s UTC" % [
 		Time.get_datetime_string_from_unix_time(int(row.started_at),true),
 		Time.get_datetime_string_from_unix_time(int(row.timestamp),true)],14,MUTED)
@@ -1599,6 +1707,12 @@ func draw_lap_details() -> void:
 		if row.lap_valid[i] and (best==0.0 or seconds<best): best = seconds
 	text_row("Best clean lap %s   ·   Mean completed lap %s" % [
 		lap_detail_time(best),lap_detail_time(sum/row.completed_laps if row.completed_laps>0 else null)],17,CREAM)
+	text_row("Clean-lap consistency (std. dev.) %s   ·   Clean laps %d" % [
+		stat_value(stats.consistency_seconds,"%.3f s"),stats.clean_laps],17,CREAM)
+	var sectors_best: Array = stats.best_sectors
+	text_row("Best S1 %s   ·   S2 %s   ·   S3 %s   ·   Theoretical ideal lap %s" % [
+		lap_detail_time(sectors_best[0]),lap_detail_time(sectors_best[1]),
+		lap_detail_time(sectors_best[2]),lap_detail_time(stats.ideal_lap_seconds)],17,CREAM)
 	if row.completed_laps==0: text_row("No laps completed.",17,MUTED)
 	var splits: Array = row.get("lap_sectors",[])
 	var stops: PackedInt32Array = row.get("pit_laps",PackedInt32Array())
@@ -1608,7 +1722,7 @@ func draw_lap_details() -> void:
 		var sectors := PackedFloat32Array() if splits.is_empty() else (splits[i] as PackedFloat32Array)
 		lines.append(lap_detail_line(i+1,row.lap_times[i],"Clean" if row.lap_valid[i] else "Invalid",sectors,stops.has(i+1)))
 	var next_lap: int = row.completed_laps+1
-	if row.finish_position==null and next_lap<=row.scheduled_laps and ((not partial.is_empty() and partial[0]>0.0) or stops.has(next_lap)):
+	if row.finish_position==null and next_lap<=row.scheduled_laps and (partial.count(0.0)<partial.size() or stops.has(next_lap)):
 		lines.append(lap_detail_line(next_lap,null,"Incomplete",partial,stops.has(next_lap)))
 	if lines.size()>1:
 		details = VBoxContainer.new()
