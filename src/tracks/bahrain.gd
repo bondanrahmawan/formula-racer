@@ -78,8 +78,6 @@ func build_layout() -> void:
 	land_tint = Color("#b59a72")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 25.0
-	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
-	setup_wing = 5
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	# Real Formula 1 sectors: Sector 1 ends exiting Turn 4, Sector 2 ends exiting Turn 12 approaching Turn 13.
 	sector_splits = Vector2(bends[3].y+40.0-LINE,bends[11].y+30.0-LINE)/length_m

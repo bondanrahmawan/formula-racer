@@ -73,6 +73,7 @@ var tunnel_checked := 0.0
 # Joining.
 var socket: WebSocketPeer
 var address := ""
+var address_draft := ""
 var opened := false
 var connect_since := 0.0
 var seat := -1
@@ -106,6 +107,7 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	var saved := ConfigFile.new()
 	if saved.load(SETTINGS)==OK: address = str(saved.get_value("join","address",""))
+	address_draft = address
 
 func _exit_tree() -> void:
 	if role==Role.HOST: stop_hosting()
@@ -121,7 +123,11 @@ func _process(dt: float) -> void:
 			if role==Role.GUEST: keep_time(dt)
 	if dirty and is_instance_valid(race) and race.menu.visible:
 		dirty = false
+		race.refresh_pause_state()
 		race.menu.refresh()
+		if is_host() and race.menu.page=="online":
+			var invite: Button = race.menu.find_row("online_copy")
+			if is_instance_valid(invite): update_invite_button(invite)
 
 func is_host() -> bool:
 	return role==Role.HOST
@@ -195,7 +201,10 @@ func host_race_clock() -> float:
 	return wall()+gap+lead/race_leads.size()
 
 func seated() -> int:
-	return peers.filter(func(peer: Dictionary) -> bool: return peer.seat>0).size()
+	var count := 0
+	for peer in peers:
+		if peer.seat>0: count += 1
+	return count
 
 func greeted() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
@@ -270,13 +279,16 @@ func stop_tunnel() -> void:
 
 # cloudflared writes the quick tunnel's address to its log once the tunnel is up.
 func watch_tunnel() -> void:
-	if tunnel_pid<=0 or tunnel_url!="" or clock-tunnel_checked<0.5: return
+	if tunnel_pid<=0 or clock-tunnel_checked<0.5: return
+	if tunnel_url!="" and (not race.menu.visible or race.menu.page!="online"): return
 	tunnel_checked = clock
 	if not OS.is_process_running(tunnel_pid):
 		tunnel_pid = -1
+		tunnel_url = ""
 		tunnel_note = "The tunnel closed. Check the internet connection, then host again."
 		dirty = true
 		return
+	if tunnel_url!="": return
 	var text := FileAccess.get_file_as_string(tunnel_log)
 	var found := RegEx.create_from_string("https://([a-z0-9-]+)\\.trycloudflare\\.com").search_all(text)
 	for match_ in found:
@@ -585,24 +597,35 @@ func send_field() -> void:
 # A host's address as a WebSocket URL: a tunnel's https address, or a local one.
 static func socket_url(text: String) -> String:
 	var url := text.strip_edges()
-	if url.begins_with("https://"): url = "wss://"+url.substr(8)
-	elif url.begins_with("http://"): url = "ws://"+url.substr(7)
-	elif not (url.begins_with("ws://") or url.begins_with("wss://")):
-		var place := url.get_slice("/",0)
-		var local := place.begins_with("localhost") or place.begins_with("127.")
-		if local and not place.contains(":"): url = url.replace(place,"%s:%d" % [place,PORT])
-		url = ("ws://" if local else "wss://")+url
+	var parsed := RegEx.create_from_string(
+		"^(?:([a-zA-Z][a-zA-Z0-9+.-]*)://)?([\\w-]+(?:\\.[\\w-]+)*\\.?|\\[[0-9a-fA-F:.]+\\])(?::([0-9]+))?([/?#][^\\s]*)?$"
+	).search(url)
+	if parsed==null: return ""
+	var scheme := parsed.get_string(1).to_lower()
+	if not scheme in ["","http","https","ws","wss"]: return ""
+	var host := parsed.get_string(2)
+	if host.begins_with("[") and not host.substr(1,host.length()-2).is_valid_ip_address(): return ""
+	var port_text := parsed.get_string(3)
+	if port_text!="" and (port_text.to_int()<1 or port_text.to_int()>65535): return ""
+	var local := host.to_lower()=="localhost" or (host.is_valid_ip_address() and host.begins_with("127."))
+	if scheme=="":
+		scheme = "ws" if local else "wss"
+		if local and port_text=="": port_text = str(PORT)
+	elif scheme=="http": scheme = "ws"
+	elif scheme=="https": scheme = "wss"
 	# The lobby listens on 127.0.0.1 only; localhost may name the IPv6 address first.
-	if url.begins_with("ws://localhost"): url = "ws://127.0.0.1"+url.substr(14)
-	return url
+	if scheme=="ws" and host.to_lower()=="localhost": host = "127.0.0.1"
+	return scheme+"://"+host+(":"+port_text if port_text!="" else "")+parsed.get_string(4)
 
 func join(text: String) -> String:
 	if role!=Role.OFF: return "Already online"
+	if text.strip_edges().is_empty(): return "Type the address the host sent you"
 	var url := socket_url(text)
-	if url.length()<8: return "Type the address the host sent you"
+	if url.is_empty(): return "Enter a valid host address"
 	socket = WebSocketPeer.new()
 	if socket.connect_to_url(url)!=OK: return "That address cannot be used"
 	address = text.strip_edges()
+	address_draft = address
 	var saved := ConfigFile.new()
 	saved.set_value("join","address",address)
 	saved.save(SETTINGS)
@@ -857,6 +880,21 @@ func home_caption() -> String:
 			return "Online   ·   %s   ›" % ("racing" if in_race else "watching" if watching else "in %s's lobby" % host_name if host_name!="" else "connecting")
 	return "Online   ›"
 
+func host_start_caption() -> String:
+	var profile: Profile = race.profile
+	var laps := int(profile.options.laps)
+	var cars := clampi(int(profile.options.grid_size),1,Teams.NAMES.size())
+	var occupied := mini(1+greeted().size(),cars)
+	return "Start race · No qualifying · %s · %d %s · %d/%d seats" % [
+		Profile.CIRCUITS[profile.circuit],laps,"lap" if laps==1 else "laps",occupied,cars]
+
+func update_invite_button(invite: Button) -> void:
+	var available := not tunnel_url.is_empty()
+	var had_focus := invite.has_focus()
+	invite.disabled = not available
+	invite.focus_mode = Control.FOCUS_ALL if available else Control.FOCUS_NONE
+	if had_focus and not available: race.menu.find_row("online_race").grab_focus()
+
 func build_online() -> void:
 	var menu = race.menu
 	match role:
@@ -871,8 +909,15 @@ func build_online() -> void:
 			menu.link("Join a lobby   ›","online_join","online_join","Join a host's lobby with the address they send you.")
 		Role.HOST:
 			menu.text_row(host_lines,17,Menu.CREAM)
-			menu.button("Copy address",func(): DisplayServer.clipboard_set(tunnel_url if tunnel_url!="" else "localhost:%d" % PORT),"online_copy","Send this address to the players who want to join.")
-			menu.command(menu.quick_race_caption,"race","online_race","Players waiting join this race in rivals' cars. Qualifying is skipped online.")
+			var invite: Button = menu.button("Copy invite",func():
+				if is_host() and tunnel_url!="": DisplayServer.clipboard_set(tunnel_url)
+			,"online_copy","Send the public address to the players who want to join.")
+			menu.button("Copy local test address",func(): DisplayServer.clipboard_set("localhost:%d" % port),
+				"online_copy_local","Use this address to join from another copy of the game on this computer.")
+			var start: Button = menu.command(host_start_caption,"race","online_race","Waiting players join in available rival cars.")
+			start.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			menu.default_focus = "online_race"
+			update_invite_button(invite)
 			menu.button("Stop hosting",func():
 				stop_hosting()
 				menu.show_page("online")
@@ -889,8 +934,9 @@ func build_online() -> void:
 
 func host_lines() -> String:
 	var lines := PackedStringArray()
-	if tunnel_url!="": lines.append("Address    "+tunnel_url)
+	if tunnel_url!="": lines.append("Public invite    "+tunnel_url)
 	elif tunnel_note!="": lines.append(tunnel_note)
+	else: lines.append("Public invite unavailable")
 	var names := PackedStringArray()
 	for peer in greeted(): names.append(peer.name+peer_state(peer,"  ·  waiting"))
 	lines.append("Players    "+(", ".join(names) if not names.is_empty() else "none yet"))
@@ -913,16 +959,37 @@ func build_join() -> void:
 	var menu = race.menu
 	menu.text_row("Address from the host",16,Menu.GOLD)
 	var entry := LineEdit.new()
-	entry.text = address
+	entry.text = address_draft
 	entry.placeholder_text = "https://….trycloudflare.com"
 	entry.custom_minimum_size.y = 42
 	entry.add_theme_font_size_override("font_size",19)
-	menu.column.add_child(entry)
+	menu.register_text_entry(entry,"online_address","Use a keyboard to type the address or choose Paste address.")
+	if not entry.text.strip_edges().is_empty(): menu.default_focus = "online_connect"
+	var error: Label = menu.text_row("",16,Menu.GOLD)
+	error.visible = false
+	entry.text_changed.connect(func(value: String) -> void:
+		address_draft = value
+		error.hide())
 	var connect := func() -> void:
+		address_draft = entry.text
 		var problem := join(entry.text)
-		guest_note = problem if problem!="" else guest_note
-		menu.show_page("online")
+		if problem.is_empty():
+			menu.show_page("online")
+		else:
+			error.text = problem
+			error.show()
+			entry.grab_focus()
+			entry.caret_column = entry.text.length()
 	entry.text_submitted.connect(func(_value: String) -> void: connect.call())
 	menu.text_row("You race as %s. Change it on the Driver page." % race.profile.shown_name(),15,Menu.CREAM)
 	menu.button("Connect",connect,"online_connect")
+	menu.button("Paste address",func():
+		var pasted := DisplayServer.clipboard_get().strip_edges()
+		if not pasted.is_empty():
+			entry.text = pasted
+			address_draft = pasted
+			error.hide()
+		entry.grab_focus()
+		entry.caret_column = entry.text.length()
+	,"online_paste")
 	menu.button("Back",menu.back,"back")

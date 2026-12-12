@@ -1,7 +1,7 @@
 extends SceneTree
 
 # The championship standings page. With no round scored it is not offered. After rounds are
-# scored, the main menu offers it with the player's place and points, and it lists every driver
+# scored, Championship details offers it with the player's place and points, and it lists every driver
 # by points with the gap to the leader, wins and podiums, the player marked, and the next round.
 # Back returns to the row that opened it. During a championship round the pause menu offers it
 # too, and Back returns to the pause menu. After the last round it shows the final table and the
@@ -35,11 +35,17 @@ func press(prefix: String) -> void:
 			return
 	check(false,"missing menu row "+prefix)
 
+func open_details() -> void:
+	race.menu.show_page("home")
+	race.menu.find_row("championship_details").pressed.emit()
+	check(race.menu.page=="championship_details","Home opens Championship details")
+
 func run() -> void:
 	race = load("res://src/race/race.tscn").instantiate()
-	root.add_child(race)
 	var profile = race.profile
+	profile.file = "user://standings_disposable_%d.cfg" % Time.get_ticks_usec()
 	profile.persist = false
+	root.add_child(race)
 	profile.options = Profile.DEFAULTS.duplicate()
 	profile.options.grid_size = 6
 	profile.options.engine = 0.0
@@ -49,20 +55,20 @@ func run() -> void:
 	profile.last_season = ""
 	race.apply_options()
 	profile.reset_season()
-	race.menu.show_page("home")
-	check(not race.menu.captions()[0].is_empty() and not Array(race.menu.captions()).any(func(row: String) -> bool: return row.contains("standings")),"no standings are offered before a round is scored")
+	open_details()
+	check(race.menu.find_row("standings")==null,"no standings are offered before a round is scored")
 
 	# Three rounds: rival 2 wins twice, the player wins once.
 	race.current_round = 1
 	race.score_round(1,[2,0,1,3,4,5],false)
 	race.score_round(2,[0,2,3,1,4,5],false)
 	race.score_round(3,[2,1,0,4,3,5],false)
-	race.menu.show_page("home")
+	open_details()
 	var row := ""
 	for caption in race.menu.captions():
 		if caption.begins_with("Championship standings"): row = caption
 	print(row)
-	check(row.contains("P2") and row.contains("22 points"),"the main menu offers the standings with your place and points")
+	check(row.contains("P2") and row.contains("22 points"),"Championship details offers the standings with your place and points")
 	press("Championship standings")
 	check(race.menu.page=="standings","it opens the standings")
 	var page := texts()
@@ -76,11 +82,13 @@ func run() -> void:
 	race.menu.show_page("standings")
 	check(texts().contains("Kim   ·   you"),"a named player is marked as you")
 	profile.driver_name = ""
-	race.menu.show_page("home")
+	open_details()
 	press("Championship standings")
 	check(page.contains("Wins") and page.contains("Podiums"),"the table shows wins and podiums")
 	press("Back")
-	check(race.menu.page=="home" and race.menu.column.get_viewport().gui_get_focus_owner().get_meta("key","")=="standings","Back returns to the standings row")
+	check(race.menu.page=="championship_details" and root.gui_get_focus_owner()==race.menu.find_row("standings"),"Back returns to the standings row in Championship details")
+	race.menu.back()
+	check(race.menu.page=="home" and root.gui_get_focus_owner()==race.menu.find_row("championship_details"),"Back returns to Championship details on Home")
 
 	race.start_session("race")
 	race.championship = true
@@ -96,8 +104,8 @@ func run() -> void:
 	press("Resume")
 
 	for round in range(4,Profile.SEASON.size()+1): race.score_round(round,[2,1,0,3,4,5],false)
-	race.menu.show_page("home")
-	check(Array(race.menu.captions()).any(func(caption: String) -> bool: return caption.begins_with("Last championship standings")),"after the last round the main menu offers the final standings")
+	open_details()
+	check(Array(race.menu.captions()).any(func(caption: String) -> bool: return caption.begins_with("Last championship standings")),"after the last round Championship details offers the final standings")
 	press("Last championship standings")
 	check(texts().contains("Final standings   ·   Champion   "+race.menu.standings_name(2)),"they show the champion")
 	print("Standings checks finished with %d failures" % failures)

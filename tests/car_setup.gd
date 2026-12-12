@@ -8,7 +8,7 @@ const Car := preload("res://src/car/car.gd")
 const CarSetup := preload("res://src/car/car_setup.gd")
 const Race := preload("res://src/race/race.gd")
 const Profile := preload("res://src/data/driver_profile.gd")
-const TEST_FILE := "user://car_setup_test_driver.cfg"
+var test_file := "res://.godot/car_setup_test_%d.cfg" % Time.get_ticks_usec()
 var failures := 0
 var race: Race
 
@@ -25,8 +25,9 @@ func check(ok: bool, description: String) -> void:
 func run() -> void:
 	values()
 	race = preload("res://src/race/race.tscn").instantiate()
-	root.add_child(race)
+	race.profile.file = "user://setup_disposable_%d.cfg" % Time.get_ticks_usec()
 	race.profile.persist = false
+	root.add_child(race)
 	race.profile.options = Profile.DEFAULTS.duplicate()
 	race.profile.options.engine = 0.0
 	race.profile.options.effects = 0.0
@@ -36,8 +37,9 @@ func run() -> void:
 	race.set_weather(false)
 	race.select_circuit("monza",false)
 	await physics_frame
-	usual_setups()
-	await own_setup()
+	if not OS.get_cmdline_user_args().has("menu_only"):
+		usual_setups()
+		await own_setup()
 	menu_page()
 	saving()
 	print("FAILURES ",failures)
@@ -103,15 +105,17 @@ func own_setup() -> void:
 	race.menu_command("home")
 
 func press(caption: String) -> bool:
-	for child in race.menu.column.get_children():
-		if child is Button and child.text.begins_with(caption):
+	for child in race.menu.rows():
+		if child.text.begins_with(caption):
+			child.grab_focus()
 			child.pressed.emit()
 			return true
 	return false
 
 func menu_page() -> void:
 	race.menu.show_page("home")
-	check(press("Car setup"),"the home page opens the setup page")
+	check(press("Garage") and race.menu.page=="garage","the home page opens the garage")
+	check(press("Car setup"),"the garage opens the setup page")
 	check(race.menu.page=="setup","the Car setup page is shown")
 	var usual := race.track.default_setup()
 	press("Wing level")
@@ -126,23 +130,25 @@ func menu_page() -> void:
 	press("Use the circuit's usual setup")
 	check(not race.profile.setups.has("monza"),"the usual setup can be restored")
 	race.menu.back()
-	check(race.menu.page=="home","back returns to the home page")
+	check(race.menu.page=="garage" and root.gui_get_focus_owner()==race.menu.find_row("setup"),"Back returns to Car setup in the garage")
+	race.menu.back()
+	check(race.menu.page=="home" and root.gui_get_focus_owner()==race.menu.find_row("garage"),"Back returns to Garage on Home")
 
 func saving() -> void:
 	var saved := race.profile
 	var original_file := saved.file
-	saved.file = TEST_FILE
+	saved.file = test_file
 	saved.persist = true
 	saved.setups = {"monaco":CarSetup.make(7,CarSetup.LONG,0.62)}
 	saved.save_driver()
 	var loaded := Profile.new()
-	loaded.file = TEST_FILE
+	loaded.file = test_file
 	loaded.load_driver()
 	check(loaded.setups=={"monaco":CarSetup.make(7,CarSetup.LONG,0.62)},"setups survive a reload, per circuit")
 	saved.persist = false
 	saved.file = original_file
 	saved.setups = {}
 	for suffix in ["",".bak",".new"]:
-		if FileAccess.file_exists(TEST_FILE+suffix): DirAccess.remove_absolute(ProjectSettings.globalize_path(TEST_FILE+suffix))
+		if FileAccess.file_exists(test_file+suffix): DirAccess.remove_absolute(ProjectSettings.globalize_path(test_file+suffix))
 	var telemetry := loaded.telemetry_file()
 	if FileAccess.file_exists(telemetry): DirAccess.remove_absolute(ProjectSettings.globalize_path(telemetry))

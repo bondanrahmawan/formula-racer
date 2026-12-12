@@ -55,8 +55,9 @@ func buttons() -> Array:
 
 func begin() -> void:
 	race = preload("res://src/race/race.tscn").instantiate()
-	root.add_child(race)
+	race.profile.file = "user://polish_disposable_%d.cfg" % Time.get_ticks_usec()
 	race.profile.persist = false
+	root.add_child(race)
 	race.profile.options = Profile.DEFAULTS.duplicate()
 	race.profile.keys = Profile.KEYS.duplicate()
 	race.profile.pads = Profile.PADS.duplicate()
@@ -71,6 +72,11 @@ func begin() -> void:
 	race.start_rng.seed = 1
 	race.set_weather(false)
 	race.select_circuit("monza",false)
+	if OS.get_cmdline_user_args().has("menu_only"):
+		check_menu_pages()
+		print("Menu failures: ",failures)
+		quit(1 if failures else 0)
+		return
 	check_profile()
 	check_sounds()
 	check_circuits()
@@ -186,16 +192,23 @@ func check_guide() -> void:
 	check(race.guide.mesh.get_faces().size()==dry_faces,"the dry line comes back")
 
 func check_menu_pages() -> void:
-	race.menu.show_page("settings")
-	var shown := buttons()
-	for title in ["Racing line    Full","Camera shake    On","Rival name tags    On","Menu music    40%"]:
-		check(shown.has(title),"Settings offers "+title)
+	var menu := race.menu
+	menu.show_page("settings")
+	var options_by_category := {"driving_aids":"Racing line    Full","graphics":"Camera shake    On",
+		"hud":"Rival name tags    On","audio":"Menu music    40%"}
+	for category: String in options_by_category:
+		menu.find_row(category).pressed.emit()
+		var title: String = options_by_category[category]
+		check(buttons().has(title),"Settings offers "+title)
+		menu.back()
 	race.menu.show_page("driver")
 	check(race.menu.column.get_children().any(func(item: Node) -> bool: return item is LineEdit),"the Driver page takes a name")
 	race.menu.show_page("teams")
 	check(buttons().has("McLaren") and buttons().has("Cadillac"),"the team picker offers the team cars")
-	race.menu.show_page("home")
-	check(buttons().any(func(text: String) -> bool: return text.begins_with("Driving school")),"the main menu offers the driving school")
+	menu.show_page("home")
+	menu.find_row("more").pressed.emit()
+	check(buttons().any(func(text: String) -> bool: return text.begins_with("Driving school")),"More ways to drive offers the driving school")
+	menu.back()
 	check_menu_structure()
 	race.profile.options.team = 2
 	race.apply_options()
@@ -203,13 +216,12 @@ func check_menu_pages() -> void:
 	check(race.team_ids.count(2)==1,"rivals represent other teams")
 	race.profile.driver_name = "Ana"
 
-# The menu's layout: the ways to drive first, online play with them, then the weekend, the
-# garage and the app; choice rows step both ways in place; Back returns to the row a page was
-# opened from.
+# Quick Race and its options are adjacent. Choice rows step both ways in place and Back
+# returns to the row that opened the page.
 func check_menu_structure() -> void:
 	var menu := race.menu
-	var keys := menu.rows().map(func(item: Button) -> String: return item.get_meta("key")).filter(func(key: String) -> bool: return key!="history")
-	check(keys==["race","championship","trial","sprint","school","watch_race","online","circuit","race_options","setup","team","driver","settings","credits","quit"],"the main menu groups modes, the weekend, the garage and the app")
+	var keys := menu.rows().map(func(item: Button) -> String: return item.get_meta("key"))
+	check(keys==["race","circuit","race_options","championship","championship_details","trial","more","online","garage","driver","settings","credits","quit"],"the main menu keeps launch actions and destinations in a stable order")
 	menu.find_row("race_options").grab_focus()
 	menu.find_row("race_options").pressed.emit()
 	check(menu.page=="race_options","Race options opens its own page")
@@ -225,9 +237,9 @@ func check_menu_structure() -> void:
 	menu.back()
 	check(menu.page=="home" and menu.row_text(root.gui_get_focus_owner()).begins_with("Race options"),"Back returns to the row that opened the page")
 	menu.show_page("settings")
-	var sections := menu.column.get_children().filter(func(item: Node) -> bool: return item is Label).map(func(item: Label) -> String: return item.text)
-	check(["DRIVING AIDS","CONTROLS","AUDIO","DISPLAY"].all(func(title: String) -> bool: return sections.has(title)),"Settings is grouped into sections")
-	check(menu.find_row("rival_skill")==null,"rival skill sits with the race options, not in Settings")
+	var categories := menu.rows().map(func(item: Button) -> String: return item.get_meta("key"))
+	check(categories==["driving_aids","controls","audio","graphics","hud","back"],"Settings offers five category pages")
+	check(menu.find_row("rival_skill")==null,"rival skill sits with the race options")
 	menu.show_page("setup")
 	check(menu.find_row("back")!=null,"the Car setup page has a Back row")
 	menu.show_page("home")

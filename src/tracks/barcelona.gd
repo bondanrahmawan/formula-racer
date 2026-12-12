@@ -94,8 +94,6 @@ func build_layout() -> void:
 	land_tint = Color("#717552")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 25.0
-	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
-	setup_wing = 9
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	# Real 2023+ Formula 1 sectors: Sector 1 ends after Turn 3 approaching Turn 4,
 	# Sector 2 ends on the back straight entering Turn 10 (La Caixa).

@@ -96,8 +96,6 @@ func build_layout() -> void:
 	city_tint = Color("#8a8580")
 	# Typical air temperature at the race, late on a November evening in the desert, in °C.
 	usual_temp_c = 13.0
-	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
-	setup_wing = 1
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	# Real Formula 1 sectors: Sector 1 ends exiting Turn 5 onto Koval Lane; Sector 2 ends on the
 	# Las Vegas Strip entering the Turn 14-16 chicane.

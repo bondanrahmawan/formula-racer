@@ -30,11 +30,24 @@ const BALANCES := [0.52,0.54,0.56,0.58,0.60,0.62,0.64,0.66,0.68]
 const BASE_BALANCE := 0.60
 const USUAL_BALANCE := 0.56
 
+# The wing levels and gearing that the speed plan found quickest at each circuit.
+# The garage reads these values without loading a track.
+const CIRCUIT_WINGS := {
+	"monza":1,"spa":5,"suzuka":9,"imola":1,"interlagos":4,"silverstone":6,
+	"monaco":9,"zandvoort":5,"mexico":1,"bahrain":5,"jeddah":1,"spielberg":1,
+	"austin":9,"hungaroring":9,"barcelona":9,"montreal":1,"melbourne":1,"las_vegas":1,
+	"baku":1,"singapore":5,"abu_dhabi":1,"shanghai":1,"portimao":9,"sepang":8,"miami":1,
+}
+const CIRCUIT_GEARS := {"mexico":LONG}
+
 static func make(wing: int, gearing := STANDARD, brake := BASE_BALANCE) -> Dictionary:
 	return {"wing":wing,"gearing":gearing,"brake":brake}
 
 static func base() -> Dictionary:
 	return make(BASE_WING)
+
+static func circuit_default(circuit: String) -> Dictionary:
+	return make(CIRCUIT_WINGS.get(circuit,BASE_WING),CIRCUIT_GEARS.get(circuit,STANDARD),USUAL_BALANCE)
 
 # A setup read from a save file, or fallback when it is not a valid one.
 static func checked(value: Variant, fallback: Dictionary) -> Dictionary:

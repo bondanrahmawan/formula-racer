@@ -161,6 +161,7 @@ const STRIKES_BEFORE_PENALTY := 3
 var championship := false
 var current_round := 0
 var awarded := false
+var menu_confirmation := {}
 var judged := {}
 # Weather for the current session; "Random" rain comes up this often. wet is whether rain is
 # falling now; session_wet whether it fell at the start, which the speed plans are made for.
@@ -405,8 +406,9 @@ var window_focused := true
 var last_menu_page := ""
 var race_log_buffer := PackedStringArray()
 var circuit_loading := false
-var circuit_loading_layer := CanvasLayer.new()
+var circuit_loading_layer := CircuitLoadingLayer.new()
 var circuit_loading_label := Label.new()
+var circuit_cancel := Button.new()
 var _circuit_load_cancelled := false
 var _circuit_previous_disable_3d := false
 
@@ -506,15 +508,19 @@ func _ready() -> void:
 	menu.team_previewed.connect(cars[0].set_team)
 	menu.team_selected.connect(configure_grid)
 	menu.option_changed.connect(option_changed)
-	menu.setup_changed.connect(refresh_guide)
-	menu.usual_setup = func() -> Dictionary: return track.default_setup()
+	menu.setup_changed.connect(func(circuit: String):
+		if is_instance_valid(track) and track.circuit_id==circuit and profile.circuit==circuit: refresh_guide()
+	)
 	menu.setup_report = setup_report
 	online.race = self
 	add_child(online)
 	menu.extra_pages = {"online":online.build_online,"online_join":online.build_join}
 	menu.extra_titles = {"online":"Online","online_join":"Join a lobby"}
 	menu.home_rows = online.home_row
+	menu.hosted_start_caption = func() -> String: return online.host_start_caption() if online.is_host() else ""
 	menu.live = online.shared_race
+	menu.watching = watching
+	menu.session_exit = race_exit_action
 	Input.joy_connection_changed.connect(controller_changed)
 	apply_options()
 	set_weather(false)
@@ -674,7 +680,8 @@ func player_setup() -> Dictionary:
 # For the setup page: what the driver's setup gives against the circuit's usual one, from the
 # speed plan in the dry at the circuit's usual air: top speed, cornering grip at 200 km/h and
 # the guide's lap.
-func setup_report() -> String:
+func setup_report(circuit := "") -> String:
+	if circuit!="" and (not is_instance_valid(track) or circuit!=track.circuit_id or circuit!=profile.circuit): return ""
 	var own := player_setup()
 	var usual := track.default_setup()
 	var figures := []
@@ -910,8 +917,19 @@ func _reset_for_course() -> void:
 	reset_grid()
 	if not session_active: show_showroom()
 
+# Loading pauses the race node, so the overlay owns its cancel input.
+class CircuitLoadingLayer extends CanvasLayer:
+	signal cancelled
+
+	func _input(event: InputEvent) -> void:
+		if visible and event.is_action_pressed("ui_cancel"):
+			get_viewport().set_input_as_handled()
+			cancelled.emit()
+
 func _build_circuit_loading_overlay() -> void:
 	circuit_loading_layer.layer = 10
+	circuit_loading_layer.process_mode = Node.PROCESS_MODE_WHEN_PAUSED
+	circuit_loading_layer.cancelled.connect(func(): _circuit_load_cancelled = true)
 	circuit_loading_layer.hide()
 	add_child(circuit_loading_layer)
 	var background := ColorRect.new()
@@ -923,6 +941,17 @@ func _build_circuit_loading_overlay() -> void:
 	circuit_loading_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	circuit_loading_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	circuit_loading_label.add_theme_font_size_override("font_size",26)
+	background.add_child(circuit_cancel)
+	circuit_cancel.text = "Cancel   ·   Esc / B"
+	circuit_cancel.add_theme_font_size_override("font_size",19)
+	circuit_cancel.set_anchors_preset(Control.PRESET_CENTER)
+	circuit_cancel.offset_left = -115
+	circuit_cancel.offset_right = 115
+	circuit_cancel.offset_top = 68
+	circuit_cancel.offset_bottom = 112
+	for state in ["normal","hover","pressed","focus"]:
+		circuit_cancel.add_theme_stylebox_override(state,Menu.row_style(state))
+	circuit_cancel.pressed.connect(circuit_loading_layer.cancelled.emit)
 
 func _menu_requested(action: String) -> void:
 	if circuit_loading: return
@@ -937,6 +966,7 @@ func _load_circuit_from_picker(id: String) -> void:
 	var tree := get_tree()
 	var viewport := get_viewport()
 	var was_paused := tree.paused
+	var picker_scroll := menu.scroll.scroll_vertical
 	circuit_loading = true
 	_circuit_load_cancelled = false
 	_circuit_previous_disable_3d = viewport.disable_3d
@@ -966,6 +996,11 @@ func _load_circuit_from_picker(id: String) -> void:
 	if _circuit_load_cancelled:
 		if is_instance_valid(course): course.free()
 		menu.show()
+		var preview := menu.find_row("circuit_"+id)
+		if preview!=null:
+			preview.grab_focus()
+			menu.scroll.scroll_vertical = picker_scroll
+			menu.scroll.ensure_control_visible(preview)
 	else:
 		_remove_course()
 		track = course
@@ -1223,6 +1258,7 @@ func unfreeze_world() -> void:
 	apply_frame_limit()
 
 func open_home() -> void:
+	menu_confirmation.clear()
 	menu.final_player_result = {}
 	podium.stop()
 	finale_due = false
@@ -1377,6 +1413,7 @@ func reset_trackside() -> void:
 	finish_crowd = null
 
 func start_session(kind: String) -> void:
+	menu_confirmation.clear()
 	podium.stop()
 	finale_due = false
 	menu.finale_ready = false
@@ -1801,7 +1838,8 @@ func open_school() -> void:
 	for k in range(challenges.size()):
 		var challenge := challenges[k]
 		menu.school_list.append({"title":challenge.title,"brief":challenge.brief,"target":challenge.target,"best":bests[k]})
-	menu.show_page("school")
+	if menu.page=="more": menu.open("school","school")
+	else: menu.show_page("school")
 
 func start_school(index: int) -> void:
 	if session_active: open_home()
@@ -2285,6 +2323,16 @@ func open_pause() -> void:
 		freeze_world()
 		menu.show_page("pause")
 
+# A seated player can leave while the host has the overlay open.
+func refresh_pause_state() -> void:
+	if not menu.visible or not menu.is_pause_overlay(): return
+	var should_pause := not online.shared_race()
+	if get_tree().paused==should_pause: return
+	get_tree().paused = should_pause
+	if should_pause: freeze_world()
+	else: unfreeze_world()
+	if menu.page=="pause": menu.show_page("pause")
+
 func controller_changed(_device: int,connected: bool) -> void:
 	profile.invalidate_binding_cache()
 	if not connected:
@@ -2330,6 +2378,45 @@ func score_left_round() -> bool:
 	award_points(retired,"abandoned")
 	return retired
 
+func can_retire_round() -> bool:
+	return championship and mode=="race" and session_active and not finished and not awarded \
+		and current_round>0 and current_round==profile.season_round and not clocks.is_empty() \
+		and clocks.size()==cars.size() and not clocks[0].out_of_race()
+
+func can_end_shared_race() -> bool:
+	if not online.is_host() or not online.watchable() or (finished and results.size()==cars.size()): return false
+	for peer in online.peers:
+		if peer.seat>0 or (peer.greeted and peer.watching): return true
+	return false
+
+func can_restart_session() -> bool:
+	return not (championship and mode=="race") and not online.in_race and not can_end_shared_race() and (spectate or not watching())
+
+func race_exit_action() -> String:
+	if can_end_shared_race(): return "end_shared_race"
+	if online.is_guest() and online.shared_race(): return "leave_shared_race"
+	if can_retire_round(): return "retire"
+	return "home"
+
+func can_replace_season() -> bool:
+	return not session_active and profile.season_round>0
+
+func season_replacement_target() -> Array:
+	return [profile.season_round,profile.championship_history.size(),profile.season_teams.duplicate(),
+		profile.season_points.duplicate(),profile.options.team,profile.options.grid_size]
+
+func open_confirmation(page: String, origin: String, message: String, target: Variant) -> void:
+	menu_confirmation = {"page":page,"target":target}
+	menu.confirmation_message = message
+	menu.open(page,origin)
+
+func confirm_menu_action(page: String, eligible: bool, target: Variant) -> bool:
+	if not menu.visible or menu.page!=page or menu_confirmation.get("page")!=page: return false
+	var valid: bool = eligible and menu_confirmation.target==target
+	menu_confirmation.clear()
+	if not valid: menu.close_page()
+	return valid
+
 # Every circuit's shape for the circuit picker, from its map points.
 func course_outlines() -> Dictionary:
 	return CourseOutlines.get_outlines()
@@ -2344,6 +2431,9 @@ func option_changed(key: String) -> void:
 
 func menu_command(action: String) -> void:
 	if circuit_loading: return
+	if action=="home" and menu.visible:
+		if menu.page in ["pause","results"]: action = race_exit_action()
+		elif menu.page in menu.CONFIRMATIONS: return
 	if action.begins_with("school_") and action.trim_prefix("school_").is_valid_int():
 		start_school(int(action.trim_prefix("school_")))
 		return
@@ -2376,15 +2466,43 @@ func menu_command(action: String) -> void:
 			menu.visible = false
 			finish_qualifying()
 		"restart":
-			if not (championship and mode=="race") and not online.in_race and (spectate or not watching()): start_session(mode)
+			if can_restart_session(): start_session(mode)
 		"championship":
 			# A season started with another field or team: offer a new one with the options.
-			if not session_active and profile.season_differs(): menu.open("new_season")
+			if not session_active and profile.season_differs(): menu.open("new_season","championship")
 			else: next_round()
 		"championship_continue": next_round()
 		"championship_new":
-			profile.season_round = 0
-			next_round()
+			var offered := menu.page=="championship_details" or (menu.page=="new_season" and profile.season_differs())
+			if menu.visible and offered and can_replace_season():
+				var round := profile.season_round
+				var points: int = profile.season_points[0]
+				var message := "Replace the championship at round %d of %d (%s)? This drops your %d %s. Completed rounds stay in Championship history. The new season starts at round 1 with %s." % [round,Profile.SEASON.size(),Profile.CIRCUITS[Profile.SEASON[round-1]],points,"point" if points==1 else "points",menu.options_field()]
+				open_confirmation("replace_season_confirm","championship_new",message,season_replacement_target())
+		"replace_season_confirm":
+			if confirm_menu_action(action,can_replace_season(),season_replacement_target()):
+				profile.season_round = 0
+				next_round()
+		"retire":
+			if menu.visible and menu.page=="pause" and can_retire_round():
+				var advance := "The championship advances to round %d." % (current_round+1) if current_round<Profile.SEASON.size() else "This completes the championship."
+				var message := "Retiring from round %d of %d at %s gives you 0 points for this race. %s Your earlier points and Championship history are kept." % [current_round,Profile.SEASON.size(),Profile.CIRCUITS[Profile.SEASON[current_round-1]],advance]
+				open_confirmation("retire_confirm","retire",message,[current_round,clocks[0].get_instance_id()])
+		"retire_confirm":
+			var eligible := can_retire_round()
+			var target := [current_round,clocks[0].get_instance_id()] if eligible else []
+			if confirm_menu_action(action,eligible,target): open_home()
+		"end_shared_race":
+			if menu.visible and menu.page in ["pause","results"] and can_end_shared_race():
+				open_confirmation("end_shared_race_confirm","end_shared_race","This ends the race for other drivers and spectators. Your lobby stays open for the next race.",online.session)
+		"end_shared_race_confirm":
+			if confirm_menu_action(action,can_end_shared_race(),online.session): open_home()
+		"leave_shared_race":
+			if menu.visible and menu.page in ["pause","results"] and race_exit_action()==action: open_home()
+		"cancel_confirmation":
+			if menu.visible and menu.page in menu.CONFIRMATIONS:
+				menu_confirmation.clear()
+				menu.close_page()
 		"school_menu": open_school()
 		"school_next": start_school(school_index+1)
 		"resume","recover":
@@ -2474,7 +2592,7 @@ func _input(event: InputEvent) -> void:
 	elif watching() and not (event.is_action_pressed("key_camera") or event.is_action_pressed("pad_camera") or (event is InputEventKey and event.pressed and event.physical_keycode==KEY_ESCAPE) or (event is InputEventJoypadButton and event.pressed and (event.button_index==JOY_BUTTON_BACK or event.button_index==JOY_BUTTON_START))):
 		return
 	elif event.is_action_pressed("key_restart") or event.is_action_pressed("pad_restart"):
-		if not (championship and mode=="race") and not online.in_race: start_session(mode)
+		if can_restart_session(): start_session(mode)
 	elif event.is_action_pressed("key_recover") or event.is_action_pressed("pad_recover"):
 		if countdown<=0: recover(0)
 	elif event.is_action_pressed("key_camera") or event.is_action_pressed("pad_camera"):
@@ -2511,18 +2629,19 @@ func side_traffic() -> Vector2i:
 func control_hints() -> String:
 	var pad := hud.using_pad
 	var group := "pads" if pad else "keys"
-	var pause := "Start" if pad else "Esc"
+	var live := online.shared_race()
+	var pause := ("Start" if pad else "Esc")+("  Menu" if live else "  Pause")
 	var recover := profile.binding_name(group,"recover")
-	if grid_intro>0:
-		return "%s  Throttle / skip grid view     %s  Pause" % [profile.binding_name(group,"gas"),pause]
+	if grid_intro>0 and not live:
+		return "%s  Throttle / skip grid view     %s" % [profile.binding_name(group,"gas"),pause]
 	if countdown>0 or elapsed<2.0:
 		var steer := profile.binding_name(group,"left")+" / "+profile.binding_name(group,"right")
-		return "%s  Throttle     %s  Brake     %s  Steer     %s  Pause" % [profile.binding_name(group,"gas"),profile.binding_name(group,"brake"),steer,pause]
-	var hints := "%s  Pause" % pause
+		return "%s  Throttle     %s  Brake     %s  Steer     %s" % [profile.binding_name(group,"gas"),profile.binding_name(group,"brake"),steer,pause]
+	var hints := pause
 	if mode=="race": hints += "     %s  Radio" % profile.binding_name(group,"radio")
 	if mode!="school": hints += "     %s  Return to track" % recover
-	if mode=="race" or mode=="sprint" or mode=="trial" or mode=="qualify":
-		hints += "     %s  Restart" % profile.binding_name(group,"restart") if not (championship and mode=="race") else ""
+	if mode!="school" and can_restart_session():
+		hints += "     %s  Restart" % profile.binding_name(group,"restart")
 	return hints
 
 func driver(dt: float) -> Vector3:
@@ -3648,7 +3767,7 @@ func _physics_process(dt: float) -> void:
 			reset_trackside()
 			menu.show_page("results")
 			hud.hide()
-	elif finished and menu.page=="results" and mode!="school":
+	elif finished and menu.page in ["results","end_shared_race_confirm"] and mode!="school":
 		classification_clock += dt
 		if arrivals or classification_clock>=0.5:
 			classification_clock = 0
@@ -3669,7 +3788,9 @@ func _physics_process(dt: float) -> void:
 			get_tree().paused = true
 			if not start_podium():
 				freeze_world()
-				if not menu.final_player_result.is_empty(): menu.show_page("results")
+				if menu.page=="results":
+					if not menu.final_player_result.is_empty(): menu.show_page("results")
+					elif online.is_host(): menu.refresh()
 
 # Spectating: every car is classified, or the winner took the flag SPECTATE_WAIT seconds ago.
 func spectate_settled() -> bool:

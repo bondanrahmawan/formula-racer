@@ -99,8 +99,6 @@ func build_layout() -> void:
 	land_tint = Color("#344d33")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 18.0
-	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
-	setup_wing = 5
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	# Real Formula 1 sectors: Sector 1 ends on the Kemmel Straight before Les Combes,
 	# Sector 2 ends exiting Paul Frère toward Blanchimont.

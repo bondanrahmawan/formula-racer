@@ -73,8 +73,6 @@ func build_layout() -> void:
 	land_tint = Color("#4c613e")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 20.0
-	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
-	setup_wing = 1
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	# Real Formula 1 sectors: Sector 1 ends climbing out of Tosa toward Piratella,
 	# Sector 2 ends after Variante Alta on the descent toward Rivazza.

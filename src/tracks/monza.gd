@@ -71,8 +71,6 @@ func build_layout() -> void:
 	land_tint = Color("#4e5e45")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 26.0
-	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
-	setup_wing = 1
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	pit_from = -260.0
 	pit_to = 240.0

@@ -70,10 +70,19 @@ func fresh_profile() -> void:
 
 func begin() -> void:
 	race = preload("res://src/race/race.tscn").instantiate()
+	race.profile.file = "user://finish_polish_disposable_%d.cfg" % Time.get_ticks_usec()
+	race.profile.persist = false
 	root.add_child(race)
 	fresh_profile()
 	race.select_circuit("monza",false)
 	race.start_rng.seed = 1
+	if OS.get_cmdline_user_args().has("safeguards_only"):
+		check_season_change()
+		race.profile.options.qualifying = false
+		race.menu_command("championship")
+		phase = "retire"
+		physics_frame.connect(step)
+		return
 	if OS.get_cmdline_user_args().has("stats_only"):
 		check_menu()
 		quit(1 if failures else 0)
@@ -98,6 +107,13 @@ func begin() -> void:
 	phase = "retire"
 	physics_frame.connect(step)
 
+func open_team_picker() -> void:
+	var menu := race.menu
+	if menu.page!="garage":
+		menu.show_page("home")
+		menu.find_row("garage").pressed.emit()
+	menu.find_row("team").pressed.emit()
+
 func check_team_preview() -> void:
 	var player := race.cars[0]
 	var roster := race.team_ids.duplicate()
@@ -108,7 +124,7 @@ func check_team_preview() -> void:
 			if mode==Window.MODE_WINDOWED: root.size = Vector2i(1013,637)
 		var before := root.size
 		var old_mode := root.mode
-		race.menu.show_page("teams")
+		open_team_picker()
 		var rows := race.menu.column.get_children().filter(func(row: Node) -> bool: return row is Button)
 		var team := (saved_team+1)%Profile.Teams.NAMES.size()
 		rows[team].mouse_entered.emit()
@@ -118,26 +134,26 @@ func check_team_preview() -> void:
 		check(race.profile.options.team==saved_team and race.team_ids==roster,"browsing preserves the saved team and entrants")
 		race.menu.back()
 		check(player.shell.mesh==player.Body.get_mesh(saved_team),"Back restores the selected team car")
-		race.menu.show_page("teams")
+		open_team_picker()
 		rows = race.menu.column.get_children().filter(func(row: Node) -> bool: return row is Button)
 		rows[team].pressed.emit()
-		check(race.team_ids[0]==team and race.menu.page=="home","confirming commits the previewed team")
+		check(race.team_ids[0]==team and race.menu.page=="garage","confirming commits the previewed team and returns to the garage")
 		if DisplayServer.get_name()!="headless":
 			race.apply_options()
 			check(old_mode==mode and root.mode==old_mode and root.size==before,"the selector preserves the window size and mode")
-		race.menu.show_page("teams")
+		open_team_picker()
 		rows = race.menu.column.get_children().filter(func(row: Node) -> bool: return row is Button)
 		rows[saved_team].pressed.emit()
 
 func check_team_grid() -> void:
 	const Teams = Profile.Teams
 	for team in range(Teams.NAMES.size()):
-		race.menu.show_page("teams")
+		open_team_picker()
 		for item in race.menu.column.get_children():
 			if item is Button and item.text==Teams.NAMES[team]:
 				item.pressed.emit()
 				break
-		check(race.team_ids[0]==team and race.menu.page=="home","choose "+Teams.NAMES[team]+" from the garage")
+		check(race.team_ids[0]==team and race.menu.page=="garage","choose "+Teams.NAMES[team]+" from the garage")
 	race.menu.show_page("race_options")
 	for step_index in range(10):
 		for item in race.menu.column.get_children():
@@ -215,12 +231,13 @@ func check_menu() -> void:
 	race.profile.season_round = 3
 	race.menu.visible = false
 	race.menu.show_page("home")
-	check(race.menu.row_text(root.gui_get_focus_owner()).begins_with("Championship   ·   Round 3") and race.menu.find_row("championship").get_index()==race.menu.find_row("race").get_index()+1,"a championship in progress has first focus and keeps its place")
+	check(root.gui_get_focus_owner()==race.menu.find_row("championship") and race.menu.rows()[3]==race.menu.find_row("championship"),"a championship in progress has first focus and keeps its place")
 	race.profile.season_round = 0
 	race.menu.show_page("circuits")
 	var shown := buttons()
-	check(shown.size()==Profile.CIRCUITS.size()+2 and shown[0].begins_with("Stats for Monza") and shown[1].begins_with("Monza"),
-		"the circuit picker lists a stats action, every circuit and Back")
+	check(shown.size()==Profile.CIRCUITS.size()+3 and shown[0].begins_with("Monza") and shown[0].contains("Selected")
+		and race.menu.find_row("circuit_jump")!=null and race.menu.find_row("circuit_stats").text.begins_with("Stats for Monza"),
+		"the circuit picker lists every circuit, marks the selection and offers Jump, Stats and Back")
 	check(race.menu.outlines.size()==Profile.CIRCUITS.size() and race.menu.outlines.values().all(func(points: PackedVector2Array) -> bool: return points.size()>20),"every circuit has an outline")
 	var before := race.track.get_instance_id()
 	var spa := race.menu.find_row("circuit_spa")
@@ -322,7 +339,11 @@ func check_settings() -> void:
 	race.apply_options()
 	check(Engine.max_fps==60 and race.hud.fps_enabled,"the frame limit and frame counter apply")
 	race.menu.show_page("settings")
-	check(buttons().has("Frame limit    60 FPS") and buttons().has("Frame counter    On"),"Settings offers the frame limit and frame counter")
+	race.menu.find_row("graphics").pressed.emit()
+	check(buttons().has("Frame limit    60 FPS"),"Graphics offers the frame limit")
+	race.menu.back()
+	race.menu.find_row("hud").pressed.emit()
+	check(buttons().has("Frame counter    On"),"HUD offers the frame counter")
 	race.profile.options.frame_limit = 0
 	race.profile.options.fps_counter = false
 	race.apply_options()
@@ -412,7 +433,17 @@ func check_season_change() -> void:
 	profile.options.team = (int(profile.season_teams[0])+1)%Profile.Teams.NAMES.size()
 	race.menu_command("championship")
 	check(menu.page=="new_season","a changed team also offers a new championship")
-	race.menu_command("championship_new")
+	menu.find_row("championship_new").grab_focus()
+	press(JOY_BUTTON_A)
+	check(menu.page=="replace_season_confirm" and root.gui_get_focus_owner()==menu.find_row("keep_season"),"replacing a season defaults to keeping it")
+	press(JOY_BUTTON_B)
+	check(menu.page=="new_season" and root.gui_get_focus_owner()==menu.find_row("championship_new") and profile.season_teams.size()==6,"cancel keeps the original field and returns to the replacement row")
+	press(JOY_BUTTON_A)
+	if menu.page!="replace_season_confirm":
+		check(false,"the season replacement confirmation can be reopened")
+		return
+	menu.find_row("replace_season_confirm").grab_focus()
+	press(JOY_BUTTON_A)
 	check(race.current_round==1 and race.cars.size()==11 and race.team_ids[0]==profile.options.team and profile.season_points.size()==11,"New championship starts with the options' field and team")
 	race.menu_command("home")
 	profile.options = options
@@ -429,10 +460,25 @@ func step() -> void:
 		"retire":
 			if ticks==60*7:
 				check(race.countdown<=0 and race.session_active,"the championship round is racing")
-				race.menu_command("home")
+				race.open_pause()
+				race.menu.find_row("retire").grab_focus()
+				press(JOY_BUTTON_A)
+				check(race.menu.page=="retire_confirm" and root.gui_get_focus_owner()==race.menu.find_row("keep_racing"),"retirement defaults to keeping the round")
+				key(KEY_ESCAPE)
+				check(race.menu.page=="pause" and root.gui_get_focus_owner()==race.menu.find_row("retire") and race.profile.season_round==1 and not race.awarded,"cancel retirement restores pause without scoring")
+				press(JOY_BUTTON_A)
+				if race.menu.page!="retire_confirm":
+					check(false,"retirement can be reopened")
+					finish()
+					return
+				race.menu.find_row("retire_confirm").grab_focus()
+				press(JOY_BUTTON_A)
 				var points: Array = race.profile.season_points
 				check(points[0]==0 and points.reduce(func(a,b): return a+b)==27,"retiring scores nothing and the rivals score by running order")
 				check(race.profile.season_round==2 and race.menu.notice.begins_with("Retired"),"retiring moves the championship on")
+				if OS.get_cmdline_user_args().has("safeguards_only"):
+					finish()
+					return
 				fresh_profile()
 				race.select_circuit("monza",false)
 				race.menu_command("championship")

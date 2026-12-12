@@ -83,8 +83,6 @@ func build_layout() -> void:
 	land_tint = Color("#6d6747")
 	# Typical air temperature at the race, on an autumn afternoon in the Algarve, in °C.
 	usual_temp_c = 22.0
-	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
-	setup_wing = 9
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	# Real Formula 1 sectors: Sector 1 ends exiting Turn 4 on the run to the Turn 5 hairpin,
 	# Sector 2 ends exiting Turn 11 approaching Turn 12.

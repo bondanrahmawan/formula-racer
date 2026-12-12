@@ -330,6 +330,8 @@ func load_driver() -> void:
 		last_season = season_text.left(90)
 	var boxes: Variant = cfg.get_value("championship","pit_order",[])
 	pit_order = boxes.duplicate() if boxes is Array and boxes.size()>=2 and Teams.valid(boxes,boxes.size()) else []
+	# A restored circuit default is represented by the absence of an override.
+	setups.clear()
 	for course: String in CIRCUITS:
 		for key: String in ["best","best_2026"]:
 			var record: Variant = cfg.get_value(course,key,0.0)

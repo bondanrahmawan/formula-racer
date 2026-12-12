@@ -205,8 +205,9 @@ func check_driving_audio() -> void:
 
 func begin() -> void:
 	race = preload("res://src/race/race.tscn").instantiate()
-	root.add_child(race)
+	race.profile.file = "user://race_options_disposable_%d.cfg" % Time.get_ticks_usec()
 	race.profile.persist = false
+	root.add_child(race)
 	race.profile.options = Profile.DEFAULTS.duplicate()
 	race.profile.keys = Profile.KEYS.duplicate()
 	race.profile.pads = Profile.PADS.duplicate()
@@ -228,7 +229,7 @@ func begin() -> void:
 	check(race.profile.options.laps==3,"races default to three laps")
 	race.menu.step_option("laps")
 	check(race.profile.options.laps==5,"the lap setting cycles to the next choice")
-	check(race.menu.column.get_children().any(func(item: Node) -> bool: return item is Button and item.text.begins_with("Quick Race   ·   5 laps")),"the home page shows the chosen lap count")
+	check(quick_race_summary().contains("5 laps"),"the home page shows the chosen lap count")
 	while race.profile.options.laps!=1:
 		race.menu.step_option("laps")
 	check(race.profile.options.qualifying==false,"qualifying is off by default")
@@ -257,6 +258,11 @@ func begin() -> void:
 	race.toggle_camera()
 	check(race.profile.options.camera==0 and race.camera.global_position.distance_to(race.cars[0].global_position)>5,"pressing it again returns to the chase view")
 	physics_frame.connect(step)
+
+func quick_race_summary() -> String:
+	for item in race.menu.column.find_children("*","Label",true,false):
+		if item.get_meta("key","")=="quick_summary": return item.text
+	return ""
 
 func axes(steer: float, gas: float, brake: float) -> void:
 	for pair in [[JOY_AXIS_LEFT_X,steer],[JOY_AXIS_TRIGGER_RIGHT,gas],[JOY_AXIS_TRIGGER_LEFT,brake]]:
@@ -362,7 +368,7 @@ func step() -> void:
 			check(race.profile.options.weather==0 and not race.wet,"the weather is dry by default")
 			race.menu.step_option("weather")
 			check(race.profile.options.weather==1 and race.wet,"Weather switches to rain")
-			check(Array(race.menu.captions()).any(func(text: String) -> bool: return text.begins_with("Race options") and text.contains("Rain")),"the main menu shows the rain choice")
+			check(quick_race_summary().contains("Rain"),"the main menu shows the rain choice")
 			print("Planned rival lap at Monza: dry ",snappedf(dry_plan,0.01)," s, wet ",snappedf(race.track.estimate_lap(),0.01)," s")
 			# Monza is mostly straights, where the wet road costs little.
 			check(race.track.estimate_lap()>dry_plan*1.05,"rivals plan slower laps in the rain")

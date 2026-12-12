@@ -17,6 +17,11 @@ const STEP := 2.0
 # Cornering m/s² = CAR_LATERAL + CAR_LATERAL_AERO × speed²; braking likewise.
 const CarModel := preload("res://src/car/car.gd")
 const CarSetup := preload("res://src/car/car_setup.gd")
+# The game uses each circuit's script basename as its profile ID.
+var circuit_id: String:
+	get:
+		var course_script: Script = get_script()
+		return course_script.resource_path.get_file().get_basename()
 const CAR_LATERAL := 17.2
 const CAR_LATERAL_AERO := 0.0027
 const CAR_BRAKING := 16.0
@@ -62,9 +67,6 @@ var air_density := 1.0
 var top_speed := CAR_TOP_SPEED
 # The setup the plans are made for (car_setup.gd): the limits above are the base setup's, and
 # a setup scales the downforce, the air drag, the top speed the gearing allows and the braking.
-# setup_wing and setup_gearing are the circuit's usual setup, which the rivals run.
-var setup_wing := CarSetup.BASE_WING
-var setup_gearing := CarSetup.STANDARD
 var car_setup := CarSetup.base()
 var downforce_scale := 1.0
 var drag_scale := 1.0
@@ -418,7 +420,7 @@ func set_air(celsius: float, wind_velocity: Vector3) -> void:
 
 # The circuit's usual setup: the one the rivals run.
 func default_setup() -> Dictionary:
-	return CarSetup.make(setup_wing,setup_gearing,CarSetup.USUAL_BALANCE)
+	return CarSetup.circuit_default(circuit_id)
 
 # Plans from now on are for this setup. The caller plans the speeds again afterwards.
 func set_setup(setup: Dictionary) -> void:

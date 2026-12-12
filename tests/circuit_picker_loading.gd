@@ -16,6 +16,7 @@ func check(ok: bool, message: String) -> void:
 		failures += 1
 
 func run() -> void:
+	root.size = Vector2i(1280,720)
 	var race: Race = preload("res://src/race/race.tscn").instantiate()
 	race.profile = Profile.new()
 	race.profile.file = "user://picker_loading_disposable_%d.cfg" % Time.get_ticks_usec()
@@ -32,6 +33,33 @@ func run() -> void:
 	root.add_child(race)
 	race.menu.open("circuits","circuit")
 	var previous_disable_3d := root.disable_3d
+	for frame in range(6): await process_frame
+	var original_track := race.track.get_instance_id()
+	var miami := race.menu.find_row("circuit_miami")
+	miami.grab_focus()
+	for frame in range(4): await process_frame
+	var original_scroll := race.menu.scroll.scroll_vertical
+	var escape := InputEventKey.new()
+	escape.keycode = KEY_ESCAPE
+	escape.physical_keycode = KEY_ESCAPE
+	var cancel := InputEventJoypadButton.new()
+	cancel.button_index = JOY_BUTTON_B
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.position = race.circuit_cancel.get_global_rect().get_center()
+	click.global_position = click.position
+	for event in [escape,cancel,click]:
+		miami.pressed.emit()
+		check(race.circuit_loading and race.circuit_cancel.is_visible_in_tree(),"the loading screen offers cancellation")
+		event.pressed = true
+		root.push_input(event)
+		event.pressed = false
+		root.push_input(event)
+		for frame in range(4): await process_frame
+		check(not race.circuit_loading and race.track.get_instance_id()==original_track and race.profile.circuit=="monza",
+			"Back cancels without changing the loaded track or selection")
+		check(root.gui_get_focus_owner()==miami and race.menu.focused_circuit=="miami" and race.menu.scroll.scroll_vertical==original_scroll,
+			"cancel restores the preview and scroll at the end of the grid")
 	race.menu.requested.emit("circuit_spa")
 	await process_frame
 	await process_frame

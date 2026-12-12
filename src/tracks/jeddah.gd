@@ -81,8 +81,6 @@ func build_layout() -> void:
 	city_tint = Color("#8d8f94")
 	# Typical air temperature at the evening race, in °C.
 	usual_temp_c = 27.0
-	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
-	setup_wing = 1
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	# Real Formula 1 sectors: Sector 1 ends exiting the banked Turn 13 hairpin onto the return
 	# sweeps, Sector 2 ends approaching the high-speed Turn 22/23 chicane.

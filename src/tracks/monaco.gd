@@ -79,8 +79,6 @@ func build_layout() -> void:
 	city_tint = Color("#d2c3ad")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 22.0
-	# The usual setup (car_setup.gd), which the rivals run: the fastest the speed plan finds here.
-	setup_wing = 9
 	set_road_width(HALF)
 	# The town climbs the steep hillside behind the harbour, so the ground keeps rising.
 	hillside_rise = 200.0
