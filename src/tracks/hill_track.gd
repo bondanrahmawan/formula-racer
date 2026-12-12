@@ -113,28 +113,48 @@ func build_ground() -> void:
 		var z_end := mini(cz+chunk_cells,hill_rows-1)
 		for cx in range(0,hill_columns-1,chunk_cells):
 			var x_end := mini(cx+chunk_cells,hill_columns-1)
+			if rolling_terrain:
+				var width := x_end-cx+1
+				var vertices := PackedVector3Array()
+				var normals := PackedVector3Array()
+				var indices := PackedInt32Array()
+				vertices.resize(width*(z_end-cz+1))
+				normals.resize(vertices.size())
+				indices.resize((x_end-cx)*(z_end-cz)*6)
+				for z in range(cz,z_end+1):
+					for x in range(cx,x_end+1):
+						var k := (z-cz)*width+x-cx
+						vertices[k] = hill_vertex(x,z)
+						normals[k] = grid_normals[z*hill_columns+x]
+				var k := 0
+				for z in range(cz,z_end):
+					for x in range(cx,x_end):
+						var a := (z-cz)*width+x-cx
+						indices[k] = a
+						indices[k+1] = a+1
+						indices[k+2] = a+width
+						indices[k+3] = a+1
+						indices[k+4] = a+width+1
+						indices[k+5] = a+width
+						k += 6
+				var arrays := []
+				arrays.resize(Mesh.ARRAY_MAX)
+				arrays[Mesh.ARRAY_VERTEX] = vertices
+				arrays[Mesh.ARRAY_NORMAL] = normals
+				arrays[Mesh.ARRAY_INDEX] = indices
+				var ground_mesh := ArrayMesh.new()
+				ground_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+				ground_mesh.surface_set_material(0,grass_mat)
+				var item := MeshInstance3D.new()
+				item.mesh = ground_mesh
+				ground_meshes.add_child(item)
+				continue
 			var terrain := SurfaceTool.new()
 			terrain.begin(Mesh.PRIMITIVE_TRIANGLES)
 			terrain.set_material(grass_mat)
 			for z in range(cz,z_end):
 				for x in range(cx,x_end):
-					if rolling_terrain:
-						var va := hill_vertex(x,z)
-						var vb := hill_vertex(x+1,z)
-						var vc := hill_vertex(x,z+1)
-						var vd := hill_vertex(x+1,z+1)
-						var na := grid_normals[z*hill_columns+x]
-						var nb := grid_normals[z*hill_columns+x+1]
-						var nc := grid_normals[(z+1)*hill_columns+x]
-						var nd := grid_normals[(z+1)*hill_columns+x+1]
-						terrain.set_normal(na); terrain.add_vertex(va)
-						terrain.set_normal(nb); terrain.add_vertex(vb)
-						terrain.set_normal(nc); terrain.add_vertex(vc)
-						terrain.set_normal(nb); terrain.add_vertex(vb)
-						terrain.set_normal(nd); terrain.add_vertex(vd)
-						terrain.set_normal(nc); terrain.add_vertex(vc)
-					else:
-						add_quad(terrain,hill_vertex(x,z),hill_vertex(x+1,z),hill_vertex(x,z+1),hill_vertex(x+1,z+1))
+					add_quad(terrain,hill_vertex(x,z),hill_vertex(x+1,z),hill_vertex(x,z+1),hill_vertex(x+1,z+1))
 			add_ground_mesh(terrain)
 	build_skirt()
 	build_embankment_reaches()

@@ -25,6 +25,9 @@ var estimate := 0.0
 var start_fuel := 0.0
 # Per circuit: [id, estimate a lap, flying lap's fuel].
 var results := []
+# Whether the HUD warned of low fuel during the race, and what it said with the tank dry.
+var warned := false
+var dry_note := ""
 
 func _initialize() -> void:
 	begin.call_deferred()
@@ -79,6 +82,8 @@ func next_circuit() -> void:
 	used_before = car.fuel_used
 	lap_seen = race.clocks[0].lap
 	ticks = 0
+	warned = false
+	dry_note = ""
 	check(car.power_unit!=null and car.active_aero,"%s every car is a hybrid with active aero" % circuits[index])
 	print("== %s  %.0f m, estimate %.2f kg a lap, start fuel %.2f kg" % [circuits[index],race.track.length_m,estimate,start_fuel])
 
@@ -92,6 +97,12 @@ func step() -> void:
 	axis(JOY_AXIS_TRIGGER_LEFT,command.z)
 	Input.flush_buffered_events()
 	var clock = race.clocks[0]
+	if race.fuel_warning(car,clock)==" · LOW": warned = true
+	if ticks==600:
+		var kept := car.fuel
+		car.fuel = 0.0
+		dry_note = race.fuel_warning(car,clock)
+		car.fuel = kept
 	if clock.lap!=lap_seen:
 		lap_seen = clock.lap
 		if clock.lap>=2:
@@ -113,9 +124,11 @@ func report(car: Car) -> void:
 	if lap_used.size()<LAPS: return
 	var flying: float = lap_used[-1]
 	results.append([id,estimate,flying])
-	check(estimate*1.02>=flying,"%s the estimate with the race's margin covers a flying lap (%.2f against %.2f kg)" % [id,estimate*1.02,flying])
+	check(estimate*1.02>=flying,"%s the estimate within 2%% covers a flying lap (%.2f against %.2f kg)" % [id,estimate*1.02,flying])
 	check(estimate<=flying*MOST_OVER,"%s the estimate loads at most %d%% more than a flying lap burns" % [id,roundi((MOST_OVER-1.0)*100.0)])
 	check(car.fuel>0.0,"%s the car finishes with fuel left (%.2f kg)" % [id,car.fuel])
+	check(not warned,"%s the HUD never warns of low fuel on a clean race" % id)
+	check(dry_note==" · OUT","%s the HUD says the tank is dry when it is" % id)
 
 func finish() -> void:
 	if results.size()>=2:

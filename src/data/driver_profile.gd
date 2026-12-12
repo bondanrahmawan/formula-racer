@@ -1,5 +1,7 @@
 extends RefCounted
 
+signal save_completed(generation: int, kind: String, ok: bool)
+
 const Teams := preload("res://src/data/team_grid.gd")
 const FILE := "user://driver.cfg"
 const Tyres := preload("res://src/car/tyres.gd")
@@ -42,7 +44,16 @@ var best: float:
 var last_race: String:
 	get: return race_results.get(circuit,"")
 	set(value): race_results[circuit] = value
-var save_error := false
+var save_error: bool:
+	get: return driver_save_error or telemetry_save_error
+var driver_save_error: bool:
+	get: return _failed_saves.has("driver")
+var telemetry_save_error: bool:
+	get: return _failed_saves.has("telemetry")
+var driver_save_pending: bool:
+	get: return _save_pending("driver")
+var telemetry_save_pending: bool:
+	get: return _save_pending("telemetry")
 const PLAYER_RACE_HISTORY_LIMIT := 20
 var player_race_history: Array[Dictionary] = []
 var player_race_totals := empty_player_race_totals()
@@ -87,6 +98,9 @@ var best_traces := {}
 # file of its own beside the profile.
 const Telemetry := preload("res://src/race/telemetry.gd")
 var best_telemetry := {}
+var _telemetry_laps := {}
+const TELEMETRY_LAP_ID := "_lap_id"
+const NO_LAP_TELEMETRY := "-"
 var school_best := {}
 # Per circuit: the driver's car setup (car_setup.gd); a circuit not here uses its usual setup.
 var setups := {}
@@ -94,47 +108,118 @@ var setups := {}
 var file := FILE
 # Tests turn this off so they never overwrite the player's saved settings and records.
 var persist := true
-var driver_file_verified := false
 var _binding_cache := {}
 var _io_mutex := Mutex.new()
-var _pending_tasks: Array[int] = []
+var _io_task := -1
+var _writer_draining := false
+var _save_queue: Array[Dictionary] = []
+var _save_results: Array[Dictionary] = []
+var _save_generation := 0
+var _last_queued := {}
+var _last_completed := {}
+var _failed_saves := {}
 
 const PAD_NAMES := {JOY_BUTTON_RIGHT_STICK:"Right stick click",JOY_BUTTON_A:"A",JOY_BUTTON_B:"B",JOY_BUTTON_X:"X",JOY_BUTTON_Y:"Y",JOY_BUTTON_LEFT_SHOULDER:"Left bumper",JOY_BUTTON_LEFT_STICK:"Left stick click",JOY_BUTTON_DPAD_UP:"D-pad ↑",JOY_BUTTON_DPAD_DOWN:"D-pad ↓",JOY_BUTTON_DPAD_LEFT:"D-pad ←",JOY_BUTTON_DPAD_RIGHT:"D-pad →",JOY_BUTTON_RIGHT_SHOULDER:"Right bumper",100:"Left stick ←",101:"Left stick →",109:"Left trigger",111:"Right trigger"}
 
-func _reap_completed_io() -> void:
-	if _pending_tasks.is_empty(): return
-	var still_running: Array[int] = []
-	for id in _pending_tasks:
-		if WorkerThreadPool.is_task_completed(id):
-			WorkerThreadPool.wait_for_task_completion(id)
-		else:
-			still_running.append(id)
-	_pending_tasks = still_running
+func _save_pending(kind: String) -> bool:
+	return _last_queued.get(kind,0)>_last_completed.get(kind,0)
+
+func _save_request(kind: String, path: String, payload: Variant, requires := {}) -> Dictionary:
+	_save_generation += 1
+	_last_queued[kind] = _save_generation
+	return {"generation":_save_generation,"kind":kind,"path":ProjectSettings.globalize_path(path),
+		"payload":payload,"requires":requires}
+
+func _enqueue_save(kind: String, path: String, payload: Variant, requires := {}) -> int:
+	var request := _save_request(kind,path,payload,requires)
+	_io_mutex.lock()
+	_save_queue.append(request)
+	var restart := not _writer_draining
+	_io_mutex.unlock()
+	if restart:
+		if _io_task>=0:
+			# The previous drain has left its queue loop and cannot take the new request.
+			WorkerThreadPool.wait_for_task_completion(_io_task)
+		_writer_draining = true
+		_io_task = WorkerThreadPool.add_task(_drain_saves)
+	return request.generation
+
+func _drain_saves() -> void:
+	while true:
+		_io_mutex.lock()
+		if _save_queue.is_empty():
+			_writer_draining = false
+			_io_mutex.unlock()
+			return
+		var request: Dictionary = _save_queue.pop_front()
+		_io_mutex.unlock()
+		var ok := _write_save(request)
+		var completed := {"generation":request.generation,"kind":request.kind,"path":request.path,"requires":request.requires}
+		_io_mutex.lock()
+		_save_results.append({"request":completed,"ok":ok})
+		_io_mutex.unlock()
+
+func _finish_save(request: Dictionary, ok: bool) -> void:
+	var kind: String = request.kind
+	_last_completed[kind] = request.generation
+	if ok:
+		_failed_saves.erase(kind)
+	else:
+		_failed_saves[kind] = {"path":request.path,"requires":request.requires}
+	save_completed.emit(request.generation,kind,ok)
+
+func _collect_save_results(wait: bool) -> void:
+	if _io_task<0: return
+	if wait or WorkerThreadPool.is_task_completed(_io_task):
+		WorkerThreadPool.wait_for_task_completion(_io_task)
+		_io_task = -1
+	_io_mutex.lock()
+	var results := _save_results
+	_save_results = []
+	_io_mutex.unlock()
+	for result in results:
+		_finish_save(result.request,result.ok)
+
+func poll_io() -> void:
+	_collect_save_results(false)
 
 func flush_io() -> void:
-	for id in _pending_tasks:
-		WorkerThreadPool.wait_for_task_completion(id)
-	_pending_tasks.clear()
+	while _io_task>=0:
+		_collect_save_results(true)
+
+func retry_failed_io() -> void:
+	if not persist: return
+	for kind: String in ["driver","telemetry"]:
+		if _failed_saves.has(kind) and not _save_pending(kind):
+			var request: Dictionary = _failed_saves[kind]
+			var path := file if kind=="driver" else telemetry_file()
+			if request.path!=ProjectSettings.globalize_path(path):
+				_failed_saves.erase(kind)
+			elif kind=="driver":
+				save_driver_async()
+			else:
+				# A newer lap can supersede the failed snapshot before Retry is pressed.
+				var record_id: String = request.requires.get("record_id","")
+				_enqueue_save(kind,path,_telemetry_snapshot(),_telemetry_requirement(record_id))
 
 func invalidate_binding_cache() -> void:
 	_binding_cache.clear()
 
 func load_driver() -> void:
 	flush_io()
+	_failed_saves.clear()
 	_binding_cache.clear()
 	player_race_history.clear()
 	player_race_totals = empty_player_race_totals()
 	player_circuit_totals.clear()
 	_committed_player_race_sequence = 0
 	_issued_player_race_sequence = 0
-	driver_file_verified = false
-	var cfg := ConfigFile.new()
-	if cfg.load(file)!=OK:
-		cfg = ConfigFile.new()
-		if cfg.load(file+".bak")!=OK:
+	_telemetry_laps.clear()
+	var cfg := _parse_driver(_read_bytes(file))
+	if cfg==null:
+		cfg = _parse_driver(_read_bytes(file+".bak"))
+		if cfg==null:
 			return
-	else:
-		driver_file_verified = true
 	_load_player_races(cfg)
 	for key in DEFAULTS:
 		var value: Variant = cfg.get_value("settings",key,DEFAULTS[key])
@@ -249,7 +334,10 @@ func load_driver() -> void:
 		for key: String in ["best","best_2026"]:
 			var record: Variant = cfg.get_value(course,key,0.0)
 			if (typeof(record)==TYPE_FLOAT or typeof(record)==TYPE_INT) and is_finite(float(record)) and float(record)>0:
-				best_laps[course if key=="best" else course+HYBRID_RECORDS] = float(record)
+				var record_id := course if key=="best" else course+HYBRID_RECORDS
+				best_laps[record_id] = float(record)
+				var lap_id: Variant = cfg.get_value(course,"telemetry_lap" if key=="best" else "telemetry_lap_2026","")
+				if lap_id is String and not lap_id.is_empty(): _telemetry_laps[record_id] = lap_id
 		var last: Variant = cfg.get_value(course,"last_race","")
 		if last is String:
 			race_results[course] = last.left(90)
@@ -263,48 +351,78 @@ func load_driver() -> void:
 			school_best[course] = [float(school[0]),float(school[1]),float(school[2])]
 		var setup := CarSetup.checked(cfg.get_value(course,"setup",{}),{})
 		if not setup.is_empty(): setups[course] = setup
-	load_telemetry()
+	load_telemetry(true)
 
 func telemetry_file() -> String:
 	return file.get_basename()+"_telemetry.bin"
 
-func load_telemetry() -> void:
+func load_telemetry(match_lap := false) -> void:
 	best_telemetry.clear()
-	var stored := FileAccess.open(telemetry_file(),FileAccess.READ)
-	if stored==null: return
-	var data: Variant = stored.get_var()
-	if not data is Dictionary: return
+	var path := telemetry_file()
+	var data: Variant = _parse_telemetry(_read_bytes(path))
+	var backup: Variant = null
+	var tried_backup := data==null or not match_lap
+	if data==null:
+		data = _parse_telemetry(_read_bytes(path+".bak"))
+		if data==null: return
+	# A recovered profile may be from the generation that the telemetry backup matches.
 	for course: String in CIRCUITS:
 		if course=="mexico" and not best_traces.has(course): continue
-		if Telemetry.valid(data.get(course)): best_telemetry[course] = data[course]
-		if Telemetry.valid(data.get(course+HYBRID_RECORDS)): best_telemetry[course+HYBRID_RECORDS] = data[course+HYBRID_RECORDS]
+		for record_id: String in [course,course+HYBRID_RECORDS]:
+			var lap_id: String = _telemetry_laps.get(record_id,"")
+			if match_lap and lap_id==NO_LAP_TELEMETRY: continue
+			var lap: Variant = data.get(record_id)
+			var found := _telemetry_matches(lap,lap_id,match_lap)
+			if not found and match_lap and (not lap_id.is_empty() or lap is Dictionary):
+				if not tried_backup:
+					backup = _parse_telemetry(_read_bytes(path+".bak"))
+					tried_backup = true
+				if backup is Dictionary:
+					lap = backup.get(record_id)
+					found = _telemetry_matches(lap,lap_id,true)
+			if found:
+				lap.erase(TELEMETRY_LAP_ID)
+				best_telemetry[record_id] = lap
+
+static func _telemetry_matches(lap: Variant, lap_id: String, match_lap: bool) -> bool:
+	return lap is Dictionary and (not match_lap or lap.get(TELEMETRY_LAP_ID,"")==lap_id) and Telemetry.valid(lap)
+
+func _telemetry_snapshot() -> Dictionary:
+	var snapshot := best_telemetry.duplicate(true)
+	for record_id: String in _telemetry_laps:
+		if snapshot.has(record_id): snapshot[record_id][TELEMETRY_LAP_ID] = _telemetry_laps[record_id]
+	return snapshot
+
+func _telemetry_requirement(record_id: String) -> Dictionary:
+	if not _telemetry_laps.has(record_id): return {}
+	var course := record_id.trim_suffix(HYBRID_RECORDS)
+	return {"path":ProjectSettings.globalize_path(file),"circuit":course,"record_id":record_id,
+		"key":"telemetry_lap" if record_id==course else "telemetry_lap_2026","lap":_telemetry_laps[record_id]}
+
+func save_personal_best_async(data: Dictionary) -> int:
+	var record_id := record_key(circuit)
+	if data.is_empty():
+		_telemetry_laps[record_id] = NO_LAP_TELEMETRY
+		best_telemetry.erase(record_id)
+		return save_driver_async()
+	best_telemetry[record_id] = data.duplicate(true)
+	if not persist: return 0
+	_telemetry_laps[record_id] = Crypto.new().generate_random_bytes(16).hex_encode()
+	save_driver_async()
+	return _enqueue_save("telemetry",telemetry_file(),_telemetry_snapshot(),_telemetry_requirement(record_id))
 
 # Writes every circuit's personal-best telemetry. Returns false when the file could not be written.
 func save_telemetry() -> bool:
 	if not persist: return true
 	flush_io()
-	return _write_telemetry_snapshot(telemetry_file(),best_telemetry)
+	var request := _save_request("telemetry",telemetry_file(),_telemetry_snapshot())
+	var ok := _write_save(request)
+	_finish_save(request,ok)
+	return ok
 
-func save_telemetry_async() -> void:
-	if not persist: return
-	_reap_completed_io()
-	var path := telemetry_file()
-	var snapshot := best_telemetry.duplicate(true)
-	var id := WorkerThreadPool.add_task(func() -> void:
-		_io_mutex.lock()
-		_write_telemetry_snapshot(path,snapshot)
-		_io_mutex.unlock()
-	)
-	_pending_tasks.append(id)
-
-static func _write_telemetry_snapshot(path: String, snapshot: Dictionary) -> bool:
-	var stored := FileAccess.open(path+".new",FileAccess.WRITE)
-	if stored==null: return false
-	stored.store_var(snapshot)
-	stored.close()
-	var absolute := ProjectSettings.globalize_path(path)
-	if FileAccess.file_exists(path) and DirAccess.remove_absolute(absolute)!=OK: return false
-	return DirAccess.rename_absolute(absolute+".new",absolute)==OK
+func save_telemetry_async() -> int:
+	if not persist: return 0
+	return _enqueue_save("telemetry",telemetry_file(),_telemetry_snapshot())
 
 static func empty_player_race_totals() -> Dictionary:
 	return {"recorded":0,"wins":0,"podiums":0,"dnf":0,"best_finish":0}
@@ -486,49 +604,89 @@ func _build_driver_config() -> ConfigFile:
 		if best_laps.has(course+HYBRID_RECORDS): cfg.set_value(course,"best_2026",best_laps[course+HYBRID_RECORDS])
 		if best_traces.has(course): cfg.set_value(course,"trace",best_traces[course])
 		if best_traces.has(course+HYBRID_RECORDS): cfg.set_value(course,"trace_2026",best_traces[course+HYBRID_RECORDS])
+		if _telemetry_laps.has(course): cfg.set_value(course,"telemetry_lap",_telemetry_laps[course])
+		if _telemetry_laps.has(course+HYBRID_RECORDS): cfg.set_value(course,"telemetry_lap_2026",_telemetry_laps[course+HYBRID_RECORDS])
 		if school_best.has(course): cfg.set_value(course,"school",school_best[course])
 		if setups.has(course): cfg.set_value(course,"setup",setups[course])
 	return cfg
 
-static func _write_driver_bytes(target_file: String, bytes: PackedByteArray, verified: bool) -> bool:
-	var out := FileAccess.open(target_file+".new",FileAccess.WRITE)
+const DRIVER_HEADER := "; Formula Racer driver profile\n"
+const DRIVER_FOOTER := "; End of driver profile\n"
+
+func _driver_snapshot() -> PackedByteArray:
+	return (DRIVER_HEADER+_build_driver_config().encode_to_text()+DRIVER_FOOTER).to_utf8_buffer()
+
+static func _read_bytes(path: String) -> PackedByteArray:
+	if not FileAccess.file_exists(path): return PackedByteArray()
+	return FileAccess.get_file_as_bytes(path)
+
+static func _parse_driver(bytes: PackedByteArray) -> ConfigFile:
+	if bytes.is_empty(): return null
+	var contents := bytes.get_string_from_utf8()
+	if contents.begins_with(DRIVER_HEADER) and not contents.ends_with(DRIVER_FOOTER):
+		return null
+	var cfg := ConfigFile.new()
+	return cfg if cfg.parse(contents)==OK and not cfg.get_sections().is_empty() else null
+
+static func _parse_telemetry(bytes: PackedByteArray) -> Variant:
+	# FileAccess.store_var() prefixes the serialized Variant with its byte length.
+	if bytes.size()<8 or bytes.decode_u32(0)!=bytes.size()-4: return null
+	var data: Variant = bytes_to_var(bytes.slice(4))
+	return data if data is Dictionary else null
+
+static func _write_stage(path: String, bytes: PackedByteArray) -> bool:
+	var out := FileAccess.open(path,FileAccess.WRITE)
 	if out==null: return false
-	out.store_buffer(bytes)
+	var stored := out.store_buffer(bytes)
+	out.flush()
 	out.close()
-	var path := ProjectSettings.globalize_path(target_file)
-	if FileAccess.file_exists(target_file):
-		var should_backup := verified
-		if not should_backup:
-			var old := ConfigFile.new()
-			should_backup = old.load(target_file)==OK
-		if should_backup:
-			if DirAccess.copy_absolute(path,path+".bak")!=OK:
-				return false
-		if DirAccess.remove_absolute(path)!=OK:
-			return false
-	return DirAccess.rename_absolute(path+".new",path)==OK
+	return stored and _read_bytes(path)==bytes
+
+func _write_save(request: Dictionary) -> bool:
+	var bytes: PackedByteArray
+	var parse: Callable
+	if request.kind=="driver":
+		bytes = request.payload
+		parse = _parse_driver
+	else:
+		var requires: Dictionary = request.requires
+		if not requires.is_empty():
+			# Keep the previous lap available if the profile half of this save failed.
+			var cfg := _parse_driver(_read_bytes(requires.path))
+			if cfg==null or cfg.get_value(requires.circuit,requires.key,"")!=requires.lap: return false
+		var payload := var_to_bytes(request.payload)
+		bytes.resize(4)
+		bytes.encode_u32(0,payload.size())
+		bytes.append_array(payload)
+		parse = _parse_telemetry
+	var path: String = request.path
+	var stage := path+".new"
+	if parse.call(bytes)==null or not _write_stage(stage,bytes): return false
+	if FileAccess.file_exists(path):
+		var current := FileAccess.open(path,FileAccess.READ)
+		if current==null: return false
+		var size := current.get_length()
+		var previous := current.get_buffer(size)
+		current.close()
+		if previous.size()!=size: return false
+		# Godot can remove an existing destination before renaming it on Windows.
+		# Only replace the backup while the verified primary is still in place.
+		if parse.call(previous)!=null:
+			var backup := path+".bak"
+			if not _write_stage(backup+".new",previous): return false
+			if DirAccess.rename_absolute(backup+".new",backup)!=OK: return false
+	# If the primary was invalid, leave any previously verified backup intact.
+	return DirAccess.rename_absolute(stage,path)==OK
 
 func save_driver() -> void:
 	if not persist: return
 	flush_io()
-	var bytes := _build_driver_config().encode_to_text().to_utf8_buffer()
-	var ok := _write_driver_bytes(file,bytes,driver_file_verified)
-	save_error = not ok
-	if ok: driver_file_verified = true
+	var request := _save_request("driver",file,_driver_snapshot())
+	_finish_save(request,_write_save(request))
 
-func save_driver_async() -> void:
-	if not persist: return
-	_reap_completed_io()
-	var target_file := file
-	var bytes := _build_driver_config().encode_to_text().to_utf8_buffer()
-	var verified := driver_file_verified
-	var id := WorkerThreadPool.add_task(func() -> void:
-		_io_mutex.lock()
-		var ok := _write_driver_bytes(target_file,bytes,verified)
-		if ok: driver_file_verified = true
-		_io_mutex.unlock()
-	)
-	_pending_tasks.append(id)
+func save_driver_async() -> int:
+	if not persist: return 0
+	return _enqueue_save("driver",file,_driver_snapshot())
 
 func allowed(group: String, code: int) -> bool:
 	if group=="keys":

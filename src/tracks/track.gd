@@ -171,6 +171,7 @@ var night := false
 # Cloud shadows over the ground and road: how much they darken it, and their drift in m/s.
 var cloud_shadow := 0.0
 var cloud_drift := Vector2(1.5,0.6)
+var defer_build := false
 
 # Sets how much cloud shadows darken the ground and road: none under an overcast sky or at night.
 func set_cloud_shadow(amount: float) -> void:
@@ -194,18 +195,32 @@ func _ready() -> void:
 	add_child(road_meshes)
 	tree_material.shader = TREE_SHADER
 	tree_material.set_shader_parameter("wet",wet)
+	if not defer_build:
+		for step: Callable in build_steps().values(): step.call()
+
+# The circuit picker uses these same steps, with a frame between them.
+func build_steps() -> Dictionary[String, Callable]:
+	return {
+		"Preparing the layout": _build_layout_inputs,
+		"Planning the racing line": _build_track_line,
+		"Building terrain": build_ground,
+		"Building the road": build_road,
+		"Placing barriers": build_barriers,
+		"Building trackside scenery": build_scenery,
+		"Preparing scenery for rendering": batch_scenery,
+	}
+
+func _build_layout_inputs() -> void:
 	build_layout()
 	bucket_road()
 	set_air(usual_temp_c,Vector3.ZERO)
 	build_bank_into()
 	build_elevation()
 	build_curb_reference()
+
+func _build_track_line() -> void:
 	build_racing_line()
 	plan_speeds(0.82,0.75)
-	build_road()
-	build_barriers()
-	build_scenery()
-	batch_scenery()
 
 # Each circuit builds its own centreline, headings and lap length.
 func build_layout() -> void:
@@ -243,11 +258,25 @@ func build_racing_line() -> void:
 	var cz := PackedFloat32Array()
 	var nx := PackedFloat32Array()
 	var nz := PackedFloat32Array()
+	# Keep each displaced coordinate and its offset in double precision. The right-hand
+	# neighbour's centre and offset are still added separately, in the original order.
+	var point_x := PackedFloat64Array()
+	var point_z := PackedFloat64Array()
+	var offset_x := PackedFloat64Array()
+	var offset_z := PackedFloat64Array()
+	point_x.resize(n)
+	point_z.resize(n)
+	offset_x.resize(n)
+	offset_z.resize(n)
 	for i in range(n):
 		cx.append(centres[i].x)
 		cz.append(centres[i].z)
 		nx.append(cos(headings[i]))
 		nz.append(sin(headings[i]))
+		offset_x[i] = nx[i]*0.0
+		offset_z[i] = nz[i]*0.0
+		point_x[i] = cx[i]+offset_x[i]
+		point_z[i] = cz[i]+offset_z[i]
 	line.resize(n)
 	line.fill(0.0)
 	for pass_setting: Vector2i in [Vector2i(25,50),Vector2i(12,50),Vector2i(5,50),Vector2i(2,30)]:
@@ -256,14 +285,27 @@ func build_racing_line() -> void:
 			for i in range(n):
 				var a := posmod(i-k,n)
 				var b := (i+k)%n
-				var mx := (cx[a]+nx[a]*line[a]+cx[b]+nx[b]*line[b])*0.5
-				var mz := (cz[a]+nz[a]*line[a]+cz[b]+nz[b]*line[b])*0.5
+				var mx := (point_x[a]+cx[b]+offset_x[b])*0.5
+				var mz := (point_z[a]+cz[b]+offset_z[b])*0.5
 				var a2 := posmod(i-2*k,n)
 				var b2 := (i+2*k)%n
-				mx = (mx*8.0-(cx[a2]+nx[a2]*line[a2]+cx[b2]+nx[b2]*line[b2]))/6.0
-				mz = (mz*8.0-(cz[a2]+nz[a2]*line[a2]+cz[b2]+nz[b2]*line[b2]))/6.0
-				var target := (mx-cx[i])*nx[i]+(mz-cz[i])*nz[i]
-				line[i] = clampf(line[i]+(target-line[i])*0.7,-line_limit,line_limit)
+				mx = (mx*8.0-(point_x[a2]+cx[b2]+offset_x[b2]))/6.0
+				mz = (mz*8.0-(point_z[a2]+cz[b2]+offset_z[b2]))/6.0
+				var x := cx[i]
+				var z := cz[i]
+				var normal_x := nx[i]
+				var normal_z := nz[i]
+				var target := (mx-x)*normal_x+(mz-z)*normal_z
+				var offset := line[i]
+				line[i] = clampf(offset+(target-offset)*0.7,-line_limit,line_limit)
+				# Later stations in this sweep see this station's rounded Float32 offset.
+				var rounded := line[i]
+				var dx := normal_x*rounded
+				var dz := normal_z*rounded
+				offset_x[i] = dx
+				offset_z[i] = dz
+				point_x[i] = x+dx
+				point_z[i] = z+dz
 	var shape := line_shape(line)
 	line_curvature = shape[0]
 	line_length = shape[1]
@@ -271,16 +313,20 @@ func build_racing_line() -> void:
 # Curvature (1/m) and length (m) of each step of a line given as offsets from the centreline.
 func line_shape(offsets: PackedFloat32Array) -> Array[PackedFloat32Array]:
 	var n := offsets.size()
+	var points := PackedVector3Array()
 	var curvature := PackedFloat32Array()
 	var lengths := PackedFloat32Array()
+	points.resize(n)
 	curvature.resize(n)
 	lengths.resize(n)
 	for i in range(n):
-		var before := offset_point(posmod(i-3,n),offsets)
-		var here := offset_point(i,offsets)
-		var after := offset_point((i+3)%n,offsets)
+		points[i] = offset_point(i,offsets)
+	for i in range(n):
+		var before := points[posmod(i-3,n)]
+		var here := points[i]
+		var after := points[(i+3)%n]
 		curvature[i] = 1.0/bend_radius(before,here,after)
-		lengths[i] = here.distance_to(offset_point((i+1)%n,offsets))
+		lengths[i] = here.distance_to(points[(i+1)%n])
 	return [curvature,lengths]
 
 # A driver's own line: the racing line using this share of the road's width, with every
@@ -967,16 +1013,20 @@ func lateral_limit(speed: float, grip: float, bank := 0.0, curvature := 0.0, tai
 	var load := dip_load(speed,curvature)
 	if bank==0.0: return grip*CAR_LATERAL*load+aero
 	var friction := grip*CAR_LATERAL/GRAVITY
-	return ((grip*CAR_LATERAL*cos(bank)+GRAVITY*sin(bank))*load+aero)/maxf(cos(bank)-friction*sin(bank),0.3)
+	var bank_cos := cos(bank)
+	var bank_sin := sin(bank)
+	return ((grip*CAR_LATERAL*bank_cos+GRAVITY*bank_sin)*load+aero)/maxf(bank_cos-friction*bank_sin,0.3)
 
 # Highest speed in m/s for a bend of this curvature (1/m), at most the circuit's top speed.
 # Over a crest it is also the speed that keeps CREST_LOAD of the car's weight on the tyres.
 # tail_wind is the wind along the direction of travel, and top the top speed there.
 func corner_limit(bend: float, grip: float, bank := 0.0, curvature := 0.0, tail_wind := 0.0, top := -1.0) -> float:
 	var friction := grip*CAR_LATERAL/GRAVITY
-	var need := bend*maxf(cos(bank)-friction*sin(bank),0.3)-curvature*(friction*cos(bank)+sin(bank))
+	var bank_cos := cos(bank)
+	var bank_sin := sin(bank)
+	var need := bend*maxf(bank_cos-friction*bank_sin,0.3)-curvature*(friction*bank_cos+bank_sin)
 	var limit := top if top>0.0 else top_speed
-	limit = minf(limit,balance_speed(need,grip*CAR_LATERAL*cos(bank)+GRAVITY*sin(bank),grip*CAR_LATERAL_AERO*downforce_scale*air_density,tail_wind))
+	limit = minf(limit,balance_speed(need,grip*CAR_LATERAL*bank_cos+GRAVITY*bank_sin,grip*CAR_LATERAL_AERO*downforce_scale*air_density,tail_wind))
 	limit = minf(limit,balance_speed(-curvature,(1.0-CREST_LOAD)*GRAVITY,CAR_AERO_LOAD*downforce_scale*air_density,tail_wind))
 	return limit
 
@@ -1007,12 +1057,15 @@ func plan_for(curvature: PackedFloat32Array, lengths: PackedFloat32Array, grip: 
 	for i in range(n*2-1,-1,-1):
 		var j := i%n
 		var next := plan[(j+1)%n]
-		var cornering := clampf(next*next*curvature[j]/lateral_limit(next,grip,bank_into[j] if banked else 0.0,dip(j),tail_at(j)),0.0,1.0)
-		var air := maxf(next-tail_at(j),0.0)
-		var decel := braking*brake_keep*(CAR_BRAKING*dip_load(next,dip(j))+CAR_BRAKING_AERO*downforce_scale*air_density*air*air)*sqrt(1.0-cornering*cornering)
+		var next_squared := next*next
+		var vertical_curve := dip(j)
+		var tail_wind := tail_at(j)
+		var cornering := clampf(next_squared*curvature[j]/lateral_limit(next,grip,bank_into[j] if banked else 0.0,vertical_curve,tail_wind),0.0,1.0)
+		var air := maxf(next-tail_wind,0.0)
+		var decel := braking*brake_keep*(CAR_BRAKING*dip_load(next,vertical_curve)+CAR_BRAKING_AERO*downforce_scale*air_density*air*air)*sqrt(1.0-cornering*cornering)
 		# Air drag and an uphill slope help the brakes; a downhill slope works against them.
-		decel = maxf(decel+air_drag(next,tail_at(j))+climb(j),1.0)
-		plan[j] = minf(plan[j],sqrt(next*next+2.0*decel*lengths[j]))
+		decel = maxf(decel+air_drag(next,tail_wind)+climb(j),1.0)
+		plan[j] = minf(plan[j],sqrt(next_squared+2.0*decel*lengths[j]))
 	return plan
 
 # A speed plan for other limits, leaving the rivals' plan in speed_limits unchanged.
@@ -1669,7 +1722,6 @@ func asphalt_color(_s: float) -> Color:
 	return Color("#454953")
 
 func build_road() -> void:
-	build_ground()
 	var chalk := Color("#f2f0d8")
 	var segments := centres.size()-1
 	var runoff_side := -1.0

@@ -66,6 +66,7 @@ func _init(owner, random: RandomNumberGenerator, look: Material) -> void:
 # Plants the woodland into the scenery batch: count is the circuit's old scatter of trees, which
 # sets how much of the ground is wooded; mix weighs the species.
 func plant(count: int, mix: Dictionary) -> void:
+	track.scenery.far_woodland_mesh = stand_in
 	var cover := clampf(count/FULL_COUNT,LEAST_COVER,MOST_COVER)
 	origin = Vector2(track.ground_centre.x-track.ground_size.x*0.5,track.ground_centre.z-track.ground_size.z*0.5)
 	columns = floori(track.ground_size.x/SPACING)

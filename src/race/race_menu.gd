@@ -66,6 +66,10 @@ const OPTIONS := {
 const PARENT_ROW := {"settings":"settings","controls":"remap","circuits":"circuit","teams":"team","setup":"setup","driver":"driver","race_options":"race_options","credits":"credits","school":"school","history":"history","standings":"standings","new_season":"championship"}
 const CREDITS := "Car models, scenery and audio created for Formula Racer. Monza, Spa, Suzuka, Imola, Interlagos, Silverstone, Monaco, Zandvoort, Mexico City, Bahrain, Jeddah, Red Bull Ring, Circuit of the Americas, Hungaroring, Barcelona-Catalunya, Montreal, Albert Park, Las Vegas, Baku, Singapore, Abu Dhabi, Shanghai, Portimão, Sepang and Miami layouts adapted from Tomislav Bacinger’s f1-circuits maps. Spa elevations follow the circuit operator’s published altitude markers. Imola and Portimão elevations and the altitudes of Monza and Silverstone come from EU-DEM, produced using Copernicus data and information funded by the European Union. Zandvoort elevations come from AHN, the Dutch national height model (Rijkswaterstaat and the water boards, CC0), read through PDOK. Interlagos, Mexico City, Bahrain, Albert Park, Baku and Sepang elevations and Suzuka's altitude come from NASA SRTM data. Red Bull Ring elevations come from the Austrian digital terrain model, © offene Daten Österreichs – Digitales Geländemodell (DGM) Österreich, CC BY 4.0, read through the Mapzen terrain tiles. Circuit of the Americas, Las Vegas and Miami elevations come from USGS 3DEP. Hungaroring elevations come from EU-DEM. Barcelona-Catalunya elevations come from the Spanish national terrain model MDT05, © Instituto Geográfico Nacional, CC BY 4.0. Montreal's height comes from the Canadian Digital Elevation Model (Natural Resources Canada, Open Government Licence – Canada), and its shoreline, lakes and buildings from OpenStreetMap, © OpenStreetMap contributors, ODbL. The outline of Albert Park Lake, the buildings of Las Vegas, Baku's coastline and the outlines of its Old City, Maiden Tower and Government House, the buildings and water of Singapore, the buildings, water and pontoons around Yas Marina, the buildings and lakes around the Shanghai International Circuit, the buildings of the Algarve circuit, the buildings, grandstand and start line at Sepang, and the buildings, stadium outlines and motorway ramps around Miami also come from OpenStreetMap. EU-DEM, SRTM and 3DEP were sampled through OpenTopoData."
 var profile: Profile
+var save_notice := HBoxContainer.new()
+var save_notice_text := Label.new()
+var retry_save_button := Button.new()
+var save_notice_state := -1
 var backdrop := ColorRect.new()
 var column := VBoxContainer.new()
 var scroll := ScrollContainer.new()
@@ -337,6 +341,18 @@ func _ready() -> void:
 	var frame := VBoxContainer.new()
 	frame.add_theme_constant_override("separation",10)
 	pane.add_child(frame)
+	# Keep this outside the rebuilt page so save completions never replace a focused text field.
+	frame.add_child(save_notice)
+	save_notice.visible = false
+	save_notice_text.text = "Save failed. Check disk space and folder permissions."
+	save_notice_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	save_notice_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	save_notice_text.add_theme_font_size_override("font_size",16)
+	save_notice_text.add_theme_color_override("font_color",GOLD)
+	save_notice.add_child(save_notice_text)
+	retry_save_button.text = "Retry save"
+	retry_save_button.pressed.connect(func(): profile.retry_failed_io())
+	save_notice.add_child(retry_save_button)
 	scroll.follow_focus = true
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -362,6 +378,25 @@ func _ready() -> void:
 	frame.add_child(key_hints)
 	get_viewport().gui_focus_changed.connect(show_help)
 	add_pad_menu_buttons()
+
+func _process(_dt: float) -> void:
+	if profile==null: return
+	profile.poll_io()
+	var pending: bool = profile.driver_save_pending or profile.telemetry_save_pending
+	var state := (1 if profile.save_error else 0)+(2 if pending else 0)
+	if state==save_notice_state: return
+	save_notice_state = state
+	save_notice.visible = profile.save_error or pending
+	save_notice_text.text = "Saving progress…" if pending else "Save failed. Check disk space and folder permissions."
+	retry_save_button.visible = profile.save_error
+	retry_save_button.disabled = pending
+	update_retry_focus()
+
+func update_retry_focus() -> void:
+	if not is_instance_valid(first_button): return
+	var available := retry_save_button.visible and not retry_save_button.disabled
+	first_button.focus_neighbor_top = first_button.get_path_to(retry_save_button) if available else NodePath()
+	retry_save_button.focus_neighbor_bottom = retry_save_button.get_path_to(first_button) if available else NodePath()
 
 # Godot's built-in ui_accept and ui_cancel carry no controller buttons, so a controller could
 # move through the menu but not choose or go back: A chooses, B goes back.
@@ -582,8 +617,6 @@ func build(which: String, restore_scroll := -1) -> void:
 		heading = page_header()
 	if notice!="":
 		text_row(notice,16,GOLD)
-	if profile.save_error:
-		text_row("Local save failed. Check available disk space and folder permissions.",16,GOLD)
 	match page:
 		"home": build_home()
 		"race_options": build_race_options()
@@ -707,6 +740,7 @@ func build(which: String, restore_scroll := -1) -> void:
 		_:
 			if extra_pages.has(page): extra_pages[page].call()
 	strip = null
+	update_retry_focus()
 	# Focus: the row asked for, else the page's own choice, else its first row.
 	var focused := column.get_viewport().gui_get_focus_owner()
 	if focused==null or not column.is_ancestor_of(focused):

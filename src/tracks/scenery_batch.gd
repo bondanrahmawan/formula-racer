@@ -30,6 +30,9 @@ var box_heights := PackedFloat32Array()
 var _footprint_cursor := 0
 # Pieces left out with Low graphics are drawn under this node.
 var extras := Node3D.new()
+var far_woodland_mesh: Mesh
+var far_woodland_batches := []
+var far_extras_visible := true
 
 # Incrementally projects newly added box_poses into 2D footprints once so Trackside, Town,
 # and Woodland do not re-project the same boxes multiple times per build.
@@ -53,6 +56,14 @@ func sync_footprints() -> void:
 func _ready() -> void:
 	extras.name = "Extras"
 	add_child(extras)
+	extras.visibility_changed.connect(_update_far_woodland_visibility)
+
+func _update_far_woodland_visibility() -> void:
+	if far_extras_visible==extras.visible: return
+	far_extras_visible = extras.visible
+	for batch: Array in far_woodland_batches:
+		var multimesh: MultiMesh = batch[0]
+		multimesh.visible_instance_count = -1 if extras.visible else batch[1]
 
 # A unit cube in rows from foot to top, coloured from BASE_SHADE at the foot to white.
 func shaded_box(rows: int) -> ArrayMesh:
@@ -120,6 +131,14 @@ func finish() -> void:
 	for key: Array in groups:
 		var poses: Array = groups[key][0]
 		var tints: Array = groups[key][1]
+		var partner := []
+		var pair_far := false
+		if key[0]==far_woodland_mesh and key[2]==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF \
+				and key[5]>0.0 and key[6]==0.0:
+			partner = key.duplicate()
+			partner[7] = not key[7]
+			pair_far = groups.has(partner)
+		if pair_far and key[7]: continue
 		# The batch stands at the middle of its pieces, where its distance is measured from.
 		# Distance-culled LOD batches (near/far pairs) share their cell's horizontal centre so
 		# transitions never overlap or gap.
@@ -131,11 +150,18 @@ func finish() -> void:
 			var square: Vector2i = key[4]
 			middle.x = (square.x+0.5)*cell
 			middle.z = (square.y+0.5)*cell
+		var base_count := poses.size()
+		if pair_far:
+			poses.append_array(groups[partner][0])
+			tints.append_array(groups[partner][1])
 		var multimesh := MultiMesh.new()
 		multimesh.transform_format = MultiMesh.TRANSFORM_3D
 		multimesh.use_colors = key[8]
 		multimesh.mesh = key[0]
 		multimesh.instance_count = poses.size()
+		if pair_far:
+			far_woodland_batches.append([multimesh,base_count])
+			multimesh.visible_instance_count = -1 if extras.visible else base_count
 		for i in range(poses.size()):
 			multimesh.set_instance_transform(i,poses[i].translated(-middle))
 			if key[8]: multimesh.set_instance_color(i,tints[i])

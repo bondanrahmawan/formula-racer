@@ -1,0 +1,87 @@
+extends SceneTree
+
+# Compare builds on the same machine with --headless --fixed-fps 60 --quit-after 4000
+# --script res://tests/vehicle_buffers.gd. Timings run from the physics_frame signal to the
+# next process_frame signal, covering the physics step but excluding trace hashing; they can
+# include other engine work in that interval. Hashes are for same-machine A/B comparison.
+const Race := preload("res://src/race/race.gd")
+const Profile := preload("res://src/data/driver_profile.gd")
+const WARMUP := 120
+const SAMPLES := 600
+var failures := 0
+
+func _initialize() -> void:
+	run.call_deferred()
+
+func check(ok: bool, description: String) -> void:
+	if not ok:
+		push_error(description)
+		failures += 1
+
+func run() -> void:
+	var race: Race = preload("res://src/race/race.tscn").instantiate()
+	race.profile = Profile.new()
+	race.profile.file = "user://vehicle_buffers_disposable_%d.cfg" % Time.get_ticks_usec()
+	race.profile.persist = false
+	race.profile.circuit = "monza"
+	race.profile.options.detail = 1
+	race.profile.options.weather = 0
+	race.profile.options.grid_size = 2
+	race.profile.options.engine = 0.0
+	race.profile.options.effects = 0.0
+	race.profile.options.music = 0.0
+	race.hybrid_forced = false
+	root.add_child(race)
+	race.rival_mistakes = false
+	for size in [2,6,11]:
+		prepare(race,size)
+		check(race.cars.size()==size and race.team_ids.size()==size,"grid resized to %d" % size)
+		for tick in range(WARMUP): await physics_frame
+		var start_position: Vector3 = race.cars[0].global_position
+		var timings := PackedFloat64Array()
+		var trace := HashingContext.new()
+		trace.start(HashingContext.HASH_SHA256)
+		for tick in range(SAMPLES):
+			await physics_frame
+			var tick_started := Time.get_ticks_usec()
+			await process_frame
+			timings.append((Time.get_ticks_usec()-tick_started)/1000.0)
+			var snapshot := []
+			for i in range(race.cars.size()):
+				var car = race.cars[i]
+				snapshot.append([car.global_transform,car.linear_velocity,car.angular_velocity,
+					car.s,car.speed,car.fuel,car.fuel_used,race.clocks[i].lap,car.car_contacts,
+					car.wheel_grounded,car.wheel_contact,car.wheel_normal,car.wheel_surface,
+					car.wheel_slide,car.spin,car.spring,car.wear])
+			trace.update(var_to_bytes(snapshot))
+		timings.sort()
+		check(race.cars[0].global_position.distance_to(start_position)>1.0,"cars move during sampled race")
+		print("cars=%d ticks=%d physics median=%.3f ms p99=%.3f ms trace_sha256=%s" % [size,SAMPLES,timings[SAMPLES/2],timings[ceili(SAMPLES*0.99)-1],trace.finish().hex_encode()])
+	# Reuse the same pool after growing it, then test independent contact outputs.
+	prepare(race,2)
+	check(race.cars.size()==2 and race.car_pool.size()>=11,"grid shrinks after growing")
+	for i in range(2,race.car_pool.size()):
+		check(race.car_pool[i].freeze and race.car_pool[i].collision_layer==0,"inactive pooled car is isolated")
+	race.countdown = 30.0
+	for tick in range(120): await physics_frame
+	var car = race.cars[0]
+	car.place(Vector3(0,1000,0),Vector3.FORWARD,0.0,0.0)
+	for tick in range(10): await physics_frame
+	check(not race.cars[0].wheel_grounded.has(true) and race.cars[1].wheel_grounded.has(true),"one airborne car does not overwrite the other's ground contacts")
+	print("FAILURES ",failures)
+	race.queue_free()
+	quit(1 if failures else 0)
+
+func prepare(race: Race, size: int) -> void:
+	race.profile.options.grid_size = size
+	race.configure_grid()
+	race.set_spectate(true)
+	race.set_weather(false)
+	race.qualifying_rng.seed = 101
+	race.start_rng.seed = 102
+	race.pit_rng.seed = 103
+	race.pace_rng.seed = 104
+	race.mistake_rng.seed = 105
+	race.start_session("race")
+	race.countdown = 0.0
+	race.grid_intro = 0.0

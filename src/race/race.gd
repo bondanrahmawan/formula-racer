@@ -39,6 +39,7 @@ var team_ids := []
 var car_pool: Array[Car] = []
 var sounds := {}
 var cars: Array[Car] = []
+var _wake_positions := PackedVector3Array()
 var camera := Camera3D.new()
 var events := preload("res://src/race/trackside_events.gd").new()
 const RaceControl := preload("res://src/race/race_control.gd")
@@ -91,6 +92,12 @@ const RIVAL_LAP_FACTOR := 1.03
 # Race condition: fuel burnt and tyre wear per lap at racing speed, whatever the circuit's
 # length, so that longer races end on heavier-worn tyres and start heavier.
 const FUEL_PER_LAP_KG := 6.0
+# Race fuel: the circuit's estimate comes from a clean flying lap, so every car starts with
+# FUEL_MARGIN of it a lap and FUEL_SPARE_LAPS more, enough for a lap in traffic or off the line.
+const FUEL_MARGIN := 1.05
+const FUEL_SPARE_LAPS := 0.5
+# The HUD warns once FUEL_WARN_AFTER metres of the race have shown the car's burn rate.
+const FUEL_WARN_AFTER := 1000.0
 # Every car runs the 2026 hybrid power unit and active aero (car.gd set_hybrid, set_active_aero),
 # and the rivals plan with the hybrid planning car (track.gd set_hybrid_plan). Set at each session
 # start from the Power unit race option (the host's, online), or always when the RACER_HYBRID
@@ -397,6 +404,11 @@ var frozen_car_vis: Array[bool] = []
 var window_focused := true
 var last_menu_page := ""
 var race_log_buffer := PackedStringArray()
+var circuit_loading := false
+var circuit_loading_layer := CanvasLayer.new()
+var circuit_loading_label := Label.new()
+var _circuit_load_cancelled := false
+var _circuit_previous_disable_3d := false
 
 func _ready() -> void:
 	add_child(events)
@@ -408,6 +420,7 @@ func _ready() -> void:
 	control.race = self
 	add_child(control)
 	profile.load_driver()
+	profile.save_completed.connect(_save_completed)
 	qualifying_rng.randomize()
 	start_rng.randomize()
 	load_circuit()
@@ -488,7 +501,8 @@ func _ready() -> void:
 	add_child(pause_layer)
 	add_child(menu)
 	menu.visibility_changed.connect(show_cursor)
-	menu.requested.connect(menu_command)
+	menu.requested.connect(_menu_requested)
+	_build_circuit_loading_overlay()
 	menu.team_previewed.connect(cars[0].set_team)
 	menu.team_selected.connect(configure_grid)
 	menu.option_changed.connect(option_changed)
@@ -574,6 +588,7 @@ func configure_grid() -> void:
 		if i>0:
 			name_tags[i-1].text = Teams.NAMES[teams[i]].to_upper()
 			car.hide()
+	if _wake_positions.size()!=cars.size(): _wake_positions.resize(cars.size())
 	next_compound.resize(cars.size())
 	pit_phase.resize(cars.size())
 	pit_timer.resize(cars.size())
@@ -604,16 +619,26 @@ func load_circuit() -> void:
 
 # Builds a circuit from its script. Tests also load circuits that are not in the game.
 func load_course(script: GDScript) -> void:
+	_remove_course()
+	track = _new_course(script)
+	add_child(track)
+	_prepare_course()
+
+func _remove_course() -> void:
 	if is_instance_valid(track):
 		for voice in crowd_voices: voice.stop()
 		remove_child(track)
 		track.free()
-	track = script.new()
+
+func _new_course(script: GDScript) -> Track:
+	var course: Track = script.new()
+	course.wet = wetness>0.3
+	course.wetness = wetness
+	course.line_wetness = line_wetness
+	return course
+
+func _prepare_course() -> void:
 	cached_qualifying_start = NAN
-	track.wet = wetness>0.3
-	track.wetness = wetness
-	track.line_wetness = line_wetness
-	add_child(track)
 	track.scenery.extras.visible = profile.options.detail>=1
 	track.set_setup(track.default_setup())
 	apply_air()
@@ -664,8 +689,7 @@ func setup_report() -> String:
 	var gap: float = figures[0][2]-figures[1][2]
 	if own==usual: lines.append("Guide lap %s    ·    the circuit's usual setup" % Profile.clock_time(figures[0][2]))
 	else: lines.append("Guide lap %s    ·    %s%.2f s against the usual setup (%s)" % [Profile.clock_time(figures[0][2]),"+" if gap>=0.0 else "−",absf(gap),CarSetup.describe(usual)])
-	return "
-".join(lines)
+	return "\n".join(lines)
 
 func build_crowd() -> void:
 	finish_crowd = null
@@ -878,10 +902,84 @@ func select_circuit(id: String, save: bool) -> void:
 	profile.circuit = id
 	if save: profile.save_driver()
 	load_circuit()
+	_reset_for_course()
+
+func _reset_for_course() -> void:
 	grid_order.clear()
 	hud.set_course(track.centres,Profile.CIRCUITS[profile.circuit])
 	reset_grid()
 	if not session_active: show_showroom()
+
+func _build_circuit_loading_overlay() -> void:
+	circuit_loading_layer.layer = 10
+	circuit_loading_layer.hide()
+	add_child(circuit_loading_layer)
+	var background := ColorRect.new()
+	background.color = Color("#121a26")
+	circuit_loading_layer.add_child(background)
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	background.add_child(circuit_loading_label)
+	circuit_loading_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	circuit_loading_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	circuit_loading_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	circuit_loading_label.add_theme_font_size_override("font_size",26)
+
+func _menu_requested(action: String) -> void:
+	if circuit_loading: return
+	if menu.page=="circuits" and menu.visible and not session_active and not online.is_host() and not online.is_guest() and action.begins_with("circuit_"):
+		var id := action.trim_prefix("circuit_")
+		if Profile.CIRCUITS.has(id) and id!=profile.circuit:
+			_load_circuit_from_picker(id)
+			return
+	menu_command(action)
+
+func _load_circuit_from_picker(id: String) -> void:
+	var tree := get_tree()
+	var viewport := get_viewport()
+	var was_paused := tree.paused
+	circuit_loading = true
+	_circuit_load_cancelled = false
+	_circuit_previous_disable_3d = viewport.disable_3d
+	tree.paused = true
+	# Track builders inspect inherited visibility. Pause rendering without hiding their nodes.
+	viewport.disable_3d = true
+	menu.hide()
+	circuit_loading_layer.show()
+	var title := "Loading %s\n" % Profile.CIRCUITS[id]
+	circuit_loading_label.text = title+"Opening the circuit"
+	apply_frame_limit()
+	await tree.process_frame
+	var course: Track
+	if not _circuit_load_cancelled:
+		course = _new_course(load(COURSE_PATHS[id]))
+		course.defer_build = true
+		add_child(course)
+		var steps := course.build_steps()
+		for phase: String in steps:
+			circuit_loading_label.text = title+phase
+			await tree.process_frame
+			if _circuit_load_cancelled: break
+			steps[phase].call()
+	if not _circuit_load_cancelled:
+		circuit_loading_label.text = title+"Preparing the grid"
+		await tree.process_frame
+	if _circuit_load_cancelled:
+		if is_instance_valid(course): course.free()
+		menu.show()
+	else:
+		_remove_course()
+		track = course
+		profile.circuit = id
+		_prepare_course()
+		_reset_for_course()
+		profile.save_driver()
+		menu.close_page()
+	viewport.disable_3d = _circuit_previous_disable_3d
+	circuit_loading_layer.hide()
+	circuit_loading = false
+	tree.paused = was_paused
+	if not _circuit_load_cancelled: showroom_frame()
+	apply_frame_limit()
 
 func apply_options() -> void:
 	profile.bind_controls()
@@ -934,7 +1032,7 @@ func apply_frame_limit() -> void:
 	var wanted: int = [0,30,60,0][frame_limit]
 	if DisplayServer.get_name()!="headless":
 		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if frame_limit==0 else DisplayServer.VSYNC_DISABLED)
-		if not session_active and menu.visible:
+		if circuit_loading or (not session_active and menu.visible):
 			var menu_cap := 60 if menu.page=="teams" else 30
 			if wanted==0 or wanted>menu_cap: wanted = menu_cap
 		elif world_frozen and not podium.playing:
@@ -1084,25 +1182,24 @@ func save_results_picture() -> void:
 
 # The championship table after the finale: each round's top three, then the final standings.
 func season_report() -> String:
-	var rows := PackedStringArray(["Round	Circuit	P1	P2	P3"])
+	var rows := PackedStringArray(["Round\tCircuit\tP1\tP2\tP3"])
 	var rounds: Array = profile.championship_history[-1] if not profile.championship_history.is_empty() else []
 	for row: Dictionary in rounds:
 		var names := PackedStringArray()
 		var top: Array = row.get("podium",[])
 		for k in range(3): names.append(podium_name(top[k],row.team) if k<top.size() else "—")
-		rows.append("%d	%s	%s" % [row.round,Profile.CIRCUITS[row.circuit],"	".join(names)])
+		rows.append("%d\t%s\t%s" % [row.round,Profile.CIRCUITS[row.circuit],"\t".join(names)])
 	rows.append("")
 	rows.append("Final standings")
-	rows.append("Pos	Driver	Points	Wins	Podiums")
+	rows.append("Pos\tDriver\tPoints\tWins\tPodiums")
 	var table := standings()
 	for place in range(table.size()):
 		var i := table[place]
 		var finishes: Array = profile.season_places[i]
 		var podiums := 0
 		for k in range(mini(3,finishes.size())): podiums += int(finishes[k])
-		rows.append("%d	%s	%d	%d	%d" % [place+1,driver_name(i),int(profile.season_points[i]),int(finishes[0]) if not finishes.is_empty() else 0,podiums])
-	return "
-".join(rows)
+		rows.append("%d\t%s\t%d\t%d\t%d" % [place+1,driver_name(i),int(profile.season_points[i]),int(finishes[0]) if not finishes.is_empty() else 0,podiums])
+	return "\n".join(rows)
 
 # A team in a round's top three: the player's name for the player's team, else the team.
 func podium_name(team: int, player_team: int) -> String:
@@ -1179,7 +1276,7 @@ func show_showroom() -> void:
 	showroom_frame()
 
 func showroom_frame() -> void:
-	if session_active or not menu.visible or cars.is_empty() or not is_instance_valid(track): return
+	if circuit_loading or session_active or not menu.visible or cars.is_empty() or not is_instance_valid(track): return
 	if menu.page!=last_menu_page:
 		last_menu_page = menu.page
 		apply_frame_limit()
@@ -1456,7 +1553,7 @@ func reset_grid() -> void:
 			var compound := int(profile.options.start_tyre) if i==0 and not spectate else Tyres.SOFT
 			if i>0 and i%3==0 and race_laps>Tyres.estimated_laps(Tyres.SOFT): compound = Tyres.HARD
 			if Tyres.is_slick(compound): compound = suited_tyre(compound)
-			car.prepare(lap_fuel*(race_laps*1.02+0.1),lap_fuel/track.length_m,WEAR_PER_LAP/track.length_m,compound)
+			car.prepare(lap_fuel*(race_laps*FUEL_MARGIN+FUEL_SPARE_LAPS),lap_fuel/track.length_m,WEAR_PER_LAP/track.length_m,compound)
 			car.set_tyre_temperature(Tyres.window_centre(compound)-FORMATION_BELOW)
 		else:
 			car.prepare(lap_fuel,0.0,0.0,suited_tyre(Tyres.SOFT))
@@ -2195,6 +2292,7 @@ func controller_changed(_device: int,connected: bool) -> void:
 
 # Streams still playing at exit keep their playback objects alive, so stop every sound first.
 func _exit_tree() -> void:
+	if circuit_loading: get_viewport().disable_3d = _circuit_previous_disable_3d
 	flush_race_log()
 	profile.flush_io()
 	show_cursor()
@@ -2218,6 +2316,7 @@ func _notification(what: int) -> void:
 		apply_frame_limit()
 	# Closing the window scores the round before the game quits, so it cannot be redone.
 	if what==NOTIFICATION_WM_CLOSE_REQUEST:
+		if circuit_loading: _circuit_load_cancelled = true
 		score_left_round()
 		flush_race_log()
 		profile.flush_io()
@@ -2244,6 +2343,7 @@ func option_changed(key: String) -> void:
 		_: apply_options()
 
 func menu_command(action: String) -> void:
+	if circuit_loading: return
 	if action.begins_with("school_") and action.trim_prefix("school_").is_valid_int():
 		start_school(int(action.trim_prefix("school_")))
 		return
@@ -3222,6 +3322,10 @@ func score_interrupted_round() -> String:
 func standings() -> Array[int]:
 	return profile.standings()
 
+func _save_completed(_generation: int, _kind: String, ok: bool) -> void:
+	if not ok and session_active:
+		notify_driver("Save failed · progress is in memory · retry from the menu")
+
 func notify_driver(value: String) -> void:
 	# Watching, there is no driver to tell. Spectating here, the race's own news shows on the
 	# banner: race control, the rain, retirements and the flag; there is no engineer to say it.
@@ -3378,11 +3482,9 @@ func update_progress(i: int,dt: float) -> void:
 					profile.best = clock.last_lap
 					profile.best_traces[profile.record_key(profile.circuit)] = lap_trace.duplicate()
 					var with_data := Telemetry.valid(telemetry.lap,track.length_m)
-					if with_data: profile.best_telemetry[profile.record_key(profile.circuit)] = telemetry.lap.duplicate(true)
-					profile.save_driver_async()
-					if with_data: profile.save_telemetry_async()
+					profile.save_personal_best_async(telemetry.lap if with_data else {})
 					label = "Personal best   "+Profile.clock_time(profile.best)
-				notify_driver(label if not profile.save_error else "Lap recorded in memory · save failed")
+				notify_driver(label)
 			else: notify_driver("New timed lap")
 	# Sector splits on the banner while timing laps; the lap message covers the third.
 	if i==0 and (mode=="trial" or mode=="qualify") and clock.sector_done>=0 and clock.sector_done<2:
@@ -3624,23 +3726,23 @@ func lap_since_start(i: int) -> float:
 # and in line with it, measured from car centre to car centre along its own heading.
 func update_air() -> void:
 	# Each car's position is read once here rather than once for every pair of cars.
-	var positions := PackedVector3Array()
-	positions.resize(cars.size())
-	for j in range(cars.size()): positions[j] = cars[j].global_position
-	for i in range(cars.size()):
+	var count := cars.size()
+	for j in range(count): _wake_positions[j] = cars[j].global_position
+	for i in range(count):
 		var car := cars[i]
 		car.tow = 0.0
 		car.wake = 0.0
 		if not car.visible or car.speed<10.0: continue
 		var forward := car.global_transform.basis.z
 		var left := car.global_transform.basis.x
-		for j in range(cars.size()):
+		var position := _wake_positions[i]
+		for j in range(count):
 			var other := cars[j]
 			if other==car or not other.visible or other.collision_layer==0: continue
 			# Nearby roads can cross in space while lying far apart along the lap.
 			var gap := wrapf(other.s-car.s,-track.length_m*0.5,track.length_m*0.5)
 			if gap<=0.0 or gap>Car.TOW_RANGE+5.0: continue
-			var rel := positions[j]-positions[i]
+			var rel := _wake_positions[j]-position
 			var flow := smoothstep(0.0,10.0,other.linear_velocity.dot(forward))
 			if flow==0.0: continue
 			var ahead := rel.dot(forward)
@@ -4047,6 +4149,7 @@ func refresh_hud() -> void:
 	if countdown>0: banner = str(challenges[school_index].cue) if mode=="school" else air_report
 	elif elapsed<0.8: banner = "GO"
 	elif message_until>elapsed: banner = message
+	elif mode=="race" and player.burn_per_metre>0.0 and player.fuel<=0.0 and clock.finished_at<0 and clock.retired.is_empty(): banner = "Out of fuel"
 	elif player.speed>2 and player.global_transform.basis.z.dot(track.direction(player.s))< -0.5: banner = "Wrong way"
 	var timing := elapsed-clock.lap_start if mode=="trial" or mode=="qualify" else elapsed
 	hud.show_start_lights(lit_lamps(),grid_intro<=0 and (countdown>0 or elapsed<1.0))
@@ -4079,7 +4182,7 @@ func refresh_hud() -> void:
 	if mode=="race":
 		# Tyre life left, as the average of the four tyres.
 		var tread := 1.0-(player.wear[0]+player.wear[1]+player.wear[2]+player.wear[3])*0.25
-		condition += ("     " if not condition.is_empty() else "")+"%s %d%% %s     FUEL %.1f KG" % [Tyres.SHORT_NAMES[player.compound],roundi(tread*100.0),temperatures,player.fuel]
+		condition += ("     " if not condition.is_empty() else "")+"%s %d%% %s     FUEL %.1f KG%s" % [Tyres.SHORT_NAMES[player.compound],roundi(tread*100.0),temperatures,player.fuel,fuel_warning(player,clock)]
 		if clock.penalty>0: condition += "     PENALTY +%d S" % roundi(clock.penalty)
 		if pit_phase[0]==2 and pit_timer[0]<=0.0: condition += "     HOLD · CAR IN PIT LANE"
 		elif pit_phase[0]==2: condition += "     FIT %s%s %.1f S" % [Tyres.SHORT_NAMES[next_compound[0]]," + WING" if pit_wing[0] else "",pit_timer[0]]
@@ -4095,6 +4198,16 @@ func refresh_hud() -> void:
 	hud.show_energy(player,override_offer>=0.0,profile.binding_name("pads" if hud.using_pad else "keys","override"))
 	update_lens(player)
 	hud.show_race(pos_label,lap_label,Profile.clock_time(timing),record,banner,player.speed,player.gear,player.rpm,condition)
+
+# After the fuel figure on the HUD: " · OUT" once the tank is dry, " · LOW" while the burn so far
+# would empty it before the flag, and nothing otherwise or once the car has finished.
+func fuel_warning(car: Car, clock) -> String:
+	if car.burn_per_metre<=0.0 or clock.finished_at>=0 or not clock.retired.is_empty(): return ""
+	if car.fuel<=0.0: return " · OUT"
+	var driven: float = car.s-Track.LINE
+	if driven<FUEL_WARN_AFTER: return ""
+	var left: float = Track.LINE+race_laps*track.length_m-car.s
+	return " · LOW" if car.fuel_used/driven*left>car.fuel else ""
 
 # A hit on the player's car at least this hard, in metres a second, is kept to watch again.
 const HEAVY_HIT := 12.0
