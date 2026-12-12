@@ -128,9 +128,9 @@ func check_finale() -> void:
 	check(not race.podium.playing and race.menu.visible and race.menu.page=="season_final" and not race.bay.visible,"the championship table follows the finale")
 	var table: String = race.menu.season_report
 	print(table.replace("	"," | "))
-	check(table.begins_with("Round	Circuit	P1	P2	P3") and table.contains("2	%s	%s	%s	%s" % [Profile.CIRCUITS[Profile.SEASON[1]],race.profile.shown_name(),race.driver_name(2),race.driver_name(4)]),"the championship table lists each round's top three")
+	check(table.contains("Round	Circuit	P1	P2	P3") and table.contains("2	%s	%s	%s	%s" % [Profile.CIRCUITS[Profile.SEASON[1]],race.profile.shown_name(),race.driver_name(2),race.driver_name(4)]),"the championship table lists each round's top three")
 	check(table.contains("1	%s	—	—	—" % Profile.CIRCUITS[Profile.SEASON[0]]),"a round saved without its top three shows dashes")
-	check(table.contains("Final standings") and table.contains("1	%s	180" % race.driver_name(2)) and race.menu.summary.begins_with("Champion "+race.driver_name(2)),"the championship table ends with the final standings and names the champion")
+	check(table.begins_with("Pos	Driver	Points	Wins	Podiums\n1	%s	180" % race.driver_name(2)) and race.menu.summary.begins_with("Champion "+race.driver_name(2)),"the championship table opens with the final standings and names the champion")
 	check(not buttons().has("Championship finale   ›") and buttons().has("Main menu"),"the finale is not offered twice")
 	check_pictures()
 	race.menu.back()

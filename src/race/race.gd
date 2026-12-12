@@ -55,6 +55,9 @@ var countdown := 3.0
 var elapsed := 0.0
 var finished := false
 var results := {}
+var _local_order: Array[int] = []
+var _classification_group := PackedInt32Array()
+var _classification_value := PackedFloat64Array()
 var player_race_start := {}
 var input_steer := 0.0
 var camera_direction := Vector3.FORWARD
@@ -283,6 +286,12 @@ var shown_names := {}
 # host's. The camera follows watch_car; watch_order is the host's running order, [car, lap].
 var watch_car := 0
 var watch_order := []
+var _watch_row_cars := PackedInt32Array()
+var _watch_row_names := PackedStringArray()
+var _watch_row_status := PackedStringArray()
+var _watch_rows := PackedStringArray()
+var _watch_rows_focus := -1
+var _watch_rows_text := ""
 # Spectating a race on this computer: the rival AI drives every car, car 0 too, and the camera,
 # HUD and controls are the watching ones. Set from the menu's Watch a race; a Quick Race only.
 var spectate := false
@@ -512,6 +521,7 @@ func _ready() -> void:
 		if is_instance_valid(track) and track.circuit_id==circuit and profile.circuit==circuit: refresh_guide()
 	)
 	menu.setup_report = setup_report
+	menu.pit_summary = radio.pit_summary
 	online.race = self
 	add_child(online)
 	menu.extra_pages = {"online":online.build_online,"online_join":online.build_join}
@@ -1141,7 +1151,12 @@ func season_complete() -> bool:
 # Championship finale on the results of the last round: back to the bay for the season's
 # top three, then the championship table.
 func play_finale() -> void:
-	if not finale_due or not podium_on: return
+	if not season_complete(): return
+	if not podium_on:
+		set_finale_report()
+		menu.show_page("season_final")
+		return
+	if not finale_due: return
 	podium_picture = null
 	menu.picture_note = ""
 	podium.playing = true
@@ -1155,6 +1170,12 @@ func play_finale() -> void:
 	if crowd_stream==null: crowd_stream = Sound.crowd_sample()
 	start_finale()
 	apply_frame_limit()
+
+func set_finale_report() -> void:
+	menu.season_report = season_report()
+	var table := standings()
+	menu.summary = "Champion %s   ·   %d points" % [driver_name(table[0]),int(profile.season_points[table[0]])]
+	if table[0]!=0: menu.summary += "    ·    You P%d, %d points" % [table.find(0)+1,int(profile.season_points[0])]
 
 # The season's top three by the final standings, with their points, and the champion named.
 func start_finale() -> void:
@@ -1171,11 +1192,7 @@ func start_finale() -> void:
 func end_podium() -> void:
 	var was_finale := podium.finale
 	var page := "season_final" if was_finale else "results"
-	if was_finale:
-		menu.season_report = season_report()
-		var table := standings()
-		menu.summary = "Champion %s   ·   %d points" % [driver_name(table[0]),int(profile.season_points[table[0]])]
-		if table[0]!=0: menu.summary += "    ·    You P%d, %d points" % [table.find(0)+1,int(profile.season_points[0])]
+	if was_finale: set_finale_report()
 	if DisplayServer.get_name()!="headless":
 		# A clean picture first: the drivers up, the trophy raised and no hints.
 		podium.pose_for_picture()
@@ -1215,18 +1232,9 @@ func save_results_picture() -> void:
 	last_picture_path = path
 	menu.picture_saved("Saved  "+path.get_file() if path!="" else "The picture could not be saved.")
 
-# The championship table after the finale: each round's top three, then the final standings.
+# The championship table after the finale: final standings, then each round's top three.
 func season_report() -> String:
-	var rows := PackedStringArray(["Round\tCircuit\tP1\tP2\tP3"])
-	var rounds: Array = profile.championship_history[-1] if not profile.championship_history.is_empty() else []
-	for row: Dictionary in rounds:
-		var names := PackedStringArray()
-		var top: Array = row.get("podium",[])
-		for k in range(3): names.append(podium_name(top[k],row.team) if k<top.size() else "—")
-		rows.append("%d\t%s\t%s" % [row.round,Profile.CIRCUITS[row.circuit],"\t".join(names)])
-	rows.append("")
-	rows.append("Final standings")
-	rows.append("Pos\tDriver\tPoints\tWins\tPodiums")
+	var rows := PackedStringArray(["Pos\tDriver\tPoints\tWins\tPodiums"])
 	var table := standings()
 	for place in range(table.size()):
 		var i := table[place]
@@ -1234,6 +1242,15 @@ func season_report() -> String:
 		var podiums := 0
 		for k in range(mini(3,finishes.size())): podiums += int(finishes[k])
 		rows.append("%d\t%s\t%d\t%d\t%d" % [place+1,driver_name(i),int(profile.season_points[i]),int(finishes[0]) if not finishes.is_empty() else 0,podiums])
+	rows.append("")
+	rows.append("Round podiums")
+	rows.append("Round\tCircuit\tP1\tP2\tP3")
+	var rounds: Array = profile.championship_history[-1] if not profile.championship_history.is_empty() else []
+	for row: Dictionary in rounds:
+		var names := PackedStringArray()
+		var top: Array = row.get("podium",[])
+		for k in range(3): names.append(podium_name(top[k],row.team) if k<top.size() else "—")
+		rows.append("%d\t%s\t%s" % [row.round,Profile.CIRCUITS[row.circuit],"\t".join(names)])
 	return "\n".join(rows)
 
 # A team in a round's top three: the player's name for the player's team, else the team.
@@ -1877,6 +1894,7 @@ func end_school(completed: bool, reason := "") -> void:
 	else: menu.summary = reason
 	menu.report = "Challenge %d    %s\nTarget    %s\nBest    %s" % [school_index+1,challenge.title,Profile.clock_time(target),Profile.clock_time(bests[school_index])]
 	menu.school_next = school_index+1<challenges.size()
+	menu.school_passed = completed and t<=target
 	hud.visible = false
 	get_tree().paused = true
 	menu.show_page("results")
@@ -2325,6 +2343,10 @@ func open_pause() -> void:
 
 # A seated player can leave while the host has the overlay open.
 func refresh_pause_state() -> void:
+	if menu.visible and menu.page=="pit_tyres" and online.shared_race():
+		menu_command("resume")
+		if can_order_pit(): radio.open_orders(hud.using_pad)
+		return
 	if not menu.visible or not menu.is_pause_overlay(): return
 	var should_pause := not online.shared_race()
 	if get_tree().paused==should_pause: return
@@ -2431,6 +2453,8 @@ func option_changed(key: String) -> void:
 
 func menu_command(action: String) -> void:
 	if circuit_loading: return
+	if menu.visible and menu.page=="results" and championship and mode=="race" and finished and not awarded:
+		if action in ["home","championship","championship_continue","start_race","finale"]: return
 	if action=="home" and menu.visible:
 		if menu.page in ["pause","results"]: action = race_exit_action()
 		elif menu.page in menu.CONFIRMATIONS: return
@@ -2445,8 +2469,8 @@ func menu_command(action: String) -> void:
 		return
 	match action:
 		"box_soft","box_hard","box_inter","box_wet":
-			if menu.page=="pit_tyres":
-				book_pit(["box_soft","box_hard","box_inter","box_wet"].find(action))
+			if menu.visible and menu.page=="pit_tyres" and not online.shared_race() \
+					and book_pit(["box_soft","box_hard","box_inter","box_wet"].find(action)):
 				menu_command("resume")
 				notify_driver("Box this lap · "+Tyres.NAMES[next_compound[0]])
 		"race":
@@ -2515,8 +2539,12 @@ func menu_command(action: String) -> void:
 		"podium_picture": save_podium_picture()
 		"results_picture": save_results_picture()
 		"replay","replay_crash":
+			if not menu.visible or menu.find_row(action)==null: return
+			if not (replay.has_crash() if action=="replay_crash" else replay.has_frames()): return
 			unfreeze_world()
 			replay_page = menu.page
+			replay_focus = action
+			replay_scroll = menu.scroll.scroll_vertical
 			replay_hud = hud.visible
 			menu.visible = false
 			hud.visible = false
@@ -2860,13 +2888,19 @@ func end_mistake(i: int) -> void:
 	mistake_timer[i] = -1.0
 	cars[i].aids = {"steering":true,"traction":true,"abs":true,"stability":true}
 
-func book_pit(compound: int) -> void:
+func can_order_pit() -> bool:
+	return session_active and mode=="race" and countdown<=0 and not finished and player_drives(0) \
+		and not watching() and not clocks[0].out_of_race() and pit_phase[0]==0
+
+func book_pit(compound: int) -> bool:
+	if not can_order_pit() or compound<0 or compound>=Tyres.NAMES.size(): return false
 	next_compound[0] = compound
 	pit_called[0] = true
+	return true
 
 # The player asks for a stop at the next pit entry, or cancels one not yet started.
 func call_pit() -> void:
-	if mode!="race" or countdown>0 or clocks[0].out_of_race() or pit_phase[0]>0 or is_remote(0): return
+	if not can_order_pit(): return
 	if pit_called[0]:
 		pit_called[0] = false
 		notify_driver("Pit stop cancelled")
@@ -2874,7 +2908,7 @@ func call_pit() -> void:
 	# Online the race does not stop for the tyre choice: it is made on the radio's pit orders
 	# while driving.
 	if online.shared_race():
-		radio.open_orders()
+		radio.open_orders(hud.using_pad)
 		return
 	radio.dismiss()
 	stop_rumble()
@@ -3620,9 +3654,15 @@ func update_progress(i: int,dt: float) -> void:
 		if clock.stalled>4.0: recover(i)
 
 func ordered_grid() -> Array[int]:
+	var count := 1 if mode=="trial" or mode=="qualify" or mode=="school" else cars.size()
+	if count==0: return []
+	if count==1: return [0]
+	if online.role==Online.Role.OFF and online_setup.is_empty(): return _ordered_local_grid(count)
+	return _sort_grid(count)
+
+func _sort_grid(count: int) -> Array[int]:
 	var order: Array[int] = []
-	for i in range(1 if mode=="trial" or mode=="qualify" or mode=="school" else cars.size()):
-		order.append(i)
+	order.assign(range(count))
 	order.sort_custom(func(a: int,b: int) -> bool:
 		var ta := clocks[a].finished_at
 		var tb := clocks[b].finished_at
@@ -3643,6 +3683,40 @@ func ordered_grid() -> Array[int]:
 		return da>db if da!=db else a<b
 	)
 	return order
+
+func _ordered_local_grid(count: int) -> Array[int]:
+	if _local_order.size()!=count:
+		_local_order.assign(range(count))
+		_classification_group.resize(count)
+		_classification_value.resize(count)
+	var sprint := mode=="sprint"
+	for i in range(count):
+		var clock := clocks[i]
+		var value: float
+		if clock.finished_at>=0.0:
+			_classification_group[i] = 0
+			value = clock.finished_at+clock.penalty
+		else:
+			_classification_group[i] = 1 if clock.retired.is_empty() else 2
+			value = -cars[i].s if sprint else -clock.classified_distance(cars[i].s,Track.LINE,track.length_m)
+		if is_nan(value): return _sort_grid(count)
+		_classification_value[i] = value
+	# Adjacent comparisons suffice since car number breaks ties. Read live values above so
+	# progress and penalties changed since the last query also take effect within this tick.
+	for i in range(1,count):
+		if _classified_before(_local_order[i],_local_order[i-1]):
+			_local_order.sort_custom(_classified_before)
+			break
+	# Callers may keep the results for a checkpoint or change the order locally.
+	return _local_order.duplicate()
+
+func _classified_before(a: int,b: int) -> bool:
+	var ga := _classification_group[a]
+	var gb := _classification_group[b]
+	if ga!=gb: return ga<gb
+	var va := _classification_value[a]
+	var vb := _classification_value[b]
+	return va<vb if va!=vb else a<b
 
 func _physics_process(dt: float) -> void:
 	if not session_active: return
@@ -3774,7 +3848,9 @@ func _physics_process(dt: float) -> void:
 			update_results()
 		# Online, a player still driving is waited for: their car is not left standing.
 		# Spectating, the results show once the race is settled (spectate_settled()).
-		if spectate or results.size()==cars.size() or (elapsed-clocks[0].left_at()>60 and not online.shared_race()):
+		var settled := spectate or results.size()==cars.size() or (elapsed-clocks[0].left_at()>60 and not online.shared_race())
+		# The podium and its backdrop take over the camera after the replay returns it.
+		if settled and not replay.playing:
 			if mode=="race" and not online.shared_race(): project_finishes()
 			update_results()
 			if mode=="race" and not spectate:
@@ -4048,6 +4124,7 @@ func update_results() -> void:
 	if championship and mode=="race":
 		menu.season_next = ""
 		if awarded:
+			menu.finale_ready = season_complete()
 			rows.append("")
 			rows.append("Championship after round %d of %d" % [current_round,Profile.SEASON.size()])
 			var table := standings()
@@ -4217,22 +4294,55 @@ func watched_lap(i: int) -> int:
 		if int(entry[0])==i: return int(entry[1])
 	return clocks[i].lap
 
+func _watch_status(i: int) -> String:
+	var clock := clocks[i]
+	return "   OUT" if not clock.retired.is_empty() else "   FLAG" if clock.finished_at>=0 else ""
+
+func _format_watch_row(place: int, marked: bool, name_text: String, status: String) -> String:
+	return "%s%2d   %s%s" % ["›  " if marked else "    ",place,name_text.to_upper(),status]
+
+func _watch_standings(order: Array[int]) -> String:
+	if not spectate or online.role!=Online.Role.OFF or not online_setup.is_empty():
+		var rows := PackedStringArray()
+		for k in range(order.size()):
+			var i := order[k]
+			rows.append(_format_watch_row(k+1,i==watch_car,driver_name(i),_watch_status(i)))
+		return "\n".join(rows)
+	var count := order.size()
+	var resized := _watch_rows.size()!=count
+	if resized:
+		_watch_row_cars.resize(count)
+		_watch_row_names.resize(count)
+		_watch_row_status.resize(count)
+		_watch_rows.resize(count)
+	var changed := resized
+	for k in range(count):
+		var i := order[k]
+		var name_text := driver_name(i)
+		var status := _watch_status(i)
+		var marked := i==watch_car
+		if not resized and i==_watch_row_cars[k] and name_text==_watch_row_names[k] and status==_watch_row_status[k] and marked==(i==_watch_rows_focus):
+			continue
+		_watch_row_cars[k] = i
+		_watch_row_names[k] = name_text
+		_watch_row_status[k] = status
+		_watch_rows[k] = _format_watch_row(k+1,marked,name_text,status)
+		changed = true
+	_watch_rows_focus = watch_car
+	if changed: _watch_rows_text = "\n".join(_watch_rows)
+	return _watch_rows_text
+
 # Watching, the HUD shows the car followed and the running order, the followed car marked.
 func refresh_watch_hud() -> void:
 	var car := cars[watch_car]
-	var rows := PackedStringArray()
 	var order := watched_order()
-	for k in range(order.size()):
-		var i := order[k]
-		var out := "   OUT" if not clocks[i].retired.is_empty() else "   FLAG" if clocks[i].finished_at>=0 else ""
-		rows.append("%s%2d   %s%s" % ["›  " if i==watch_car else "    ",k+1,driver_name(i).to_upper(),out])
 	var banner := ""
 	if countdown>0: banner = air_report
 	elif elapsed<0.8: banner = "GO"
 	elif message_until>elapsed: banner = message
 	hud.show_start_lights(lit_lamps(),grid_intro<=0 and (countdown>0 or elapsed<1.0))
 	track.set_start_lights(lit_lamps())
-	hud.show_gaps("\n".join(rows))
+	hud.show_gaps(_watch_standings(order))
 	hud.update_map(cars,elapsed,watch_car)
 	hud.show_side(false,false)
 	hud.show_hints("")
@@ -4335,6 +4445,8 @@ const HEAVY_HIT := 12.0
 # Back to the page a replay was watched from once it ends. The replay leaves the game paused or
 # running as it was, so after the finish the rivals race on to the line while it plays.
 var replay_page := "pause"
+var replay_focus := ""
+var replay_scroll := 0
 var replay_hud := true
 func replay_finished() -> void:
 	hud.visible = replay_hud
@@ -4346,7 +4458,8 @@ func replay_finished() -> void:
 			menu.backdrop.color = PODIUM_TINT
 		else:
 			freeze_world()
-	menu.show_page(replay_page)
+	menu.focus_key = replay_focus
+	menu.show_page(replay_page,replay_scroll)
 
 # Screen edges: a light vignette that closes in above about 150 km/h, mist at the edges while it
 # rains, and drops on the lens in the nose view. The middle of the view stays clear.

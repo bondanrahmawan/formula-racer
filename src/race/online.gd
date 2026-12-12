@@ -18,7 +18,7 @@ extends Node
 # Messages: text frames carry JSON for the lobby, binary frames carry car states.
 #   guest -> host   hello {name, protocol}, left_race {}, watch {}, unwatch {}, ping {t, trip},
 #                   timing {cars}
-#   host -> guest   welcome {host, you}, lobby {status, players, watch}, race {...}, ended {reason},
+#   host -> guest   welcome {host, you}, lobby {status, next, players, watch}, race {...}, ended {reason},
 #                   refused {reason}, pong {t, wall, session, clock}, timing {cars, order}
 #   both ways       states: kind STATES, the race number (u16), a count, then for each car its
 #                   number on the sender's grid, a flags byte (bit 0: on track) and the state
@@ -38,6 +38,7 @@ const HELLO_WITHIN := 10.0
 const CONNECT_WITHIN := 15.0
 const MOST_PEERS := 12
 const TUNNEL_WITHIN := 40.0
+const LOBBY_CLOSED := "The host closed the lobby"
 const STATES := 1
 # A state's bytes before its look values; a state carries at most MOST_LOOK of them.
 const STATE_BYTES := 80
@@ -69,12 +70,14 @@ var tunnel_url := ""
 var tunnel_note := ""
 var tunnel_since := 0.0
 var tunnel_checked := 0.0
+var host_error := ""
 
 # Joining.
 var socket: WebSocketPeer
 var address := ""
 var address_draft := ""
 var opened := false
+var welcomed := false
 var connect_since := 0.0
 var seat := -1
 var host_name := ""
@@ -83,6 +86,7 @@ var in_race := false
 # Watching the host's race while waiting for the next one.
 var watching := false
 var guest_note := ""
+var lobby_actions: Dictionary[String,Button] = {}
 
 # Matching clocks. A player's computer pings the host: each answer gives the trip there and
 # back, the host's wall clock and, in a race, the host's race clock. The answer with the
@@ -121,13 +125,14 @@ func _process(dt: float) -> void:
 		Role.GUEST:
 			poll_guest(dt)
 			if role==Role.GUEST: keep_time(dt)
+	refresh_menu()
+
+func refresh_menu() -> void:
 	if dirty and is_instance_valid(race) and race.menu.visible:
 		dirty = false
 		race.refresh_pause_state()
+		if race.menu.page=="online": update_lobby_actions()
 		race.menu.refresh()
-		if is_host() and race.menu.page=="online":
-			var invite: Button = race.menu.find_row("online_copy")
-			if is_instance_valid(invite): update_invite_button(invite)
 
 func is_host() -> bool:
 	return role==Role.HOST
@@ -233,6 +238,8 @@ func host(tunnel := true) -> String:
 		server = null
 		return "Port %d is already in use on this computer" % port
 	role = Role.HOST
+	guest_note = ""
+	host_error = ""
 	peers.clear()
 	tunnel_url = ""
 	tunnel_note = ""
@@ -244,8 +251,8 @@ func host(tunnel := true) -> String:
 func stop_hosting() -> void:
 	if role!=Role.HOST: return
 	for peer in peers.duplicate():
-		send_text(peer.socket,{"type":"ended","reason":"The host closed the lobby"})
-		peer.socket.close(1000,"The host closed the lobby")
+		send_text(peer.socket,{"type":"ended","reason":LOBBY_CLOSED})
+		peer.socket.close(1000,LOBBY_CLOSED)
 		peer.socket.poll()
 		drop(peer,"")
 	server.stop()
@@ -285,7 +292,7 @@ func watch_tunnel() -> void:
 	if not OS.is_process_running(tunnel_pid):
 		tunnel_pid = -1
 		tunnel_url = ""
-		tunnel_note = "The tunnel closed. Check the internet connection, then host again."
+		tunnel_note = "The public invite closed. Check your internet connection and retry."
 		dirty = true
 		return
 	if tunnel_url!="": return
@@ -299,7 +306,7 @@ func watch_tunnel() -> void:
 			return
 	if clock-tunnel_since>TUNNEL_WITHIN:
 		stop_tunnel()
-		tunnel_note = "The tunnel did not open. Check the internet connection, then host again."
+		tunnel_note = "Could not open a public invite. Check your internet connection and retry."
 		dirty = true
 
 func poll_host(dt: float) -> void:
@@ -550,12 +557,13 @@ func session_ended() -> void:
 			in_race = false
 			watching = false
 			race.leave_online_setup()
+			dirty = true
 
 func send_lobby(peer: Dictionary) -> void:
 	var players := [host_label()+"  ·  host"]
-	for other in greeted(): players.append(other.name+peer_state(other,""))
-	var waiting := "You join the next Quick Race in a rival's car." if race.cars.size()>1 else "The host's field has no rival car to take."
-	send_text(peer.socket,{"type":"lobby","status":host_status(),"next":waiting,"players":players,"watch":watchable()})
+	for other in greeted(): players.append(other.name+peer_state(other,"  ·  waiting"))
+	var next_race := "Next race · "+host_race_details()+"\nYou join automatically if a seat is available."
+	send_text(peer.socket,{"type":"lobby","status":host_status(),"next":next_race,"players":players,"watch":watchable()})
 
 func peer_state(peer: Dictionary, otherwise: String) -> String:
 	if peer.seat>0 and shared_race(): return "  ·  racing"
@@ -622,8 +630,9 @@ func join(text: String) -> String:
 	if text.strip_edges().is_empty(): return "Type the address the host sent you"
 	var url := socket_url(text)
 	if url.is_empty(): return "Enter a valid host address"
-	socket = WebSocketPeer.new()
-	if socket.connect_to_url(url)!=OK: return "That address cannot be used"
+	var connection := WebSocketPeer.new()
+	if connection.connect_to_url(url)!=OK: return "That address cannot be used"
+	socket = connection
 	address = text.strip_edges()
 	address_draft = address
 	var saved := ConfigFile.new()
@@ -631,13 +640,15 @@ func join(text: String) -> String:
 	saved.save(SETTINGS)
 	role = Role.GUEST
 	opened = false
+	welcomed = false
 	connect_since = clock
 	seat = -1
 	host_name = ""
 	lobby = {}
 	in_race = false
 	watching = false
-	guest_note = "Connecting to the host…"
+	guest_note = ""
+	host_error = ""
 	race.menu.guest = true
 	dirty = true
 	return ""
@@ -646,6 +657,7 @@ func leave(note: String) -> void:
 	if role!=Role.GUEST: return
 	socket.close(1000,"Left the lobby")
 	socket.poll()
+	socket = null
 	role = Role.OFF
 	race.menu.guest = false
 	var was_racing := in_race or watching
@@ -653,7 +665,7 @@ func leave(note: String) -> void:
 	watching = false
 	guest_note = note
 	race.leave_online_setup()
-	if was_racing and race.session_active and not race.finished: race.online_ended(note)
+	if was_racing and race.session_active and not race.finished: race.online_ended("")
 	dirty = true
 
 func poll_guest(dt: float) -> void:
@@ -666,14 +678,16 @@ func poll_guest(dt: float) -> void:
 		WebSocketPeer.STATE_OPEN:
 			if not opened:
 				opened = true
+				connect_since = clock
 				socket.set_no_delay(true)
 				send_text(socket,{"type":"hello","protocol":PROTOCOL,"name":race.profile.driver_name})
-				guest_note = "Waiting for the host…"
 				dirty = true
 			while role==Role.GUEST and socket.get_available_packet_count()>0:
 				var data := socket.get_packet()
 				if socket.was_string_packet(): guest_text(data.get_string_from_utf8())
 				else: guest_states(data)
+			if role==Role.GUEST and not welcomed and clock-connect_since>CONNECT_WITHIN:
+				leave("The host did not answer. Check the address and retry.")
 		WebSocketPeer.STATE_CLOSED:
 			var reason := socket.get_close_reason()
 			if opened: leave("The connection to the host closed%s." % (": "+reason if reason!="" else ""))
@@ -695,7 +709,7 @@ func guest_text(text: String) -> void:
 	match str(message.get("type","")):
 		"welcome":
 			host_name = Profile.clean_name(str(message.get("host","")))
-			guest_note = ""
+			welcomed = true
 			dirty = true
 		"lobby":
 			lobby = message
@@ -717,13 +731,19 @@ func guest_text(text: String) -> void:
 						if c>=0 and c<race.cars.size(): shown.append([c,clampi(int(entry[1]),0,999)])
 				race.watch_order = shown
 		"refused":
-			leave(str(message.get("reason","The host refused the connection")).left(200))
+			var reason := str(message.get("reason","")).left(200).strip_edges()
+			leave(reason if not reason.is_empty() else "The host refused the connection")
 		"ended":
+			var reason := str(message.get("reason","")).left(200)
+			if reason==LOBBY_CLOSED:
+				leave(reason)
+				return
 			if in_race or watching:
 				in_race = false
 				watching = false
+				lobby.watch = false
 				race.leave_online_setup()
-				if race.session_active and not race.finished: race.online_ended(str(message.get("reason","")).left(200))
+				if race.session_active and not race.finished: race.online_ended(reason)
 			dirty = true
 		"race":
 			var setup := guest_setup(message)
@@ -869,90 +889,201 @@ static func read_state(source: StreamPeerBuffer) -> Dictionary:
 # --- Menu pages ------------------------------------------------------------------------------
 
 func home_row() -> void:
-	race.menu.link(home_caption,"online","online",func(): return "Host a lobby for players over the internet, or join one." if role==Role.OFF else home_caption())
+	race.menu.link(home_caption,"online","online","Host a lobby, join with an invite or check your connection.")
 
 func home_caption() -> String:
 	match role:
 		Role.HOST:
 			var count := greeted().size()
-			return "Online   ·   hosting   ·   %d %s   ›" % [count,"player" if count==1 else "players"]
+			return "Online   ·   Hosting   ·   %d %s   ›" % [count,"guest" if count==1 else "guests"]
 		Role.GUEST:
-			return "Online   ·   %s   ›" % ("racing" if in_race else "watching" if watching else "in %s's lobby" % host_name if host_name!="" else "connecting")
+			return "Online   ·   %s   ›" % lobby_state()
+	if not guest_note.is_empty(): return "Online   ·   Disconnected   ›"
 	return "Online   ›"
 
 func host_start_caption() -> String:
+	return "Start race · "+host_race_details()
+
+func host_race_details() -> String:
 	var profile: Profile = race.profile
 	var laps := int(profile.options.laps)
 	var cars := clampi(int(profile.options.grid_size),1,Teams.NAMES.size())
 	var occupied := mini(1+greeted().size(),cars)
-	return "Start race · No qualifying · %s · %d %s · %d/%d seats" % [
+	return "No qualifying · %s · %d %s · %d/%d seats" % [
 		Profile.CIRCUITS[profile.circuit],laps,"lap" if laps==1 else "laps",occupied,cars]
 
-func update_invite_button(invite: Button) -> void:
-	var available := not tunnel_url.is_empty()
-	var had_focus := invite.has_focus()
-	invite.disabled = not available
-	invite.focus_mode = Control.FOCUS_ALL if available else Control.FOCUS_NONE
-	if had_focus and not available: race.menu.find_row("online_race").grab_focus()
+func lobby_state() -> String:
+	if is_host(): return "Racing" if watchable() else "Hosting"
+	if is_guest():
+		if in_race: return "Racing"
+		if watching: return "Watching"
+		if welcomed: return "Waiting for the next race"
+		return "Waiting for the host" if opened else "Connecting"
+	return "Offline" if guest_note.is_empty() else "Disconnected"
+
+func lobby_heading() -> String:
+	if is_host(): return "Host · "+lobby_state()
+	if is_guest() or not guest_note.is_empty(): return "Guest · "+lobby_state()
+	return lobby_state()
+
+func lobby_lines() -> String:
+	if is_host(): return host_lines()
+	if is_guest(): return guest_lines()
+	if not guest_note.is_empty(): return guest_note+"\nAddress · "+address.left(200)
+	if not host_error.is_empty(): return host_error
+	return "Host a lobby to share a Quick Race, or join one with an invite."
+
+func can_watch_race() -> bool:
+	return is_guest() and welcomed and not in_race and not watching and bool(lobby.get("watch",false))
+
+func can_return_to_race() -> bool:
+	return race.session_active and (is_host() or (is_guest() and (in_race or watching)))
+
+func return_to_race_caption() -> String:
+	if is_guest() and watching: return "Return to broadcast"
+	return "Return to race" if race.mode=="race" else "Return to session"
+
+func back_hint() -> String:
+	if is_host(): return "Your lobby stays open when you go back."
+	if is_guest(): return "Your connection stays open when you go back."
+	return "Return to the main menu."
 
 func build_online() -> void:
 	var menu = race.menu
+	menu.text_row(lobby_heading,17,Menu.GOLD)
+	menu.text_row(lobby_lines,17,Menu.CREAM)
+	lobby_actions = {
+		"online_host": menu.button("Host a lobby",host_from_menu,"online_host",
+			"Open a public invite through a Cloudflare tunnel. Waiting players join your next Quick Race."),
+		"online_retry": menu.button("Retry connection",retry_connection,"online_retry","Try the same address again."),
+		"online_join": menu.link(func(): return "Edit address   ›" if guest_note!="" else "Join a lobby   ›",
+			"online_join","online_join","Enter or paste the host's invite."),
+		"online_watch": menu.button("Watch the race",request_watch,"online_watch",
+			"Watch the host's race while you wait for a seat in the next one."),
+		"online_resume": menu.button(return_to_race_caption,return_to_race,"online_resume"),
+		"online_race": menu.button(host_start_caption,start_lobby_race,"online_race",
+			"Waiting players join in available rival cars."),
+		"online_copy": menu.button("Copy invite",copy_invite,"online_copy",
+			"Send the public invite to players you want to join."),
+		"online_retry_invite": menu.button("Retry public invite",retry_invite,"online_retry_invite",
+			"Reopen a public invite while keeping your lobby open."),
+		"online_copy_local": menu.button("Copy local test address",copy_local_address,"online_copy_local",
+			"Use this address from another copy of the game on this computer."),
+		"online_stop": menu.button("Stop hosting",stop_hosting_from_menu,"online_stop",
+			"Disconnects every guest and returns their cars to the AI."),
+		"online_leave": menu.button(func(): return "Leave the lobby" if welcomed else "Cancel connection",
+			leave_from_menu,"online_leave",func(): return "Disconnect from the host." if welcomed else "Stop trying to reach the host."),
+		"back": menu.button("Back to main menu",menu.back,"back",back_hint),
+	}
+	lobby_actions["online_race"].autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	update_lobby_actions()
+
+func host_from_menu() -> void:
+	if role!=Role.OFF: return
+	guest_note = ""
+	host_error = host()
+	dirty = true
+	refresh_menu()
+
+func retry_connection() -> void:
+	if role!=Role.OFF or guest_note.is_empty() or address.is_empty(): return
+	var problem := join(address)
+	if not problem.is_empty(): guest_note = problem
+	dirty = true
+	refresh_menu()
+
+func request_watch() -> void:
+	if can_watch_race(): send_text(socket,{"type":"watch"})
+
+func return_to_race() -> void:
+	if can_return_to_race(): race.menu.requested.emit("resume")
+
+func start_lobby_race() -> void:
+	if is_host() and not race.session_active: race.menu.requested.emit("race")
+
+func copy_invite() -> void:
+	if is_host() and not tunnel_url.is_empty(): DisplayServer.clipboard_set(tunnel_url)
+
+func copy_local_address() -> void:
+	if is_host(): DisplayServer.clipboard_set("localhost:%d" % port)
+
+func stop_hosting_from_menu() -> void:
+	stop_hosting()
+	refresh_menu()
+
+func leave_from_menu() -> void:
+	leave("")
+	refresh_menu()
+
+func retry_invite() -> void:
+	if not is_host() or not can_retry_invite(): return
+	start_tunnel()
+	dirty = true
+	refresh_menu()
+
+func can_retry_invite() -> bool:
+	return tunnel_url.is_empty() and tunnel_pid<=0 and not tunnel_note.is_empty()
+
+func update_lobby_actions() -> void:
+	var menu = race.menu
+	var shown := ["back"]
+	var primary := "back"
 	match role:
 		Role.OFF:
-			if guest_note!="": menu.text_row(guest_note,16,Menu.GOLD)
-			menu.text_row("Race other players over the internet. The host's computer runs the race and the rival AI; each player drives their own car on their own computer.",16,Menu.CREAM)
-			menu.button("Host a lobby",func():
-				var problem := host()
-				if problem!="": guest_note = problem
-				menu.show_page("online")
-			,"online_host","Opens this computer to players through a Cloudflare tunnel. You race as usual; a player who joins waits for your next Quick Race, then takes a rival's car.")
-			menu.link("Join a lobby   ›","online_join","online_join","Join a host's lobby with the address they send you.")
+			shown.append_array(["online_host","online_join"])
+			primary = "online_host"
+			if not guest_note.is_empty(): primary = "online_join" if address.is_empty() else "online_retry"
 		Role.HOST:
-			menu.text_row(host_lines,17,Menu.CREAM)
-			var invite: Button = menu.button("Copy invite",func():
-				if is_host() and tunnel_url!="": DisplayServer.clipboard_set(tunnel_url)
-			,"online_copy","Send the public address to the players who want to join.")
-			menu.button("Copy local test address",func(): DisplayServer.clipboard_set("localhost:%d" % port),
-				"online_copy_local","Use this address to join from another copy of the game on this computer.")
-			var start: Button = menu.command(host_start_caption,"race","online_race","Waiting players join in available rival cars.")
-			start.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			menu.default_focus = "online_race"
-			update_invite_button(invite)
-			menu.button("Stop hosting",func():
-				stop_hosting()
-				menu.show_page("online")
-			,"online_stop","Players in the lobby are disconnected and the rival AI takes their cars.")
+			shown.append_array(["online_copy","online_copy_local","online_stop"])
+			if can_retry_invite(): shown.append("online_retry_invite")
+			primary = "online_resume" if can_return_to_race() else "online_race"
 		Role.GUEST:
-			menu.text_row(guest_lines,17,Menu.CREAM)
-			if not in_race and not watching and bool(lobby.get("watch",false)):
-				menu.button("Watch the race",func(): send_text(socket,{"type":"watch"}),"online_watch","Watch the host's race from any car while you wait for the next one.")
-			menu.button("Leave the lobby",func():
-				leave("")
-				menu.show_page("online")
-			,"online_leave")
-	menu.button("Back",menu.back,"back")
+			shown.append("online_leave")
+			if can_return_to_race(): primary = "online_resume"
+			elif can_watch_race(): primary = "online_watch"
+	shown.append(primary)
+	menu.default_focus = primary
+	var focus_lost := false
+	for key: String in lobby_actions:
+		var action: Button = lobby_actions[key]
+		var available := key!="online_copy" or not tunnel_url.is_empty()
+		var shown_now := key in shown
+		if action.has_focus() and (not shown_now or not available): focus_lost = true
+		action.visible = shown_now
+		action.disabled = not available
+		action.focus_mode = Control.FOCUS_ALL if available else Control.FOCUS_NONE
+	if focus_lost:
+		# Returning to the offline choices should not immediately reopen a lobby on another press.
+		var target := "back" if role==Role.OFF and guest_note.is_empty() else primary
+		lobby_actions[target].grab_focus()
 
 func host_lines() -> String:
 	var lines := PackedStringArray()
-	if tunnel_url!="": lines.append("Public invite    "+tunnel_url)
+	if tunnel_url!="": lines.append("Public invite · "+tunnel_url)
 	elif tunnel_note!="": lines.append(tunnel_note)
 	else: lines.append("Public invite unavailable")
-	var names := PackedStringArray()
+	var names := PackedStringArray([host_label()+"  ·  host"])
 	for peer in greeted(): names.append(peer.name+peer_state(peer,"  ·  waiting"))
-	lines.append("Players    "+(", ".join(names) if not names.is_empty() else "none yet"))
-	lines.append(host_status())
+	lines.append("Players · "+", ".join(names))
+	if race.session_active:
+		lines.append(host_status())
+		lines.append("Next race · "+host_race_details())
+	lines.append("Waiting players join the next Quick Race in available seats.")
 	return "\n".join(lines)
 
 func guest_lines() -> String:
-	if guest_note!="": return guest_note
-	var lines := PackedStringArray(["Lobby    "+(host_name if host_name!="" else address)])
-	if in_race: lines.append("Racing")
-	elif watching: lines.append("Watching the host's race")
-	elif not lobby.is_empty():
-		lines.append(str(lobby.get("status","")).left(200))
-		lines.append(str(lobby.get("next","")).left(200))
-		var players: Variant = lobby.get("players",[])
-		if players is Array: lines.append("Players    "+", ".join(PackedStringArray(players.slice(0,16).map(func(p: Variant) -> String: return str(p).left(40)))))
+	if not welcomed: return "Address · "+address.left(200)
+	var lines := PackedStringArray(["Host · "+(host_name if host_name!="" else address.left(200))])
+	if (in_race or watching) and race.session_active: lines.append(host_status())
+	else:
+		var status := str(lobby.get("status","")).left(200)
+		if not status.is_empty(): lines.append(status)
+	var next_race := str(lobby.get("next","")).left(200)
+	lines.append(next_race if not next_race.is_empty() else "The host starts the next Quick Race.")
+	var players: Variant = lobby.get("players",[])
+	if players is Array and not players.is_empty():
+		var names := PackedStringArray(players.slice(0,MOST_PEERS+1).map(func(p: Variant) -> String: return str(p).left(40)))
+		lines.append("Players · "+", ".join(names))
 	return "\n".join(lines)
 
 func build_join() -> void:
@@ -964,7 +1095,7 @@ func build_join() -> void:
 	entry.custom_minimum_size.y = 42
 	entry.add_theme_font_size_override("font_size",19)
 	menu.register_text_entry(entry,"online_address","Use a keyboard to type the address or choose Paste address.")
-	if not entry.text.strip_edges().is_empty(): menu.default_focus = "online_connect"
+	if not entry.text.strip_edges().is_empty() and guest_note.is_empty(): menu.default_focus = "online_connect"
 	var error: Label = menu.text_row("",16,Menu.GOLD)
 	error.visible = false
 	entry.text_changed.connect(func(value: String) -> void:
@@ -974,7 +1105,8 @@ func build_join() -> void:
 		address_draft = entry.text
 		var problem := join(entry.text)
 		if problem.is_empty():
-			menu.show_page("online")
+			if not menu.trail.is_empty() and menu.trail.back().page=="online": menu.close_page()
+			else: menu.show_page("online")
 		else:
 			error.text = problem
 			error.show()

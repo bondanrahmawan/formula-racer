@@ -110,6 +110,9 @@ var setup_status_row: Label
 var backdrop := ColorRect.new()
 var column := VBoxContainer.new()
 var scroll := ScrollContainer.new()
+var report_header := VBoxContainer.new()
+var report_actions := VBoxContainer.new()
+var report_stick := 0
 var home_utility := HBoxContainer.new()
 var page := ""
 var return_page := "home"
@@ -160,6 +163,7 @@ var card_outline: CourseOutline
 var card_name: Label
 var card_best: Label
 var help := Label.new()
+var credits_text: TextEdit
 # Under the help line: the keys that choose and go back.
 var key_hints := Label.new()
 var shade: Shade
@@ -168,6 +172,7 @@ var championship := false
 # Whether there is a replay of the last seconds to offer, on the pause and results pages.
 var replay_ready := func() -> bool: return false
 var crash_ready := func() -> bool: return false
+var pit_summary := func() -> String: return ""
 var season_next := ""
 # Set by the race after a podium: the championship finale can follow (last round), a clean
 # picture of the podium can be saved, and where the last one went. season_report is the
@@ -182,13 +187,14 @@ var picture_note := ""
 var picture_button := Button.new()
 var results_button := Button.new()
 var picture_label := Label.new()
-const PICTURE_TITLE := "Save podium picture   F12"
-const RESULTS_TITLE := "Save results picture   Shift+F12"
+const PICTURE_TITLE := "Save podium picture"
+const RESULTS_TITLE := "Save results picture"
 # Space from the top of one corner button to the next.
 const CORNER_STEP := 56
 var carding := false
 const PICTURE_MARGIN := 24
 const PICTURE_PAGES := ["results","season_final"]
+const SCROLLABLE_REPORTS := ["results","season_final","history","standings","lap_details","recent_performance","circuit_stats"]
 var season_report := ""
 var history_return := "home"
 var history_index := 0
@@ -202,6 +208,7 @@ var awaiting_row: Label
 # and whether a challenge follows the one just driven.
 var school_list: Array = []
 var school_next := false
+var school_passed := false
 # Menu sounds, quiet while a page is being built so that only the player's moves sound.
 var ui_voice := AudioStreamPlayer.new()
 var ui_sounds := {}
@@ -412,6 +419,9 @@ func _ready() -> void:
 	save_notice.add_child(retry_save_button)
 	live_status = text_row("",16,GOLD,frame)
 	live_status.hide()
+	report_header.add_theme_constant_override("separation",6)
+	report_header.hide()
+	frame.add_child(report_header)
 	scroll.follow_focus = true
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -419,6 +429,9 @@ func _ready() -> void:
 	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	column.add_theme_constant_override("separation",6)
 	scroll.add_child(column)
+	report_actions.add_theme_constant_override("separation",6)
+	report_actions.hide()
+	frame.add_child(report_actions)
 	home_utility.add_theme_constant_override("separation",6)
 	home_utility.hide()
 	frame.add_child(home_utility)
@@ -522,8 +535,8 @@ func button(caption: Variant, callback: Callable, key := "", hint: Variant = "",
 		item.grab_focus()
 	return item
 
-func command(caption: Variant, action: String, key := "", hint: Variant = "") -> Button:
-	return button(caption,func(): requested.emit(action),key if key!="" else action,hint)
+func command(caption: Variant, action: String, key := "", hint: Variant = "", into: Container = null) -> Button:
+	return button(caption,func(): requested.emit(action),key if key!="" else action,hint,into)
 
 # A row that opens another page; Back returns to this row.
 func link(caption: Variant, which: String, key: String, hint: Variant = "") -> Button:
@@ -584,8 +597,10 @@ func rows() -> Array[Button]:
 		if child is Button: found.append(child)
 		elif child is HBoxContainer or child is GridContainer:
 			for inner in child.get_children(): if inner is Button: found.append(inner)
-	if page=="circuit_stats" and is_instance_valid(details) and column.is_ancestor_of(details):
+	if page in ["circuit_stats","recent_performance"] and is_instance_valid(details) and column.is_ancestor_of(details):
 		for action in details.find_children("*","Button",true,false): found.append(action)
+	if page in PICTURE_PAGES:
+		for item in report_actions.find_children("*","Button",true,false): found.append(item)
 	if page=="home":
 		for item in home_utility.get_children(): found.append(item as Button)
 	if page=="circuits":
@@ -626,6 +641,7 @@ func refresh() -> void:
 
 func owns_focus(focused: Control) -> bool:
 	return focused!=null and (column.is_ancestor_of(focused) or (page=="home" and home_utility.is_ancestor_of(focused))
+		or (page in PICTURE_PAGES and report_actions.is_ancestor_of(focused))
 		or (page=="circuits" and (focused==card_stats or circuit_actions.is_ancestor_of(focused))))
 
 func show_help(focused: Control) -> void:
@@ -643,9 +659,14 @@ func show_help(focused: Control) -> void:
 		if owns_focus(focused):
 			var action := read(focused.get_meta("accept_hint","Select"))
 			key_hints.text = "ENTER / A   "+action.to_upper()
+	if page in PICTURE_PAGES and not is_instance_valid(session_exit_row):
+		key_hints.text = "ENTER / A   SELECT" if is_instance_valid(first_button) else ""
+	if page in SCROLLABLE_REPORTS:
+		key_hints.text += ("\n" if key_hints.text!="" else "")+"PAGE UP / DOWN  ·  RIGHT STICK UP / DOWN   SCROLL"
+	if page in PICTURE_PAGES: help.visible = true
 	if not owns_focus(focused): return
 	help.text = read(focused.get_meta("hint",""))
-	help.visible = help.text!="" or page in ["remap","home"]
+	help.visible = help.text!="" or page in ["remap","home"] or page in PICTURE_PAGES
 	if focused is LineEdit and focused.has_meta("key"):
 		key_hints.text = "ENTER   SUBMIT        ESC / B   FINISH EDITING" if focused.is_editing() else "ENTER / A   EDIT        ESC / B   BACK"
 
@@ -659,9 +680,9 @@ func open(which: String, return_key := "") -> void:
 
 # Shows a page of its own (the race opens home, pause, results and the like): Back then
 # leads to the page's usual parent. Showing the open page again redraws it in place.
-func show_page(which: String) -> void:
+func show_page(which: String, restore_scroll := -1) -> void:
 	if which!=page or not visible: trail.clear()
-	build(which)
+	build(which,restore_scroll)
 
 # The small game name and the page's title over a page, or over the results picture.
 func page_header(into: Container = null) -> Label:
@@ -669,6 +690,8 @@ func page_header(into: Container = null) -> Label:
 	var caption: String = TITLES.get(page,extra_titles.get(page,"Formula Racer"))
 	if SETTINGS_CATEGORIES.has(page): caption = SETTINGS_CATEGORIES[page].title
 	if page=="circuit_jump": caption = "Jump by name"
+	if page=="season_final": caption = "Championship standings"
+	if page=="licenses": caption = "Licenses"
 	if round_options_open(): caption = "Round options"
 	if CONFIRMATIONS.has(page): caption = CONFIRMATIONS[page][0]
 	if page=="pause" and live.call(): caption = "Race live"
@@ -681,7 +704,7 @@ func page_header(into: Container = null) -> Label:
 # Back to the page this one was opened from, on the row that opened it.
 func close_page() -> void:
 	if trail.is_empty():
-		focus_key = page if SETTINGS_CATEGORIES.has(page) else PARENT_ROW.get(page,"")
+		focus_key = page if SETTINGS_CATEGORIES.has(page) or page in ["online","online_join","licenses"] else PARENT_ROW.get(page,"")
 		build(parent_page())
 		return
 	var last: Dictionary = trail.pop_back()
@@ -691,6 +714,8 @@ func close_page() -> void:
 func parent_page() -> String:
 	if SETTINGS_CATEGORIES.has(page): return "settings"
 	match page:
+		"online_join": return "online"
+		"licenses": return "credits"
 		"remap": return "controls"
 		"restore_controls": return "remap"
 		"circuit_stats","circuit_jump": return "circuits"
@@ -740,15 +765,23 @@ func build(which: String, restore_scroll := -1) -> void:
 	if not new_page:
 		var focused := column.get_viewport().gui_get_focus_owner()
 		if focus_key=="" and owns_focus(focused): focus_key = focused.get_meta("key","")
+		if restore_scroll<0 and page in PICTURE_PAGES: restore_scroll = scroll.scroll_vertical
+	else:
+		report_stick = 0
 	first_button = null
 	session_exit_row = null
+	summary_row = null
+	awaiting_row = null
 	setup_status_row = null
 	default_focus = ""
 	strip = null
 	building = true
-	for child in column.get_children():
-		column.remove_child(child)
-		child.queue_free()
+	for container in [column,report_header,report_actions]:
+		for child in container.get_children():
+			container.remove_child(child)
+			child.queue_free()
+	report_header.visible = page in PICTURE_PAGES
+	report_actions.visible = report_header.visible
 	for child in home_utility.get_children():
 		home_utility.remove_child(child)
 		child.queue_free()
@@ -761,9 +794,9 @@ func build(which: String, restore_scroll := -1) -> void:
 		logo.custom_minimum_size = Vector2(440,78)
 		column.add_child(logo)
 	else:
-		heading = page_header()
+		heading = page_header(report_header if report_header.visible else column)
 	if notice!="":
-		text_row(notice,16,GOLD)
+		text_row(notice,16,GOLD,report_header if report_header.visible else column)
 	match page:
 		"home": build_home()
 		"championship_details": build_championship_details()
@@ -812,12 +845,7 @@ func build(which: String, restore_scroll := -1) -> void:
 			button("Back",back,"back")
 		"setup","round_setup": build_setup()
 		"new_season": build_new_season()
-		"pit_tyres":
-			command(Profile.Tyres.description(Profile.Tyres.SOFT),"box_soft")
-			command(Profile.Tyres.description(Profile.Tyres.HARD),"box_hard")
-			command(Profile.Tyres.description(Profile.Tyres.INTER),"box_inter")
-			command(Profile.Tyres.description(Profile.Tyres.WET),"box_wet")
-			command("Stay out","resume")
+		"pit_tyres": build_pit_tyres()
 		"teams":
 			text_row("Hover or move through the teams to preview. Select a team to drive its car.",16,CREAM)
 			default_focus = "team_%d" % profile.options.team
@@ -841,20 +869,23 @@ func build(which: String, restore_scroll := -1) -> void:
 			entry.text_submitted.connect(func(_value: String) -> void: profile.save_driver())
 			register_text_entry(entry,"driver_name","Use a keyboard to type your name. Tab moves to Recent performance.")
 			draw_race_totals(profile.player_race_totals)
-			button("Recent performance   ›",open_recent_performance.bind(""),"recent_performance")
+			button("Recent performance   ›",open_recent_performance.bind(""),"recent_performance",
+				"Review your last %d races or compare teams, difficulty, power units and conditions." % Profile.PLAYER_RACE_HISTORY_LIMIT)
 			button("Circuit records   ›",open_selected_circuit_records,"circuit_records",func(): return "Time Trial best and race results for %s." % Profile.CIRCUITS[profile.circuit])
+			if not profile.championship_history.is_empty():
+				button("Championship history   ›",open_history,"history","Review each season's points and round results.")
 			button("Back",back,"back")
 		"results": build_results()
 		"season_final": build_season_final()
 		"history": draw_history()
 		"standings": draw_standings()
 		"credits":
-			text_row(CREDITS,18,CREAM)
+			link("Licenses   ›","licenses","licenses","Map, engine and third-party license notices.")
 			button("Back",back,"back")
-			var licenses := TextEdit.new()
-			licenses.custom_minimum_size.y = 355
-			licenses.editable = false
-			licenses.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+			section("GAME AND CIRCUIT SOURCES")
+			credit_reader(CREDITS)
+		"licenses":
+			button("Back to credits",back,"back")
 			var notices := PackedStringArray([preload("res://src/tracks/mapped_track.gd").MAP_LICENSE, Engine.get_license_text()])
 			for entry: Dictionary in Engine.get_copyright_info():
 				notices.append(str(entry.get("name","")))
@@ -863,8 +894,7 @@ func build(which: String, restore_scroll := -1) -> void:
 			var license_texts := Engine.get_license_info()
 			for license_name: String in license_texts:
 				notices.append(license_name+"\n"+str(license_texts[license_name]))
-			licenses.text = "\n\n".join(notices)
-			column.add_child(licenses)
+			credit_reader("\n\n".join(notices))
 		_:
 			if extra_pages.has(page): extra_pages[page].call()
 	strip = null
@@ -899,6 +929,17 @@ func settle_scroll(build_number: int, new_page: bool, restore_scroll: int) -> vo
 	var focused := column.get_viewport().gui_get_focus_owner()
 	if (new_page or restore_scroll>=0) and focused!=null and column.is_ancestor_of(focused):
 		scroll.ensure_control_visible(focused)
+
+func credit_reader(content: String) -> void:
+	var reader := TextEdit.new()
+	credits_text = reader
+	reader.custom_minimum_size.y = 330
+	reader.editable = false
+	reader.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	reader.text = content
+	reader.add_theme_font_size_override("font_size",16)
+	column.add_child(reader)
+	text_row("Page Up / Down or controller LB / RB to scroll",15,MUTED)
 
 func build_home() -> void:
 	return_page = "home"
@@ -980,7 +1021,7 @@ func quick_race_action() -> String:
 
 func quick_race_summary() -> String:
 	var conditions := "%s · %s" % [shown_value("weather"),Profile.Teams.NAMES[profile.options.team]]
-	if hosted_start_caption.call()!="": return conditions
+	if hosted_start_caption.call()!="": return conditions+" · Waiting players join"
 	return "%s · %d cars · %s · %s" % [Profile.CIRCUITS[profile.circuit],profile.options.grid_size,laps_caption(),conditions]
 
 func laps_caption() -> String:
@@ -1093,22 +1134,22 @@ func build_new_season() -> void:
 	command("New championship   ·   %s   ›" % options_field(),"championship_new","championship_new","Review replacing the current season with your race options.")
 	button("Back",back,"back")
 
-func add_session_exit(exit_action: String) -> void:
+func add_session_exit(exit_action: String, into: Container = null) -> void:
 	var caption := "Main menu"
 	match exit_action:
 		"retire": caption = "Retire   ·   0 points this round   ›"
 		"end_shared_race": caption = "End race for everyone   ›"
 		"leave_shared_race": caption = "Leave race"
-	session_exit_row = command(caption,exit_action)
+	session_exit_row = command(caption,exit_action,"","",into)
 
 func build_pause() -> void:
 	return_page = "pause"
 	var race_live: bool = live.call()
 	var exit_action: String = session_exit.call()
+	var last: bool = not race_live and replay_ready.call()
+	var crash: bool = not race_live and crash_ready.call()
 	if race_live: text_row(live_status_text(),17,GOLD)
 	command("Return to broadcast" if race_live and watching.call() else "Resume","resume")
-	if replay_ready.call() and not race_live: command("Replay last 30 seconds","replay")
-	if crash_ready.call() and not race_live: command("Replay the last crash","replay_crash")
 	if mode!="school" and not (spectating or watching.call()): command("Return car to track","recover")
 	if championship and rounds_scored()>0: link("Championship standings   ›","standings","standings")
 	if not (championship and mode=="race") and not guest and exit_action!="end_shared_race": command("Restart session","restart")
@@ -1116,6 +1157,18 @@ func build_pause() -> void:
 	if mode=="qualify": command("Finish qualifying","end_qualifying")
 	link("Settings   ›","settings","settings")
 	add_session_exit(exit_action)
+	if last and crash: section("REPLAYS")
+	if last: command("Replay last 30 seconds","replay")
+	if crash: command("Replay the last crash","replay_crash")
+
+func build_pit_tyres() -> void:
+	text_row(pit_summary.call(),17,CREAM)
+	default_focus = "resume"
+	command("Stay out","resume","","Resume driving without booking a stop.")
+	command(Profile.Tyres.description(Profile.Tyres.SOFT),"box_soft")
+	command(Profile.Tyres.description(Profile.Tyres.HARD),"box_hard")
+	command(Profile.Tyres.description(Profile.Tyres.INTER),"box_inter")
+	command(Profile.Tyres.description(Profile.Tyres.WET),"box_wet")
 
 func round_options_open() -> bool:
 	return page=="race_options" and not trail.is_empty() and trail[-1].page=="championship_details"
@@ -1162,46 +1215,100 @@ func build_setup() -> void:
 
 func build_results() -> void:
 	var exit_action: String = session_exit.call()
-	summary_row = text_row(summary,22,GOLD)
+	summary_row = text_row(summary,22,GOLD,report_header)
 	if not final_player_result.is_empty():
-		text_row(grid_to_finish(final_player_result),17,CREAM)
+		text_row(grid_to_finish(final_player_result),17,CREAM,report_header)
 	details = VBoxContainer.new()
 	details.add_theme_constant_override("separation",4)
 	column.add_child(details)
 	refresh_report()
+	var telemetry_panel: TelemetryGraph
 	if not graph.is_empty():
 		var key := "Speed along your best lap:  gold this session  ·  blue personal best" if not (graph.reference as Dictionary).is_empty() else "Speed along your best lap:  gold this session"
 		var gaps: PackedFloat32Array = graph.get("delta",PackedFloat32Array())
 		var middle := "  Then seconds behind the personal best (up) or ahead of it (down)." if gaps.size()>=2 else ""
 		text_row(key+"  ·  faint the planned speed."+middle+"  Below: throttle green, brake red.",15,CREAM)
-		var drawing := TelemetryGraph.new()
-		drawing.data = graph
-		drawing.custom_minimum_size = Vector2(0,310 if gaps.size()>=2 else 250)
-		column.add_child(drawing)
+		telemetry_panel = TelemetryGraph.new()
+		telemetry_panel.data = graph
+		telemetry_panel.custom_minimum_size = Vector2(0,310 if gaps.size()>=2 else 250)
+		column.add_child(telemetry_panel)
+	var next_challenge := mode=="school" and school_passed and school_next
+	var locked := championship and mode=="race" and awaiting!=""
 	if mode=="school":
-		command("Try again","restart")
-		if school_next: command("Next challenge","school_next")
-		command("Driving school","school_menu")
+		if next_challenge: report_primary("Next challenge","school_next")
+		else: report_primary("Retry","restart")
 	elif mode=="qualify":
-		command("Start race","start_race")
-		command("Qualify again","restart")
-	elif championship and mode=="race" and awaiting!="":
-		awaiting_row = text_row(awaiting,17,GOLD)
+		report_primary("Start race","start_race")
+	elif locked:
+		awaiting_row = text_row(awaiting,17,GOLD,report_header)
 	elif championship:
-		if finale_ready: command("Championship finale   ›","finale","","The season's top three on the podium, then the championship table.")
-		if season_next!="": command("Next round   ·   "+season_next,"championship")
-		if not profile.championship_history.is_empty(): button("Championship history",open_history,"history")
+		if finale_ready: report_primary("Championship finale   ›","finale","The season's podium and final standings.")
+		elif season_next!="": report_primary("Next round   ·   "+season_next,"championship")
 	elif guest and mode=="race":
-		text_row("The next race starts when the host starts it.",17,GOLD)
+		text_row("Waiting for the host to start the next race.",17,GOLD,report_header)
 	elif exit_action=="end_shared_race":
-		text_row("The race continues while other cars finish.",17,GOLD)
+		text_row("The race continues while other cars finish.",17,GOLD,report_header)
 	else:
-		command("Race again" if mode!="trial" else "Drive again","restart")
+		var caption := "Race again"
+		if mode=="trial": caption = "Drive again"
+		elif mode=="sprint": caption = "Sprint again"
+		elif spectating: caption = "Watch again"
+		report_primary(caption,"restart")
+
+	var secondary := report_options()
+	if mode=="school":
+		if next_challenge: command("Retry","restart","","",secondary)
+		elif school_next: command("Next challenge","school_next","","",secondary)
+		command("Driving school   ›","school_menu","","",secondary)
+	elif mode=="qualify":
+		command("Qualify again","restart","","",secondary)
+	elif championship and not locked and not profile.championship_history.is_empty():
+		button("Championship history   ›",open_history,"history","",secondary)
 	if not final_player_result.is_empty():
-		button("Lap details   ›",open_lap_details.bind(final_player_result),"lap_details")
-	if mode!="school" and replay_ready.call() and not live.call(): command("Watch replay","replay","","The last 30 seconds again from beside the track.")
-	if mode!="school" and crash_ready.call() and not live.call(): command("Replay the last crash","replay_crash")
-	if not (championship and mode=="race" and awaiting!=""): add_session_exit(exit_action)
+		button("Lap details   ›",open_lap_details.bind(final_player_result),"lap_details","",secondary)
+	if is_instance_valid(telemetry_panel):
+		button("View telemetry",scroll.ensure_control_visible.bind(telemetry_panel),"telemetry","",secondary)
+	if mode!="school" and not live.call():
+		if replay_ready.call(): command("Watch replay","replay","","The last 30 seconds again from beside the track.",secondary)
+		if crash_ready.call(): command("Replay the last crash","replay_crash","","",secondary)
+	add_report_pictures(secondary)
+	secondary.visible = secondary.get_child_count()>0
+	if not locked: add_session_exit(exit_action,report_actions)
+
+func report_primary(caption: String, action: String, hint := "") -> void:
+	var item := command(caption,action,"",hint,report_actions)
+	item.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	item.add_theme_color_override("font_color",GOLD)
+
+func report_options() -> GridContainer:
+	var options := GridContainer.new()
+	options.columns = 2
+	options.add_theme_constant_override("h_separation",6)
+	options.add_theme_constant_override("v_separation",6)
+	report_actions.add_child(options)
+	options.child_entered_tree.connect(func(child: Node):
+		(child as Control).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	)
+	return options
+
+func add_report_pictures(options: GridContainer) -> void:
+	if not picture_ready: return
+	button(PICTURE_TITLE,press_picture,"podium_picture",picture_hint.bind(false),options)
+	button(RESULTS_TITLE,press_results_picture,"results_picture",picture_hint.bind(true),options)
+
+func picture_hint(results: bool) -> String:
+	var shortcuts := picture_shortcuts(results)
+	return "Picture shortcut · "+shortcuts if shortcuts!="" else ""
+
+func picture_shortcuts(results: bool) -> String:
+	var shortcuts := PackedStringArray()
+	var can_restart := page=="results" and find_row("restart")!=null
+	if not can_restart or int(profile.keys.restart)!=KEY_F12:
+		shortcuts.append("Shift+F12" if results else "F12")
+	var pad_button := JOY_BUTTON_RIGHT_SHOULDER if results else JOY_BUTTON_Y
+	if not can_restart or int(profile.pads.restart)!=pad_button:
+		shortcuts.append("RB" if results else "Y")
+	return " / ".join(shortcuts)
 
 func build_picture_button() -> void:
 	corner_button(picture_button,CAMERA_ICON,PICTURE_TITLE,0,press_picture)
@@ -1262,6 +1369,9 @@ const CAMERA_ICON := "<svg xmlns='http://www.w3.org/2000/svg' width='48' height=
 # widens to the left.
 func name_picture_button(item: Button, named: bool) -> void:
 	item.text = str(item.get_meta("title")) if named else ""
+	if named:
+		var shortcuts := picture_shortcuts(item==results_button)
+		if shortcuts!="": item.text += "   "+shortcuts
 	var fit := item.get_minimum_size()
 	var top := PICTURE_MARGIN+CORNER_STEP*int(item.get_meta("row"))
 	item.offset_right = -PICTURE_MARGIN
@@ -1353,13 +1463,18 @@ func picture_saved(note: String) -> void:
 
 # The championship table after the finale: each round's top three and the final standings.
 func build_season_final() -> void:
-	summary_row = text_row(summary,22,GOLD)
+	summary_row = text_row(summary,22,GOLD,report_header)
 	details = VBoxContainer.new()
 	details.add_theme_constant_override("separation",4)
 	column.add_child(details)
 	draw_report(season_report)
-	if not profile.championship_history.is_empty(): button("Championship history",open_history,"history")
-	command("Main menu","home")
+	var secondary := report_options()
+	if not profile.championship_history.is_empty():
+		button("Championship history   ›",open_history,"history","",secondary)
+	add_report_pictures(secondary)
+	secondary.visible = secondary.get_child_count()>0
+	add_session_exit("home",report_actions)
+	default_focus = "home"
 
 func play_ui(kind: String) -> void:
 	if building or not visible or DisplayServer.get_name()=="headless": return
@@ -1370,6 +1485,8 @@ func play_ui(kind: String) -> void:
 func open_history() -> void:
 	history_return = page
 	history_index = profile.championship_history.size()-1
+	if page=="driver" and history_index>0 and profile.championship_history[history_index].is_empty():
+		history_index -= 1
 	open("history","history")
 
 func browse_history(index: int) -> void:
@@ -1378,6 +1495,9 @@ func browse_history(index: int) -> void:
 
 func draw_history() -> void:
 	var rounds: Array = profile.championship_history[history_index]
+	if history_index>0: button("Previous season",browse_history.bind(history_index-1),"previous_season")
+	if history_index+1<profile.championship_history.size(): button("Next season",browse_history.bind(history_index+1),"next_season")
+	button("Back",back,"back")
 	if rounds.is_empty():
 		text_row("Season %d   ·   No rounds recorded yet" % (history_index+1),20,CREAM)
 	else:
@@ -1396,10 +1516,6 @@ func draw_history() -> void:
 		for row: Dictionary in rounds:
 			if row.previous>=0 and row.previous!=row.leader:
 				text_row("Round %d   ·   %s took the lead from %s." % [row.round,Profile.Teams.NAMES[row.leader],Profile.Teams.NAMES[row.previous]],16,CREAM)
-	if history_index>0: button("Previous season",browse_history.bind(history_index-1))
-	if history_index+1<profile.championship_history.size(): button("Next season",browse_history.bind(history_index+1))
-	button("Back",back)
-
 # Rounds scored in the championship in progress, or in the last one once it has ended; 0 when
 # there is nothing to show.
 func rounds_scored() -> int:
@@ -1486,7 +1602,8 @@ func fill_report(target: Container, content: String, races: Array = []) -> void:
 			numeric.append(all_numbers)
 		var grid := GridContainer.new()
 		grid.columns = columns
-		grid.add_theme_constant_override("h_separation",18)
+		var compact_table := page in PICTURE_PAGES
+		grid.add_theme_constant_override("h_separation",12 if compact_table else 18)
 		grid.add_theme_constant_override("v_separation",3)
 		var card := table_card()
 		card.add_child(grid)
@@ -1499,7 +1616,7 @@ func fill_report(target: Container, content: String, races: Array = []) -> void:
 				if not races.is_empty() and r>0 and c==columns-1:
 					var race_record: Dictionary = races[r-1]
 					var action := button("Lap details   ›",open_lap_details.bind(race_record),"race_"+race_record.id,"",grid)
-					action.custom_minimum_size.y = 28
+					action.custom_minimum_size.y = 24 if page=="recent_performance" else 28
 					action.add_theme_font_size_override("font_size",15)
 					action.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 					continue
@@ -1509,6 +1626,9 @@ func fill_report(target: Container, content: String, races: Array = []) -> void:
 				cell.add_theme_font_size_override("font_size",14 if heading_cell else 17)
 				cell.add_theme_color_override("font_color",GOLD if heading_cell else (OWN_ROW if own_row else CREAM))
 				if numeric[c]: cell.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+				if compact_table and ((header and c<rows[0].size() and rows[0][c] in ["Driver","Circuit","P1","P2","P3",""]) or (not header and c==1)):
+					cell.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+					cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				# A heading on two lines keeps the others on its bottom line, over the column.
 				if heading_cell: cell.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 				grid.add_child(cell)
@@ -1625,7 +1745,7 @@ func back() -> void:
 		"pause","pit_tyres": requested.emit("resume")
 		"retire_confirm","replace_season_confirm","end_shared_race_confirm": requested.emit("cancel_confirmation")
 		"results":
-			if not (championship and mode=="race" and awaiting!=""): requested.emit("home")
+			if is_instance_valid(session_exit_row): requested.emit(session_exit.call())
 		"season_final": requested.emit("home")
 		_:
 			if page=="driver": profile.save_driver()
@@ -1684,9 +1804,43 @@ func focused_choice() -> Button:
 	if focused is Button and focused.has_meta("step") and column.is_ancestor_of(focused): return focused
 	return null
 
+func scroll_report_input(event: InputEvent) -> bool:
+	var direction := 0
+	if event is InputEventKey and event.pressed:
+		var key: Key = event.physical_keycode if event.physical_keycode!=0 else event.keycode
+		if key==KEY_PAGEUP: direction = -1
+		elif key==KEY_PAGEDOWN: direction = 1
+	elif event is InputEventJoypadMotion and event.axis==JOY_AXIS_RIGHT_Y:
+		var stick := int(signf(event.axis_value)) if absf(event.axis_value)>0.65 else 0
+		if stick!=report_stick: direction = stick
+		report_stick = stick
+	if direction==0: return false
+	scroll.scroll_vertical += direction*maxi(1,int(scroll.size.y)-32)
+	return true
+
+func picture_shortcut(event: InputEvent, results: bool) -> bool:
+	if not event.is_pressed(): return false
+	if event is InputEventKey:
+		var key: Key = event.physical_keycode if event.physical_keycode!=0 else event.keycode
+		return key==KEY_F12 and event.shift_pressed==results
+	var pad_button := JOY_BUTTON_RIGHT_SHOULDER if results else JOY_BUTTON_Y
+	return event is InputEventJoypadButton and event.button_index==pad_button
+
 func _input(event: InputEvent) -> void:
 	if not visible:
 		return
+	if page in ["credits","licenses"] and event.is_pressed():
+		var direction := 0
+		if event is InputEventKey:
+			if event.keycode==KEY_PAGEUP: direction = -1
+			if event.keycode==KEY_PAGEDOWN: direction = 1
+		elif event is InputEventJoypadButton:
+			if event.button_index==JOY_BUTTON_LEFT_SHOULDER: direction = -1
+			if event.button_index==JOY_BUTTON_RIGHT_SHOULDER: direction = 1
+		if direction!=0:
+			credits_text.scroll_vertical += direction*maxi(1,credits_text.get_visible_line_count()-1)
+			get_viewport().set_input_as_handled()
+			return
 	if capture!="":
 		get_viewport().set_input_as_handled()
 		var code := -1
@@ -1719,6 +1873,8 @@ func _input(event: InputEvent) -> void:
 	elif (event.is_action_pressed("ui_left",true) or event.is_action_pressed("ui_right",true)) and focused_choice()!=null:
 		step_row(focused_choice(),-1 if event.is_action_pressed("ui_left",true) else 1)
 		get_viewport().set_input_as_handled()
+	elif page in SCROLLABLE_REPORTS and scroll_report_input(event):
+		get_viewport().set_input_as_handled()
 	elif event is InputEventKey and event.echo:
 		return
 	elif page=="circuits" and ((event is InputEventKey and event.pressed and event.physical_keycode==KEY_J)
@@ -1729,14 +1885,14 @@ func _input(event: InputEvent) -> void:
 		or (event is InputEventJoypadButton and event.pressed and event.button_index==JOY_BUTTON_Y)):
 		open_circuit_stats()
 		get_viewport().set_input_as_handled()
-	elif results_button.visible and ((event is InputEventKey and event.pressed and event.physical_keycode==KEY_F12 and event.shift_pressed) or (event is InputEventJoypadButton and event.pressed and event.button_index==JOY_BUTTON_RIGHT_SHOULDER and not event.is_action_pressed("pad_restart"))):
+	elif page=="results" and (event.is_action_pressed("key_restart") or event.is_action_pressed("pad_restart")) and find_row("restart")!=null:
+		requested.emit("restart")
+		get_viewport().set_input_as_handled()
+	elif results_button.visible and picture_shortcut(event,true):
 		press_results_picture()
 		get_viewport().set_input_as_handled()
-	elif picture_button.visible and ((event is InputEventKey and event.pressed and event.physical_keycode==KEY_F12) or (event is InputEventJoypadButton and event.pressed and event.button_index==JOY_BUTTON_Y and not event.is_action_pressed("pad_restart"))):
+	elif picture_button.visible and picture_shortcut(event,false):
 		press_picture()
-		get_viewport().set_input_as_handled()
-	elif page=="results" and (event.is_action_pressed("key_restart") or event.is_action_pressed("pad_restart")):
-		requested.emit("restart")
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("ui_cancel") or (event is InputEventJoypadButton and event.pressed and event.button_index==JOY_BUTTON_START and (page in ["pause","pit_tyres"] or CONFIRMATIONS.has(page))):
 		var focused := get_viewport().gui_get_focus_owner() as LineEdit
@@ -1930,7 +2086,7 @@ func open_selected_circuit_records() -> void:
 
 func draw_race_totals(totals: Dictionary) -> void:
 	var stats := RaceStats.lifetime(totals)
-	section("RACES SINCE TRACKING BEGAN")
+	section("LIFETIME RACES" if page=="driver" else "LIFETIME RACES AT THIS CIRCUIT")
 	text_row("%d recorded   ·   %d wins   ·   %d podiums   ·   %d DNF   ·   Best %s" % [
 		stats.recorded,stats.wins,stats.podiums,stats.dnf,"P%d" % stats.best_finish if stats.best_finish>0 else "—"],17,CREAM)
 	text_row("Win %s   ·   Podium %s   ·   DNF %s   ·   Finish %s" % [
@@ -1968,7 +2124,7 @@ func draw_recent_performance() -> void:
 	var entries: Array
 	var groups: Dictionary
 	if performance_view==0:
-		lines.append("Date (UTC)\tCircuit\tGrid\tFinish\tGain")
+		lines.append("Date (UTC)\tCircuit\tGrid\tFinish\tGain\t")
 		entries = stats.form
 	else:
 		lines.append("Group\tRaces\tWins\tPodiums\tDNF\tMean finish")
@@ -1981,10 +2137,17 @@ func draw_recent_performance() -> void:
 		choice("Page",func(): return "%d of %d" % [performance_page+1,page_count],
 			step_performance_page.bind(page_count),"performance_page")
 	var start := performance_page*PERFORMANCE_ROWS_PER_PAGE
+	var races: Array[Dictionary] = []
+	if performance_view==0:
+		# Stats.form contains summaries only. Bind the matching saved races by ID.
+		var by_id := {}
+		for race in profile.player_race_history: by_id[race.id] = race
+		for i in range(start,mini(start+PERFORMANCE_ROWS_PER_PAGE,entries.size())):
+			races.append(by_id[entries[i].id])
 	for i in range(start,mini(start+PERFORMANCE_ROWS_PER_PAGE,entries.size())):
 		if performance_view==0:
 			var row: Dictionary = entries[i]
-			lines.append("%s\t%s\tP%d\t%s\t%s" % [Time.get_date_string_from_unix_time(int(row.timestamp)),
+			lines.append("%s\t%s\tP%d\t%s\t%s\t" % [Time.get_date_string_from_unix_time(int(row.timestamp)),
 				Profile.CIRCUITS[row.circuit],row.grid_position,"DNF" if row.finish_position==null else "P%d" % row.finish_position,
 				stat_value(row.positions_gained,"%+d")])
 		else:
@@ -1994,7 +2157,7 @@ func draw_recent_performance() -> void:
 				bucket.wins,bucket.podiums,bucket.dnf,stat_value(bucket.mean_finish,"P%.1f")])
 	details = VBoxContainer.new()
 	column.add_child(details)
-	draw_report("\n".join(lines))
+	draw_report("\n".join(lines),races)
 	button("Back",back,"back")
 
 func performance_group_name(key: Variant) -> String:

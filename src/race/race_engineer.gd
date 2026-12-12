@@ -15,12 +15,16 @@ const FINAL_STORE := 0.3
 const PLAN_MARGIN := 0.1
 var race: Node
 var header := Label.new()
+var pit_context := Label.new()
 var body := Label.new()
+var shortcuts := Label.new()
 var selecting := false
 var orders := false
 var offer_orders := false
 var selected := 0
 var expires := 0.0
+var next_order_refresh := 0.0
+var using_pad := false
 var voice := ""
 var speaking := false
 # On Windows the engine's own speech holds up the game for a tenth of a second or more each
@@ -51,9 +55,14 @@ func _ready() -> void:
 	var column := VBoxContainer.new()
 	add_child(column)
 	column.add_child(header)
+	column.add_child(pit_context)
 	column.add_child(body)
+	column.add_child(shortcuts)
 	header.add_theme_color_override("font_color",Color("#ffcb64"))
 	header.add_theme_font_size_override("font_size",15)
+	for label in [pit_context,shortcuts]:
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.add_theme_font_size_override("font_size",15)
 	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	body.add_theme_font_size_override("font_size",18)
 	if DisplayServer.get_name()!="headless" and OS.get_name()=="Windows":
@@ -94,15 +103,35 @@ func reset() -> void:
 
 func dismiss() -> void:
 	selecting = false
+	if orders: selected = 0
 	orders = false
 	offer_orders = false
 	if speaking: speak("",0)
 	hide()
 
 func _process(_dt: float) -> void:
-	if visible and not selecting and race.elapsed>=expires:
+	if not visible: return
+	if selecting and orders and race.elapsed>=next_order_refresh:
+		refresh_pit_context()
+	elif not selecting and race.elapsed>=expires:
 		offer_orders = false
 		hide()
+
+func refresh_pit_context() -> void:
+	next_order_refresh = race.elapsed+0.5
+	var summary := pit_summary()
+	if pit_context.text!=summary: pit_context.text = summary
+
+func update_shortcuts() -> void:
+	shortcuts.visible = selecting or offer_orders
+	if selecting:
+		if using_pad:
+			shortcuts.text = "D-pad ↑ / ↓  Move  ·  A  Select  ·  B  Close"
+		else:
+			var move := "↑ / ↓" if race.profile.keys.radio in [KEY_BRACKETLEFT,KEY_BRACKETRIGHT] else "[ / ]"
+			shortcuts.text = "%s  Move  ·  Enter  Select  ·  %s  Close" % [move,race.profile.binding_name("keys","radio")]
+	elif offer_orders:
+		shortcuts.text = ("A" if using_pad else "Enter")+"  Pit orders"
 
 func show_choices() -> void:
 	var items := ORDERS if orders else QUESTIONS
@@ -110,26 +139,30 @@ func show_choices() -> void:
 	for k in range(maxi(0,selected-1),mini(items.size(),selected+2)):
 		lines.append(("›  " if k==selected else "    ")+str(items[k]))
 	header.text = "PIT ORDERS" if orders else "TEAM RADIO"
-	body.text = "\n".join(lines)+"\n"+("D-pad ↑ ↓  ·  A to select" if race.hud.using_pad else "[  /  ]  ·  Enter to select")
+	pit_context.visible = orders
+	if orders: refresh_pit_context()
+	body.text = "\n".join(lines)
+	update_shortcuts()
 	reset_size()
 	show()
 
 func handle(event: InputEvent) -> bool:
-	if event.is_action_pressed("key_radio") or event.is_action_pressed("pad_radio"):
-		if visible:
-			dismiss()
-			return true
-		selecting = true
-		orders = false
-		show_choices()
-		return true
-	var confirm: bool = event is InputEventKey and event.pressed and event.physical_keycode in [KEY_ENTER,KEY_KP_ENTER]
-	confirm = confirm or (event is InputEventJoypadButton and event.pressed and event.button_index==JOY_BUTTON_A)
+	var key := 0
+	var pad_button := -1
+	if event is InputEventKey and event.pressed:
+		key = event.physical_keycode if event.physical_keycode!=0 else event.keycode
+	elif event is InputEventJoypadButton and event.pressed:
+		pad_button = event.button_index
+	var was_using_pad := using_pad
+	if key!=0: using_pad = false
+	elif pad_button>=0 or (event is InputEventJoypadMotion and absf(event.axis_value)>0.5): using_pad = true
+	if visible and was_using_pad!=using_pad: update_shortcuts()
+	var toggle := event.is_action_pressed("key_radio") or event.is_action_pressed("pad_radio")
+	var confirm := key in [KEY_ENTER,KEY_KP_ENTER] or pad_button==JOY_BUTTON_A
 	if visible and offer_orders and confirm:
-		open_orders()
+		open_orders(using_pad)
 		return true
-	if not selecting: return false
-	if confirm:
+	if selecting and confirm:
 		selecting = false
 		if orders:
 			var choice := selected
@@ -138,24 +171,32 @@ func handle(event: InputEvent) -> bool:
 			if choice==0: dismiss()
 			else: say(order(choice))
 		elif selected==QUESTIONS.size()-1:
-			open_orders()
+			open_orders(using_pad)
 		else:
 			offer_orders = selected in [7,8]
 			say(answer(selected))
 		return true
-	var step := 0
-	if event is InputEventKey and event.pressed:
-		if event.physical_keycode==KEY_BRACKETLEFT: step = -1
-		if event.physical_keycode==KEY_BRACKETRIGHT: step = 1
-	elif event is InputEventJoypadButton and event.pressed:
-		if event.button_index==JOY_BUTTON_DPAD_UP: step = -1
-		if event.button_index==JOY_BUTTON_DPAD_DOWN: step = 1
-	if step==0: return false
-	selected = posmod(selected+step,ORDERS.size() if orders else QUESTIONS.size())
-	show_choices()
+	if selecting:
+		if pad_button==JOY_BUTTON_B:
+			dismiss()
+			return true
+		var step := 0
+		if key==KEY_UP or pad_button==JOY_BUTTON_DPAD_UP or (key==KEY_BRACKETLEFT and not toggle): step = -1
+		if key==KEY_DOWN or pad_button==JOY_BUTTON_DPAD_DOWN or (key==KEY_BRACKETRIGHT and not toggle): step = 1
+		if step!=0:
+			selected = posmod(selected+step,ORDERS.size() if orders else QUESTIONS.size())
+			show_choices()
+			return true
+	if not toggle: return false
+	if visible: dismiss()
+	else:
+		selecting = true
+		orders = false
+		show_choices()
 	return true
 
-func open_orders() -> void:
+func open_orders(pad_mode: bool) -> void:
+	using_pad = pad_mode
 	selecting = true
 	orders = true
 	offer_orders = false
@@ -165,8 +206,9 @@ func open_orders() -> void:
 func say(message: String) -> void:
 	selecting = false
 	header.text = "RACE ENGINEER"
+	pit_context.hide()
 	body.text = message
-	if offer_orders: body.text += "\n"+("A" if race.hud.using_pad else "Enter")+" for pit orders"
+	update_shortcuts()
 	expires = race.elapsed+maxf(5.0,message.length()/12.0)
 	reset_size()
 	show()
@@ -176,11 +218,23 @@ func say(message: String) -> void:
 func order(choice: int) -> String:
 	if race.pit_phase[0]>0: return "Already in the pit lane."
 	if choice==5:
+		if not race.can_order_pit(): return "Pit orders are unavailable."
 		race.pit_called[0] = false
 		return "Stay out. No stop booked."
 	var compound := choice-1
-	race.book_pit(compound)
+	if not race.book_pit(compound): return "Pit orders are unavailable."
 	return "Box for %s." % Tyres.NAMES[compound].to_lower()
+
+func pit_summary() -> String:
+	var car = race.cars[0]
+	var wear := roundi(clampf(float(Array(car.wear).max()),0.0,1.0)*100.0)
+	var tyre_status := "%s fitted · %d%% wear on worst tyre" % [Tyres.NAMES[car.compound],wear]
+	if car.punctured.has(true): tyre_status += " · Puncture"
+	var water: float = race.line_wetness
+	var road := "Wet" if water>=Tyres.STANDING_WATER else ("Damp" if water>0.05 else "Dry")
+	if race.wet: road += " · Rain falling"
+	elif race.wetness>0.05: road += " · Drying"
+	return "%s\nRacing line · %s\nRecommended if pitting · %s" % [tyre_status,road,Tyres.NAMES[recommended_compound()]]
 
 func answer(question: int) -> String:
 	var car = race.cars[0]
@@ -426,11 +480,14 @@ func wear_saving(compound: int) -> float:
 		saving += (1.0/sqrt(old_grip)-1.0/sqrt(new_grip))*laps*lap_seconds/8.0
 	return saving
 
+func recommended_compound() -> int:
+	var slick := Tyres.HARD if remaining()>race.track.length_m*Tyres.estimated_laps(Tyres.SOFT) else Tyres.SOFT
+	return race.suited_tyre(slick)
+
 func strategy() -> String:
 	if race.pit_phase[0]>0: return "Already committed to this stop."
 	var car = race.cars[0]
-	var slick := Tyres.HARD if remaining()>race.track.length_m*Tyres.estimated_laps(Tyres.SOFT) else Tyres.SOFT
-	var compound: int = race.suited_tyre(slick)
+	var compound := recommended_compound()
 	if car.punctured.has(true): return flat_report()
 	if remaining()<race.track.length_m and race.clocks[0].lap>=race.race_laps: return "Stay out. This is the final lap."
 	var reason := ""

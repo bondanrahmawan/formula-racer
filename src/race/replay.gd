@@ -34,6 +34,14 @@ var frames: Array[Dictionary] = []
 var ring_head := 0
 var ring_count := 0
 var crash: Array[Dictionary] = []
+# Sequence numbers stay unique across sessions. The saved crash and a playing crash each
+# retain a consecutive range of slots, even after those slots leave the ring.
+var _slot_sequences := PackedInt64Array()
+var _next_sequence := 0
+var _crash_first_sequence := 0
+var _reel_crash_first_sequence := -1
+var _displaced_slots: Dictionary[int, Dictionary] = {}
+var _spare_slots: Array[Dictionary] = []
 var since := 0.0
 # Seconds of recording left once hold() is called; the replay then keeps those last seconds.
 var recording_left := INF
@@ -93,7 +101,8 @@ func _notification(what: int) -> void:
 func clear() -> void:
 	ring_head = 0
 	ring_count = 0
-	crash.clear()
+	crash = []
+	_recycle_displaced_slots()
 	since = 0.0
 	recording_left = INF
 	crash_left = -1.0
@@ -117,16 +126,32 @@ func _ring_slot(logical_index: int) -> Dictionary:
 	var start := (ring_head-ring_count+cap)%cap
 	return frames[(start+logical_index)%cap]
 
-func _clone_slot(slot: Dictionary) -> Dictionary:
-	var looks_copy: Array[PackedFloat32Array] = []
-	for l: PackedFloat32Array in slot.looks:
-		looks_copy.append(l.duplicate())
-	return {
-		"poses": slot.poses.duplicate(),
-		"stations": slot.stations.duplicate(),
-		"shown": slot.shown.duplicate(),
-		"looks": looks_copy,
-	}
+func _capture_crash() -> void:
+	var keep := mini(ring_count,roundi((CRASH_BEFORE+CRASH_AFTER)*RATE))
+	crash = []
+	_crash_first_sequence = _next_sequence-keep
+	for i in range(ring_count-keep,ring_count):
+		crash.append(_ring_slot(i))
+	_recycle_displaced_slots()
+
+func _crash_retains(sequence: int) -> bool:
+	if sequence>=_crash_first_sequence and sequence<_crash_first_sequence+crash.size(): return true
+	return playing and _reel_crash_first_sequence>=0 and sequence>=_reel_crash_first_sequence and sequence<_reel_crash_first_sequence+reel_count
+
+func _recycle_displaced_slots() -> void:
+	# A spare is allocated only when an overwritten slot is still retained. The pool and the
+	# displaced slots together are bounded by the size of two crash clips.
+	for sequence: int in _displaced_slots.keys():
+		if _crash_retains(sequence): continue
+		_spare_slots.append(_displaced_slots[sequence])
+		_displaced_slots.erase(sequence)
+
+func _take_slot() -> Dictionary:
+	if not _spare_slots.is_empty(): return _spare_slots.pop_back()
+	var poses: Array[Transform3D] = []
+	var shown: Array[bool] = []
+	var looks: Array[PackedFloat32Array] = []
+	return {"poses":poses,"stations":PackedFloat32Array(),"shown":shown,"looks":looks}
 
 # Called every physics tick of a running session with its cars.
 func record(running_cars: Array, dt: float) -> void:
@@ -134,11 +159,7 @@ func record(running_cars: Array, dt: float) -> void:
 		crash_left -= dt
 		if crash_left<0.0 or recording_left<=0.0:
 			crash_left = -1.0
-			var keep := mini(ring_count,roundi((CRASH_BEFORE+CRASH_AFTER)*RATE))
-			crash.clear()
-			var from := ring_count-keep
-			for k in range(from,ring_count):
-				crash.append(_clone_slot(_ring_slot(k)))
+			_capture_crash()
 	if recording_left<=0.0: return
 	recording_left -= dt
 	since += dt
@@ -148,13 +169,17 @@ func record(running_cars: Array, dt: float) -> void:
 	var slot: Dictionary
 	if ring_head<frames.size():
 		slot = frames[ring_head]
+		var sequence := _slot_sequences[ring_head]
+		if _crash_retains(sequence):
+			_displaced_slots[sequence] = slot
+			slot = _take_slot()
+			frames[ring_head] = slot
+		_slot_sequences[ring_head] = _next_sequence
 	else:
-		var init_poses: Array[Transform3D] = []
-		var init_stations := PackedFloat32Array()
-		var init_shown: Array[bool] = []
-		var init_looks: Array[PackedFloat32Array] = []
-		slot = {"poses":init_poses,"stations":init_stations,"shown":init_shown,"looks":init_looks}
+		slot = _take_slot()
 		frames.append(slot)
+		_slot_sequences.append(_next_sequence)
+	_next_sequence += 1
 	var poses: Array[Transform3D] = slot.poses
 	if poses.size()!=n: poses.resize(n)
 	var stations: PackedFloat32Array = slot.stations
@@ -187,11 +212,13 @@ func play(on_track, with_cars: Array, which := "last", also_hidden: Array = [], 
 	focus = clampi(follow,0,maxi(with_cars.size()-1,0))
 	if which=="crash":
 		reel = crash
+		_reel_crash_first_sequence = _crash_first_sequence
 		reel_start = 0
 		reel_count = crash.size()
 		reel_cap = maxi(crash.size(),1)
 	else:
 		reel = frames
+		_reel_crash_first_sequence = -1
 		reel_count = ring_count
 		reel_cap = maxi(frames.size(),1)
 		reel_start = (ring_head-ring_count+reel_cap)%reel_cap
@@ -221,6 +248,9 @@ func play(on_track, with_cars: Array, which := "last", also_hidden: Array = [], 
 func stop() -> void:
 	if not playing: return
 	playing = false
+	reel = []
+	_reel_crash_first_sequence = -1
+	_recycle_displaced_slots()
 	layer.visible = false
 	for puppet in puppets: puppet.queue_free()
 	puppets.clear()

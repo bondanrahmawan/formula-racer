@@ -135,12 +135,12 @@ func _enqueue_save(kind: String, path: String, payload: Variant, requires := {})
 	_io_mutex.lock()
 	_save_queue.append(request)
 	var restart := not _writer_draining
+	if restart: _writer_draining = true
 	_io_mutex.unlock()
 	if restart:
 		if _io_task>=0:
 			# The previous drain has left its queue loop and cannot take the new request.
 			WorkerThreadPool.wait_for_task_completion(_io_task)
-		_writer_draining = true
 		_io_task = WorkerThreadPool.add_task(_drain_saves)
 	return request.generation
 
@@ -571,6 +571,16 @@ func commit_player_race(result: Dictionary) -> void:
 	_count_player_race(player_race_totals,result.finish_position)
 	_count_player_race(player_circuit_totals[result.circuit],result.finish_position)
 
+# Every save owns its containers. Deep duplication also detaches packed arrays nested in
+# them. For a packed array stored directly in the config, duplicate its handle explicitly.
+static func _set_snapshot_value(cfg: ConfigFile, section: String, key: String, value: Variant) -> void:
+	var type := typeof(value)
+	if type==TYPE_ARRAY or type==TYPE_DICTIONARY:
+		value = value.duplicate(true)
+	elif type>=TYPE_PACKED_BYTE_ARRAY and type<=TYPE_PACKED_VECTOR4_ARRAY:
+		value = value.duplicate()
+	cfg.set_value(section,key,value)
+
 func _build_driver_config() -> ConfigFile:
 	var cfg := ConfigFile.new()
 	for group in ["settings","keys","pads"]:
@@ -578,45 +588,42 @@ func _build_driver_config() -> ConfigFile:
 		if group=="keys": values = keys
 		if group=="pads": values = pads
 		for key in values:
-			cfg.set_value(group,key,values[key])
-	cfg.set_value("settings","circuit",circuit)
-	cfg.set_value("championship","history",championship_history)
-	cfg.set_value("championship","running_details",running_details)
-	cfg.set_value("championship","round",season_round)
-	cfg.set_value("championship","teams",season_teams)
-	cfg.set_value("championship","points",season_points)
-	cfg.set_value("championship","places",season_places)
-	cfg.set_value("championship","last_order",season_last_order)
-	cfg.set_value("championship","running_round",running_round)
-	cfg.set_value("championship","running_order",running_order)
-	cfg.set_value("championship","running_finished",running_finished)
-	cfg.set_value("championship","running_out",running_out)
-	cfg.set_value("championship","round_weather",round_weather)
-	cfg.set_value("championship","last_season",last_season)
-	cfg.set_value("championship","pit_order",pit_order)
-	cfg.set_value("driver","name",driver_name)
-	cfg.set_value("player_races","history",player_race_history)
-	cfg.set_value("player_races","totals",player_race_totals)
-	cfg.set_value("player_races","circuits",player_circuit_totals)
-	cfg.set_value("player_races","committed_sequence",_committed_player_race_sequence)
+			_set_snapshot_value(cfg,group,key,values[key])
+	_set_snapshot_value(cfg,"settings","circuit",circuit)
+	_set_snapshot_value(cfg,"championship","history",championship_history)
+	_set_snapshot_value(cfg,"championship","running_details",running_details)
+	_set_snapshot_value(cfg,"championship","round",season_round)
+	_set_snapshot_value(cfg,"championship","teams",season_teams)
+	_set_snapshot_value(cfg,"championship","points",season_points)
+	_set_snapshot_value(cfg,"championship","places",season_places)
+	_set_snapshot_value(cfg,"championship","last_order",season_last_order)
+	_set_snapshot_value(cfg,"championship","running_round",running_round)
+	_set_snapshot_value(cfg,"championship","running_order",running_order)
+	_set_snapshot_value(cfg,"championship","running_finished",running_finished)
+	_set_snapshot_value(cfg,"championship","running_out",running_out)
+	_set_snapshot_value(cfg,"championship","round_weather",round_weather)
+	_set_snapshot_value(cfg,"championship","last_season",last_season)
+	_set_snapshot_value(cfg,"championship","pit_order",pit_order)
+	_set_snapshot_value(cfg,"driver","name",driver_name)
+	_set_snapshot_value(cfg,"player_races","history",player_race_history)
+	_set_snapshot_value(cfg,"player_races","totals",player_race_totals)
+	_set_snapshot_value(cfg,"player_races","circuits",player_circuit_totals)
+	_set_snapshot_value(cfg,"player_races","committed_sequence",_committed_player_race_sequence)
 	for course: String in CIRCUITS:
-		if course=="mexico": cfg.set_value(course,"grid_aligned",true)
-		cfg.set_value(course,"best",best_laps.get(course,0.0))
-		cfg.set_value(course,"last_race",race_results.get(course,""))
-		if best_laps.has(course+HYBRID_RECORDS): cfg.set_value(course,"best_2026",best_laps[course+HYBRID_RECORDS])
-		if best_traces.has(course): cfg.set_value(course,"trace",best_traces[course])
-		if best_traces.has(course+HYBRID_RECORDS): cfg.set_value(course,"trace_2026",best_traces[course+HYBRID_RECORDS])
-		if _telemetry_laps.has(course): cfg.set_value(course,"telemetry_lap",_telemetry_laps[course])
-		if _telemetry_laps.has(course+HYBRID_RECORDS): cfg.set_value(course,"telemetry_lap_2026",_telemetry_laps[course+HYBRID_RECORDS])
-		if school_best.has(course): cfg.set_value(course,"school",school_best[course])
-		if setups.has(course): cfg.set_value(course,"setup",setups[course])
+		if course=="mexico": _set_snapshot_value(cfg,course,"grid_aligned",true)
+		_set_snapshot_value(cfg,course,"best",best_laps.get(course,0.0))
+		_set_snapshot_value(cfg,course,"last_race",race_results.get(course,""))
+		if best_laps.has(course+HYBRID_RECORDS): _set_snapshot_value(cfg,course,"best_2026",best_laps[course+HYBRID_RECORDS])
+		if best_traces.has(course): _set_snapshot_value(cfg,course,"trace",best_traces[course])
+		if best_traces.has(course+HYBRID_RECORDS): _set_snapshot_value(cfg,course,"trace_2026",best_traces[course+HYBRID_RECORDS])
+		if _telemetry_laps.has(course): _set_snapshot_value(cfg,course,"telemetry_lap",_telemetry_laps[course])
+		if _telemetry_laps.has(course+HYBRID_RECORDS): _set_snapshot_value(cfg,course,"telemetry_lap_2026",_telemetry_laps[course+HYBRID_RECORDS])
+		if school_best.has(course): _set_snapshot_value(cfg,course,"school",school_best[course])
+		if setups.has(course): _set_snapshot_value(cfg,course,"setup",setups[course])
 	return cfg
 
 const DRIVER_HEADER := "; Formula Racer driver profile\n"
 const DRIVER_FOOTER := "; End of driver profile\n"
-
-func _driver_snapshot() -> PackedByteArray:
-	return (DRIVER_HEADER+_build_driver_config().encode_to_text()+DRIVER_FOOTER).to_utf8_buffer()
 
 static func _read_bytes(path: String) -> PackedByteArray:
 	if not FileAccess.file_exists(path): return PackedByteArray()
@@ -648,7 +655,8 @@ func _write_save(request: Dictionary) -> bool:
 	var bytes: PackedByteArray
 	var parse: Callable
 	if request.kind=="driver":
-		bytes = request.payload
+		var snapshot: ConfigFile = request.payload
+		bytes = (DRIVER_HEADER+snapshot.encode_to_text()+DRIVER_FOOTER).to_utf8_buffer()
 		parse = _parse_driver
 	else:
 		var requires: Dictionary = request.requires
@@ -683,12 +691,12 @@ func _write_save(request: Dictionary) -> bool:
 func save_driver() -> void:
 	if not persist: return
 	flush_io()
-	var request := _save_request("driver",file,_driver_snapshot())
+	var request := _save_request("driver",file,_build_driver_config())
 	_finish_save(request,_write_save(request))
 
 func save_driver_async() -> int:
 	if not persist: return 0
-	return _enqueue_save("driver",file,_driver_snapshot())
+	return _enqueue_save("driver",file,_build_driver_config())
 
 func allowed(group: String, code: int) -> bool:
 	if group=="keys":

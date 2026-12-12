@@ -16,6 +16,7 @@ func check(ok: bool, description: String) -> void:
 		failures += 1
 
 func run() -> void:
+	root.size = Vector2i(1280,720)
 	race = preload("res://src/race/race.tscn").instantiate()
 	var profile_file := "user://player_race_result_%d.cfg" % OS.get_process_id()
 	race.profile.file = profile_file
@@ -161,7 +162,7 @@ func run() -> void:
 	quit(1 if failures else 0)
 
 func page_labels() -> Array:
-	return race.menu.column.find_children("*","Label",true,false).map(func(label: Label) -> String: return label.text)
+	return race.menu.pane.find_children("*","Label",true,false).map(func(label: Label) -> String: return label.text)
 
 func check_long_debrief(quick: Dictionary) -> void:
 	var row := quick.duplicate(true)
@@ -237,6 +238,13 @@ func check_performance_menu(quick: Dictionary) -> void:
 	root.push_input(key)
 	check(menu.row_text(menu.find_row("performance_page")).ends_with("2 of 3")
 		and root.gui_get_focus_owner()==menu.find_row("performance_page"),"Right advances form and preserves pagination focus")
+	var race_key := "race_%032x" % 13
+	menu.find_row(race_key).grab_focus()
+	menu.find_row(race_key).pressed.emit()
+	check(menu.page=="lap_details" and menu.lap_detail_result.sequence==13,"form opens the selected race on page two")
+	menu.back()
+	check(menu.page=="recent_performance" and menu.performance_page==1 and root.gui_get_focus_owner()==menu.find_row(race_key),
+		"lap details returns to the same form page and race")
 	menu.find_row("performance_view").grab_focus()
 	var pad := InputEventJoypadButton.new()
 	pad.button_index = JOY_BUTTON_DPAD_RIGHT
@@ -263,6 +271,13 @@ func check_performance_menu(quick: Dictionary) -> void:
 		"Back from recent performance restores focus to the Driver action")
 	menu.focused_circuit = "monza"
 	menu.open_circuit_stats()
+	menu.find_row("recent_performance").pressed.emit()
+	race_key = "race_%032x" % 20
+	menu.find_row(race_key).pressed.emit()
+	menu.back()
+	check(menu.performance_circuit=="monza" and root.gui_get_focus_owner()==menu.find_row(race_key),
+		"lap details preserves the circuit filter and selected race")
+	menu.back()
 	menu.find_row("older").pressed.emit()
 	await process_frame
 	await process_frame

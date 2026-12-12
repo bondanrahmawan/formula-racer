@@ -51,13 +51,13 @@ func tap(action: String) -> void:
 
 func menu_rows() -> Array[String]:
 	var rows: Array[String] = []
-	for item in race.menu.column.get_children():
-		if item is Button: rows.append(item.text)
+	for item in race.menu.rows(): rows.append(item.text)
 	return rows
 
 func press_menu(prefix: String) -> void:
-	for item in race.menu.column.get_children():
-		if item is Button and item.text.begins_with(prefix):
+	for item in race.menu.rows():
+		if item.text.begins_with(prefix):
+			item.grab_focus()
 			item.pressed.emit()
 			return
 	check(false,"missing menu button "+prefix)
@@ -102,6 +102,7 @@ func replay_after_finish() -> void:
 	Input.flush_buffered_events()
 	await process_frame
 	check(not race.replay.playing and race.menu.visible and race.menu.page=="results","Escape ends it back at the results, without pausing the race")
+	check(root.gui_get_focus_owner()==race.menu.find_row("replay"),"returning to the results restores Watch replay focus")
 	check(dyn_dust.layers==1 and dyn_debris_piece.layers==1 and race.effects.active_layer==1 and race.control.active_layer==1,"stopping replay restores dynamically spawned dust and debris back to layer 1")
 
 func run() -> void:
@@ -203,6 +204,7 @@ func run() -> void:
 	player.sidewall.albedo_color = Tyres.COLOURS[was_compound]
 	check(race.replay.puppets.is_empty() and race.cars[0].shell.layers==1,"the copies go and the cars are drawn for the race camera again")
 	check(race.menu.visible and race.menu.page=="pause" and race.camera.current and race.hud.visible,"the pause menu, race camera and dashboard come back")
+	check(root.gui_get_focus_owner()==race.menu.find_row("replay"),"returning to pause restores the selected replay")
 	var s: float = race.cars[0].s
 	press_menu("Resume")
 	for tick in range(60):
@@ -230,6 +232,7 @@ func run() -> void:
 	tap("ui_cancel")
 	await process_frame
 	check(not race.replay.playing and race.menu.page=="pause","Escape ends it back at the pause menu")
+	check(root.gui_get_focus_owner()==race.menu.find_row("replay_crash"),"returning from a crash restores the crash replay action")
 	press_menu("Resume")
 	race.start_session("race")
 	check(not race.replay.has_frames() and not race.replay.has_crash(),"a new session forgets the last one's replay and crash")

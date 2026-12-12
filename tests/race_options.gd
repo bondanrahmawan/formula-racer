@@ -295,7 +295,7 @@ func step() -> void:
 			print(race.menu.report)
 			check(own>0,"a clean flying lap sets a qualifying time")
 			check(race.grid_order.size()==6,"qualifying orders all six drivers")
-			check(race.menu.column.get_children().any(func(item: Node) -> bool: return item is Button and item.text=="Start race"),"the qualifying result offers Start race")
+			check(race.menu.find_row("start_race")!=null,"the qualifying result offers Start race")
 			var place := race.grid_order.find(0)
 			race.menu_command("start_race")
 			check(race.mode=="race" and race.race_laps==1,"the race starts with the chosen one lap")

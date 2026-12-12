@@ -117,7 +117,8 @@ func step() -> void:
 			check(tread<0.9 and tread>0.7,"a lap wears the tyres")
 			check(race.menu.report.contains("incl. +5 s"),"the results show the penalty")
 			check(race.profile.season_round==2,"the championship moves to round two")
-			check(race.menu.column.get_children().any(func(item: Node) -> bool: return item is Button and item.text.contains("Next round") and item.text.contains("Spa-Francorchamps")),"the results offer the next round at Spa-Francorchamps")
+			var next_round := race.menu.find_row("championship")
+			check(next_round!=null and next_round.text.contains("Next round") and next_round.text.contains("Spa-Francorchamps"),"the results offer the next round at Spa-Francorchamps")
 		if race.profile.season_round>0:
 			race.menu_command("championship")
 			ticks = 0

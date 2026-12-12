@@ -87,6 +87,29 @@ func run() -> void:
 		"Back from Controls restores focus to its category link in Settings")
 
 	await check_driver_focus()
+	menu.profile.championship_history = [[{"round":1,"team":0,"total":25,"circuit":"monza",
+		"start":2,"finish":1,"stops":1,"penalty":0,"points":25,"leader":0,"previous":-1}],[]]
+	menu.show_page("driver")
+	choose("history")
+	check(menu.page=="history" and menu.history_index==0,"Driver opens the latest recorded season")
+	choose("next_season")
+	check(menu.history_index==1,"history can show the new season before round one")
+	menu.back()
+	check(menu.page=="driver" and root.gui_get_focus_owner()==menu.find_row("history"),"history returns to Driver")
+	menu.show_page("credits")
+	for _frame in range(6): await process_frame
+	check(menu.credits_text.scroll_vertical==0 and menu.column.size.y<=menu.scroll.size.y,
+		"Credits starts at the beginning and fits at 720p")
+	choose("licenses")
+	for _frame in range(6): await process_frame
+	check(menu.page=="licenses" and menu.credits_text.text.contains(Engine.get_license_text())
+		and menu.column.size.y<=menu.scroll.size.y,"licenses fit separately and include the engine notice")
+	press_key(KEY_PAGEDOWN)
+	check(menu.credits_text.scroll_vertical>0,"Page Down scrolls licenses")
+	press_pad(JOY_BUTTON_LEFT_SHOULDER)
+	check(menu.credits_text.scroll_vertical==0,"left shoulder pages back to the start")
+	menu.back()
+	check(menu.page=="credits" and root.gui_get_focus_owner()==menu.find_row("licenses"),"Back restores Licenses focus")
 	print("FAILURES ",failures)
 	quit(1 if failures else 0)
 

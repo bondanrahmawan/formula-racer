@@ -467,11 +467,12 @@ func school_step_tick() -> void:
 			0:
 				check(race.menu.summary.begins_with("Passed"),"the first-corner challenge is passed by a driver on the plan")
 				check(race.profile.school_times()[0]>0,"the challenge time is kept as the best")
-				check(buttons().has("Next challenge") and buttons().has("Try again"),"the result offers another try and the next challenge")
+				check(buttons().has("Next challenge") and buttons().has("Retry") and root.gui_get_focus_owner()==race.menu.find_row("school_next"),"a pass focuses the next challenge and offers a retry")
 				race.menu_command("school_next")
 			1:
 				check(race.menu.summary.begins_with("Off the track"),"leaving the track ends a challenge")
 				check(race.profile.school_times()[1]==0,"a failed run keeps no time")
+				check(root.gui_get_focus_owner()==race.menu.find_row("restart"),"a failed run focuses Retry")
 				race.menu_command("school_2")
 			2:
 				check(race.menu.summary.begins_with("Passed"),"the clean-lap challenge is passed by a driver on the plan")
