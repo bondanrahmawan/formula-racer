@@ -43,6 +43,16 @@ var last_race: String:
 	get: return race_results.get(circuit,"")
 	set(value): race_results[circuit] = value
 var save_error := false
+const PLAYER_RACE_HISTORY_LIMIT := 20
+var player_race_history: Array[Dictionary] = []
+var player_race_totals := empty_player_race_totals()
+var player_circuit_totals := {}
+# A single offline player race can advance the committed sequence. It stays in the profile
+# with the counters, including after the corresponding result falls off the history.
+var _committed_player_race_sequence := 0
+var _issued_player_race_sequence := 0
+var last_player_race: Dictionary:
+	get: return {} if player_race_history.is_empty() else player_race_history[0]
 # The championship in progress: the next round to race (0 means none) and each driver's points.
 # One list of scored rounds per championship, oldest first.
 var championship_history: Array = []
@@ -112,6 +122,11 @@ func invalidate_binding_cache() -> void:
 func load_driver() -> void:
 	flush_io()
 	_binding_cache.clear()
+	player_race_history.clear()
+	player_race_totals = empty_player_race_totals()
+	player_circuit_totals.clear()
+	_committed_player_race_sequence = 0
+	_issued_player_race_sequence = 0
 	driver_file_verified = false
 	var cfg := ConfigFile.new()
 	if cfg.load(file)!=OK:
@@ -120,6 +135,7 @@ func load_driver() -> void:
 			return
 	else:
 		driver_file_verified = true
+	_load_player_races(cfg)
 	for key in DEFAULTS:
 		var value: Variant = cfg.get_value("settings",key,DEFAULTS[key])
 		if typeof(value)!=typeof(DEFAULTS[key]) or (value is float and not is_finite(value)):
@@ -208,7 +224,13 @@ func load_driver() -> void:
 			running_finished = running_done
 			var snapshot: Variant = cfg.get_value("championship","running_details",{})
 			if snapshot is Dictionary and snapshot.get("start") is int and snapshot.get("stops") is int and (snapshot.get("penalty") is float or snapshot.get("penalty") is int):
-				running_details = snapshot.duplicate()
+				running_details = snapshot.duplicate(true)
+				if not running_details.get("player_result",{}) is Dictionary:
+					running_details.erase("player_result")
+				else:
+					var sequence: Variant = running_details.get("player_result",{}).get("sequence")
+					if _valid_race_int(sequence,1,MAX_PLAYER_RACE_SEQUENCE):
+						_issued_player_race_sequence = maxi(_issued_player_race_sequence,sequence)
 			var out_cars: Variant = cfg.get_value("championship","running_out",[])
 			if out_cars is Array and out_cars.all(func(i: Variant) -> bool: return i is int and i>=0 and i<count):
 				running_out = out_cars.duplicate()
@@ -284,6 +306,151 @@ static func _write_telemetry_snapshot(path: String, snapshot: Dictionary) -> boo
 	if FileAccess.file_exists(path) and DirAccess.remove_absolute(absolute)!=OK: return false
 	return DirAccess.rename_absolute(absolute+".new",absolute)==OK
 
+static func empty_player_race_totals() -> Dictionary:
+	return {"recorded":0,"wins":0,"podiums":0,"dnf":0,"best_finish":0}
+
+const MAX_PLAYER_RACE_SEQUENCE := 9007199254740991
+
+func issue_player_race_sequence() -> int:
+	_issued_player_race_sequence += 1
+	return _issued_player_race_sequence
+
+static func _valid_race_id(value: Variant) -> bool:
+	return value is String and value.length()==32 and value.is_valid_hex_number()
+
+static func _valid_race_int(value: Variant, minimum: int, maximum: int) -> bool:
+	return value is int and value>=minimum and value<=maximum
+
+static func _valid_race_time(value: Variant, minimum: float) -> bool:
+	return (value is float or value is int) and is_finite(value) and value>=minimum
+
+static func _valid_player_race(row: Variant) -> bool:
+	if not row is Dictionary or not _valid_race_id(row.get("id")) or not CIRCUITS.has(row.get("circuit")):
+		return false
+	if not _valid_race_int(row.get("sequence"),1,MAX_PLAYER_RACE_SEQUENCE): return false
+	var mode: Variant = row.get("mode")
+	var round: Variant = row.get("round")
+	if mode=="championship":
+		if not _valid_race_int(round,1,SEASON.size()) or SEASON[round-1]!=row.circuit: return false
+	elif mode!="quick_race" or round!=null:
+		return false
+	if not _valid_race_time(row.get("started_at"),1.0) or not _valid_race_time(row.get("timestamp"),1.0):
+		return false
+	if not _valid_race_int(row.get("team"),0,Teams.NAMES.size()-1) or not ["hybrid","standard"].has(row.get("power_unit")):
+		return false
+	if not _valid_race_int(row.get("difficulty"),0,SKILL_NAMES.size()-1) or not _valid_race_int(row.get("weather"),0,WEATHER_NAMES.size()-1):
+		return false
+	if not (row.get("wet_start") is bool and row.get("wet_end") is bool):
+		return false
+	var field: Variant = row.get("field_size")
+	if not _valid_race_int(field,2,Teams.NAMES.size()) or not _valid_race_int(row.get("grid_position"),1,field):
+		return false
+	var scheduled: Variant = row.get("scheduled_laps")
+	var completed: Variant = row.get("completed_laps")
+	if not scheduled is int or not LAP_CHOICES.has(scheduled) or not _valid_race_int(completed,0,scheduled):
+		return false
+	if not _valid_race_int(row.get("pit_stops"),0,2147483647) or not _valid_race_time(row.get("penalty_seconds"),0.0):
+		return false
+	var times: Variant = row.get("lap_times")
+	var valid: Variant = row.get("lap_valid")
+	if not times is PackedFloat32Array or not valid is Array or times.size()!=completed or valid.size()!=completed:
+		return false
+	for i in range(completed):
+		if not _valid_race_time(times[i],0.001) or not valid[i] is bool: return false
+	var retirement: Variant = row.get("retirement")
+	if not retirement is String: return false
+	if retirement.is_empty():
+		return _valid_race_int(row.get("finish_position"),1,field) and _valid_race_time(row.get("raw_finish_seconds"),0.001)
+	return row.get("finish_position")==null and row.get("raw_finish_seconds")==null
+
+static func _valid_sector_triplet(value: Variant) -> bool:
+	if not value is PackedFloat32Array or value.size()!=3: return false
+	for seconds in value:
+		if not _valid_race_time(seconds,0.0): return false
+	return true
+
+static func _copy_player_race(row: Dictionary) -> Dictionary:
+	var copy := row.duplicate(true)
+	var splits: Variant = row.get("lap_sectors")
+	if not splits is Array or splits.size()!=row.completed_laps or not splits.all(_valid_sector_triplet):
+		copy.erase("lap_sectors")
+	if not _valid_sector_triplet(row.get("partial_sectors")): copy.erase("partial_sectors")
+	var stops: Variant = row.get("pit_laps")
+	if not stops is PackedInt32Array or stops.size()>row.pit_stops:
+		copy.erase("pit_laps")
+	else:
+		for lap in stops:
+			if not _valid_race_int(lap,1,row.scheduled_laps):
+				copy.erase("pit_laps")
+				break
+	return copy
+
+static func _read_player_race_totals(value: Variant) -> Dictionary:
+	var totals := empty_player_race_totals()
+	if not value is Dictionary: return totals
+	for key in totals:
+		if not _valid_race_int(value.get(key),0,2147483647): return totals
+	if value.dnf>value.recorded or value.podiums>value.recorded-value.dnf or value.wins>value.podiums:
+		return totals
+	if not _valid_race_int(value.best_finish,0,Teams.NAMES.size()): return totals
+	if value.recorded==value.dnf:
+		if value.best_finish!=0: return totals
+	elif value.best_finish==0 or (value.wins>0)!=(value.best_finish==1) or (value.podiums>0)!=(value.best_finish<=3):
+		return totals
+	for key in totals: totals[key] = value[key]
+	return totals
+
+func _load_player_races(cfg: ConfigFile) -> void:
+	if not cfg.has_section("player_races"):
+		var legacy: Variant = cfg.get_value("driver","last_player_race",{})
+		if legacy is Dictionary and not legacy.is_empty():
+			legacy["sequence"] = issue_player_race_sequence()
+			commit_player_race(legacy)
+		return
+	var saved_totals: Variant = cfg.get_value("player_races","totals",{})
+	player_race_totals = _read_player_race_totals(saved_totals)
+	var circuits: Variant = cfg.get_value("player_races","circuits",{})
+	if circuits is Dictionary:
+		for id in CIRCUITS:
+			if circuits.has(id): player_circuit_totals[id] = _read_player_race_totals(circuits[id])
+	var sequence: Variant = cfg.get_value("player_races","committed_sequence",0)
+	if _valid_race_int(sequence,0,MAX_PLAYER_RACE_SEQUENCE):
+		_committed_player_race_sequence = sequence
+	var history: Variant = cfg.get_value("player_races","history",[])
+	if history is Array:
+		var seen := {}
+		var sequences := {}
+		for row in history:
+			if not _valid_player_race(row) or seen.has(row.id) or sequences.has(row.sequence): continue
+			seen[row.id] = true
+			sequences[row.sequence] = true
+			player_race_history.append(_copy_player_race(row))
+		player_race_history.sort_custom(func(a: Dictionary,b: Dictionary) -> bool: return a.sequence>b.sequence)
+		if not player_race_history.is_empty():
+			_committed_player_race_sequence = maxi(_committed_player_race_sequence,player_race_history[0].sequence)
+			player_race_history.resize(mini(player_race_history.size(),PLAYER_RACE_HISTORY_LIMIT))
+	_issued_player_race_sequence = _committed_player_race_sequence
+
+static func _count_player_race(totals: Dictionary, finish: Variant) -> void:
+	totals.recorded += 1
+	if finish==null:
+		totals.dnf += 1
+		return
+	if finish==1: totals.wins += 1
+	if finish<=3: totals.podiums += 1
+	if totals.best_finish==0 or finish<totals.best_finish: totals.best_finish = finish
+
+func commit_player_race(result: Dictionary) -> void:
+	if not _valid_player_race(result) or result.sequence<=_committed_player_race_sequence: return
+	_committed_player_race_sequence = result.sequence
+	_issued_player_race_sequence = maxi(_issued_player_race_sequence,result.sequence)
+	player_race_history.push_front(_copy_player_race(result))
+	if player_race_history.size()>PLAYER_RACE_HISTORY_LIMIT: player_race_history.pop_back()
+	if not player_circuit_totals.has(result.circuit):
+		player_circuit_totals[result.circuit] = empty_player_race_totals()
+	_count_player_race(player_race_totals,result.finish_position)
+	_count_player_race(player_circuit_totals[result.circuit],result.finish_position)
+
 func _build_driver_config() -> ConfigFile:
 	var cfg := ConfigFile.new()
 	for group in ["settings","keys","pads"]:
@@ -308,6 +475,10 @@ func _build_driver_config() -> ConfigFile:
 	cfg.set_value("championship","last_season",last_season)
 	cfg.set_value("championship","pit_order",pit_order)
 	cfg.set_value("driver","name",driver_name)
+	cfg.set_value("player_races","history",player_race_history)
+	cfg.set_value("player_races","totals",player_race_totals)
+	cfg.set_value("player_races","circuits",player_circuit_totals)
+	cfg.set_value("player_races","committed_sequence",_committed_player_race_sequence)
 	for course: String in CIRCUITS:
 		if course=="mexico": cfg.set_value(course,"grid_aligned",true)
 		cfg.set_value(course,"best",best_laps.get(course,0.0))

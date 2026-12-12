@@ -54,6 +54,7 @@ var countdown := 3.0
 var elapsed := 0.0
 var finished := false
 var results := {}
+var player_race_start := {}
 var input_steer := 0.0
 var camera_direction := Vector3.FORWARD
 var frozen_result := 0
@@ -122,7 +123,7 @@ const RELEASE_GAP := 2.0
 const WING_CHANGE := 7.0
 const WING_CHANGE_FROM := 0.1
 # What a retired car's damage is called in the results.
-const RETIRE_REASONS := {"accident":"accident damage","suspension":"broken suspension","engine":"engine failure","ERS":"ERS failure","beached":"stuck in the gravel"}
+const RETIRE_REASONS := Timing.RETIRE_REASONS
 # A car stopped this many seconds with two wheels in a gravel trap is stuck there.
 const BEACHED_AFTER := 3.0
 # A rival plans a stop when its tyres would pass this wear before the flag, plus its own margin.
@@ -1125,6 +1126,7 @@ func unfreeze_world() -> void:
 	apply_frame_limit()
 
 func open_home() -> void:
+	menu.final_player_result = {}
 	podium.stop()
 	finale_due = false
 	menu.finale_ready = false
@@ -1311,10 +1313,13 @@ func start_session(kind: String) -> void:
 	update_music()
 	start_ambience()
 	reset_grid()
+	begin_player_race_record()
 	mark_running_round()
 	online.after_grid()
 
 func reset_grid() -> void:
+	player_race_start.clear()
+	menu.final_player_result = {}
 	radio.reset()
 	countdown_total = 3.0+(start_rng.randf_range(0.2,1.2) if mode=="race" or mode=="sprint" else 0.0)
 	countdown_total = float(online_setup.get("countdown",countdown_total))
@@ -2222,8 +2227,8 @@ func _notification(what: int) -> void:
 # order. The round then counts, so it cannot be retried. Returns whether the player retired.
 func score_left_round() -> bool:
 	if not (championship and mode=="race" and session_active and not awarded and clocks.size()==cars.size()): return false
-	var retired := not finished or not clocks[0].retired.is_empty()
-	award_points(retired)
+	var retired := clocks[0].finished_at<0 or not clocks[0].retired.is_empty()
+	award_points(retired,"abandoned")
 	return retired
 
 # Every circuit's shape for the circuit picker, from its map points.
@@ -2692,6 +2697,7 @@ func update_pit(i: int, dt: float) -> void:
 				if wing: car.repair_front_wing()
 				tyre_metres[i] = 0.0
 				clocks[i].stops += 1
+				if clocks[i].capture_lap_details: clocks[i].pit_laps.append(maxi(1,clocks[i].lap))
 				if i==0:
 					mark_running_round()
 					refresh_guide()
@@ -3091,16 +3097,16 @@ func round_weather() -> void:
 
 # Adds this round's points by finishing order, then moves the championship on. A retired
 # player is placed last and scores nothing.
-func award_points(retired := false) -> void:
+func award_points(retired := false, retirement := "retired") -> void:
 	awarded = true
 	menu.awaiting = ""
-	score_round(current_round,ordered_grid(),retired,retired_cars(),round_details())
+	score_round(current_round,ordered_grid(),retired,retired_cars(),round_details(),retirement)
 	update_results()
 	if menu.visible and menu.page=="results": menu.show_page("results")
 
 # Adds one round's points by a finishing order, moves the championship on and saves it.
 # Cars in out retired from the round and score nothing.
-func score_round(round: int, finish_order: Array, retired: bool, out := [], details := {}) -> void:
+func score_round(round: int, finish_order: Array, retired: bool, out := [], details := {}, retirement := "interrupted") -> void:
 	if round!=profile.season_round or round<1: return
 	var previous_leader: int = profile.season_teams[standings()[0]] if round>1 else -1
 	var previous_points: int = profile.season_points[0]
@@ -3129,6 +3135,7 @@ func score_round(round: int, finish_order: Array, retired: bool, out := [], deta
 		"previous":previous_leader, "leader":profile.season_teams[standings()[0]],
 		"podium":podium_teams
 	})
+	finalize_player_race(details.get("player_result",{}),order,retired or out.has(0),retirement)
 	profile.running_details.clear()
 	if round>=Profile.SEASON.size():
 		var table := standings()
@@ -3143,7 +3150,51 @@ func score_round(round: int, finish_order: Array, retired: bool, out := [], deta
 
 func round_details() -> Dictionary:
 	var start := grid_order.find(0)+1 if grid_order.size()==cars.size() else cars.size()
-	return {"start":start,"stops":clocks[0].stops,"penalty":clocks[0].penalty}
+	return {"start":start,"stops":clocks[0].stops,"penalty":clocks[0].penalty,"player_result":player_race_snapshot()}
+
+func begin_player_race_record() -> void:
+	player_race_start = {}
+	if not session_active or mode!="race" or watching() or online.in_race or online.shared_race(): return
+	clocks[0].capture_lap_details = true
+	player_race_start = {
+		"id":Crypto.new().generate_random_bytes(16).hex_encode(),
+		"sequence":profile.issue_player_race_sequence(),
+		"started_at":Time.get_unix_time_from_system(),
+		"circuit":profile.circuit, "mode":"championship" if championship else "quick_race",
+		"team":team_ids[0], "power_unit":"hybrid" if hybrid_cars else "standard",
+		"difficulty":int(profile.options.rival_skill), "field_size":cars.size(),
+		"scheduled_laps":race_laps, "weather":int(profile.options.weather), "wet_start":wet,
+		"grid_position":cars.size()-grid_slot(0), "round":current_round if championship else null
+	}
+
+func player_race_snapshot() -> Dictionary:
+	if player_race_start.is_empty() or watching() or online.in_race or online.shared_race(): return {}
+	var clock := clocks[0]
+	var record := player_race_start.duplicate()
+	record.merge({
+		"wet_end":wet, "completed_laps":clock.lap_times.size(),
+		"raw_finish_seconds":clock.finished_at if clock.finished_at>=0 and not clock.projected else null,
+		"penalty_seconds":clock.penalty, "pit_stops":clock.stops, "retirement":clock.retired,
+		"lap_times":clock.lap_times.duplicate(), "lap_valid":clock.lap_clean.duplicate(),
+		"lap_sectors":clock.lap_sectors.duplicate(true), "pit_laps":clock.pit_laps.duplicate(),
+		"partial_sectors":clock.sectors.duplicate()
+	})
+	return record
+
+func finalize_player_race(snapshot: Dictionary, order: Array, retired: bool, retirement: String) -> void:
+	if snapshot.is_empty() or not order.has(0): return
+	var record := snapshot.duplicate()
+	record["timestamp"] = Time.get_unix_time_from_system()
+	record["finish_position"] = null if retired else order.find(0)+1
+	var retired_reason: Variant = snapshot.get("retirement","")
+	if not retired_reason is String: return
+	record["retirement"] = retired_reason
+	if retired:
+		record["raw_finish_seconds"] = null
+		if record.retirement.is_empty(): record.retirement = retirement
+	# The earliest structured Championship checkpoints predate the commit sequence.
+	if not record.has("sequence"): record["sequence"] = profile.issue_player_race_sequence()
+	profile.commit_player_race(record)
 
 # Saves the running championship race with its order: at the start, on each of the player's
 # laps and at the player's finish. A game killed or crashed during the round is then scored
@@ -3153,7 +3204,7 @@ func mark_running_round() -> void:
 	profile.running_round = current_round
 	profile.running_order = ordered_grid()
 	profile.running_details = round_details()
-	profile.running_finished = finished and clocks[0].retired.is_empty()
+	profile.running_finished = clocks[0].finished_at>=0 and clocks[0].retired.is_empty()
 	profile.running_out = retired_cars()
 	if finished: profile.save_driver()
 	else: profile.save_driver_async()
@@ -3296,6 +3347,7 @@ func update_progress(i: int,dt: float) -> void:
 	var new_lap := clock.advance(previous,car.s,Track.LINE,track.length_m,elapsed,dt)
 	if own and mode=="race" and not new_lap and gate_before!=clock.next_gate and clock.sector_done>=0:
 		radio.sector_crossed(clock.sector_done)
+		if championship: mark_running_round()
 	if new_lap:
 		# The hybrid's lap counters (its harvest allowance) start again at the line.
 		if car.power_unit: car.power_unit.new_lap()
@@ -3506,10 +3558,16 @@ func _physics_process(dt: float) -> void:
 			update_results()
 			if mode=="race" and not spectate:
 				profile.last_race = "Last race · %d %s    %s" % [race_laps,"lap" if race_laps==1 else "laps",menu.summary]
+				if not championship:
+					finalize_player_race(player_race_snapshot(),ordered_grid(),not clocks[0].retired.is_empty(),"retired")
 				profile.save_driver()
 			if championship and mode=="race" and not awarded: award_points(not clocks[0].retired.is_empty())
+			if not player_race_start.is_empty() and profile.last_player_race.get("id")==player_race_start.id:
+				menu.final_player_result = profile.last_player_race
 			get_tree().paused = true
-			if not start_podium(): freeze_world()
+			if not start_podium():
+				freeze_world()
+				if not menu.final_player_result.is_empty(): menu.show_page("results")
 
 # Spectating: every car is classified, or the winner took the flag SPECTATE_WAIT seconds ago.
 func spectate_settled() -> bool:
@@ -3759,12 +3817,11 @@ func update_results() -> void:
 		# Watched: the winner and their time, or who led if no one has finished.
 		var first := order[0]
 		menu.summary = "Winner    %s    ·    %s" % [driver_name(first),Profile.clock_time(clocks[first].total_time())] if clocks[first].total_time()>=0 else "Leader    %s" % driver_name(first)
-		if menu.page=="results" and is_instance_valid(menu.summary_row): menu.summary_row.text = menu.summary
 	elif mode=="race" and clocks[0].finished_at>=0:
 		menu.summary = "P%d of %d    ·    %s" % [order.find(0)+1,cars.size(),Profile.clock_time(clocks[0].total_time())]
 	elif mode=="race" and not clocks[0].retired.is_empty():
 		menu.summary = "Retired    ·    %s" % RETIRE_REASONS[clocks[0].retired]
-		if menu.page=="results" and is_instance_valid(menu.summary_row): menu.summary_row.text = menu.summary
+	if menu.page=="results" and is_instance_valid(menu.summary_row): menu.summary_row.text = menu.summary
 	if championship and mode=="race":
 		menu.season_next = ""
 		if awarded:

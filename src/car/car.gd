@@ -66,6 +66,7 @@ const REGEN_PEDAL := 0.05
 const BRAKE_BY_WIRE_LAG := 0.03
 const OVERLOAD_THROTTLE := 0.05
 const CLIP_POWER := 130000.0
+const CLIP_MIN_SPEED := 100.0/3.6
 var boost_power := INF
 # How hard the car follows its mode's planned store along the lap: each tenth of the window
 # below the plan raises the price by a factor of e^(ERS_FOLLOW/10), so it deploys less and clips
@@ -783,6 +784,8 @@ func ers_choice(dt := 0.0) -> int:
 	var choice := 0
 	if map_value*through>price: choice = 1
 	elif map_value<price*through: choice = -1
+	# No super-clipping below CLIP_MIN_SPEED: pulling away, every bit of the engine goes to the road.
+	if choice<0 and speed<CLIP_MIN_SPEED: choice = 0
 	if power_unit.boost:
 		if power_unit.race_rules and choice<1: boost_power = PowerUnit.BOOST_RACE_POWER-(CLIP_POWER if choice<0 else 0.0)
 		return 1
@@ -1611,7 +1614,10 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 				source = HARVEST_BRAKING
 			elif flat_out:
 				if choice<0:
-					if shift_timer<=0: request = -minf(PowerUnit.K_TORQUE,CLIP_POWER/crank_omega)
+					# Clipping takes CLIP_POWER of the engine's 400 kW at the top of the rev range,
+					# and never more than that share of its torque: at idle revs from a standstill a
+					# flat CLIP_POWER would outpull the engine and drive the wheels backwards.
+					if shift_timer<=0: request = -minf(minf(PowerUnit.K_TORQUE,CLIP_POWER/crank_omega),engine_out*CLIP_POWER/PowerUnit.ICE_POWER)
 					source = HARVEST_CLIP
 				elif choice>0:
 					request = minf(PowerUnit.K_TORQUE,boost_power/crank_omega)*command*traction_cut*(SHIFT_FILL if shift_timer>0 else 1.0)

@@ -74,6 +74,10 @@ func begin() -> void:
 	fresh_profile()
 	race.select_circuit("monza",false)
 	race.start_rng.seed = 1
+	if OS.get_cmdline_user_args().has("stats_only"):
+		check_menu()
+		quit(1 if failures else 0)
+		return
 	check_team_preview()
 	if OS.get_cmdline_user_args().has("selector_only"):
 		quit(1 if failures else 0)
@@ -215,9 +219,32 @@ func check_menu() -> void:
 	race.profile.season_round = 0
 	race.menu.show_page("circuits")
 	var shown := buttons()
-	check(shown.size()==Profile.CIRCUITS.size()+1 and shown[0].begins_with("Monza"),"the circuit picker lists every circuit and Back")
+	check(shown.size()==Profile.CIRCUITS.size()+2 and shown[0].begins_with("Stats for Monza") and shown[1].begins_with("Monza"),
+		"the circuit picker lists a stats action, every circuit and Back")
 	check(race.menu.outlines.size()==Profile.CIRCUITS.size() and race.menu.outlines.values().all(func(points: PackedVector2Array) -> bool: return points.size()>20),"every circuit has an outline")
 	var before := race.track.get_instance_id()
+	var spa := race.menu.find_row("circuit_spa")
+	spa.grab_focus()
+	var stats := race.menu.find_row("circuit_stats")
+	check(stats.text.begins_with("Stats for Spa"),"the stats action follows circuit focus")
+	stats.grab_focus()
+	press(JOY_BUTTON_A)
+	check(race.menu.page=="circuit_stats" and race.menu.stats_circuit=="spa" and race.profile.circuit=="monza"
+		and race.track.get_instance_id()==before,"opening focused-circuit stats with controller A builds no track and keeps the selection")
+	check(race.menu.column.get_children().any(func(node: Node) -> bool: return node is Label and node.text=="No recent race results for this circuit."),
+		"circuit stats have an empty-results state")
+	key(KEY_ESCAPE)
+	check(race.menu.page=="circuits" and root.gui_get_focus_owner()==race.menu.find_row("circuit_spa")
+		and race.menu.card_name.text==Profile.CIRCUITS.spa,"Back restores focus and the original circuit preview")
+	race.menu.find_row("circuit_suzuka").grab_focus()
+	press(JOY_BUTTON_Y)
+	check(race.menu.page=="circuit_stats" and race.menu.stats_circuit=="suzuka","controller Y opens stats directly from a later circuit row")
+	press(JOY_BUTTON_B)
+	check(race.menu.page=="circuits" and root.gui_get_focus_owner()==race.menu.find_row("circuit_suzuka"),
+		"controller B restores the circuit focused when its stats opened")
+	key(KEY_S)
+	check(race.menu.page=="circuit_stats" and race.menu.stats_circuit=="suzuka","the S key opens the same focused circuit stats")
+	key(KEY_ESCAPE)
 	race.menu_command("circuit_monza")
 	check(race.track.get_instance_id()==before and race.menu.page=="home","choosing the current circuit loads nothing")
 	race.menu_command("circuit_spa")
@@ -280,6 +307,13 @@ func check_tables() -> void:
 	var time_cell: Label = grid.get_child(grid.columns*2+2)
 	check(grid.columns==7 and time_cell.horizontal_alignment==HORIZONTAL_ALIGNMENT_RIGHT,"result times line up in a right-aligned column")
 	check(race.menu.report.contains("Top"+race.menu.CELL_BREAK+"km/h") and race.menu.report.contains("Avg"+race.menu.CELL_BREAK+"km/h") and race.menu.report.contains("\t"+race.kmh(race.track.length_m/100.0,1)+"\t"),"race results show each car's top and average speed")
+	race.clocks[0].penalty = 4.0
+	race.clocks[1].finished_at = -1.0
+	race.update_results()
+	check(race.menu.summary_row.text.begins_with("P1 of "),"the headline shows the provisional leader")
+	race.clocks[1].finished_at = 102.5
+	race.update_results()
+	check(race.menu.summary_row.text.begins_with("P2 of "),"a later finisher ahead on corrected time updates the visible headline")
 	race.menu_command("home")
 
 func check_settings() -> void:

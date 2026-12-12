@@ -85,6 +85,7 @@ func run() -> void:
 	await overrun()
 	await part_throttle()
 	await super_clip()
+	await standing_clip()
 	print("FAILURES ",failures)
 	quit(1 if failures else 0)
 
@@ -222,3 +223,29 @@ func super_clip() -> void:
 	check(clipped["clip, race Boost"]==0.0 and tops["clip, race Boost"]<tops["neither, race Boost"]-1.0/3.6,"race Boost lifts a clipping car by at most its limit")
 	check(tops["neither, race Boost"]>tops.neither+1.0/3.6 and tops["neither, race Boost"]<tops.deploy-1.0/3.6,"race Boost adds its limit, short of full deployment")
 	check(clipped["clip, Override"]==0.0 and tops["clip, Override"]>=tops.deploy-0.5/3.6,"an armed Manual Override deploys whatever the map says, to a higher speed")
+
+# Pulling away from a standstill where the map says clip: the engine sits at idle revs, where a
+# full CLIP_POWER of harvest would outpull it and roll the car backwards. Clipping takes only
+# its share of the engine's torque, so the car still drives forward.
+func standing_clip() -> void:
+	car.set_hybrid(true)
+	car.power_unit.configure(false)
+	car.power_unit.reset(false)
+	await reset()
+	car.map_value = 1e-7
+	car.map_price = 1e-3
+	harvest_since()
+	var start := car.global_position
+	var lowest := 0.0
+	for k in range(120):
+		car.power_unit.stored = PowerUnit.STORE_WINDOW*0.6
+		car.map_target = car.power_unit.stored
+		await tick(1,0)
+		lowest = minf(lowest,car.linear_velocity.dot(car.global_transform.basis.z))
+	var moved := (car.global_position-start).dot(car.global_transform.basis.z)
+	var clipped := harvest_since()[Car.HARVEST_CLIP]
+	print("  standing start, map clipping: %.1f m in 2 s, %.1f km/h, slowest %.2f m/s" % [moved,car.speed*3.6,lowest])
+	car.map_value = -1.0
+	car.power_unit.configure()
+	check(lowest>-0.05 and moved>5.0,"a clipping map never drives a standing car backwards")
+	check(clipped==0.0 or car.speed>Car.CLIP_MIN_SPEED,"no super-clipping while pulling away below %d km/h" % roundi(Car.CLIP_MIN_SPEED*3.6))

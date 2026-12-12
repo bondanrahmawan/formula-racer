@@ -1,6 +1,7 @@
 extends RefCounted
 
 const GATES := 20
+const RETIRE_REASONS := {"accident":"accident damage","suspension":"broken suspension","engine":"engine failure","ERS":"ERS failure","beached":"stuck in the gravel"}
 var lap := 0
 var next_gate := 0
 var last_legal := 0.0
@@ -34,6 +35,9 @@ var was_outside := false
 # Every completed lap's time, and whether it was clean.
 var lap_times := PackedFloat32Array()
 var lap_clean: Array[bool] = []
+var capture_lap_details := false
+var lap_sectors: Array[PackedFloat32Array] = []
+var pit_laps := PackedInt32Array()
 # Sectors end at these gates: about the first 35%, the next 35% and the last 30% of the lap.
 var sector_splits := Vector2(0.35,0.70)
 const SECTOR_GATES := [0,7,14]
@@ -88,6 +92,7 @@ func advance(previous: float, current: float, line: float, length_m: float, time
 		last_was_valid = valid
 		lap_times.append(last_lap)
 		lap_clean.append(valid)
+		if capture_lap_details: lap_sectors.append(sectors.duplicate())
 		if valid and (session_best<=0 or last_lap<session_best):
 			session_best = last_lap
 			best_lap_sectors = sectors.duplicate()

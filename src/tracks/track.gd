@@ -812,7 +812,7 @@ func ers_run(early_price: float, start: float, power_unit, change: PackedFloat32
 						k_power = PowerUnit.K_POWER*power_unit.taper(v)
 						# Past the tyres' grip the extra power is not used.
 						k_power = clampf(drive_grip(v)*car_mass*maxf(v,1.0)/(driveline*drive_pull)-PowerUnit.ICE_POWER,0.0,k_power)
-					elif ers_value[b]<price*through and room>0.0 and not (dump and k>=ers_dump_from):
+					elif ers_value[b]<price*through and room>0.0 and v>=CarModel.CLIP_MIN_SPEED and not (dump and k>=ers_dump_from):
 						k_power = -CarModel.CLIP_POWER
 				var push := minf(drive_grip(v),(PowerUnit.ICE_POWER+k_power)*driveline*drive_pull/(car_mass*maxf(v,1.0)))-resist
 				after = minf(limit,sqrt(maxf(v*v+2.0*push*length,1.0)))
