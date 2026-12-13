@@ -222,14 +222,6 @@ func build_tower() -> void:
 	scenery.add_box(Vector3(18,1,21),Transform3D(tb,foot+tb*Vector3(17,12.5,0)),paint,flat_sh,false,glass)
 	for h: float in [27,46,63]:
 		scenery.add_box(Vector3(4,0.5,10),Transform3D(tb,foot+tb*Vector3(3.3,h,0)),paint,flat_sh,false,white)
-	# The mapped curved amphitheatre footprint is a bank of seats facing the stage.
-	for bay in range(-5,6):
-		var radial := tb*Basis(Vector3.UP,bay*0.113)
-		for row in 5:
-			var radius := 42.0+row*5.5
-			var height := 5.0+row*1.8
-			var centre := foot+radial.x*radius+Vector3.UP*(height*0.5-3.0)
-			scenery.add_box(Vector3(5.6,height,radius*0.115),Transform3D(radial,centre),paint,flat_sh,true,glass if row%2==0 else Color("#606872"))
 	for k in range(-4,5):
 		# Pair the eighteen tubes for readability at racing distance.
 		var z := k*1.2
@@ -321,7 +313,7 @@ func build_scenery() -> void:
 	# Pit garages on the left of the start straight and the covered Main Grandstand on the right.
 	build_pit_garages(Color("#2c4f8f"))
 	# Leave the mapped Plaza buildings behind the upper deck.
-	var covered := preload("res://src/tracks/covered_tribune.gd").new(STAND_RED)
+	var covered := Tribune.new(STAND_RED)
 	covered.build(self,"Main",LINE-330,LINE+35,20,21,9,Color("#e1ded6"),5.5,1.85)
 	covered.build(self,"TurnFour",949,1035,42,19,8,STAND_RED)
 	covered.build(self,"TurnNineteen",4640,4740,34,19,7,STAND_RED)
@@ -334,6 +326,7 @@ func build_scenery() -> void:
 	build_landmarks()
 	build_hillside_crowd()
 	build_dressing()
+	build_venue(covered.mat)
 	# Keep the long back straight and the sight lines across the esses open.
 	# Clumps of live oak and Ashe juniper on the prairie.
 	var rng := RandomNumberGenerator.new()
@@ -363,7 +356,278 @@ func build_dressing() -> void:
 		if straight[1]-straight[0]>600.0: dressing.wall_run(straight[0],straight[1],-straight[2])
 
 func tree_allowed(location: Vector3) -> bool:
+	var p := flat(location)/plan_scale
+	if path_cells.has(Vector2i((p/6.0).floor())): return false
+	if paved_site(p)>=0 or Rect2(64,-25,155,290).has_point(p): return false
+	if Rect2(35,396,195,209).has_point(p) or Rect2(-470,445,96,165).has_point(p): return false
 	return flat(location).distance_to(flat(tower_at))>74 and not in_building(flat(location),4.0) and not Dressing.in_crowd(crowd_ground,flat(location))
+
+# Only the developed part of the venue receives a pavement mask. In particular,
+# the event parking fields north of the esses are still pasture.
+const SITES := [Map.PADDOCK,Map.PLAZA,Map.LOT_A_WEST,Map.LOT_A,Map.LOT_D,Map.SUPPORT]
+var site_polygons: Array[PackedVector2Array] = []
+var site_bounds: Array[Rect2] = []
+
+func paved_site(p: Vector2) -> int:
+	if p.x < -790 or p.x>350 or p.y < -150 or p.y>580: return -1
+	if site_bounds.is_empty():
+		for points: Array in SITES:
+			var bounds := Rect2(points[0],Vector2.ZERO)
+			for v: Vector2 in points: bounds = bounds.expand(v)
+			site_bounds.append(bounds)
+			site_polygons.append(PackedVector2Array(points))
+	for i in site_bounds.size():
+		if site_bounds[i].has_point(p) and Geometry2D.is_point_in_polygon(p,site_polygons[i]): return i
+	return -1
+
+func hill_colours(vertices: PackedVector3Array, _normals: PackedVector3Array) -> PackedColorArray:
+	var colours := PackedColorArray()
+	for i in vertices.size():
+		var p := flat(vertices[i])/plan_scale
+		var site := paved_site(p)
+		var shade := Color.WHITE
+		if site>=0:
+			shade = Color("#b5c7fa") if site==1 else Color("#839ad9")
+		elif Rect2(-394,35,126,140).has_point(p) or Rect2(38,14,37,383).has_point(p):
+			shade = Color("#a3b8ed")
+		elif Rect2(76,412,150,149).has_point(p) or Rect2(-467,461,73,129).has_point(p):
+			shade = Color("#b6aed8")
+		if shade!=Color.WHITE:
+			if colours.is_empty():
+				colours.resize(vertices.size())
+				colours.fill(Color.WHITE)
+			colours[i] = shade
+	return colours
+
+const Tribune := preload("res://src/tracks/covered_tribune.gd")
+const PAVING := Color("#67676a")
+const CANVAS := Color("#f1eee4")
+const CHARCOAL := Color("#394452")
+var path_cells := {}
+
+func batch_scenery() -> void:
+	super.batch_scenery()
+	# The path mask is needed only while the woodland is planted.
+	path_cells.clear()
+
+func venue_floor(p: Vector2) -> Vector3:
+	return forest_floor(Vector3(p.x,0,p.y)*plan_scale)
+
+# Keep cross sections shared at bends. Resample on the terrain, including
+# both edges, instead of suspending a straight ribbon between distant nodes.
+func venue_path(st: SurfaceTool, route: Array, width: float, tint: Color) -> void:
+	var points := PackedVector2Array()
+	for j in range(1,route.size()):
+		var a: Vector2 = route[j-1]
+		var b: Vector2 = route[j]
+		var n := ceili(a.distance_to(b)/6.0)
+		for k in n: points.append(a.lerp(b,float(k)/n))
+	points.append(route[-1])
+	var left := Vector3.ZERO
+	var right := Vector3.ZERO
+	var closed := points[0]==points[-1]
+	for i in points.size():
+		var prev := points[-2] if closed and i==0 else points[maxi(i-1,0)]
+		var next := points[1] if closed and i==points.size()-1 else points[mini(i+1,points.size()-1)]
+		var side := (next-prev).normalized().orthogonal()*width*0.5
+		var cell := Vector2i((points[i]/6.0).floor())
+		for x in range(-1,2):
+			for y in range(-1,2):
+				path_cells[cell+Vector2i(x,y)] = true
+		var a := venue_floor(points[i]-side)+Vector3.UP*0.11
+		var b := venue_floor(points[i]+side)+Vector3.UP*0.11
+		if i>0: Tribune.panel(st,left,right,b,a,tint)
+		left = a
+		right = b
+
+# Roof and exposed sides only. Anchor the skirt below all four corners.
+func venue_unit(st: SurfaceTool, at: Vector2, size: Vector2, height: float, tint: Color, tent := false) -> void:
+	var corners: Array[Vector3] = []
+	var roof := -INF
+	for sign_pair: Vector2 in [Vector2(-1,-1),Vector2(1,-1),Vector2(1,1),Vector2(-1,1)]:
+		var base := venue_floor(at+size*sign_pair*0.5)
+		roof = maxf(roof,base.y+height)
+		corners.append(base-Vector3.UP*0.35)
+	var top: Array[Vector3] = []
+	for p in corners: top.append(Vector3(p.x,roof,p.z))
+	var peak := (top[0]+top[2])*0.5+Vector3.UP*minf(size.x,size.y)*0.27
+	for i in 4:
+		var j := (i+1)%4
+		Tribune.panel(st,corners[i],corners[j],top[j],top[i],tint.darkened(0.42 if tent else 0.24))
+		if tent:
+			st.set_color(tint)
+			st.set_uv(Vector2(0.5,0.1))
+			st.set_normal((peak-top[i]).cross(top[j]-top[i]).normalized())
+			for vertex: Vector3 in [top[i],top[j],peak]: st.add_vertex(vertex)
+	if not tent: Tribune.panel(st,top[0],top[1],top[2],top[3],tint)
+
+func venue_batch() -> SurfaceTool:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	return st
+
+func finish_venue(st: SurfaceTool, label: String, mat: Material) -> void:
+	st.set_material(mat)
+	st.index()
+	var item := MeshInstance3D.new()
+	item.name = label
+	item.mesh = st.commit()
+	item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	scenery.add_child(item)
+
+func build_venue(mat: Material) -> void:
+	var st := venue_batch()
+	venue_path(st,Map.ACCESS,6,PAVING)
+	venue_path(st,[Vector2(-99,330),Vector2(-100,140),Vector2(-92,-38),Vector2(-95,-103)],7,PAVING)
+	venue_path(st,[Vector2(-99,330),Vector2(-99,389),Vector2(-154,391),Vector2(-213,360),Vector2(-215,332)],5,PAVING)
+	# Hospitality suites backing the garage bays, with breaks for service access.
+	for i in 10:
+		var z := 6+i*26
+		venue_unit(st,Vector2(-74,z),Vector2(16,22),5.4,CANVAS)
+		venue_unit(st,Vector2(-86,z),Vector2(8,20),3.1,STAND_BLUE if i%3==0 else CANVAS,true)
+		venue_unit(st,Vector2(-115,z),Vector2(15,16),3.6,CANVAS,true)
+	for i in 5:
+		venue_unit(st,Vector2(-136-i*13,316),Vector2(10,14),3.8,CANVAS,true)
+	finish_venue(st,"Paddock",mat)
+
+	build_service_areas(mat)
+	build_plaza(mat)
+	build_karting(mat)
+
+func build_service_areas(mat: Material) -> void:
+	var st := venue_batch()
+	venue_path(st,Map.INFIELD,6,PAVING)
+	for i in 6:
+		venue_unit(st,Vector2(-557-i*14,-109),Vector2(11,20),4,CANVAS,true)
+	for i in 5:
+		venue_unit(st,Vector2(-689-i*13,-64),Vector2(10,24),4.2,CANVAS)
+	finish_venue(st,"SupportPaddock",mat)
+
+	st = venue_batch()
+	venue_path(st,Map.HILL_ROAD,7,PAVING)
+	venue_path(st,Map.HILL_WALK,4,Color("#c3bda9"))
+	venue_path(st,[Vector2(114,-262),Vector2(135,-252),Vector2(178,-252),Vector2(208,-262)],4,Color("#c3bda9"))
+	for i in 5:
+		venue_unit(st,Vector2(128,-336+13*i),Vector2(10,11),3.4,CANVAS if i!=2 else STAND_RED,true)
+	finish_venue(st,"BigRedVillage",mat)
+
+func build_plaza(mat: Material) -> void:
+	var st := venue_batch()
+	venue_path(st,Map.STADIUM,6,PAVING)
+	venue_path(st,Map.PLAZA_WALK,5,Color("#c6b99c"))
+	venue_path(st,[Vector2(-413,165),Vector2(-375,189),Vector2(-315,174),Vector2(-282,137),Vector2(-242,145)],5,PAVING)
+	venue_path(st,[Vector2(-311,439),Vector2(-358,430),Vector2(-378,416),Vector2(-412,415)],5,PAVING)
+	venue_path(st,[Vector2(-315,174),Vector2(-309,230),Vector2(-323,299),Vector2(-366,374),Vector2(-386,383)],5,Color("#c6b99c"))
+	# Exposed treads and risers follow a continuous arc. The previous solid
+	# boxes also submitted every underside and all the internal dividers.
+	var foot := tower_at-Vector3.UP*38.5
+	for bay in range(-5,6):
+		var angle := -PI*0.5-0.22+bay*0.113
+		var a := Basis(Vector3.UP,angle-0.0565).x
+		var b := Basis(Vector3.UP,angle+0.0565).x
+		for row in 5:
+			var radius := 39.25+row*5.5
+			var base := foot+Vector3.UP*(2+row*1.8)
+			var drop := Vector3.DOWN*(5.0 if row==0 else 1.8)
+			Tribune.panel(st,base+a*radius,base+b*radius,base+b*(radius+5.5),base+a*(radius+5.5),CHARCOAL if row%2==0 else Color("#606872"))
+			Tribune.panel(st,base+a*radius,base+b*radius,base+b*radius+drop,base+a*radius+drop,CHARCOAL)
+			for end: Vector3 in [a,b]:
+				if (end==a and bay==-5) or (end==b and bay==5):
+					var p := base+end*radius
+					var q := base+end*(radius+5.5)
+					Tribune.panel(st,p,q,q-Vector3.UP*14,p-Vector3.UP*14,CHARCOAL)
+		var rear := foot+Vector3.UP*9.2
+		Tribune.panel(st,rear+a*66.75,rear+b*66.75,rear+b*66.75-Vector3.UP*14,rear+a*66.75-Vector3.UP*14,CHARCOAL)
+	finish_venue(st,"Amphitheatre",mat)
+
+	st = venue_batch()
+	# Grand Plaza fan zone, vendor perimeter and the aisle towards Turn 12.
+	for i in 7:
+		venue_unit(st,Vector2(-476+i*12,347),Vector2(10,10),3.1,STAND_RED if i%3==1 else CANVAS,true)
+		venue_unit(st,Vector2(-472+i*12,403),Vector2(10,10),3.1,STAND_BLUE if i%3==1 else CANVAS,true)
+	venue_unit(st,Vector2(-392,375),Vector2(14,30),7,CHARCOAL)
+	venue_unit(st,Vector2(-462,374),Vector2(18,24),4,CANVAS,true)
+	for i in 4:
+		venue_unit(st,Vector2(-674+i*12,281+i*10),Vector2(10,10),3.6,CANVAS,true)
+	parking_rows(st,Vector2(-576,444),Vector2(0.8,0.6),3,13)
+	coaster(st,[Vector3(-423,4,487),Vector3(-425,4,501),Vector3(-434,8,514),
+		Vector3(-452,16,548),Vector3(-450,12,566),Vector3(-438,8,577),Vector3(-414,7,575),
+		Vector3(-401,10,588),Vector3(-410,12,602),Vector3(-425,13,603),Vector3(-444,18,595),
+		Vector3(-458,25,593),Vector3(-469,29,592)],STAND_BLUE)
+	finish_venue(st,"GrandPlaza",mat)
+
+func build_karting(mat: Material) -> void:
+	var st := venue_batch()
+	venue_path(st,Map.KARTS,7.5,Color("#3a4149"))
+	venue_path(st,Map.MAIN_WALK.slice(0,2),5.5,Color("#c3bda9"))
+	venue_path(st,[Vector2(223,-18),Vector2(225,401),Vector2(231,572)],7,PAVING)
+	venue_path(st,[Vector2(75,269),Vector2(223,263)],5.5,PAVING)
+	for i in 8:
+		venue_unit(st,Vector2(82+i*0.2,290+i*13),Vector2(10,10),3.4,CANVAS if i%3 else STAND_RED,true)
+	parking_rows(st,Vector2(137,302),Vector2.DOWN,6,27)
+	parking_rows(st,Vector2(246,34),Vector2.DOWN,3,50)
+	parking_rows(st,Vector2(246,218),Vector2.DOWN,5,56)
+	finish_venue(st,"Karting",mat)
+
+	st = venue_batch()
+	venue_path(st,Map.MAIN_WALK.slice(1),5.5,Color("#c3bda9"))
+	venue_path(st,Map.BOULEVARD,11,PAVING)
+	venue_path(st,[Vector2(226,399),Vector2(331,398)],6,PAVING)
+	venue_path(st,[Vector2(231,572),Vector2(251,625)],6,PAVING)
+	venue_path(st,[Vector2(75,493),Vector2(131,496),Vector2(150,545),Vector2(150,606)],5,Color("#c3bda9"))
+	# COTALAND's two sites flank the final turn. Only the large steel
+	# silhouettes are modelled, with approximate vertical profiles.
+	coaster(st,[Vector3(212,6,561),Vector3(211,12,538),
+		Vector3(210,34,487),Vector3(208,40,476),Vector3(200,40,474),
+		Vector3(194,40,482),Vector3(182,40,498),Vector3(179,32,502),
+		Vector3(173,6,510),Vector3(161,5,518),Vector3(170,11,532),
+		Vector3(191,15,540),Vector3(204,7,558)],Color("#c34d26"))
+	venue_unit(st,Vector2(119,451),Vector2(19,29),6,CANVAS)
+	for i in 5:
+		venue_unit(st,Vector2(91+i*13,422),Vector2(11,10),3.6,CANVAS,true)
+	finish_venue(st,"Cotaland",mat)
+
+func parking_rows(st: SurfaceTool, origin: Vector2, aisle: Vector2, rows: int, spaces: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2016
+	var side := aisle.orthogonal()
+	var colours := [CANVAS,CHARCOAL,Color("#a2a3a4"),STAND_RED,STAND_BLUE,CANVAS]
+	for row in rows:
+		for space in spaces:
+			if rng.randf()<0.22: continue
+			var at := origin+side*(row*12)+aisle*(space*3.05)
+			if paved_site(at)<2: continue
+			# A dark tapered body and a painted roof read as parked cars at
+			# the distances visible behind the main stand.
+			var base := venue_floor(at)
+			var x := Vector3(side.x,0,side.y)*2.2
+			var z := Vector3(aisle.x,0,aisle.y)
+			var roof := base+Vector3.UP*1.45
+			var tint: Color = colours[rng.randi_range(0,colours.size()-1)]
+			Tribune.panel(st,roof-x*0.64-z*0.8,roof+x*0.64-z*0.8,roof+x*0.64+z*0.8,roof-x*0.64+z*0.8,tint)
+			for sign_x: float in [-1,1]:
+				var end := base+x*sign_x-Vector3.UP*0.2
+				var top := roof+x*sign_x*0.64
+				Tribune.panel(st,end-z,end+z,top+z*0.8,top-z*0.8,CHARCOAL)
+				end = base+z*sign_x-Vector3.UP*0.2
+				top = roof+z*sign_x*0.8
+				Tribune.panel(st,end-x,end+x,top+x*0.64,top-x*0.64,tint.darkened(0.35))
+
+func coaster(st: SurfaceTool, points: Array, tint: Color) -> void:
+	var previous := Vector3.ZERO
+	for p: Vector3 in points:
+		var base := venue_floor(Vector2(p.x,p.z))
+		var top := base+Vector3.UP*p.y
+		for side: float in [-1,1]:
+			var foot := base+Vector3.RIGHT*side*p.y*0.15
+			foot = forest_floor(foot)
+			var width := Vector3(0.31,0,0.31*side)
+			Tribune.panel(st,foot-width,foot+width,top+width,top-width,CHARCOAL)
+		if previous!=Vector3.ZERO:
+			var edge := (top-previous).cross(Vector3.UP).normalized()*0.95
+			Tribune.panel(st,previous-edge,previous+edge,top+edge,top-edge,tint)
+			Tribune.panel(st,previous,top,top-Vector3.UP*1.2,previous-Vector3.UP*1.2,tint)
+		previous = top
 
 const SHIRTS := [Color("#d24a3a"),Color("#f0eee6"),Color("#2f5d9c"),Color("#f2a33a"),Color("#3b3b3f"),
 	Color("#5aa06a"),Color("#e7d36b"),Color("#9c4f8e")]
@@ -375,6 +639,8 @@ const BLANKETS := [Color("#c43c33"),Color("#2e6aa8"),Color("#e8b23c"),Color("#f1
 func build_hillside_crowd() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1999
+	var cloth := PlaneMesh.new()
+	cloth.size = Vector2(2,2.6)
 	var canvas := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var flat_sh := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -390,11 +656,15 @@ func build_hillside_crowd() -> void:
 			if Rect2(40,-335,32,77).has_point(flat(foot)/plan_scale): continue
 			var turn := Basis(Vector3.UP,atan2(-direction(s).x,-direction(s).z)+rng.randf_range(-0.4,0.4))
 			var blanket: Color = BLANKETS[rng.randi_range(0,BLANKETS.size()-1)]
-			scenery.add_box(Vector3(2.0,0.06,2.6),Transform3D(turn,foot+Vector3.UP*0.04),canvas,flat_sh,false,blanket,true)
+			# The cloth lies on the bank. Match its slope with a single quad.
+			var dx := forest_floor(foot+turn.x)-forest_floor(foot-turn.x)
+			var dz := forest_floor(foot+turn.z)-forest_floor(foot-turn.z)
+			var slope := Basis(dx*0.5,dz.cross(dx).normalized(),dz*0.5)
+			scenery.add(cloth,Transform3D(slope,foot+Vector3.UP*0.065),canvas,flat_sh,blanket,0,-1,true)
 			for person in range(rng.randi_range(2,4)):
 				var standing := rng.randf()<0.25
 				var height := 1.7 if standing else 0.95
-				var spot := foot+turn*Vector3(rng.randf_range(-0.7,0.7),0,rng.randf_range(-0.9,0.9))
+				var spot := forest_floor(foot+turn*Vector3(rng.randf_range(-0.7,0.7),0,rng.randf_range(-0.9,0.9)))
 				var shirt: Color = SHIRTS[rng.randi_range(0,SHIRTS.size()-1)]
 				scenery.add_box(Vector3(0.5,height,0.34),Transform3D(turn,spot+Vector3.UP*height*0.5),canvas,flat_sh,true,shirt,true)
 			if rng.randf()<0.12:

@@ -4,6 +4,81 @@ extends RefCounted
 # contributors, ODbL, in the game's plan metres. Each is [height, height of the underside,
 # colour, outline]. Includes the Main Pit & Paddock Building, Media & Medical Center,
 # Germania Insurance Amphitheater, Grand Plaza buildings, and nearby Elroy / Austin structures.
+# Simplified OpenStreetMap ways (ODbL, same plan coordinates). Paved sites first, then routes.
+const PADDOCK := [
+	Vector2(-32,430), Vector2(-26,437), Vector2(-44,449), Vector2(-98,425), Vector2(-141,378), Vector2(-215,354),
+	Vector2(-219,320), Vector2(-184,283), Vector2(-161,241), Vector2(-144,181), Vector2(-142,125), Vector2(-129,125),
+	Vector2(-157,-3), Vector2(-111,-96), Vector2(-59,-116), Vector2(-28,-112), Vector2(-28,-53), Vector2(-38,-54),
+	Vector2(-38,-23), Vector2(-55,-23), Vector2(-52,314), Vector2(-59,314), Vector2(-58,341), Vector2(-33,341),
+	Vector2(-33,359), Vector2(-89,359), Vector2(-88,424), Vector2(-32,430)
+]
+const PLAZA := [
+	Vector2(-411,424), Vector2(-378,415), Vector2(-370,380), Vector2(-393,335), Vector2(-424,315), Vector2(-466,314),
+	Vector2(-493,336), Vector2(-496,372), Vector2(-471,402), Vector2(-541,351), Vector2(-576,383), Vector2(-487,418),
+	Vector2(-501,438), Vector2(-479,455), Vector2(-436,471), Vector2(-423,444), Vector2(-382,462), Vector2(-388,483),
+	Vector2(-367,489), Vector2(-353,433), Vector2(-411,424)
+]
+const LOT_A_WEST := [
+	Vector2(217,405), Vector2(217,272), Vector2(137,280), Vector2(119,313), Vector2(120,404), Vector2(217,405)
+]
+const LOT_A := [
+	Vector2(234,562), Vector2(230,-15), Vector2(287,-15), Vector2(287,46), Vector2(300,46), Vector2(306,79),
+	Vector2(306,174), Vector2(322,175), Vector2(327,207), Vector2(328,322), Vector2(342,323), Vector2(341,402),
+	Vector2(277,414), Vector2(277,473), Vector2(298,568), Vector2(291,577), Vector2(239,577), Vector2(234,562)
+]
+const LOT_D := [
+	Vector2(-521,497), Vector2(-590,457), Vector2(-683,378), Vector2(-736,309), Vector2(-728,278), Vector2(-591,402),
+	Vector2(-534,433), Vector2(-502,479), Vector2(-521,497)
+]
+const SUPPORT := [
+	Vector2(-491,0), Vector2(-505,-34), Vector2(-553,-74), Vector2(-610,-98), Vector2(-689,116), Vector2(-782,21),
+	Vector2(-738,-95), Vector2(-723,-105), Vector2(-653,-79), Vector2(-637,-121), Vector2(-544,-130), Vector2(-452,-60),
+	Vector2(-491,0)
+]
+const KARTS := [
+	Vector2(189,222), Vector2(189,85), Vector2(181,71), Vector2(166,64), Vector2(161,35), Vector2(163,28),
+	Vector2(183,18), Vector2(187,9), Vector2(184,-3), Vector2(179,-10), Vector2(164,-19), Vector2(144,-13),
+	Vector2(140,-9), Vector2(124,19), Vector2(122,31), Vector2(130,47), Vector2(139,52), Vector2(144,59),
+	Vector2(146,93), Vector2(149,98), Vector2(171,114), Vector2(172,134), Vector2(163,141), Vector2(158,141),
+	Vector2(126,126), Vector2(118,118), Vector2(116,90), Vector2(119,83), Vector2(131,74), Vector2(131,66),
+	Vector2(128,63), Vector2(87,66), Vector2(81,70), Vector2(79,75), Vector2(80,156), Vector2(84,162),
+	Vector2(89,164), Vector2(152,164), Vector2(165,170), Vector2(171,184), Vector2(170,199), Vector2(164,207),
+	Vector2(148,218), Vector2(140,232), Vector2(143,244), Vector2(149,249), Vector2(164,253), Vector2(174,248),
+	Vector2(187,233), Vector2(189,222)
+]
+const INFIELD := [
+	Vector2(-830,-13), Vector2(-733,-110), Vector2(-684,-126), Vector2(-513,-139), Vector2(-441,-132), Vector2(-280,-77),
+	Vector2(-193,-36), Vector2(-160,-48), Vector2(-124,-97), Vector2(-100,-113), Vector2(-66,-124), Vector2(-28,-121)
+]
+const STADIUM := [
+	Vector2(-645,350), Vector2(-487,218), Vector2(-439,59), Vector2(-417,31), Vector2(-398,16), Vector2(-371,8),
+	Vector2(-324,17), Vector2(-289,38), Vector2(-266,58), Vector2(-245,103), Vector2(-242,145), Vector2(-285,300),
+	Vector2(-311,439)
+]
+const PLAZA_WALK := [
+	Vector2(-403,129), Vector2(-431,239), Vector2(-443,264), Vector2(-491,320), Vector2(-536,357)
+]
+const MAIN_WALK := [
+	Vector2(69,16), Vector2(77,541), Vector2(68,559), Vector2(38,568), Vector2(-12,571), Vector2(-92,549), Vector2(-144,548),
+	Vector2(-196,538), Vector2(-225,522), Vector2(-322,491), Vector2(-367,489), Vector2(-378,416)
+]
+const HILL_ROAD := [
+	Vector2(222,-19), Vector2(185,-28), Vector2(176,-68), Vector2(141,-77), Vector2(132,-108), Vector2(139,-143),
+	Vector2(152,-171), Vector2(198,-213), Vector2(215,-288), Vector2(191,-354), Vector2(188,-394), Vector2(162,-431),
+	Vector2(125,-405), Vector2(62,-404), Vector2(-63,-390), Vector2(-147,-360), Vector2(-260,-344), Vector2(-345,-338)
+]
+const HILL_WALK := [
+	Vector2(69,16), Vector2(78,-51), Vector2(54,-117), Vector2(54,-175), Vector2(88,-201), Vector2(114,-262),
+	Vector2(118,-357), Vector2(107,-395), Vector2(62,-404)
+]
+const BOULEVARD := [
+	Vector2(-768,301), Vector2(-668,420), Vector2(-560,503), Vector2(-442,552), Vector2(-357,573),
+	Vector2(-244,580), Vector2(-83,589), Vector2(111,597), Vector2(202,617), Vector2(255,626), Vector2(342,615)
+]
+const ACCESS := [
+	Vector2(-113,404), Vector2(-98,411), Vector2(-99,330), Vector2(-232,332)
+]
+
 const FOOTPRINTS := [
 	[15,0.0,1,[-56.9,315.3,-51.4,315.3,-51.9,268.2,-26.3,268.6,-25.6,340.2,-56.6,340.3]], # Pit Garages (1/5)
 	[15,0.0,1,[-51.9,267.4,-52.5,195.5,-27,195.9,-26.3,267.8]], # Pit Garages (2/5)
