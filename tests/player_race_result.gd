@@ -44,13 +44,21 @@ func run() -> void:
 	player.lap = 2
 	player.finished_at = 90.0
 	player.penalty = 3.0
+	race.profile.options.radio_volume = 0.0
 	race.finish_session()
 	check(race.profile.last_player_race.is_empty() and race.menu.find_row("lap_details")==null,
 		"provisional classification does not open a debrief or record a result")
 	for i in range(1,race.clocks.size()):
 		race.clocks[i].finished_at = 90.0+i*2.0
+		race.clocks[i].lap_times.append(race.clocks[i].finished_at)
+		race.clocks[i].lap_clean.append(true)
 	race._physics_process(1.0/60.0)
+	check(race.menu.driver_of_the_day.get("driver")==1 and race.menu.report.count("DOTD")==1,
+		"the clean AI winner beats the penalized player for Driver of the Day")
 	var quick := race.profile.last_player_race
+	check(not race.radio.speaking and not quick.get("driver_of_the_day",false)
+		and race.profile.player_race_totals.get("driver_of_the_day",0)==0,
+		"a rival's award respects muted radio and leaves player award totals unchanged")
 	check(quick.get("finish_position")==2 and quick.get("raw_finish_seconds")==90.0 and quick.get("penalty_seconds")==3.0,
 		"the raw winner is classified P2 after penalties, and the raw time is preserved")
 	check(race.menu.summary.begins_with("P2") and page_labels().has("P%d grid → P2 finish" % quick.grid_position),
@@ -65,6 +73,8 @@ func run() -> void:
 		and page_labels().has("Corrected 1:33.000   ·   Raw 1:30.000   ·   Penalty 3.000 s   ·   Stops 1"),
 		"final Results opens the debrief with corrected time, raw time, penalty and a marked invalid pit lap")
 	race.menu.back()
+	check(race.menu.driver_of_the_day.get("driver")==1 and race.menu.report.count("DOTD")==1,
+		"returning from lap details preserves a single award")
 	check(race.menu.page=="results" and root.gui_get_focus_owner()==race.menu.find_row("lap_details"),
 		"Back restores focus to the Results debrief button")
 	race.finalize_player_race(race.player_race_snapshot(),[0,1,2,3],false,"retired")
@@ -77,6 +87,8 @@ func run() -> void:
 	race.menu.open("circuits")
 	race.menu.find_row("circuit_stats").pressed.emit()
 	var labels := page_labels()
+	check(labels.has("LIFETIME RACES AT THIS CIRCUIT   ·   DRIVER OF THE DAY ×0"),
+		"circuit records include the award count even before a first award")
 	check(labels.has("Time Trial PB   ·   2026 Hybrid   ·   "+Profile.clock_time(83.0))
 		and labels.has("P2") and labels.has(str(quick.field_size)) and labels.has(Profile.SKILL_NAMES[quick.difficulty])
 		and labels.has(Time.get_date_string_from_unix_time(int(quick.timestamp))),

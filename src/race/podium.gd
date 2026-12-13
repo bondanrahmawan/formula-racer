@@ -3,6 +3,7 @@ extends Node3D
 # The podium after a race: the top three drivers (one or two in a small field) on stepped
 # blocks with their cars parked in front, set in the showroom bay. The steps rise, the
 # drivers step up, confetti falls and the winner lifts the trophy while the camera sweeps in.
+# Driver of the Day opens with a close-up of the recipient's car on its own.
 # The championship finale uses the same stage for the season's top three: gold trim, their
 # points, a bigger trophy and a longer show. It runs while the tree is paused; any key,
 # button or click skips it. done fires at the end.
@@ -13,6 +14,7 @@ const Body := preload("res://src/car/car_body.gd")
 const Car := preload("res://src/car/car.gd")
 const DURATION := 6.5
 const FINALE_DURATION := 9.0
+const AWARD_DURATION := 3.8
 # Skipping is ignored this soon after the start, so a key still held from the race does not.
 const SKIP_AFTER := 0.45
 # Step order across the stage from the left: second, first, third.
@@ -45,6 +47,11 @@ const STILL_MAX_REACH := 15.0
 var playing := false
 var clock := 0.0
 var camera: Camera3D
+var ceremony: Node3D
+var award_car: Node3D
+var award_layer: CanvasLayer
+var award_name: Label
+var award_detail: Label
 var steps: Array[Node3D] = []
 var figures: Array[Node3D] = []
 var arms: Array = []
@@ -100,11 +107,13 @@ func build() -> void:
 	if built: return
 	built = true
 	font = load("res://assets/ui_font.tres")
+	ceremony = Node3D.new()
+	add_child(ceremony)
 	var step_mat := material(Color("#e6e9eb"),0.45)
 	for place in range(3):
 		var step := Node3D.new()
 		step.position = Vector3(STEP_X[place],0,STEP_Z)
-		add_child(step)
+		ceremony.add_child(step)
 		var block := MeshInstance3D.new()
 		var box := BoxMesh.new()
 		box.size = Vector3(STEP_SIZE.x,STEP_HEIGHT[place],STEP_SIZE.y)
@@ -134,7 +143,7 @@ func build() -> void:
 	board_mesh.material = board_mat
 	board.mesh = board_mesh
 	board.position = Vector3(0,3.1,STEP_Z-2.6)
-	add_child(board)
+	ceremony.add_child(board)
 	var squares := Image.create(44,2,false,Image.FORMAT_RGB8)
 	for x in range(44):
 		for y in range(2):
@@ -150,7 +159,7 @@ func build() -> void:
 		quad.material = checker
 		strip.mesh = quad
 		strip.position = Vector3(0,y,STEP_Z-2.49)
-		add_child(strip)
+		ceremony.add_child(strip)
 		strips.append(strip)
 	gold_strip = material(Color("#e8b54a"),0.25)
 	gold_strip.metallic = 0.8
@@ -161,7 +170,7 @@ func build() -> void:
 	title.outline_size = 0
 	title.modulate = Color("#fff2d2")
 	title.position = Vector3(0,4.85,STEP_Z-2.48)
-	add_child(title)
+	ceremony.add_child(title)
 	subtitle = Label3D.new()
 	subtitle.font = font
 	subtitle.font_size = 80
@@ -169,9 +178,9 @@ func build() -> void:
 	subtitle.outline_size = 0
 	subtitle.modulate = Color("#ffcb64")
 	subtitle.position = Vector3(0,4.2,STEP_Z-2.48)
-	add_child(subtitle)
+	ceremony.add_child(subtitle)
 	key = SpotLight3D.new()
-	add_child(key)
+	ceremony.add_child(key)
 	key.position = Vector3(0,7.5,STEP_Z+5.5)
 	key.look_at(to_global(Vector3(0,1.2,STEP_Z)))
 	key.light_color = Color("#fff3df")
@@ -221,7 +230,7 @@ func build() -> void:
 	gold_colours.offsets = PackedFloat32Array([0.0,0.4,0.7])
 	gold_colours.colors = PackedColorArray([Color("#ffcb64"),Color("#fff2d2"),Color("#c9ced3")])
 	confetti.color_initial_ramp = party_colours
-	add_child(confetti)
+	ceremony.add_child(confetti)
 	build_celebration()
 	cheer = AudioStreamPlayer.new()
 	add_child(cheer)
@@ -269,15 +278,14 @@ func label(text: String, size: int) -> Label3D:
 	return tag
 
 # entries: up to three {team, name} in finishing order, with points for the finale. view is
-# the camera the podium moves.
-func play(entries: Array, view: Camera3D, heading: String, note: String, cheer_stream: AudioStream, gain: float, is_finale := false) -> void:
+# the camera the podium moves. An award {team, name, start, finish} opens the race show.
+func play(entries: Array, view: Camera3D, heading: String, note: String, cheer_stream: AudioStream, gain: float, is_finale := false, award: Dictionary = {}) -> void:
 	build()
 	clear_field()
 	finale = is_finale
 	picture_name = heading.to_lower().validate_filename().replace(" ","-")
 	note_until = -1.0
 	taking = false
-	hint.text = keys_hint()
 	hint_layer.visible = true
 	confetti.preprocess = 0.0
 	duration = FINALE_DURATION if finale else DURATION
@@ -305,7 +313,7 @@ func play(entries: Array, view: Camera3D, heading: String, note: String, cheer_s
 		figure.position = Vector3(STEP_X[place],STEP_HEIGHT[place],STEP_Z)
 		figure.scale = Vector3.ONE*0.001
 		figure.visible = false
-		add_child(figure)
+		ceremony.add_child(figure)
 		figures.append(figure)
 		if place>0:
 			var pair: Array = arms[place]
@@ -322,13 +330,13 @@ func play(entries: Array, view: Camera3D, heading: String, note: String, cheer_s
 		tag.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 		tag.position = tag_spot(place)
 		tag.visible = false
-		add_child(tag)
+		ceremony.add_child(tag)
 		name_tags.append(tag)
 		var car := parked_car(team)
 		# Fanned out in front of the steps, noses toward the camera.
 		car.position = Vector3(STEP_X[place]*1.75,0.03,CARS_Z-(0.0 if place==0 else 0.6))
 		car.rotation.y = -STEP_X[place]*0.11
-		add_child(car)
+		ceremony.add_child(car)
 		cars.append(car)
 	confetti.emitting = false
 	spraying = false
@@ -346,7 +354,112 @@ func play(entries: Array, view: Camera3D, heading: String, note: String, cheer_s
 	fade.modulate.a = 1.0
 	fade_layer.visible = true
 	show()
-	animate(0.0)
+	var award_team := int(award.get("team",-1))
+	if not finale and award_team>=0 and award_team<Teams.NAMES.size():
+		start_award(award_team,award)
+	else:
+		animate(0.0)
+	hint.text = keys_hint()
+
+func build_award_card() -> void:
+	award_layer = CanvasLayer.new()
+	award_layer.layer = 1
+	add_child(award_layer)
+	var shade := GradientTexture2D.new()
+	shade.gradient = Gradient.new()
+	shade.gradient.offsets = PackedFloat32Array([0.0,0.58,1.0])
+	shade.gradient.colors = PackedColorArray([Color("#0a111afa"),Color("#0a111ae0"),Color("#0a111a00")])
+	shade.fill_to = Vector2.RIGHT
+	shade.width = 128
+	shade.height = 1
+	var scrim := TextureRect.new()
+	scrim.texture = shade
+	scrim.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	scrim.anchor_right = 0.57
+	scrim.anchor_bottom = 1.0
+	award_layer.add_child(scrim)
+	var caption := VBoxContainer.new()
+	caption.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT)
+	caption.grow_vertical = Control.GROW_DIRECTION_BOTH
+	caption.offset_left = 64.0
+	caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	caption.add_theme_constant_override("separation",10)
+	award_layer.add_child(caption)
+	var rule := ColorRect.new()
+	rule.color = Color("#ffcb64")
+	rule.custom_minimum_size = Vector2(54,3)
+	rule.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	caption.add_child(rule)
+	var heading := award_caption(caption,25,Color("#ffcb64"))
+	heading.text = "DRIVER OF THE DAY"
+	award_name = award_caption(caption,68,Color("#fff2d2"))
+	award_detail = award_caption(caption,23,Color("#c6d2df"))
+
+func award_caption(parent: Control, size: int, colour: Color) -> Label:
+	var line := Label.new()
+	line.add_theme_font_override("font",font)
+	line.add_theme_font_size_override("font_size",size)
+	line.add_theme_color_override("font_color",colour)
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(line)
+	return line
+
+func start_award(team: int, award: Dictionary) -> void:
+	if award_layer==null: build_award_card()
+	award_name.text = str(award.name)
+	# Leave the space to the right of even a long driver name for the car.
+	var width := font.get_string_size(award_name.text,HORIZONTAL_ALIGNMENT_LEFT,-1,68).x
+	award_name.add_theme_font_size_override("font_size",floori(68.0*minf(1.0,425.0/maxf(width,1.0))))
+	var team_name: String = Teams.NAMES[team]
+	var start := int(award.start)
+	var finish_place := int(award.finish)
+	var progress := "P%d → P%d" % [start,finish_place]
+	var gained := start-finish_place
+	if award_name.text.nocasecmp_to(team_name)!=0:
+		award_detail.text = team_name+"   ·   "+progress
+	elif gained>0:
+		award_detail.text = progress+"   ·   %d %s gained" % [gained,"place" if gained==1 else "places"]
+	else:
+		award_detail.text = progress
+	award_car = parked_car(team)
+	award_car.position.y = 0.03
+	add_child(award_car)
+	ceremony.hide()
+	award_layer.visible = true
+	animate_award(0.0)
+
+func clear_award() -> void:
+	if award_car==null: return
+	award_car.hide()
+	award_car.queue_free()
+	award_car = null
+	award_layer.visible = false
+	ceremony.show()
+
+func end_award() -> void:
+	clear_award()
+	if note_until>=0.0: note_until = maxf(note_until-clock,0.0)
+	else: hint.text = keys_hint()
+	clock = 0.0
+	fade_layer.visible = true
+	animate(clock)
+
+func animate_award(t: float) -> void:
+	var fade_in := 1.0-smoothstep(0.0,0.35,t)
+	var fade_out := smoothstep(AWARD_DURATION-0.25,AWARD_DURATION,t)
+	fade.modulate.a = maxf(fade_in,fade_out)
+	fade_layer.visible = fade.modulate.a>0.0
+	var k := smoothstep(0.0,AWARD_DURATION,t)
+	var angle := lerpf(-0.96,-1.24,k)
+	var reach := lerpf(7.8,7.2,k)
+	var focus := award_car.position+Vector3.UP*0.5
+	camera.fov = 42.0
+	camera.global_position = to_global(focus+Vector3(sin(angle)*reach,lerpf(2.6,1.85,k),cos(angle)*reach))
+	camera.look_at(to_global(focus))
+	# Move the car to the right of the caption, leaving the slow sweep centred on it.
+	camera.global_position -= camera.global_basis.x*lerpf(2.25,2.08,k)
 
 # Where a driver's name tag sits when they stand still on their step.
 func tag_spot(place: int) -> Vector3:
@@ -355,6 +468,7 @@ func tag_spot(place: int) -> Vector3:
 	return Vector3(STEP_X[place],STEP_HEIGHT[place]+above,STEP_Z)
 
 func clear_field() -> void:
+	clear_award()
 	for node in figures+cars: node.queue_free()
 	for tag in name_tags: tag.queue_free()
 	figures.clear()
@@ -465,6 +579,13 @@ func parked_car(team: int) -> Node3D:
 func _process(dt: float) -> void:
 	if not playing: return
 	clock += minf(dt,0.1)
+	if note_until>=0.0 and clock>=note_until:
+		note_until = -1.0
+		hint.text = keys_hint()
+	if award_car!=null:
+		if clock>=AWARD_DURATION: end_award()
+		else: animate_award(clock)
+		return
 	animate(clock)
 	if clock>=duration: finish()
 
@@ -475,13 +596,16 @@ func _input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 	if is_picture_key(event):
 		take_picture()
-	elif clock>=SKIP_AFTER: finish()
+	elif clock>=SKIP_AFTER:
+		if award_car!=null: end_award()
+		else: finish()
 
 static func is_picture_key(event: InputEvent) -> bool:
 	return (event is InputEventKey and event.physical_keycode==KEY_F12) or (event is InputEventJoypadButton and event.button_index==JOY_BUTTON_Y)
 
 func keys_hint() -> String:
-	return "Y  Save picture      Any other button  Skip" if pad else "F12  Save picture      Any other key  Skip"
+	var skip := "Skip award" if award_car!=null else "Skip"
+	return ("Y  Save picture      Any other button  " if pad else "F12  Save picture      Any other key  ")+skip
 
 # Hides the hint, waits for a frame drawn without it, then saves that frame.
 func take_picture() -> void:
@@ -489,7 +613,8 @@ func take_picture() -> void:
 	taking = true
 	hint_layer.visible = false
 	await RenderingServer.frame_post_draw
-	var path := save_picture(get_viewport().get_texture().get_image())
+	var kind := "driver-of-the-day" if award_car!=null else ""
+	var path := save_picture(get_viewport().get_texture().get_image(),kind)
 	taking = false
 	hint.text = ("Saved  "+path.get_file() if path!="" else "The picture could not be saved")
 	note_until = clock+3.0
@@ -519,6 +644,7 @@ func save_picture(img: Image, kind := "") -> String:
 
 func finish() -> void:
 	if not playing: return
+	if award_car!=null: end_award()
 	playing = false
 	hint_layer.visible = false
 	done.emit()
@@ -548,6 +674,7 @@ func pose_for_picture() -> void:
 # Hides the podium and stops its sound; the caller shows what comes next first.
 func stop() -> void:
 	playing = false
+	clear_award()
 	if hint_layer!=null: hint_layer.visible = false
 	if camera!=null: camera.projection = Camera3D.PROJECTION_PERSPECTIVE
 	if cheer!=null: cheer.stop()
@@ -558,9 +685,6 @@ func stop() -> void:
 	hide()
 
 func animate(t: float) -> void:
-	if note_until>=0.0 and t>=note_until and playing:
-		note_until = -1.0
-		hint.text = keys_hint()
 	fade.modulate.a = clampf(1.0-t/0.35,0.0,1.0)
 	if fade.modulate.a<=0.0: fade_layer.visible = false
 	for place in range(figures.size()):
@@ -697,7 +821,7 @@ func build_celebration() -> void:
 		spark.mesh = flash_quad
 		spark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		spark.visible = false
-		add_child(spark)
+		ceremony.add_child(spark)
 		flashes.append(spark)
 		flash_ends.append(-1.0)
 

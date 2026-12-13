@@ -35,8 +35,9 @@ func key(code: Key) -> void:
 
 func begin() -> void:
 	race = preload("res://src/race/race.tscn").instantiate()
-	root.add_child(race)
+	race.profile.file = "user://podium_disposable_%d.cfg" % OS.get_process_id()
 	race.profile.persist = false
+	root.add_child(race)
 	race.profile.options = Profile.DEFAULTS.duplicate()
 	race.profile.options.laps = 1
 	race.profile.season_round = 0
@@ -149,7 +150,8 @@ func check_pictures() -> void:
 	race.podium_picture = picture
 	race.menu.picture_ready = true
 	race.menu.show_page(race.menu.page)
-	check(corner.visible and not buttons().has("Save podium picture"),"Save podium picture is the corner button, not a row in the list")
+	check(corner.visible and race.menu.find_row("podium_picture")!=null,
+		"the corner camera and the accessible Save podium picture action are both available")
 	check(corner.text=="" and corner.icon!=null and corner.focus_mode==Control.FOCUS_NONE,"the corner button shows only its camera icon")
 	var style: StyleBoxFlat = corner.get_theme_stylebox("normal")
 	check(style.bg_color.a<0.5,"the corner button is see-through")
@@ -210,6 +212,8 @@ func step() -> void:
 				for i in range(race.cars.size()): race.clocks[i].finished_at = race.elapsed-i*0.1
 			if race.podium.playing:
 				check(race.finished and race.get_tree().paused,"the podium plays once the results are final, with the race paused")
+				check(race.podium.award_car!=null and race.podium.award_name.text==race.menu.driver_of_the_day.name,
+					"the ceremony opens with the same award recipient as the final results")
 				phase = "skip"
 				ticks = 0
 			elif ticks>60*40:
@@ -226,6 +230,9 @@ func step() -> void:
 				race.open_pause()
 				check(race.podium.playing and not race.menu.visible,"leaving the window during the podium does not open the pause menu over it")
 			if ticks==60:
+				key(KEY_SPACE)
+				check(race.podium.playing and race.podium.award_car==null,"skipping the award reveals the normal podium")
+			if ticks==105:
 				key(KEY_SPACE)
 				check(not race.podium.playing and race.menu.page=="results" and race.menu.visible,"a key skips the podium to the results")
 				race.menu_command("home")

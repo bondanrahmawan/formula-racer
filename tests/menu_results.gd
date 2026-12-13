@@ -128,6 +128,37 @@ func check_other_modes() -> void:
 	menu.guest = false
 	race.open_home()
 
+func check_watched_award() -> void:
+	race.profile.options.qualifying = true
+	race.start_spectating()
+	var leader := race.grid_order[2]
+	var clock := race.clocks[leader]
+	clock.finished_at = 90.0
+	clock.lap_times.append(90.0)
+	clock.lap_clean.append(true)
+	clock.session_best = 90.0
+	race.elapsed = 100.0
+	race.finish_session()
+	race._physics_process(1.0/60.0)
+	await settle()
+	var award := menu.driver_of_the_day
+	check(award.get("driver")==leader and award.get("start")==3 and award.get("finish")==1
+		and award.get("name")==race.driver_name(leader) and menu.report.count("DOTD")==1,
+		"the watched race honours the actual finisher from qualifying P3 over projected cars")
+	check(award_visible(),"the watched award is visible when the provisional report updates")
+	check(not race.radio.speaking,"watching an award does not trigger the player's radio")
+	check(race.profile.last_player_race.is_empty(),"a watched award leaves player records untouched")
+	race.open_home()
+
+func award_visible() -> bool:
+	var card_visible := false
+	var badges := 0
+	for label: Label in menu.details.find_children("*","Label",true,false):
+		if label.text==Menu.DOTD_BADGE: badges += 1
+		if label.text=="DRIVER OF THE DAY" and label.is_visible_in_tree():
+			card_visible = menu.scroll.get_global_rect().encloses(label.get_parent().get_global_rect())
+	return card_visible and badges==1
+
 func check_championship() -> void:
 	race.profile.options.qualifying = false
 	race.next_round()
@@ -138,6 +169,8 @@ func check_championship() -> void:
 	race.update_results()
 	menu.show_page("results")
 	await settle()
+	check(menu.driver_of_the_day.is_empty() and not menu.report.contains("DOTD"),
+		"provisional results do not carry over the watched race award")
 	check(fixed(menu.awaiting_row) and menu.awaiting_row.text.contains("Waiting for 9 cars")
 		and menu.details.find_children("*","Label",true,false).any(func(cell: Label) -> bool: return cell.text=="DNF"),
 		"the full-grid report keeps provisional status visible and marks a retired car DNF")
@@ -157,8 +190,25 @@ func check_championship() -> void:
 	for i in range(2,ORDER.size()):
 		race.clocks[i].finished_at = 100.0+float(i)
 		race.results[i] = i
-	race.award_points()
+	for clock in race.clocks:
+		if clock.finished_at>=0:
+			clock.lap_times.append(clock.finished_at)
+			clock.lap_clean.append(true)
+	race._physics_process(1.0/60.0)
 	await settle()
+	check(menu.driver_of_the_day.get("driver")==0 and menu.report.count("DOTD")==1
+		and race.profile.season_points[0]==10,
+		"the championship winner earns one award badge and the standard ten points")
+	check(award_visible(),"the championship award fits at 720p with a long driver name")
+	check(race.radio.speaking and not race.radio.visible,"the engineer announces the award without reopening the radio panel")
+	race.radio.dismiss()
+	race.finalize_driver_of_the_day(race.ordered_grid())
+	check(not race.radio.speaking,"a repeated classification cannot repeat the announcement")
+	check(race.profile.championship_history[-1][-1].get("driver_of_the_day_team")==race.team_ids[0]
+		and race.profile.last_player_race.get("driver_of_the_day")==true
+		and race.profile.player_race_totals.get("driver_of_the_day")==1
+		and race.profile.player_circuit_totals.monza.get("driver_of_the_day")==1,
+		"one settled round credits the team, player, career and circuit exactly once")
 	check(focus_is("championship") and fixed(menu.find_row("championship")) and menu.find_row("home")!=null
 		and menu.find_row("championship").text.contains(Profile.CIRCUITS.spa),"after scoring, Next round names Spa and the exit returns")
 
@@ -175,10 +225,18 @@ func check_championship() -> void:
 	check(menu.season_report.begins_with("Pos\tDriver\tPoints\tWins\tPodiums\n")
 		and menu.season_report.contains("%d\t%s" % [Profile.SEASON.size(),Profile.CIRCUITS[Profile.SEASON[-1]]]),
 		"the complete picture source includes the standings and all round podiums")
+	var awards := menu.season_awards_report(race.profile.championship_history[-1])
+	check(not awards.is_empty() and awards.contains(race.profile.shown_name()) and menu.season_report.contains(awards),
+		"the championship finale includes the season's Driver of the Day totals")
 	scroll_stick(1.0)
 	var round_scroll := menu.scroll.scroll_vertical
 	choose("history")
 	await settle()
+	var recipients := menu.details.find_children("*","Label",true,false).filter(func(cell: Label) -> bool:
+		return cell.text==race.profile.shown_name()+" (you)"
+	)
+	check(recipients.size()==1 and recipients[0].get_global_rect().end.x<=menu.scroll.get_global_rect().end.x,
+		"the archived round names the recipient inside the 720p history panel")
 	menu.scroll.scroll_vertical = 0
 	key(KEY_PAGEDOWN)
 	check(menu.page=="history" and menu.scroll.scroll_vertical>0,"the season History report is scrollable by keyboard")
@@ -207,5 +265,6 @@ func run() -> void:
 	check(Vector2i(root.get_visible_rect().size)==VIEWPORT_SIZE,"results layout is checked at 1280 × 720")
 	await check_trial()
 	await check_other_modes()
+	await check_watched_award()
 	await check_championship()
 	quit(1 if failures else 0)

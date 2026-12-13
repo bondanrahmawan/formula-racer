@@ -281,6 +281,9 @@ func load_driver() -> void:
 				if row.previous < -1 or row.previous>=Teams.NAMES.size(): continue
 				# The round's top three by team; rounds saved before it was kept have none.
 				if row.has("podium") and not (row.podium is Array and row.podium.size()<=3 and row.podium.all(func(t): return t is int and t>=0 and t<Teams.NAMES.size())): row.erase("podium")
+				var award_team: Variant = row.get("driver_of_the_day_team",-1)
+				if not _valid_race_int(award_team,-1,Teams.NAMES.size()-1) or (award_team==row.team and row.finish<=0):
+					row.erase("driver_of_the_day_team")
 				rows.append(row)
 			championship_history.append(rows)
 	running_details.clear()
@@ -491,6 +494,9 @@ static func _valid_sector_triplet(value: Variant) -> bool:
 
 static func _copy_player_race(row: Dictionary) -> Dictionary:
 	var copy := row.duplicate(true)
+	var award: Variant = row.get("driver_of_the_day",false)
+	if not award is bool or (award and row.finish_position==null):
+		copy.erase("driver_of_the_day")
 	var splits: Variant = row.get("lap_sectors")
 	if not splits is Array or splits.size()!=row.completed_laps or not splits.all(_valid_sector_triplet):
 		copy.erase("lap_sectors")
@@ -518,6 +524,8 @@ static func _read_player_race_totals(value: Variant) -> Dictionary:
 	elif value.best_finish==0 or (value.wins>0)!=(value.best_finish==1) or (value.podiums>0)!=(value.best_finish<=3):
 		return totals
 	for key in totals: totals[key] = value[key]
+	var awards: Variant = value.get("driver_of_the_day",0)
+	if _valid_race_int(awards,1,totals.recorded-totals.dnf): totals["driver_of_the_day"] = awards
 	return totals
 
 func _load_player_races(cfg: ConfigFile) -> void:
@@ -551,11 +559,14 @@ func _load_player_races(cfg: ConfigFile) -> void:
 			player_race_history.resize(mini(player_race_history.size(),PLAYER_RACE_HISTORY_LIMIT))
 	_issued_player_race_sequence = _committed_player_race_sequence
 
-static func _count_player_race(totals: Dictionary, finish: Variant) -> void:
+static func _count_player_race(totals: Dictionary, result: Dictionary) -> void:
 	totals.recorded += 1
+	var finish: Variant = result.finish_position
 	if finish==null:
 		totals.dnf += 1
 		return
+	if result.get("driver_of_the_day",false):
+		totals["driver_of_the_day"] = totals.get("driver_of_the_day",0)+1
 	if finish==1: totals.wins += 1
 	if finish<=3: totals.podiums += 1
 	if totals.best_finish==0 or finish<totals.best_finish: totals.best_finish = finish
@@ -564,12 +575,13 @@ func commit_player_race(result: Dictionary) -> void:
 	if not _valid_player_race(result) or result.sequence<=_committed_player_race_sequence: return
 	_committed_player_race_sequence = result.sequence
 	_issued_player_race_sequence = maxi(_issued_player_race_sequence,result.sequence)
-	player_race_history.push_front(_copy_player_race(result))
+	var record := _copy_player_race(result)
+	player_race_history.push_front(record)
 	if player_race_history.size()>PLAYER_RACE_HISTORY_LIMIT: player_race_history.pop_back()
 	if not player_circuit_totals.has(result.circuit):
 		player_circuit_totals[result.circuit] = empty_player_race_totals()
-	_count_player_race(player_race_totals,result.finish_position)
-	_count_player_race(player_circuit_totals[result.circuit],result.finish_position)
+	_count_player_race(player_race_totals,record)
+	_count_player_race(player_circuit_totals[result.circuit],record)
 
 # Every save owns its containers. Deep duplication also detaches packed arrays nested in
 # them. For a packed array stored directly in the config, duplicate its handle explicitly.

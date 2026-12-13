@@ -38,6 +38,8 @@ var lap_clean: Array[bool] = []
 var capture_lap_details := false
 var lap_sectors: Array[PackedFloat32Array] = []
 var pit_laps := PackedInt32Array()
+# The lap on approach to the pit entry, before the pit lane crosses the timing line.
+var pit_entry_laps := PackedInt32Array()
 # Sectors end at these gates: about the first 35%, the next 35% and the last 30% of the lap.
 var sector_splits := Vector2(0.35,0.70)
 const SECTOR_GATES := [0,7,14]

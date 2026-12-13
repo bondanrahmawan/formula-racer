@@ -212,6 +212,14 @@ func say(message: String) -> void:
 	expires = race.elapsed+maxf(5.0,message.length()/12.0)
 	reset_size()
 	show()
+	speak_message(message)
+
+# Results and the podium already identify the recipient. Keep the driving HUD closed.
+func announce_driver_of_the_day(driver: int) -> void:
+	speak_message("You've won Driver of the Day. Great drive!" if driver==0 else
+		"Driver of the Day goes to %s." % race.driver_name(driver))
+
+func speak_message(message: String) -> void:
 	var volume := roundi(100*float(race.profile.options.radio_volume))
 	if volume>0: speak(message,volume)
 

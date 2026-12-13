@@ -84,10 +84,13 @@ var finale_due := false
 const Profile := preload("res://src/data/driver_profile.gd")
 const Menu := preload("res://src/race/race_menu.gd")
 const Timing := preload("res://src/race/lap_timing.gd")
+const DriverOfTheDay := preload("res://src/race/driver_of_the_day.gd")
 # Quick Race length, set from Settings when a race starts.
 var race_laps := 3
 # Qualifying: drivers by grid position from pole, and each driver's time (0 means no time).
 var grid_order: Array[int] = []
+var race_grid_positions: Array[int] = []
+var driver_of_the_day_finalized := false
 var qualifying_times := {}
 var qualifying_rng := RandomNumberGenerator.new()
 # A clean rival lap takes this much longer than the planned lap; measured on all four circuits.
@@ -1141,7 +1144,7 @@ func start_podium() -> bool:
 		return true
 	var note := "Sprint" if mode=="sprint" else "Race"
 	if championship: note = "Round %d of %d" % [current_round,Profile.SEASON.size()]
-	podium.play(entries,camera,Profile.CIRCUITS[profile.circuit],note,crowd_stream,float(profile.options.effects))
+	podium.play(entries,camera,Profile.CIRCUITS[profile.circuit],note,crowd_stream,float(profile.options.effects),false,menu.driver_of_the_day)
 	return true
 
 # The last round of a championship has been scored.
@@ -1251,6 +1254,10 @@ func season_report() -> String:
 		var top: Array = row.get("podium",[])
 		for k in range(3): names.append(podium_name(top[k],row.team) if k<top.size() else "—")
 		rows.append("%d\t%s\t%s" % [row.round,Profile.CIRCUITS[row.circuit],"\t".join(names)])
+	var awards := menu.season_awards_report(rounds)
+	if not awards.is_empty():
+		rows.append("")
+		rows.append(awards)
 	return "\n".join(rows)
 
 # A team in a round's top three: the player's name for the player's team, else the team.
@@ -1277,6 +1284,7 @@ func unfreeze_world() -> void:
 func open_home() -> void:
 	menu_confirmation.clear()
 	menu.final_player_result = {}
+	menu.driver_of_the_day = {}
 	podium.stop()
 	finale_due = false
 	menu.finale_ready = false
@@ -1471,6 +1479,9 @@ func start_session(kind: String) -> void:
 func reset_grid() -> void:
 	player_race_start.clear()
 	menu.final_player_result = {}
+	menu.driver_of_the_day = {}
+	driver_of_the_day_finalized = false
+	race_grid_positions.clear()
 	radio.reset()
 	countdown_total = 3.0+(start_rng.randf_range(0.2,1.2) if mode=="race" or mode=="sprint" else 0.0)
 	countdown_total = float(online_setup.get("countdown",countdown_total))
@@ -1550,6 +1561,7 @@ func reset_grid() -> void:
 	control.reset()
 	stop_rumble()
 	var solo := mode=="trial" or mode=="qualify" or mode=="school"
+	var award_eligible := session_active and mode=="race" and online.role==Online.Role.OFF and online_setup.is_empty()
 	for i in range(cars.size()):
 		var car := cars[i]
 		var enabled := not solo or i==0
@@ -1567,6 +1579,7 @@ func reset_grid() -> void:
 		car.stop_audio()
 		# Larger fields extend back from the original front rows.
 		var slot := grid_slot(i)
+		if award_eligible: race_grid_positions.append(cars.size()-slot)
 		slot -= 2*ceili((cars.size()-6)/2.0)
 		var station := Track.grid_station(slot)
 		var offset := -2.4 if posmod(slot,2)==0 else 2.4
@@ -2925,6 +2938,7 @@ func update_pit(i: int, dt: float) -> void:
 			if pit_called[i] and d>-160.0 and d<10.0:
 				pit_called[i] = false
 				pit_phase[i] = 1
+				clocks[i].pit_entry_laps.append(clocks[i].lap)
 				end_mistake(i)
 				if i==0: notify_driver("Pit entry")
 		1:
@@ -3353,7 +3367,10 @@ func round_weather() -> void:
 func award_points(retired := false, retirement := "retired") -> void:
 	awarded = true
 	menu.awaiting = ""
-	score_round(current_round,ordered_grid(),retired,retired_cars(),round_details(),retirement)
+	var details := round_details()
+	if not menu.driver_of_the_day.is_empty():
+		details.driver_of_the_day_team = menu.driver_of_the_day.team
+	score_round(current_round,ordered_grid(),retired,retired_cars(),details,retirement)
 	update_results()
 	if menu.visible and menu.page=="results": menu.show_page("results")
 
@@ -3386,7 +3403,7 @@ func score_round(round: int, finish_order: Array, retired: bool, out := [], deta
 		"stops":details.get("stops",-1), "penalty":details.get("penalty",-1.0),
 		"points":profile.season_points[0]-previous_points, "total":profile.season_points[0],
 		"previous":previous_leader, "leader":profile.season_teams[standings()[0]],
-		"podium":podium_teams
+		"podium":podium_teams, "driver_of_the_day_team":details.get("driver_of_the_day_team",-1)
 	})
 	finalize_player_race(details.get("player_result",{}),order,retired or out.has(0),retirement)
 	profile.running_details.clear()
@@ -3424,6 +3441,7 @@ func player_race_snapshot() -> Dictionary:
 	if player_race_start.is_empty() or watching() or online.in_race or online.shared_race(): return {}
 	var clock := clocks[0]
 	var record := player_race_start.duplicate()
+	if menu.driver_of_the_day.get("driver",-1)==0: record.driver_of_the_day = true
 	record.merge({
 		"wet_end":wet, "completed_laps":clock.lap_times.size(),
 		"raw_finish_seconds":clock.finished_at if clock.finished_at>=0 and not clock.projected else null,
@@ -3851,7 +3869,8 @@ func _physics_process(dt: float) -> void:
 		var settled := spectate or results.size()==cars.size() or (elapsed-clocks[0].left_at()>60 and not online.shared_race())
 		# The podium and its backdrop take over the camera after the replay returns it.
 		if settled and not replay.playing:
-			if mode=="race" and not online.shared_race(): project_finishes()
+			if mode=="race" and not online.shared_race():
+				finalize_driver_of_the_day(project_finishes())
 			update_results()
 			if mode=="race" and not spectate:
 				profile.last_race = "Last race · %d %s    %s" % [race_laps,"lap" if race_laps==1 else "laps",menu.summary]
@@ -3879,7 +3898,7 @@ func spectate_settled() -> bool:
 # The results are made final with cars still running: each is given the finish its pace so
 # far would bring, the distance it has left to the flag at its average lap, so the whole
 # field is classified over the full race distance and scores by that order.
-func project_finishes() -> void:
+func project_finishes() -> Array[int]:
 	var flag_station := Track.LINE+race_laps*track.length_m
 	# A car yet to complete a lap runs at the field's mean lap: its average since the
 	# standing start would make it far too slow.
@@ -3902,6 +3921,21 @@ func project_finishes() -> void:
 	var order := ordered_grid()
 	for place in range(order.size()):
 		if clocks[order[place]].out_of_race(): results[order[place]] = place+1
+	return order
+
+func finalize_driver_of_the_day(order: Array[int]) -> void:
+	if driver_of_the_day_finalized or race_grid_positions.is_empty() or online.role!=Online.Role.OFF or not online_setup.is_empty(): return
+	driver_of_the_day_finalized = true
+	var i := DriverOfTheDay.select(order,race_grid_positions,clocks)
+	if i<0: return
+	var start := race_grid_positions[i]
+	var finish := order.find(i)+1
+	var clock := clocks[i]
+	menu.driver_of_the_day = {
+		"driver":i, "team":team_ids[i], "name":driver_name(i), "start":start, "finish":finish, "gained":start-finish,
+		"best_lap":clock.session_best, "stops":clock.stops, "penalty":clock.penalty
+	}
+	if not spectate: radio.announce_driver_of_the_day(i)
 
 # A car's mean lap: its completed laps, leaving out the first, from the standing start, once
 # there are others. 0 before its first lap.
@@ -4094,6 +4128,7 @@ func update_results() -> void:
 			else: status = "Lap %d of %d" % [clampi(clocks[i].lap,1,race_laps),race_laps]
 		# Notes stack in the last column, one to a line, so the table stays narrow.
 		var notes := PackedStringArray()
+		if i==menu.driver_of_the_day.get("driver",-1): notes.append(menu.DOTD_BADGE)
 		if t<0 and not clocks[i].retired.is_empty():
 			# The reason's last word on a line of its own.
 			var reason: String = RETIRE_REASONS[clocks[i].retired]

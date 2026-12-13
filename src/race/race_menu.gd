@@ -28,6 +28,7 @@ const PAUSE_WIDTH := 480
 const STANDINGS_WIDTH := 760
 # The results pane; the podium still behind the results is framed to the right of it.
 const RESULTS_WIDTH := 640
+const DOTD_BADGE := "DOTD"
 const CIRCUIT_RESULTS_PER_PAGE := 6
 const PERFORMANCE_ROWS_PER_PAGE := 8
 const PERFORMANCE_VIEWS := ["Recent form","Difficulty","Team","Power unit","Conditions"]
@@ -158,6 +159,7 @@ var performance_circuit := ""
 var performance_view := 0
 var performance_page := 0
 var final_player_result := {}
+var driver_of_the_day := {}
 var lap_detail_result := {}
 var card_outline: CourseOutline
 var card_name: Label
@@ -1504,18 +1506,43 @@ func draw_history() -> void:
 		var last: Dictionary = rounds[-1]
 		text_row("Season %d   ·   %s   ·   %d points" % [history_index+1,Profile.Teams.NAMES[last.team],last.total],22,GOLD)
 		if rounds[0].round>1: text_row("Results recorded from round %d." % rounds[0].round,16,CREAM)
+		var awards := season_awards_report(rounds)
+		if not awards.is_empty(): text_row(awards,17,CREAM)
 		details = VBoxContainer.new()
 		column.add_child(details)
 		var lines := PackedStringArray(["Round\tCircuit\tGrid\tFinish\tStops\tPenalty\tPoints\tTotal\tLeader"])
+		if not awards.is_empty(): lines[0] += "\tDriver of the Day"
 		for row: Dictionary in rounds:
-			lines.append("%d\t%s\t%s\t%s\t%s\t%s\t+%d\t%d\t%s" % [
+			var line := "%d\t%s\t%s\t%s\t%s\t%s\t+%d\t%d\t%s" % [
 				row.round,Profile.CIRCUITS[row.circuit],"P%d"%row.start if row.start>0 else "—",
 				"P%d"%row.finish if row.finish>0 else "DNF",str(row.stops) if row.stops>=0 else "—",
-				"%.0f s"%row.penalty if row.penalty>=0 else "—",row.points,row.total,Profile.Teams.NAMES[row.leader]])
+				"%.0f s"%row.penalty if row.penalty>=0 else "—",row.points,row.total,Profile.Teams.NAMES[row.leader]]
+			if not awards.is_empty(): line += "\t"+round_award_recipient(row)
+			lines.append(line)
 		draw_report("\n".join(lines))
 		for row: Dictionary in rounds:
 			if row.previous>=0 and row.previous!=row.leader:
 				text_row("Round %d   ·   %s took the lead from %s." % [row.round,Profile.Teams.NAMES[row.leader],Profile.Teams.NAMES[row.previous]],16,CREAM)
+
+func season_awards_report(season: Array) -> String:
+	var counts := {}
+	for row: Dictionary in season:
+		var recipient := round_award_recipient(row)
+		if recipient!="—": counts[recipient] = int(counts.get(recipient,0))+1
+	if counts.is_empty(): return ""
+	var recipients := counts.keys()
+	recipients.sort_custom(func(a: String,b: String) -> bool: return counts[a]>counts[b] if counts[a]!=counts[b] else a<b)
+	var entries := PackedStringArray(["Driver of the Day awards"])
+	for recipient: String in recipients: entries.append("%s %d" % [recipient,counts[recipient]])
+	return "   ·   ".join(entries)
+
+func round_award_recipient(row: Dictionary) -> String:
+	var team: int = row.get("driver_of_the_day_team",-1)
+	if team<0 or team>=Profile.Teams.NAMES.size(): return "—"
+	if team==row.team:
+		return profile.shown_name()+" (you)" if not profile.driver_name.is_empty() else "You"
+	return Profile.Teams.NAMES[team]
+
 # Rounds scored in the championship in progress, or in the last one once it has ended; 0 when
 # there is nothing to show.
 func rounds_scored() -> int:
@@ -1537,6 +1564,9 @@ func draw_standings() -> void:
 	if profile.season_round>0: caption += "   ·   Next   %s" % Profile.CIRCUITS[Profile.SEASON[profile.season_round-1]]
 	else: caption = "Final standings   ·   Champion   %s" % standings_name(table[0])
 	text_row(caption,20,GOLD)
+	if not profile.championship_history.is_empty():
+		var awards := season_awards_report(profile.championship_history[-1])
+		if not awards.is_empty(): text_row(awards,17,CREAM)
 	details = VBoxContainer.new()
 	column.add_child(details)
 	var lines := PackedStringArray(["Pos\tDriver\tPoints\tGap\tWins\tPodiums"])
@@ -1560,6 +1590,44 @@ func standings_name(i: int) -> String:
 func refresh_report() -> void:
 	draw_report(report)
 
+func add_driver_of_the_day(target: Container) -> void:
+	var card := table_card()
+	var style := card.get_theme_stylebox("panel") as StyleBoxFlat
+	style.bg_color = Color("#211b16ef")
+	style.border_color = Color(GOLD,0.65)
+	style.border_width_left = 3
+	var body := VBoxContainer.new()
+	body.add_theme_constant_override("separation",2)
+	card.add_child(body)
+	target.add_child(card)
+	text_row("DRIVER OF THE DAY",13,GOLD,body).add_theme_font_override("font",spaced)
+	text_row(driver_of_the_day.name,22,CREAM,body).add_theme_font_override("font",italic)
+	var gain: int = driver_of_the_day.gained
+	var change := "Position held" if gain==0 else "%+d %s" % [gain,"place" if absi(gain)==1 else "places"]
+	var stats := PackedStringArray(["P%d → P%d" % [driver_of_the_day.start,driver_of_the_day.finish],change])
+	if driver_of_the_day.best_lap>0: stats.append("Best clean lap %s" % Profile.clock_time(driver_of_the_day.best_lap))
+	var stops: int = driver_of_the_day.stops
+	stats.append("%d %s" % [stops,"stop" if stops==1 else "stops"])
+	if driver_of_the_day.penalty>0: stats.append("+%.0f s penalty" % driver_of_the_day.penalty)
+	text_row("   ·   ".join(stats),16,OWN_ROW,body)
+
+func add_driver_of_the_day_badge(target: Container) -> void:
+	var badge := PanelContainer.new()
+	badge.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	badge.tooltip_text = "Driver of the Day"
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#584023")
+	style.set_corner_radius_all(3)
+	style.content_margin_left = 5
+	style.content_margin_right = 5
+	badge.add_theme_stylebox_override("panel",style)
+	var label := Label.new()
+	label.text = DOTD_BADGE
+	label.add_theme_font_size_override("font_size",12)
+	label.add_theme_color_override("font_color",GOLD)
+	badge.add_child(label)
+	target.add_child(badge)
+
 # Draws the report: runs of lines with tabs become a table whose number columns are aligned
 # right, and other lines are plain text.
 func draw_report(content: String, races: Array = []) -> void:
@@ -1574,6 +1642,8 @@ func draw_report(content: String, races: Array = []) -> void:
 
 # The report's lines into target: runs of lines with tabs become tables, others plain text.
 func fill_report(target: Container, content: String, races: Array = []) -> void:
+	var has_award := page=="results" and not driver_of_the_day.is_empty()
+	if has_award: add_driver_of_the_day(target)
 	var lines := content.split("\n")
 	var k := 0
 	while k<lines.size():
@@ -1602,7 +1672,7 @@ func fill_report(target: Container, content: String, races: Array = []) -> void:
 			numeric.append(all_numbers)
 		var grid := GridContainer.new()
 		grid.columns = columns
-		var compact_table := page in PICTURE_PAGES
+		var compact_table := page in PICTURE_PAGES or (header and rows[0].has("Driver of the Day"))
 		grid.add_theme_constant_override("h_separation",12 if compact_table else 18)
 		grid.add_theme_constant_override("v_separation",3)
 		var card := table_card()
@@ -1620,18 +1690,28 @@ func fill_report(target: Container, content: String, races: Array = []) -> void:
 					action.add_theme_font_size_override("font_size",15)
 					action.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 					continue
+				var cell_text := (rows[r][c] if c<rows[r].size() else "").replace(CELL_BREAK,"\n")
+				var cell_parent: Container = grid
+				if has_award and c==columns-1 and cell_text.get_slice("\n",0)==DOTD_BADGE:
+					var notes := VBoxContainer.new()
+					notes.add_theme_constant_override("separation",2)
+					grid.add_child(notes)
+					add_driver_of_the_day_badge(notes)
+					cell_parent = notes
+					cell_text = cell_text.substr(DOTD_BADGE.length()+1)
+					if cell_text.is_empty(): continue
 				var cell := Label.new()
-				cell.text = (rows[r][c] if c<rows[r].size() else "").replace(CELL_BREAK,"\n")
+				cell.text = cell_text
 				var heading_cell := header and r==0
 				cell.add_theme_font_size_override("font_size",14 if heading_cell else 17)
 				cell.add_theme_color_override("font_color",GOLD if heading_cell else (OWN_ROW if own_row else CREAM))
 				if numeric[c]: cell.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-				if compact_table and ((header and c<rows[0].size() and rows[0][c] in ["Driver","Circuit","P1","P2","P3",""]) or (not header and c==1)):
+				if compact_table and ((header and c<rows[0].size() and rows[0][c] in ["Driver","Circuit","P1","P2","P3","Driver of the Day",""]) or (not header and c==1)):
 					cell.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 					cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				# A heading on two lines keeps the others on its bottom line, over the column.
 				if heading_cell: cell.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-				grid.add_child(cell)
+				cell_parent.add_child(cell)
 
 # A saved option as a choice row, named and explained by OPTIONS.
 func option(key: String) -> Button:
@@ -2086,7 +2166,8 @@ func open_selected_circuit_records() -> void:
 
 func draw_race_totals(totals: Dictionary) -> void:
 	var stats := RaceStats.lifetime(totals)
-	section("LIFETIME RACES" if page=="driver" else "LIFETIME RACES AT THIS CIRCUIT")
+	var scope := "LIFETIME RACES" if page=="driver" else "LIFETIME RACES AT THIS CIRCUIT"
+	section("%s   ·   DRIVER OF THE DAY ×%d" % [scope,totals.get("driver_of_the_day",0)])
 	text_row("%d recorded   ·   %d wins   ·   %d podiums   ·   %d DNF   ·   Best %s" % [
 		stats.recorded,stats.wins,stats.podiums,stats.dnf,"P%d" % stats.best_finish if stats.best_finish>0 else "—"],17,CREAM)
 	text_row("Win %s   ·   Podium %s   ·   DNF %s   ·   Finish %s" % [
@@ -2238,6 +2319,7 @@ func draw_lap_details() -> void:
 	var stats := RaceStats.individual(row)
 	var event := "Championship · Round %d" % row.round if row.mode=="championship" else "Quick Race"
 	text_row("%s   ·   %s" % [Profile.CIRCUITS[row.circuit],event],21,GOLD)
+	if row.get("driver_of_the_day",false): text_row("Driver of the Day",17,GOLD)
 	var classification := grid_to_finish(row)
 	if stats.positions_gained!=null: classification += "   ·   Positions gained %+d" % stats.positions_gained
 	text_row("%s   ·   %d cars   ·   %d/%d laps" % [

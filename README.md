@@ -13,6 +13,12 @@ Home opens on **Quick Race** or, when a season is underway, **Championship**. Se
 
 On **Results** and **Championship finale**, the summary and actions stay visible while you scroll the report with Page Up / Page Down or the right stick. Returning from replay restores your place. In **Credits** and **Licenses**, use Page Up / Page Down or LB / RB to read longer notices.
 
+**Driver of the Day** appears once the results are final in offline Quick Races, Championship races and races you watch. You and the AI drivers compete on positions gained, finishing place, clean lap pace, consistency and clean driving. Penalties lower the score. The higher finisher wins a tie. Only drivers who crossed the line are eligible, so a retirement or projected finish cannot win. The award carries no championship points.
+
+The recipient’s car appears before the podium, even if they finished outside the top three. Press F12 or controller Y to save the shot. Any other key, button or click skips to the podium. When you drive, your race engineer announces the award at the selected radio volume.
+
+**Driver & records** and **Circuit stats** show your lifetime and circuit award counts. **Lap details** marks races where you earned the award. Championship standings and the finale show season totals, and **Championship history** lists each round’s recipient. Older saves start with zero awards. Watching a race leaves your records unchanged.
+
 | Mode | Objective |
 |---|---|
 | Quick Race | Race the selected field over 1, 2, 3, 5 or 8 laps; **Race laps** in Race options sets the length (3 by default). Without qualifying you start last. With **Qualifying** on, you first drive from the last corner for one flying lap. The rivals follow from the same place one after another, 8 seconds apart in a random order, and drive their own flying laps, with their own mistakes and traffic; each has two flying laps to set a clean time. A lap that breaks track limits does not count, so keep going for another, or choose **Finish qualifying** in the pause menu. After your lap your car leaves the track and the provisional grid shows while the rivals finish; it is final when all have set their times, or 150 seconds after your lap. **Start race** or **Finish qualifying** before then keeps the times already set and estimates the rest from the planned lap and each team's pace. The gantry marks the start and finish. The results screen updates as the other cars finish. |
