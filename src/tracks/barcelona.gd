@@ -95,6 +95,10 @@ func build_layout() -> void:
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 25.0
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	# Include the existing Can Gordi halls and the C-35 approaches. Extend by
+	# whole 3-cell height samples to keep the original survey grid aligned.
+	ground_size.x += 36.0*grid_spacing
+	ground_centre.x -= 6.0*grid_spacing
 	# Real 2023+ Formula 1 sectors: Sector 1 ends after Turn 3 approaching Turn 4,
 	# Sector 2 ends on the back straight entering Turn 10 (La Caixa).
 	sector_splits = Vector2(bends[3].x-50.0-LINE,bends[9].x-60.0-LINE)/length_m
@@ -163,9 +167,14 @@ func tree_excluded(s: float,side: float) -> bool:
 func build_scenery() -> void:
 	build_start_bridge("C A T A L U N Y A")
 	build_corner_boards(BENDS,BRAKING)
-	# Type 3 is spectator seating. Keep hospitality and the Boxes as buildings.
-	build_buildings(Map.FOOTPRINTS.filter(func(item): return item[2]!=3),FACADES)
+	# The two Rooftop halves cross the racing surface. Model them as one
+	# raised span instead of letting the ground-building clipper split it.
+	var buildings := Map.FOOTPRINTS.filter(func(item: Array) -> bool:
+		var rooftop: bool = item[2]==2 and item[3][0]>130 and item[3][1]>180
+		return item[2]!=3 and not rooftop)
+	build_buildings(buildings+Venue.HALLS,FACADES)
 	build_tribunes()
+	build_venue()
 	taken_ground.append_array(building_rects)
 	# Pit garages on the right of the start straight and the main grandstand on the left.
 	build_pit_garages(Color("#b3302c"))
@@ -174,6 +183,7 @@ func build_scenery() -> void:
 	build_landmarks()
 	build_hillsides()
 	build_dressing()
+	plant_groves()
 	# Belts of stone pine and holm oak behind the tyre walls and farther out on the slopes, so
 	# trees stand against the sky all round the lap.
 	gather_boxes(self)
@@ -188,6 +198,18 @@ func build_scenery() -> void:
 
 const Tribune := preload("res://src/tracks/covered_tribune.gd")
 const Terraces := preload("res://src/tracks/terrace_batch.gd")
+
+# The remote industrial blocks are only a few dozen triangles each.
+# Group neighbouring facades into 480 m cells using the same facade shader.
+func add_building(surfaces: Dictionary, outline: PackedVector2Array, height: float, underside: float,
+		colour: Color, number: int) -> void:
+	var cell := Vector2i((outline[0]/(3.0*BUILDING_CELL)).floor())
+	if not surfaces.has(cell): surfaces[cell] = batch()
+	# The base builder can reverse the outline to orient the wall normals.
+	var target := {}
+	for point: Vector2 in [outline[0],outline[-1]]:
+		target[Vector2i((point/BUILDING_CELL).floor())] = surfaces[cell]
+	super.add_building(target,outline,height,underside,colour,number)
 
 func build_tribunes() -> void:
 	var principal := Tribune.new(STAND_RED)
@@ -295,7 +317,7 @@ func build_dressing() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1993
 	# On the first 200 m of each bend at most.
-	for i: int in [1,4,6,10,13]:
+	for i: int in [1,2,4,6,8,10,13]:
 		var bend: Vector2 = bends[i]
 		var slope := dressing.hillside_crowd(bend.x-60.0,minf(bend.y+20.0,bend.x+140.0),outside_of(bend),rng)
 		if not slope.is_empty(): crowd_ground.append(slope)
@@ -307,9 +329,14 @@ func build_dressing() -> void:
 		var from := bends[i].x-150.0
 		if i>0: from = maxf(bends[i-1].y+20.0,from)
 		for side: float in [-1.0,1.0]:
-			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
+			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,spectator_allowed)
 
 func tree_allowed(location: Vector3) -> bool:
+	var code := parcel(location)
+	if code!=97 and code!=101: return false
+	return spectator_allowed(location)
+
+func spectator_allowed(location: Vector3) -> bool:
 	return not in_building(flat(location),4.0) and not Dressing.in_crowd(crowd_ground,flat(location))
 
 # Ground the hedges, the stone pines planted with them and the limestone outcrops keep: the
@@ -349,7 +376,7 @@ func build_outcrops() -> void:
 			var s := bend.x+floorf(k/6.0)*24.0+rng.randf_range(0.0,13.0)
 			var lane := side*rng.randf_range(35.0,39.0)
 			var p := verge_floor(s,lane)
-			if not clear_of_road(p,33.0) or in_pits(p,10.0) or in_building(flat(p),6.0): continue
+			if parcel(p)<97 or not clear_of_road(p,33.0) or in_pits(p,10.0) or in_building(flat(p),6.0): continue
 			var size := Vector3(rng.randf_range(3,6),rng.randf_range(1,3),rng.randf_range(2,4))
 			var turn := Basis(Vector3.UP,rng.randf_range(0,PI))*Basis(Vector3.RIGHT,rng.randf_range(-0.25,0.25))
 			var tint := Color("#ae906b").lerp(Color("#dac49d"),rng.randf())
@@ -362,3 +389,255 @@ func backdrop() -> Array:
 	# The jagged massif of Montserrat to the west, the Montseny range to the north and north-east,
 	# the Collserola hills toward Barcelona to the south-west, and low hills elsewhere.
 	return [[262,282,"mountains",2.4,0.25],[10,55,"mountains",3.2,0.3],[200,250,"hills",1.4,0.4],[0,360,"hills",0.9,0.6]]
+
+const Venue := preload("res://src/tracks/barcelona_venue.gd")
+const LAND := [Color.WHITE,Color("#f6d7ae"),Color("#becb9b"),Color("#dfd19c"),
+	Color("#c2d2bc"),Color("#f4e6db"),Color("#869978"),Color("#d1c2ae"),
+	Color("#a4add2"),Color("#b7b8d2")]
+const CANVAS := Color("#eeeae1")
+const GLASS := Color("#273b4e")
+const STEEL := Color("#858b91")
+const NO_SHADOW := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+func ground_material(color: Color, mown := false) -> ShaderMaterial:
+	var mat := super.ground_material(color,mown)
+	if color==grass_color and not mown and mat.shader==GROUND_SHADER:
+		mat.shader = preload("res://src/tracks/barcelona_ground.gdshader")
+		mat.set_shader_parameter("access_mask",preload("res://src/tracks/barcelona_access.png"))
+		mat.set_shader_parameter("plan_scale",plan_scale)
+		mat.set_shader_parameter("ground_color",color)
+		mat.set_shader_parameter("wet",wet)
+		mat.set_shader_parameter("cloud_shadow",cloud_shadow)
+		mat.set_shader_parameter("cloud_drift",cloud_drift)
+	return mat
+
+func parcel(v: Vector3) -> int:
+	var cell := ((flat(v)-hill_origin)/grid_spacing).round()
+	return Venue.GROUND[clampi(int(cell.y),0,Venue.GROUND.size()-1)].unicode_at(clampi(int(cell.x),0,Venue.GROUND[0].length()-1))
+
+func hill_colours(vertices: PackedVector3Array, _normals: PackedVector3Array) -> PackedColorArray:
+	var colours := PackedColorArray()
+	for v in vertices:
+		var offset := flat(v)-hill_origin
+		var edge := minf(minf(offset.x,offset.y),minf(ground_size.x-offset.x,ground_size.z-offset.y))
+		colours.append(Color.WHITE.lerp(LAND[(parcel(v)&31)-1],smoothstep(0,70,edge)))
+	return colours
+
+func site(p: Vector2) -> Vector3:
+	return forest_floor(Vector3(p.x,0,p.y)*plan_scale)
+
+func batch() -> SurfaceTool:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	return st
+
+func finish_batch(st: SurfaceTool, label: String) -> void:
+	st.set_material(material(Color.WHITE))
+	st.index()
+	var item := MeshInstance3D.new()
+	item.mesh = st.commit()
+	item.name = label
+	item.cast_shadow = NO_SHADOW
+	scenery.add_child(item)
+
+# Horizontal rings shared by the cabins, transporters and fascia strips.
+func ring(at: Vector3, right: Vector3, back: Vector3) -> PackedVector3Array:
+	return PackedVector3Array([at-right-back,at+right-back,at+right+back,at-right+back])
+
+func shell(st: SurfaceTool, bottom: PackedVector3Array, top: PackedVector3Array, tint: Color) -> void:
+	for i in 4:
+		var j := (i+1)%4
+		Tribune.panel(st,bottom[i],bottom[j],top[j],top[i],tint)
+
+func cap(st: SurfaceTool, points: PackedVector3Array, tint: Color) -> void:
+	Tribune.panel(st,points[0],points[1],points[2],points[3],tint)
+
+func venue_block(st: SurfaceTool, base: Vector3, right: Vector3, back: Vector3, h: float, tint: Color) -> void:
+	var top := ring(base+Vector3.UP*h,right,back)
+	shell(st,ring(base,right,back),top,tint)
+	cap(st,top,tint)
+
+# UNITS types in order: motorhome, transporter, support awning, food tent,
+# concession kiosk, gatehouse and shuttle coach.
+func build_venue() -> void:
+	var lots := batch()
+	var fans := batch()
+	var palette := [STAND_RED,GLASS,Color("#34738a"),Color("#be842b"),Color("#394453")]
+	for i in Venue.UNITS.size():
+		var unit: Array = Venue.UNITS[i]
+		var kind: int = unit[0]
+		var at := site(Vector2(unit[1],unit[2]))
+		var frame := Basis(Vector3.UP,-deg_to_rad(unit[5]))
+		var x := frame.x*float(unit[3])*0.5
+		var z := frame.z*float(unit[4])*0.5
+		var feet := ring(at,x,z)
+		var high := at.y
+		var area := Rect2(flat(at),Vector2.ZERO)
+		for j in 4:
+			feet[j] = forest_floor(feet[j])-Vector3.UP*0.45
+			high = maxf(high,feet[j].y+0.45)
+			area = area.expand(flat(feet[j]))
+		taken_ground.append(area)
+		var st := fans if kind in [3,4,5] else lots
+		var accent: Color = palette[i%palette.size()]
+		var h: float = [6.8,3.7,4.0,2.5,2.8,2.7,3.2][kind]
+		if kind==0: h += (i%3)*0.65
+		at.y = high+h
+		var rim := ring(at,x,z)
+		var band := ring(at-Vector3.UP*0.65,x,z)
+		shell(st,feet,band,CANVAS.darkened(0.18) if kind!=1 else accent)
+		shell(st,band,rim,GLASS if kind in [0,6] else accent)
+		if kind in [2,3]:
+			# Hipped canvas, with a short ridge for support team awnings.
+			var ridge := ring(at+Vector3.UP*1.9,x*0.04,z*(0.53 if kind==2 else 0.04))
+			shell(st,rim,ridge,CANVAS)
+			cap(st,ridge,CANVAS)
+		else:
+			cap(st,rim,CANVAS)
+		if kind==0:
+			var gallery := at-Vector3.UP*2.75
+			shell(st,ring(gallery,x*1.02,z*1.02),ring(gallery+Vector3.UP*1.9,x*1.02,z*1.02),GLASS)
+			shell(st,ring(gallery-Vector3.UP*0.5,x*1.02,z*1.02),ring(gallery,x*1.02,z*1.02),accent)
+			venue_block(st,at,x*0.75,z*0.72,0.42,STEEL)
+			venue_block(st,at+Vector3.UP*0.42,x*0.69,z*0.67,0.12,GLASS)
+		if kind==1 or kind==6:
+			venue_block(st,at-Vector3.UP*0.15,x*0.58,z*0.32,0.32,STEEL)
+	finish_batch(lots,"Paddock")
+	finish_batch(fans,"SpectatorServices")
+	build_parking()
+	build_architecture()
+	build_connections()
+
+func build_parking() -> void:
+	# One open-bottom mesh, tilted to the local grade. Use the existing
+	# spatial MultiMesh groups, without per-car nodes, shadows or bodies.
+	var st := batch()
+	var belt := ring(Vector3.UP*0.78,Vector3.RIGHT*2.08,Vector3.BACK*0.91)
+	var roof := ring(Vector3.UP*1.38,Vector3.RIGHT*1.19,Vector3.BACK*0.76)
+	shell(st,ring(Vector3.DOWN*0.12,Vector3.RIGHT*2.08,Vector3.BACK*0.91),belt,Color("#cbcbcb"))
+	shell(st,belt,roof,Color("#545d67"))
+	cap(st,roof,Color.WHITE)
+	st.index()
+	var mesh := st.commit()
+	var colours := [CANVAS,Color("#798895"),Color("#b8bcbd"),Color("#404453"),
+		Color("#d6dbdf"),Color("#a74234"),Color("#425a7b"),Color("#ddddda")]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 199106
+	for row: Array in Venue.PARKED:
+		var at := site(Vector2(row[0],row[1]))
+		var axis := Basis(Vector3.UP,-deg_to_rad(row[2])+rng.randf_range(-0.04,0.04))
+		var x := (forest_floor(at+axis.x*2)-forest_floor(at-axis.x*2)).normalized()
+		var z := forest_floor(at+axis.z)-forest_floor(at-axis.z)
+		var up := z.cross(x).normalized()
+		var pose := Transform3D(Basis(x,up,x.cross(up)),at)
+		scenery.add(mesh,pose,material(Color.WHITE),NO_SHADOW,colours[rng.randi()%colours.size()],0,0,false,360.0)
+
+func build_architecture() -> void:
+	var st := batch()
+	# The Circuit Rooftop straddles the back straight. Keep the piers on
+	# the two banks and span the entire racing surface with a glazed deck.
+	var s := bends[9].x-94.0
+	var mid := road(s)
+	var x := across(s).slide(Vector3.UP).normalized()
+	var z := x.cross(Vector3.UP)
+	var deck := mid+Vector3.UP*7.6
+	for side: float in [-1.0,1.0]:
+		var foot := forest_floor(mid+x*side*25.0)-Vector3.UP
+		venue_block(st,foot,x*3.3,z*7.1,deck.y-foot.y,STEEL)
+		taken_ground.append(Rect2(flat(foot)-Vector2(8,8),Vector2(16,16)))
+	cap(st,ring(deck,x*30,z*9),STEEL)
+	venue_block(st,deck,x*30,z*9,1.2,CANVAS)
+	venue_block(st,deck+Vector3.UP*1.2,x*29.7,z*8.65,4.4,GLASS)
+	venue_block(st,deck+Vector3.UP*5.6,x*30,z*9,0.85,STAND_RED)
+	for i in range(-28,29,4):
+		venue_block(st,deck+x*i+Vector3.UP*1.2,x*0.13,z*8.8,4.4,CANVAS)
+	# Panel arrays and projecting brows follow the six stepped Boxes roofs.
+	for i in range(1,7):
+		var polygon: Array = Map.FOOTPRINTS[i][3]
+		var high := -INF
+		for j in range(0,polygon.size(),2):
+			high = maxf(high,site(Vector2(polygon[j],polygon[j+1])).y)
+		var centre := site(Vector2(34.6,119.8-(i-1)*50.0))
+		centre.y = high+12.0
+		for level in [2.3,5.6]:
+			venue_block(st,centre-Vector3.RIGHT*9.6-Vector3.UP*level,Vector3.RIGHT*0.6,Vector3.BACK*24.7,1.65,GLASS)
+		venue_block(st,centre-Vector3.RIGHT*9.6-Vector3.UP*0.6,Vector3.RIGHT*1.25,Vector3.BACK*24.7,0.78,STAND_RED)
+		for k in 3:
+			var base := centre+Vector3.RIGHT*(k-1)*5.5-Vector3.UP*0.15
+			venue_block(st,base,Vector3.RIGHT*2.35,Vector3.BACK*23,0.55,GLASS)
+		for k in 6:
+			var p := centre+Vector3.BACK*(k-2.5)*7.8
+			venue_block(st,p-Vector3.RIGHT*9.8-Vector3.UP*7.0,Vector3.RIGHT*0.32,Vector3.BACK*3.75,0.48,STEEL)
+	# Principal rear access cores and stair landings.
+	for j in 6:
+		var foot := site(Vector2(-45,-85+j*48))-Vector3.UP
+		venue_block(st,foot,Vector3.RIGHT*2.1,Vector3.BACK*3.7,12.4,STEEL)
+		for k in 3:
+			var low := foot+Vector3.UP*(1.3+4*k)-Vector3.RIGHT*2.18
+			var span := Vector3.BACK*(3.5 if k%2==0 else -3.5)
+			Tribune.panel(st,low-span,low+span+Vector3.UP*3.6,low+span+Vector3.UP*4.6,low-span+Vector3.UP,GLASS)
+		for h in [4,8,12]:
+			venue_block(st,foot+Vector3.UP*h,Vector3.RIGHT*2.45,Vector3.BACK*4,0.45,STAND_RED)
+	finish_batch(st,"BoxesAndRooftop")
+
+# The mapped copses have their own distribution. Other woodland still uses
+# the circuit's clump generator, which leaves the agricultural plots open.
+func plant_groves() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 202505
+	var pine: Mesh = Woodland.new(self,rng,tree_material).models["stone_pine"]
+	for row in Venue.GROUND.size():
+		var strip: String = Venue.GROUND[row]
+		if not strip.contains("g"): continue
+		for col in strip.length():
+			if strip.unicode_at(col)!=103: continue
+			var at := hill_vertex(col,row)
+			at.x += rng.randf_range(-2.7,2.7)
+			at.z += rng.randf_range(-2.7,2.7)
+			at = forest_floor(at)
+			if not clear_of_road(at,32) or not spectator_allowed(at): continue
+			var height := rng.randf_range(6.2,11.5)
+			var pose := Transform3D(Basis(Vector3.UP,rng.randf_range(0,TAU)).scaled(
+				Vector3(height*0.82,height,height*0.82)),at-Vector3.UP*0.3)
+			var value := rng.randf_range(0.65,0.95)
+			scenery.add(pine,pose,tree_material,NO_SHADOW,Color(value,value,value*0.9),0,0,false,300.0)
+
+func build_connections() -> void:
+	var st := batch()
+	# Walkways to Principal across the railway, over the eastern approach,
+	# from the Boxes to the Rooftop, and to the T4 and T5 spectator banks.
+	for ends: Array in [[-79,156,-125,158],[-131,-350,-81,-351],[483,-14,466,32],
+			[440,476,469,501],[43,166,97,166],[97,166,143,191],
+			[131,-582,90,-608],[368,-502,433,-503]]:
+		var a := site(Vector2(ends[0],ends[1]))
+		var b := site(Vector2(ends[2],ends[3]))
+		var mid := (a+b)*0.5
+		var half := (b-a).slide(Vector3.UP)*0.5
+		var side := half.cross(Vector3.UP).normalized()
+		mid.y = maxf(maxf(a.y,b.y),forest_floor(mid).y)+8.2
+		# Both legs of the paddock connection share one elevated landing.
+		if ends[0]==43 or ends[0]==97: mid.y = road(bends[9].x-94.0).y+7.6
+		var top := ring(mid,half,side*1.65)
+		cap(st,top,STEEL)
+		shell(st,top,ring(mid+Vector3.UP*1.7,half,side*1.65),STAND_RED)
+		cap(st,ring(mid+Vector3.UP*1.7,half,side*1.65),CANVAS)
+		for foot: Vector3 in [a,b]:
+			if ends[0]==97 and foot==a: continue
+			if not clear_of_road(foot,18.5): continue
+			venue_block(st,foot-Vector3.UP,half.normalized()*1.1,side*1.65,mid.y-foot.y+1.0,STEEL)
+			taken_ground.append(Rect2(flat(foot)-Vector2(2,2),Vector2(4,4)))
+	# Low railway catenary masts along the Montcada line.
+	for i in range(-16,13):
+		var z := i*55.0
+		var at := site(Vector2(-117.0+z*0.012,z))
+		venue_block(st,at-Vector3.UP*0.3,Vector3.RIGHT*0.16,Vector3.BACK*0.16,7.5,STEEL)
+		venue_block(st,at+Vector3.UP*6.6-Vector3.RIGHT*2,Vector3.RIGHT*2.2,Vector3.BACK*0.13,0.2,GLASS)
+	# Entry canopies, marker pylons and access lanes.
+	for unit: Array in Venue.UNITS:
+		if unit[0]!=5: continue
+		var p := site(Vector2(unit[1],unit[2]))
+		var frame := Basis(Vector3.UP,-deg_to_rad(unit[5]))
+		venue_block(st,p+Vector3.UP*2.7,frame.x*2.85,frame.z*3,0.5,STAND_RED)
+		venue_block(st,p-frame.x*2.65-Vector3.UP,frame.x*0.24,frame.z*0.3,7.8,CANVAS)
+		venue_block(st,p-frame.x*2.65+Vector3.UP*5,frame.x*0.3,frame.z*0.36,1.9,STAND_RED)
+	finish_batch(st,"Passarelles")
