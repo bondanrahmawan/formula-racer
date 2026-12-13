@@ -90,8 +90,9 @@ func _init() -> void:
 	upland_rise = 7.0
 	upland_reach = Vector2(60.0,240.0)
 	upland_seed = 1922
-	grass_color = Color("#939b66")
-	verge_color = Color("#8f9862")
+	grass_color = Color("#718652")
+	verge_color = Color("#798f52")
+	curb_dark = Color("#c52f2c")
 
 func has_outside_runoff(s: float) -> bool:
 	# Left-side runoff at the first chicane, the Lesmos and the last right-hander.
@@ -107,9 +108,7 @@ func build_scenery() -> void:
 	build_corner_boards(BENDS,[0,2,3,4,6,7])
 	# The pit buildings and main stand flank the start/finish straight.
 	build_pit_garages(Color("#a94c42"))
-	for section in range(5):
-		grandstand(LINE-68+section*29,-18,27.5,5,Color("#b4483b"),true)
-	crowd_spots.append(road(LINE-10,-26)+Vector3.UP*3.0)
+	build_pit_gallery()
 	# A tall timing pylon gives the first chicane a silhouette on the long approach.
 	var pylon := landmark_block(Vector3(3.4,12,1.8),bends[0].x+8,-26,0,Color("#263c35"))
 	if pylon!=null:
@@ -127,55 +126,82 @@ func build_scenery() -> void:
 	build_dressing()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1922
-	tree_mix = {"broadleaf":0.6,"conifer":0.2,"poplar":0.2}
+	tree_mix = {"broadleaf":0.83,"poplar":0.17}
 	build_forest(rng,720)
 
 const TIFOSI := Color("#c8102e")
 
-# Covered stands for the tifosi: beside the braking zone for the first chicane, on the outside of
-# Ascari and beyond the run-off of the Parabolica, all standing on the ground.
-func build_tifosi_stands() -> void:
-	for section in range(3):
-		grandstand(bends[0].x-150.0+section*29.0,-30.0,27.5,6,TIFOSI,true,true)
-	crowd_spots.append(road(bends[0].x-120.0,-36.0)+Vector3.UP*3.0)
-	var ascari: Vector2 = bends[6]
-	for section in range(2):
-		grandstand((ascari.x+ascari.y)*0.5-30.0+section*29.0,outside_of(ascari)*40.0,27.5,5,TIFOSI,true,true)
-	var parabolica: Vector2 = bends[7]
-	var outside := outside_of(parabolica)
-	for section in range(4):
-		grandstand(parabolica.y-60.0+section*29.0,outside*58.0,27.5,6,TIFOSI,true,true)
-	crowd_spots.append(road(parabolica.y,outside*64.0)+Vector3.UP*3.0)
+const Tribune := preload("res://src/tracks/covered_tribune.gd")
+const Terraces := preload("res://src/tracks/terrace_batch.gd")
+var seating: Array[Rect2] = []
 
-# Race-weekend dressing (dressing.gd), not from the map: more stands round the outside of the
-# chicanes, the Lesmos and Ascari, tifosi on the grass banks, walls with boards down the
-# straights, crowds on the way into the braking corners, and villages of tents, low buildings and
-# parked cars in the park.
+# Upper pit suites, projecting podium and the shallow silver eaves above pit lane.
+func build_pit_gallery() -> void:
+	var paint := material(Color.WHITE)
+	var off := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var silver := Color("#c5cbca")
+	var glass := Color("#314550")
+	for i in range(-9,1):
+		var s := LINE+i*32.0
+		var basis := Basis.looking_at(direction(s).slide(Vector3.UP),Vector3.UP)
+		var origin := road(s,25)
+		for part: Array in [
+			[Vector3(6,1.5,0),Vector3(11,8,32.1),silver],
+			[Vector3(1.7,6.9,0),Vector3(15,2.8,32.1),glass],
+			[Vector3(0.5,8.5,0),Vector3(18,0.45,32.1),silver],
+			[Vector3(-6,5.6,0),Vector3(1,0.45,32.1),silver],
+			[Vector3(-5.9,7,16),Vector3(0.45,2.7,0.6),silver]]:
+			scenery.add_box(part[1],Transform3D(basis,origin+basis*part[0]),paint,off,false,part[2])
+	# The cantilever clears both the pit wall and the racing surface.
+	var centre := road(LINE-276,11)+Vector3.UP*7.1
+	scenery.add_box(Vector3(12,1.1,4),Transform3D(Basis.IDENTITY,centre+Vector3.RIGHT*6),paint,off,false,silver)
+	for i in 5:
+		var rot := Basis(Vector3.UP,i*PI/5)
+		scenery.add_box(Vector3(8,1.5,2.6),Transform3D(rot,centre),paint,off,false,TIFOSI)
+		scenery.add_box(Vector3(8.1,0.25,2.6),Transform3D(rot,centre+Vector3.UP*0.85),paint,off,false,silver)
+
+# Plan metres, simplified from © OpenStreetMap contributors (ODbL).
+# Keep separate banks at the gaps on the 2026 Monza grandstand map.
+func build_tifosi_stands() -> void:
+	var atlas := Tribune.new(TIFOSI)
+	var main := Terraces.new(self,atlas.mat,Color("#465458"))
+	main.bank([[-32,508,-50,508],[-33,368,-51,368]])
+	main.bank([[-32,270,-52,270],[-30,160,-50,160],[-27,51,-47,51]],true)
+	main.bank([[-30,34,-54,34],[-28,-33,-52,-34]],true)
+	main.bank([[-25,-47,-45,-47],[-25,-121,-45,-121]],true)
+	main.bank([[-21,-157,-31,-157],[-21,-240,-31,-240]])
+	main.bank([[-21,-367,-31,-367],[-21,-416,-31,-416]])
+	main.bank([[-21,-629,-47,-628],[-21,-703,-48,-703],[-21,-774,-48,-774]])
+	main.bank([[22,-345,32,-345],[22,-437,32,-437],[25,-532,37,-532],[53,-582,66,-582]])
+	main.finish("Centrale")
+	var park := Terraces.new(self,atlas.mat,TIFOSI)
+	park.bank([[576,-1265,578,-1252],[660,-1278,662,-1265]])
+	park.bank([[306,-450,300,-456],[328,-473,322,-480]])
+	park.bank([[258,-379,253,-380],[255,-348,250,-349]])
+	park.bank([[248,-314,240,-314],[248,-230,238,-230]])
+	park.bank([[239,-137,230,-137],[240,-22,231,-22]])
+	park.bank([[278,452,290,452],[276,585,288,585],[275,702,287,702]])
+	park.bank([[279,714,293,714],[278,796,292,796]])
+	park.bank([[25,450,33,450],[27,552,35,552],[39,613,47,611],[58,668,66,664]])
+	park.finish("Varianti")
+	seating.append_array(main.bays)
+	seating.append_array(park.bays)
+	taken_ground.append_array(seating)
+	for s: float in [LINE,696,1880,3780,4970]:
+		crowd_spots.append(road(s,-30)+Vector3.UP*4)
+	# Break up the open horizons in the wooded north, leaving the
+	# general admission banks and historic banking accessible.
+	for row: Array in [[837,36,44],[1050,-42,38],[2000,41,19],[2190,-38,38],
+			[2520,40,29],[3000,-37,37],[3210,44,26]]:
+		planted_rows.append(["broadleaf",row[0],row[1],row[2],12.5,15.5])
+
 const Dressing := preload("res://src/tracks/dressing.gd")
-const STAND_GREEN := Color("#2f7a4f")
 var crowd_ground: Array = []
 func build_dressing() -> void:
 	gather_boxes(self)
 	var dressing := Dressing.new(self)
 	dressing.mark_taken()
-	for i: int in [0,2,3,4,6]:
-		var bend: Vector2 = bends[i]
-		var side := outside_of(bend)
-		var s := bend.x-60.0
-		var k := 0
-		while s<bend.y+20.0:
-			# Each stand's footprint: rows reaching about 9 m back from 30 m out, 27 m long.
-			var place := dressing.frame(s,side*34.5)
-			if dressing.allowed(s,side*34.5,place,Vector2(5.0,14.0)) and dressing.level_enough(s,side*30.0,12.0):
-				grandstand(s,side*30.0,27,6 if k%3==1 else 5,TIFOSI if k%2==0 else STAND_GREEN,k%3==1,true)
-				dressing.claim(place,Vector2(5.0,14.0))
-			s += 30.0
-			k += 1
-		crowd_spots.append(verge_floor((bend.x+bend.y)*0.5,side*34.0)+Vector3.UP*3.0)
-	# Taken again, so nothing lands on the new stands.
-	gather_boxes(self)
-	dressing = Dressing.new(self)
-	dressing.mark_taken()
+
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1950
 	# Banks inside Curva Grande, outside the Lesmos and the run to Ascari, and inside the
@@ -194,10 +220,17 @@ func build_dressing() -> void:
 		if i>0: from = maxf(bends[i-1].y+20.0,from)
 		for side: float in [-1.0,1.0]:
 			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
-	dressing.villages(rng,tree_allowed,Color("#ece6d8"),TIFOSI)
-	dressing.fill_infield(1951,tree_allowed,Color("#ece6d8"),TIFOSI)
+	# Paddock hospitality stays between the pits and the Ascari straight.
+	for z in [-175,-104,-33,38,109,180]:
+		var place := Transform3D(Basis.IDENTITY,forest_floor(plan_point(Vector2(83,z))))
+		if dressing.room_for(place.origin,Vector2(13,13),place.basis):
+			dressing.claim(place,Vector2(13,13))
+			dressing.hospitality(place)
 
 func tree_allowed(location: Vector3) -> bool:
+	var at := Vector2(location.x,location.z)
+	for bay in seating:
+		if bay.has_point(at): return false
 	return not Dressing.in_crowd(crowd_ground,Vector2(location.x,location.z))
 
 const CONCRETE := Color("#b9b2a3")

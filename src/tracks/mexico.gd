@@ -62,6 +62,9 @@ func build_layout() -> void:
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 21.0
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	# Continue the western edge of the park to the Palacio across Churubusco.
+	ground_centre.z += 72
+	ground_size.z += 144
 	pit_from = -100.0
 	pit_to = 240.0
 	pit_box_from = 0.0
@@ -93,57 +96,36 @@ func _init() -> void:
 	upland_rise = 6.0
 	upland_reach = Vector2(60.0,240.0)
 	upland_seed = 1962
-	grass_color = Color("#9c9a62")
-	verge_color = Color("#a09b6a")
+	grass_color = Color("#878e58")
+	verge_color = Color("#799253")
+	curb_dark = Color("#cb352c")
 
-# The Olympic rowing canal beside the back straight: the ground is carved into a long straight
-# channel under a level sheet of water, with low grass banks along it.
-const CANAL := Vector2(330.0,32.0)
-const CANAL_CLEARANCE := 24.0
-var canal := Transform3D()
-var canal_built := false
-var canal_level := 0.0
-func build_rolling_heights() -> void:
-	super.build_rolling_heights()
-	var middle: float = (bends[2].y+bends[3].x)*0.5
-	var ahead := direction(middle)
-	var along := Vector3(ahead.x,0,ahead.z).normalized()
-	var across_canal := Vector3(-along.z,0,along.x)
-	for lane: float in [80.0,105.0,135.0,170.0]:
-		for side: float in [-1.0,1.0]:
-			var spot := Transform3D(Basis(across_canal,Vector3.UP,along),road(middle,side*lane))
-			if not canal_clear(spot): continue
-			canal = spot
-			canal_built = true
-			carve_canal()
-			return
+# FIA 2026 competition notes, section 19. Paint shares the road batches.
+func build_road() -> void:
+	for index: int in [1,4]:
+		var bend := bends[index]
+		var side := -outside_of(bend)
+		var middle := (bend.x+bend.y)*0.5
+		for i in range(-3,3):
+			var s := middle+i*STEP
+			ribbon(s,s+STEP,side*(half_width-0.38),side*(half_width-0.18),0.022,Color("#f2f0d8"))
+	for index: int in [7,10,11,13,16]:
+		var bend := bends[index]
+		var exit := index in [11,16]
+		var side := outside_of(bend)*(1.0 if exit else -1.0)
+		var start := bend.y-4 if exit else bend.x-4
+		for i in 10:
+			var s := start+i*STEP
+			ribbon(s,s+STEP,side*half_width,side*(half_width+0.22),0.034,Color("#277ccc"),Pavement.KERB)
+	for i in 4:
+		var s := bends[8].y-4+i*STEP
+		ribbon(s,s+STEP,-half_width-1.0,-half_width-0.2,0.034,Color("#25272a"),Pavement.KERB)
+		ribbon(s,s+STEP,-half_width-0.2,-half_width,0.034,Color("#f3ca35"),Pavement.KERB)
+	super.build_road()
 
-func canal_clear(spot: Transform3D) -> bool:
-	for a in range(-2,3):
-		for b in range(-8,9):
-			if not clear_of_road(spot*Vector3(CANAL.y*a/2.0,0,CANAL.x*b/8.0),CANAL_CLEARANCE): return false
-	return true
-
-# Signed distance from the canal's edge: below zero on the water.
-func canal_distance(at: Vector2) -> float:
-	if not canal_built: return INF
-	var local := canal.affine_inverse()*Vector3(at.x,0,at.y)
-	var q := Vector2(absf(local.z)-CANAL.x,absf(local.x)-CANAL.y)
-	return Vector2(maxf(q.x,0.0),maxf(q.y,0.0)).length()+minf(maxf(q.x,q.y),0.0)
-
-func carve_canal() -> void:
-	var rim := INF
-	for z in range(hill_rows):
-		for x in range(hill_columns):
-			var d := canal_distance(hill_origin+Vector2(x,z)*grid_spacing)
-			if d>=0.0 and d<14.0: rim = minf(rim,hill_heights[z*hill_columns+x])
-	canal_level = rim-0.6
-	for z in range(hill_rows):
-		for x in range(hill_columns):
-			var d := canal_distance(hill_origin+Vector2(x,z)*grid_spacing)
-			var k := z*hill_columns+x
-			if d<0.0: hill_heights[k] = minf(hill_heights[k],canal_level-0.5-2.0*smoothstep(0.0,12.0,-d))
-			elif d<20.0: hill_heights[k] = minf(hill_heights[k],lerpf(canal_level+0.3,hill_heights[k],smoothstep(0.0,20.0,d)))
+# The T4 escape route rejoins on asphalt. Use the same station test for grip and paint.
+func runoff_paved_at(s: float) -> bool:
+	return s>=bends[3].x-14 and s<=bends[3].y+12
 
 func has_outside_runoff(s: float) -> bool:
 	# Runoff on the outside of the braking zones at the end of the long straights.
@@ -156,41 +138,129 @@ func tree_excluded(s: float,side: float) -> bool:
 	# The stadium section is open ground inside its stands.
 	return s>bends[11].x-40 and s<bends[15].y+40
 
-# Beyond the back straight, the city's tower blocks rise above the park.
-func build_landmarks() -> void:
-	var straight := bends[6].x-150.0
-	var side := -outside_of(bends[6])
-	var towers := [[-120.0,110.0,48.0,"#d8cdb8"],[-80.0,150.0,62.0,"#9fb0b5"],[-30.0,125.0,40.0,"#c48a68"],[20.0,165.0,56.0,"#e2ddd2"],[70.0,135.0,44.0,"#8c9aa3"]]
-	for spec: Array in towers:
-		var tower := landmark_block(Vector3(18,spec[2],18),straight+float(spec[0]),side*float(spec[1]),0.0,Color(spec[3]),24.0)
-		if tower==null: continue
-		var band := block(Vector3(18.4,3.0,18.4),tower.position+Vector3.UP*(float(spec[2])*0.5-5.0),Color("#3b4a52"))
-		band.rotation.y = tower.rotation.y
-	landmark_zones.append(Vector3(straight-160.0,straight+110.0,side))
+const Tribune := preload("res://src/tracks/covered_tribune.gd")
+const Terraces := preload("res://src/tracks/terrace_batch.gd")
+var seating: Array[Rect2] = []
+
+# Plan metres from © OpenStreetMap contributors (ODbL). The two hooked
+# GNP stands (377679562 and 1315400018) leave the T16 exit open.
+func build_stands() -> void:
+	var atlas := Tribune.new(STAND_GREEN)
+	var foro := Terraces.new(self,atlas.mat,Color("#405263"))
+	foro.bank([[71,73,36,78],[78,126,44,130],[86,178,52,186],
+		[90,180,65,207],[98,180,88,214],[120,180,120,214]],false,0.61,true)
+	foro.bank([[207,71,243,75],[201,124,236,127],[195,176,230,183],
+		[192,179,217,205],[184,179,194,212],[164,179,164,213]],false,0.61,true)
+	foro.finish("EstadioGNP")
+	var main := Terraces.new(self,atlas.mat,STAND_GREEN)
+	main.bank([[-28,98,-40,98],[-27,44,-39,44]],true)
+	main.bank([[-29,29,-46,29],[-28,-59,-45,-59],[-27,-148,-44,-148]],true)
+	main.bank([[-27,-162,-44,-162],[-26,-252,-43,-252]],true)
+	main.bank([[-24,-266,-42,-266],[-24,-366,-42,-366]],true)
+	main.finish("Recta")
+	var east := Terraces.new(self,atlas.mat,STAND_RED)
+	east.bank([[-33,-965,-51,-965],[-31,-1109,-49,-1109]])
+	east.bank([[-23,-1189,-23,-1206],[67,-1189,67,-1206]])
+	east.bank([[110,-1241,110,-1259],[207,-1240,209,-1258]])
+	east.bank([[690,-956,686,-939],[761,-948,763,-932]])
+	east.bank([[785,-1063,779,-1082],[846,-1051,854,-1068],[918,-977,934,-990]])
+	east.bank([[924,-951,942,-952],[922,-902,940,-898],[862,-878,866,-860]])
+	east.bank([[523,-908,511,-918],[488,-851,476,-860]])
+	east.bank([[316,-172,334,-172],[315,-50,333,-50]])
+	east.finish("Gradas")
+	for group in [foro,main,east]: seating.append_array(group.bays)
+	for p: Vector2 in [Vector2(77,128),Vector2(204,128),Vector2(-33,-218),Vector2(55,-1196),Vector2(921,-935)]:
+		crowd_spots.append(forest_floor(plan_point(p))+Vector3.UP*5)
+
+# Paddock and sports halls, including the aquatic pavilion and pelota courts.
+func build_sports_park() -> void:
+	var paint := material(Color.WHITE)
+	var off := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for site: Array in [[41,-84,26,300,10,0.01],[550,-724,111,41,12,-0.14],
+			[617,-616,87,39,10,-0.14],[348,-314,65,114,12,0.0]]:
+		var centre := forest_floor(plan_point(Vector2(site[0],site[1])))
+		var basis := Basis(Vector3.UP,site[5])
+		var w: float = site[2]
+		var d: float = site[3]
+		var h: float = site[4]
+		var paddock: bool = site[0]==41
+		var trim := Color("#a34336") if paddock else Color("#788b98")
+		for part: Array in [[Vector3(w,h+1,d),h*0.5-2.5,Color("#c8c4b7")],
+				[Vector3(w+0.3,2,d+0.3),h-1,Color("#394e61")],
+				[Vector3(w+2,0.6,d+1),h+0.3,trim]]:
+			scenery.add_box(part[0],Transform3D(basis,centre+Vector3.UP*part[1]),paint,off,false,part[2])
+		if paddock:
+			# Recessed service bays and a continuous track-facing balcony.
+			for j in 24:
+				var origin := centre+basis*Vector3(-w*0.5-0.1,2.5,j*12.4-143)
+				scenery.add_box(Vector3(0.3,6.5,10.9),Transform3D(basis,origin),paint,off,false,Color("#495960"))
+			scenery.add_box(Vector3(2,0.45,d),Transform3D(basis,centre+basis*Vector3(-w*0.5,6,0)),paint,off,false,trim)
+		seating.append(Rect2(Vector2(centre.x,centre.z)-Vector2(w,d)*0.5,Vector2(w,d)).grow(10))
+	# Alfredo Harp Helú's folded white roof faces the diamond near Turns 1–3.
+	var roof := SurfaceTool.new()
+	roof.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var home := forest_floor(plan_point(Vector2(113,-933)))
+	for wing: Array in [[Vector2(94,-1020),Vector2(94,-941),Vector2(151,-986)],
+			[Vector2(96,-940),Vector2(114,-917),Vector2(151,-986)],
+			[Vector2(115,-917),Vector2(201,-906),Vector2(151,-986)]]:
+		var a: Vector3 = plan_point(wing[0])
+		var b: Vector3 = plan_point(wing[1])
+		var c: Vector3 = plan_point(wing[2])
+		var last := Vector3.ZERO
+		for i in 7:
+			var p := a.lerp(b,i/6.0)
+			p.y = home.y+21+(5 if i%2 else 0)
+			var inner := p.lerp(c,0.53)
+			inner.y = home.y+16
+			if i>0:
+				var other := last.lerp(c,0.53)
+				other.y = inner.y
+				Tribune.panel(roof,last,p,inner,other,Color.WHITE if i%2 else Color("#b6c6cf"))
+				Tribune.panel(roof,last,p,forest_floor(p)-Vector3.UP*3,forest_floor(last)-Vector3.UP*3,Color("#913f36"))
+			last = p
+	build_pitches(roof)
+	var shell := MeshInstance3D.new()
+	shell.name = "CiudadDeportiva"
+	shell.mesh = roof.commit()
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	shell.material_override = mat
+	shell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	scenery.add_child(shell)
+	seating.append(Rect2(80,-1100,200,211))
+	seating.append(Rect2(28,23,248,222))
+	taken_ground.append_array(seating)
+
+# The football pitches north of the straight and inside the opening sector
+# use the same triangle diagonal as the terrain so they follow the ground.
+func build_pitches(st: SurfaceTool) -> void:
+	for centre: Vector2 in [Vector2(-80,-307),Vector2(-80,-410),Vector2(-80,-515),
+			Vector2(-80,-622),Vector2(-80,-690),Vector2(-80,-754),Vector2(77,-744),
+			Vector2(303,-725),Vector2(354,-939),Vector2(354,-1001),Vector2(354,-1069),
+			Vector2(450,-936),Vector2(450,-1000)]:
+		var cell := Vector2i(((centre*plan_scale-hill_origin)/grid_spacing).round())
+		var corner := hill_origin+Vector2(cell-Vector2i(3,2))*grid_spacing
+		seating.append(Rect2(corner,Vector2(6,4)*grid_spacing).grow(5))
+		for x in range(cell.x-3,cell.x+3):
+			for z in range(cell.y-2,cell.y+2):
+				var a := hill_vertex(x,z)+Vector3.UP*0.08
+				var b := hill_vertex(x+1,z)+Vector3.UP*0.08
+				var c := hill_vertex(x,z+1)+Vector3.UP*0.08
+				var d := hill_vertex(x+1,z+1)+Vector3.UP*0.08
+				Tribune.panel(st,b,a,c,d,Color("#478351") if x%2 else Color("#508a56"))
+				if x==cell.x:
+					var lift := Vector3.UP*0.05
+					Tribune.panel(st,a+lift,b.lerp(a,0.96)+lift,d.lerp(c,0.96)+lift,c+lift,Color("#dddcc6"))
 
 func build_scenery() -> void:
 	build_start_bridge("C I U D A D   D E   M E X I C O")
 	build_corner_boards(BENDS,[0, 3, 5, 11])
 	# Pit garages on the right of the start straight and a grandstand on the left.
 	build_pit_garages(Color("#1f7a4d"))
-	for section in range(5):
-		grandstand(LINE-50+section*29,-18,27.5,5,Color("#317453"),true)
-	crowd_spots.append(road(LINE+20,-26)+Vector3.UP*3.0)
-	# The Foro Sol stadium: tall stands close around both sides of the stadium bends.
-	var palette := [Color("#c8402f"),Color("#e3dccb"),Color("#2f7a52")]
-	for s in range(int(bends[11].x),int(bends[15].y),22):
-		for side in [-1.0,1.0]:
-			grandstand(s,side*20,19,9,palette[int(s/22.0)%3])
-	var stadium := (bends[12].y+bends[13].x)*0.5
-	crowd_spots.append(road(stadium,-26)+Vector3.UP*4.0)
-	crowd_spots.append(road(stadium,26)+Vector3.UP*4.0)
-	build_landmarks()
-	build_canal()
+	build_stands()
+	build_sports_park()
 	build_palacio()
-	build_colonia()
-	# Tall stands round the bends and along the straights, then belts of park trees behind them.
-	gather_boxes(self); var stands := Dressing.new(self); stands.mark_taken()
-	stands.tall_stands(tree_allowed,[STAND_GREEN,STAND_RED])
 	build_dressing()
 	gather_boxes(self); var belts := Dressing.new(self); belts.mark_taken()
 	belts.tree_belts(1986,[Vector2(30.0,50.0),Vector2(70.0,100.0)],{"broadleaf":0.65,"conifer":0.35},tree_allowed,25.0)
@@ -199,97 +269,29 @@ func build_scenery() -> void:
 	tree_mix = {"broadleaf":0.6,"conifer":0.25,"palm":0.15}
 	build_forest(rng,560)
 
-# The rowing canal's water, its concrete lips, lane buoys and a few crews out on it, and the
-# finish tower and covered stand on its far bank.
-func build_canal() -> void:
-	if not canal_built: return
-	var middle := Vector3(canal.origin.x,canal_level,canal.origin.z)
-	var along := canal.basis.z
-	var across_canal := canal.basis.x
-	var water := SurfaceTool.new()
-	water.begin(Mesh.PRIMITIVE_TRIANGLES)
-	add_quad(water,middle-along*CANAL.x-across_canal*CANAL.y,middle+along*CANAL.x-across_canal*CANAL.y,
-		middle-along*CANAL.x+across_canal*CANAL.y,middle+along*CANAL.x+across_canal*CANAL.y)
-	water.set_material(water_material(Color("#4a6f74")))
-	var sheet := MeshInstance3D.new()
-	sheet.name = "RowingCanal"
-	sheet.mesh = water.commit()
-	add_child(sheet)
-	var look := material(Color.WHITE)
-	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	var flat := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# A concrete lip along each side, laid in pieces that follow the bank.
-	for edge: float in [-1.0,1.0]:
-		var count := int(CANAL.x*2.0/12.0)
-		for k in range(count):
-			var at := middle+along*(-CANAL.x+(k+0.5)*12.0)+across_canal*edge*(CANAL.y+0.6)
-			var ground := forest_floor(at).y
-			var top := maxf(ground,canal_level+0.35)
-			var height := top-(canal_level-0.6)
-			scenery.add_box(Vector3(1.2,height,12.2),Transform3D(canal.basis,Vector3(at.x,canal_level-0.6+height*0.5,at.z)),look,shade,false,Color("#bdb7a7"))
-	# Lane buoys every 12.5 m, and four crews of eight.
-	for lane in range(1,6):
-		var offset := -CANAL.y+lane*CANAL.y*2.0/6.0
-		for k in range(int(CANAL.x*2.0/12.5)):
-			var at := middle+along*(-CANAL.x+6.0+k*12.5)+across_canal*offset+Vector3.UP*0.12
-			scenery.add_box(Vector3(0.35,0.3,0.35),Transform3D(Basis.IDENTITY,at),look,flat,false,
-				Color("#f2f0ea") if k%4 else Color("#e8732c"),true)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 1968
-	for crew in range(4):
-		var offset := -CANAL.y+(crew+1.5)*CANAL.y*2.0/6.0
-		var at := middle+along*rng.randf_range(-CANAL.x*0.7,CANAL.x*0.7)+across_canal*offset+Vector3.UP*0.2
-		scenery.add_box(Vector3(0.6,0.35,17.0),Transform3D(canal.basis,at),look,shade,false,Color("#f4f1e8"),true)
-		for seat in range(8):
-			var rower := at+along*(-6.3+seat*1.8)+Vector3.UP*0.45
-			scenery.add_box(Vector3(0.45,0.7,0.35),Transform3D(canal.basis,rower),look,shade,false,Color("#2f7a52"),true)
-			scenery.add_box(Vector3(7.0,0.06,0.12),Transform3D(canal.basis,rower+Vector3.UP*0.05),look,flat,false,Color("#d8d4c8"),true)
-	# The finish tower and a covered stand on the far bank, away from the road, short of the end.
-	var road_side := signf((road((bends[2].y+bends[3].x)*0.5)-canal.origin).dot(across_canal))
-	across_canal = -across_canal*road_side
-	var finish := middle+along*(CANAL.x-110.0)+across_canal*(CANAL.y+14.0)
-	var foot := forest_floor(finish)
-	if clear_of_road(foot,30.0):
-		var turn := canal.basis*Basis(Vector3.UP,PI*0.5)
-		scenery.add_box(Vector3(6.0,14.0,6.0),Transform3D(canal.basis,foot+Vector3.UP*7.0),look,shade,true,Color("#e6e1d4"))
-		scenery.add_box(Vector3(7.2,3.0,7.2),Transform3D(canal.basis,foot+Vector3.UP*15.5),look,shade,false,Color("#5d7f86"))
-		for row in range(6):
-			var step := foot+across_canal*(4.0+row*1.6)-along*28.0+Vector3.UP*(0.6+row*0.8)
-			scenery.add_box(Vector3(1.6,1.2+row*0.8,40.0),Transform3D(canal.basis,step-Vector3.UP*(0.6+row*0.4)),look,shade,true,Color("#cfc8b6"))
-		scenery.add_box(Vector3(12.0,0.4,42.0),Transform3D(canal.basis,foot+across_canal*8.0-along*28.0+Vector3.UP*9.0),look,shade,false,Color("#c8402f"))
-		for post: float in [-20.0,0.0,20.0]:
-			scenery.add_box(Vector3(0.4,9.0,0.4),Transform3D(turn,foot+across_canal*13.5-along*(28.0+post)+Vector3.UP*4.5),look,shade,true,Color("#9a9a92"))
-
-# The Palacio de los Deportes: a low dome of faceted copper on a concrete ring, beyond the first
-# corners where it shows over the park.
-const PALACIO_RADIUS := 62.0
+# Copper dome west of the stadium (OSM way 1527624820).
+const PALACIO_RADIUS := 76.0
 var palacio_at := Vector3.INF
 func build_palacio() -> void:
-	for s: float in [bends[1].y+40.0,bends[0].x-80.0,bends[2].y+80.0]:
-		for lane: float in [190.0,230.0,270.0]:
-			for side: float in [-1.0,1.0]:
-				var base := forest_floor(road(s,side*lane))
-				if not clear_of_road(base,PALACIO_RADIUS+45.0): continue
-				lay_palacio(base)
-				return
+	lay_palacio(forest_floor(plan_point(Vector2(182,555))))
 
 func lay_palacio(base: Vector3) -> void:
 	palacio_at = base
 	var ring := CylinderMesh.new()
 	ring.top_radius = PALACIO_RADIUS
 	ring.bottom_radius = PALACIO_RADIUS+1.0
-	ring.height = 7.0
+	ring.height = 14.0
 	ring.radial_segments = 24
 	ring.rings = 1
 	ring.material = material(Color("#cdc6b5"))
 	var wall := MeshInstance3D.new()
 	wall.name = "PalacioRing"
 	wall.mesh = ring
-	wall.position = base+Vector3.UP*2.5
+	wall.position = base-Vector3.UP
 	add_child(wall)
 	var dome := SphereMesh.new()
 	dome.radius = PALACIO_RADIUS-0.5
-	dome.height = 28.0
+	dome.height = 36.0
 	dome.is_hemisphere = true
 	# Few segments leave flat facets, like the dome's copper panels.
 	dome.radial_segments = 20
@@ -305,31 +307,6 @@ func lay_palacio(base: Vector3) -> void:
 	roof.position = base+Vector3.UP*6.0
 	add_child(roof)
 
-# A colonia of flat-roofed houses in bright colours beyond the park, behind the start straight.
-const COLONIA_WALLS := [Color("#e57fa4"),Color("#e2a04a"),Color("#4e8fc7"),Color("#6dbb8c"),Color("#efe7d6"),
-	Color("#c8583a"),Color("#f0d264"),Color("#9b6bb3")]
-func build_colonia() -> void:
-	var houses := Town.new(self,1963)
-	houses.wall_colours = COLONIA_WALLS
-	houses.pitched_share = 0.0
-	houses.floors = Vector2i(1,3)
-	houses.tall_share = 0.0
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 1964
-	var s: float = bends[16].y+260.0
-	var end: float = bends[0].x+length_m-260.0
-	while s<end:
-		var lane := 120.0
-		while lane<250.0:
-			var p := road(fposmod(s,length_m),-(lane+rng.randf_range(-2.0,2.0)))
-			houses.plot(Vector2(p.x,p.z),rng.randf_range(7.0,11.0),rng.randf_range(8.0,12.0),atan2(-direction(fposmod(s,length_m)).x,-direction(fposmod(s,length_m)).z)+rng.randf_range(-0.15,0.15))
-			lane += rng.randf_range(11.0,14.0)
-		s += rng.randf_range(11.0,14.0)
-
-# Race-weekend dressing (dressing.gd), not from the map, for the first half of the lap, which
-# the Foro Sol's stands do not reach: stands round the outside of Curva 1, Curva 4, Curva 6 and
-# the Esses, fans on the grass banks, walls with boards down both long straights, crowds on the
-# way into the braking corners, and villages of tents, low buildings and parked cars in the park.
 const Dressing := preload("res://src/tracks/dressing.gd")
 const STAND_GREEN := Color("#317453")
 const STAND_RED := Color("#c8402f")
@@ -338,23 +315,7 @@ func build_dressing() -> void:
 	gather_boxes(self)
 	var dressing := Dressing.new(self)
 	dressing.mark_taken()
-	for i: int in [0,3,5,6,8,10]:
-		var bend: Vector2 = bends[i]
-		var side := outside_of(bend)
-		var s := bend.x-60.0
-		var k := 0
-		while s<bend.y+20.0:
-			# Each stand's footprint: rows reaching about 9 m back from 30 m out, 27 m long.
-			var place := dressing.frame(s,side*34.5)
-			if tree_allowed(place.origin) and dressing.allowed(s,side*34.5,place,Vector2(5.0,14.0)) and dressing.level_enough(s,side*30.0,12.0):
-				grandstand(s,side*30.0,27,6 if k%3==1 else 5,STAND_GREEN if k%2==0 else STAND_RED,k%3==1,true)
-				dressing.claim(place,Vector2(5.0,14.0))
-			s += 30.0
-			k += 1
-	# Taken again, so nothing lands on the new stands.
-	gather_boxes(self)
-	dressing = Dressing.new(self)
-	dressing.mark_taken()
+
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1965
 	# On the first 200 m of each bend at most.
@@ -371,14 +332,12 @@ func build_dressing() -> void:
 		if i>0: from = maxf(bends[i-1].y+20.0,from)
 		for side: float in [-1.0,1.0]:
 			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
-	dressing.villages(rng,tree_allowed,Color("#efe7d6"),STAND_GREEN)
-	dressing.fill_infield(1966,tree_allowed,Color("#efe7d6"),STAND_GREEN)
 
-# Whether a tree, or a piece of the dressing, may stand at this ground point: off the canal, the
-# Palacio's ground and the slopes the fans stand on.
 func tree_allowed(location: Vector3) -> bool:
 	if Dressing.in_crowd(crowd_ground,Vector2(location.x,location.z)): return false
-	if canal_distance(Vector2(location.x,location.z))<10.0: return false
+	var point := Vector2(location.x,location.z)
+	for bay in seating:
+		if bay.has_point(point): return false
 	if palacio_at!=Vector3.INF and Vector2(location.x-palacio_at.x,location.z-palacio_at.z).length()<PALACIO_RADIUS+12.0: return false
 	return true
 

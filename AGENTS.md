@@ -1,5 +1,16 @@
 # Workspace Rules
 
+## Git workflow
+
+When the owner requests a commit and push, check the branch, remote and changed files once. Run each Git command separately so existing command approvals can apply.
+
+1. Stage the requested files with `git add -- <paths>`. Include new files when the owner requests all changes.
+2. Run `git commit -m "<message>"`.
+3. On `main` with the expected origin, run `git push origin main`. Follow any explicit branch or remote instructions instead.
+4. Check `git status --short --branch` and report the commit and push result promptly.
+
+If a command fails or approval is denied, tell the owner immediately which step failed and what remains. Respect the review decision.
+
 ## Godot CLI & Background Task Hygiene
 
 1. **Always guard headless Godot runs against hanging on parse errors:**
