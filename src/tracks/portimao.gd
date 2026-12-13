@@ -80,7 +80,7 @@ const FACADES := [Color("#f1efe9"),Color("#e8dcc4"),Color("#cfd0cc"),Color("#6f8
 func build_layout() -> void:
 	# True north on the game plane, from fitting the map to its surveyed route.
 	north = Vector2(0.281,-0.960)
-	land_tint = Color("#6d6747")
+	land_tint = Color("#535d4c")
 	# Typical air temperature at the race, on an autumn afternoon in the Algarve, in °C.
 	usual_temp_c = 22.0
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
@@ -122,8 +122,8 @@ func _init() -> void:
 	upland_grade = 0.3
 	upland_seed = 2008
 	# Dry Algarve golden-olive scrub hillsides and Portuguese red-and-white kerbs.
-	grass_color = Color("#8f8a58")
-	verge_color = Color("#9b9662")
+	grass_color = Color("#968963")
+	verge_color = Color("#757c4e")
 	curb_light = Color("#f2f0e6")
 	curb_dark = Color("#c8322b")
 
@@ -141,73 +141,102 @@ func runoff_paved_at(s: float) -> bool:
 		if at>=bends[i].x-16 and at<=bends[i].y+12: return true
 	return false
 
-# Portuguese red/green and Algarve blue painted tarmac run-off aprons.
-const APRON_RED := Color("#b8332a")
-const APRON_GREEN := Color("#2d7a47")
-const APRON_BLUE := Color("#235a9c")
 func runoff_color_at(s: float) -> Color:
-	var at := fposmod(s,length_m)
-	for i in [0,4,13,14]:
-		if at>=bends[i].x-16 and at<=bends[i].y+12:
-			return APRON_RED if posmod(floori(at/8.0),2)==0 else APRON_GREEN
-	for i in [2,10,12]:
-		if at>=bends[i].x-16 and at<=bends[i].y+12:
-			return APRON_BLUE if posmod(floori(at/8.0),2)==0 else APRON_RED
-	return super.runoff_color_at(s)
+	if not runoff_paved_at(s): return GRAVEL
+	return Color("#347751") if s<bends[4].y+12 else Color("#53565a")
 
-func tree_excluded(s: float,side: float) -> bool:
-	return s<LINE+220 or s>length_m-300 or in_landmark_zone(s,side)
+# Bake pasture, dry grass and exposed cuts into the existing DEM grid.
+func hill_colours(vertices: PackedVector3Array, normals: PackedVector3Array) -> PackedColorArray:
+	var result := PackedColorArray()
+	for i in vertices.size():
+		var p := flat(vertices[i])/plan_scale
+		var field := sin(p.x*0.026+sin(p.y*0.044))+cos(p.y*0.036-p.x*0.011)
+		var tint := Color("#fff3d9").lerp(Color("#92b193"),smoothstep(-0.7,1.4,field))
+		var cut := smoothstep(0.008,0.05,1.0-normals[i].y)
+		tint = tint.lerp(Color("#e6a47f").lerp(Color("#c6bbbd"),smoothstep(0.5,1.0,cut)),cut)
+		# Paddock apron and open parking behind Principal.
+		if Rect2(42,-60,65,365).has_point(p) or Rect2(-210,-48,143,335).has_point(p):
+			tint = Color("#929cac")
+		result.append(tint)
+	return result
 
 func tree_allowed(location: Vector3) -> bool:
-	return not in_building(flat(location),4.0) and not Dressing.in_crowd(crowd_ground,flat(location))
+	var p := flat(location)/plan_scale
+	if Rect2(-215,-490,615,890).has_point(p): return false
+	if Rect2(0,390,450,420).has_point(p): return false
+	return not in_building(flat(location),5.0)
+
+const Tribune := preload("res://src/tracks/covered_tribune.gd")
+const Terrace := preload("res://src/tracks/imola_terraces.gd")
+const STAND_RED := Color("#b62c29")
+const STAND_BLUE := Color("#284769")
 
 func build_scenery() -> void:
 	build_start_bridge("P O R T I M Ã O")
 	build_corner_boards(BENDS,BRAKING)
 	build_buildings(Map.FOOTPRINTS,FACADES)
 	taken_ground.append_array(building_rects)
-	# Pit garages on the right of the start straight, in front of the pit building, and the main
-	# grandstand (Bancada Principal) facing them on the left, where OpenStreetMap puts it.
-	build_pit_garages(Color("#d2232a"))
-	for section in range(13):
-		grandstand(LINE-290+section*29,-18,27.5,6 if section%3==1 else 5,Color("#d2232a") if section%2==0 else Color("#1f5aa6"),true)
-	crowd_spots.append(road(LINE-120,-26)+Vector3.UP*3.0)
-	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
+	build_pit_garages(STAND_RED)
+	# Leave the FIVE restaurant and pit-exit pavilion clear.
+	Tribune.new(STAND_RED).build(self,"Principal",-238,125,-21,31,10,Color("#d7d9d6"),5.0)
+	var crowd := Terrace.crowd_material()
+	Terrace.bank(self,crowd,"Algarve",349,465,-36,15)
+	Terrace.bank(self,crowd,"Lagos",677,752,-38,13)
+	Terrace.bank(self,crowd,"Portimao",2050,2160,-42,14)
+	Terrace.bank(self,crowd,"Sagres",2710,2810,-41,14)
+	Terrace.bank(self,crowd,"South",3840,4000,-40,12)
+	build_big_screen(bends[0].x-115.0,-30.0)
 	build_landmarks()
-	# Tall covered stands round the lap, before the rest of the dressing takes the ground.
-	gather_boxes(self)
-	var stands := Dressing.new(self)
-	stands.mark_taken()
-	stands.tall_stands(tree_allowed,[STAND_RED,STAND_BLUE])
-	build_dressing()
-	# Belts of umbrella pine and cork oak behind the tyre walls and farther out on the hills, so
-	# trees stand against the sky all round the lap.
-	gather_boxes(self)
-	var belts := Dressing.new(self)
-	belts.mark_taken()
-	belts.tree_belts(2011,[Vector2(30.0,52.0),Vector2(72.0,108.0)],{"stone_pine":0.55,"broadleaf":0.45},tree_allowed,28.0)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2008
-	# Mediterranean umbrella pines, cork oaks and olive scrub on the dry Algarve hills.
-	tree_mix = {"stone_pine":0.55,"broadleaf":0.45}
+	tree_mix = {"stone_pine":0.44,"broadleaf":0.32,"bush":0.24}
 	build_forest(rng,620)
 
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var flat_s := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# Torre VIP glass crown and red roof trim above the cylindrical tower at plan (205.3, 60.1).
-	var vip_pos := Vector3(205.3*plan_scale,0.0,60.1*plan_scale)
-	var vip_floor := forest_floor(vip_pos)
-	for k in range(3):
-		var rot := Basis(Vector3.UP,k*PI/3.0)
-		scenery.add_box(Vector3(38.0,2.8,16.0),Transform3D(rot,vip_floor+Vector3.UP*18.9),paint,shade,false,Color("#4c7596"))
-		scenery.add_box(Vector3(41.0,0.65,17.2),Transform3D(rot,vip_floor+Vector3.UP*20.6),paint,shade,false,STAND_RED)
-	scenery.add_box(Vector3(14.0,3.2,14.0),Transform3D(Basis.IDENTITY,vip_floor+Vector3.UP*22.2),paint,shade,false,Color("#e8e4da"))
-	scenery.add_box(Vector3(15.2,0.5,15.2),Transform3D(Basis.IDENTITY,vip_floor+Vector3.UP*24.0),paint,flat_s,false,STAND_BLUE)
+	# Match the top of each extrusion on the stepped pit building and VIP tower.
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var skin := StandardMaterial3D.new()
+	skin.vertex_color_use_as_albedo = true
+	skin.vertex_color_is_srgb = true
+	skin.cull_mode = BaseMaterial3D.CULL_DISABLED
+	st.set_material(skin)
+	for n in 7:
+		var points: Array = Map.FOOTPRINTS[n][3]
+		var top := -INF
+		var rim := PackedVector3Array()
+		for j in range(0,points.size(),2):
+			var at := Vector3(points[j],0,points[j+1])*plan_scale
+			top = maxf(top,forest_floor(at).y+Map.FOOTPRINTS[n][0])
+			rim.append(at)
+		if n<6:
+			for strip in [[-5.4,0.55,1.6,Color("#b9bdb8")],[-3.2,3.8,0.8,STAND_BLUE],[-1.0,0.55,2.5,Color("#d9dbd9")]]:
+				var mid := Vector3(PIT_BUILDING_GAP,top+strip[0],(rim[0].z+rim[1].z)*0.5)
+				scenery.add_box(Vector3(strip[2],strip[1],absf(rim[0].z-rim[1].z)),Transform3D(Basis.IDENTITY,mid),paint,flat_s,false,strip[3])
+			continue
+		var centre := Vector3(205.3*plan_scale,top,60.1*plan_scale)
+		for j in rim.size():
+			var a := rim[j]+Vector3.UP*top
+			var b := rim[(j+1)%rim.size()]+Vector3.UP*top
+			for level: float in [-12.0,-8.0,-4.0,0.0]:
+				var l := centre.lerp(a,1.035)+Vector3.UP*level
+				var r := centre.lerp(b,1.035)+Vector3.UP*level
+				Tribune.panel(st,l,r,r+Vector3.UP*0.55,l+Vector3.UP*0.55,Color("#e4e0d6"))
+				Tribune.panel(st,l,r,b+Vector3.UP*level,a+Vector3.UP*level,Color("#868f96"))
+				if level==0:
+					var up := Vector3.UP*0.55
+					Tribune.panel(st,l+up,r+up,centre.lerp(b,0.92)+up,centre.lerp(a,0.92)+up,Color("#b9b9ad"))
+	var crown := MeshInstance3D.new()
+	crown.name = "TorreVIP"
+	crown.mesh = st.commit()
+	crown.cast_shadow = flat_s
+	scenery.add_child(crown)
 	# Race Control tower on the inside right of the start/finish straight near pit exit.
-	var ts := LINE+90.0
-	var tf := forest_floor(road(ts,34.0))
+	var ts := LINE+101.0
+	var tf := forest_floor(road(ts,39.0))
 	if clear_of_road(tf,24.0):
 		var tb := Basis(Vector3.UP,atan2(-direction(ts).x,-direction(ts).z))
 		scenery.add_box(Vector3(8.0,15.0,8.0),Transform3D(tb,tf+Vector3.UP*7.5),paint,shade,true,Color("#f1efe9"))
@@ -236,44 +265,7 @@ func build_landmarks() -> void:
 		for face: float in [-1.34,1.34]:
 			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat_s,false,stripe_c)
 
-# Race-weekend dressing (dressing.gd), not from the map: stands outside the heavy braking corners,
-# fans on the grass slopes, walls with boards down the straights, and crowds on the way into the
-# braking corners. The Algarve hillsides and infield stay open rather than filled
-# with generic lots.
-const Dressing := preload("res://src/tracks/dressing.gd")
-const STAND_RED := Color("#d2232a")
-const STAND_BLUE := Color("#1f5aa6")
-var crowd_ground: Array = []
-func build_dressing() -> void:
-	var dressing := Dressing.new(self)
-	for i: int in [2,4,12]:
-		var bend: Vector2 = bends[i]
-		var side := outside_of(bend)
-		var s := bend.x-50.0
-		var k := 0
-		while s<bend.y+10.0:
-			if not in_landmark_zone(s,side) and not in_building(flat(road(s,side*38.0)),8.0) and dressing.level_enough(s,side*30.0,12.0):
-				grandstand(s,side*30.0,27,6 if k%3==1 else 5,STAND_RED if k%2==0 else STAND_BLUE,k%3==1,true)
-			s += 33.0
-			k += 1
-		crowd_spots.append(verge_floor((bend.x+bend.y)*0.5,side*34.0)+Vector3.UP*3.0)
-	gather_boxes(self)
-	dressing = Dressing.new(self)
-	dressing.mark_taken()
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 2009
-	for i: int in [0,7,9,13]:
-		var slope := dressing.hillside_crowd(bends[i].x-90.0,bends[i].y+30.0,outside_of(bends[i]),rng)
-		if not slope.is_empty(): crowd_ground.append(slope)
-	for straight: Array in dressing.wall_straights():
-		if straight[1]-straight[0]>450.0: dressing.wall_run(straight[0],straight[1],-straight[2])
-	for i: int in BRAKING:
-		var from := bends[i].x-150.0
-		if i>0: from = maxf(bends[i-1].y+20.0,from)
-		for side: float in [-1.0,1.0]:
-			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
-
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:
-	# The Serra de Monchique to the north, and the town of Portimão and the coast to the south-east.
-	return [[300,60,"hills",4.0,0.55],[120,200,"city",0.6,0.45]]
+	# The Serra de Monchique to the north, with lower ridges towards the coast.
+	return [[287,65,"hills",5.5,0.68],[70,245,"hills",1.7,0.42]]

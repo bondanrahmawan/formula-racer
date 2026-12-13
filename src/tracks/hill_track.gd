@@ -68,6 +68,10 @@ func apply_profile(profile: Array, lap_metres: float) -> void:
 		centres[i] *= Vector3(horizontal_scale,1,horizontal_scale)
 	plan_scale *= horizontal_scale
 
+# Optional baked terrain tint. Leave the vertex format unchanged on untinted grids.
+func hill_colours(_vertices: PackedVector3Array, _normals: PackedVector3Array) -> PackedColorArray:
+	return PackedColorArray()
+
 func build_ground() -> void:
 	var extent := Vector2(ground_size.x,ground_size.z)
 	hill_origin = Vector2(ground_centre.x,ground_centre.z)-extent/2
@@ -141,6 +145,8 @@ func build_ground() -> void:
 				arrays.resize(Mesh.ARRAY_MAX)
 				arrays[Mesh.ARRAY_VERTEX] = vertices
 				arrays[Mesh.ARRAY_NORMAL] = normals
+				var colours := hill_colours(vertices,normals)
+				if not colours.is_empty(): arrays[Mesh.ARRAY_COLOR] = colours
 				arrays[Mesh.ARRAY_INDEX] = indices
 				var ground_mesh := ArrayMesh.new()
 				ground_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)

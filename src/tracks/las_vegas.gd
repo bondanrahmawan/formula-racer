@@ -122,8 +122,8 @@ func build_layout() -> void:
 
 func _init() -> void:
 	# Car parks, paving and desert dust between the resorts.
-	grass_color = Color("#8a857c")
-	verge_color = Color("#938e86")
+	grass_color = Color("#65646a")
+	verge_color = Color("#77777b")
 	# Las Vegas night-race high-contrast white and crimson-red kerbs.
 	curb_light = Color("#f0ece4")
 	curb_dark = Color("#c8102e")
@@ -238,21 +238,32 @@ func runoff_color_at(s: float) -> Color:
 		return APRON_RED if stripe else APRON_SLATE
 	return APRON_SLATE
 
-func tree_excluded(s: float,side: float) -> bool:
-	return s<LINE+230 or s>length_m-260 or in_landmark_zone(s,side)
-
+# Reserve palms for resort approaches and keep the paddock and service lots clear.
 func tree_allowed(location: Vector3) -> bool:
-	var at := Vector2(location.x,location.z)
-	if in_building(at,4.0) or Dressing.in_crowd(crowd_ground,at): return false
-	# Keep palms along the Strip, Koval Lane and resort boulevards rather than empty outer desert.
-	return not clear_of_road(location,180.0)
+	var p := flat(location)/plan_scale
+	if p.x> -750 or p.y< -1150 or p.y>790: return false
+	if p.distance_to(SPHERE_AT)<275: return false
+	return not clear_of_road(location,105.0) and not in_building(flat(location),5.0)
 
-func town_allowed(location: Vector3) -> bool:
-	var at := Vector2(location.x,location.z)
-	if in_building(at,12.0): return false
-	# Keep generic low-rise filler strictly in trackside gaps between resorts; the 260 OSM
-	# resort footprints and city.skyline carry the mid-range and distant Las Vegas skyline.
-	return not clear_of_road(location,280.0)
+func asphalt_color(s: float) -> Color:
+	if s>3200 and s<5140: return Color("#606171")
+	if s<550 or (s>1490 and s<2260): return Color("#545561")
+	return Color("#4b505b")
+
+# Worn lane separators on public streets only, sharing the white edge-line batch.
+func build_road() -> void:
+	for stretch in [[700,1450],[2340,2590],[3270,3820],[4070,5040],[5350,5800]]:
+		for s in range(stretch[0],stretch[1],12):
+			for lane: float in [-3.5,3.5]:
+				ribbon(s,s+STEP,lane-0.048,lane+0.048,0.021,Color("#f2f0d8"))
+	super.build_road()
+
+var signs := preload("res://src/tracks/vegas_signs.gd").new()
+
+# Store roof height in the existing vertex stream without changing other cities.
+func add_building(surfaces: Dictionary, outline: PackedVector2Array, height: float, underside: float, colour: Color, number: int) -> void:
+	super.add_building(surfaces,outline,height,underside,Color(colour,height/255.0),number)
+	signs.mount(self,outline,height,number if number<=216 else number+10)
 
 # Concrete walls stand where the tyre walls would on a permanent circuit.
 func build_barriers() -> void:
@@ -262,7 +273,26 @@ func build_scenery() -> void:
 	build_start_bridge("L A S   V E G A S")
 	build_corner_boards(BENDS,BRAKING)
 	build_concrete_walls(WALL,FENCE_HEIGHT)
-	build_buildings(Map.FOOTPRINTS,FACADES)
+	# Replace the overlapping pit fragments with one continuous hospitality block.
+	var blocks := Map.FOOTPRINTS.slice(0,216)
+	# The map gives only the central cupola the full 155 m height.
+	# Extend the three hotel wings around it, keeping the low lakefront podium.
+	blocks[51] = [145,0,0,[-1321,450,-1284,520,-1243,572,-1188,616,-1119,657,
+		-1132,681,-1205,640,-1254,600,-1347,671,-1365,648,-1270,580,
+		-1309,534,-1347,463]]
+	blocks.append_array(Map.FOOTPRINTS.slice(226))
+	blocks.append(Map.FOOTPRINTS[51])
+	blocks.append([16.4,0,8,[-54,-132,-25,-132,-25,141,-54,141]])
+	build_buildings(blocks,FACADES)
+	signs.finish(self)
+	signs = null
+	build_guitar()
+	facade_material.shader = preload("res://src/tracks/vegas_facade.gdshader")
+	# The wall mesh and contact faces are unchanged. Give the concrete a
+	# cool floodlight wash through the existing night material switch.
+	var concrete := night_material(Color("#dedee1"),Color("#655f73"))
+	for chunk in get_node("ConcreteWalls").get_children():
+		if chunk is MeshInstance3D: chunk.material_override = concrete
 	build_sphere()
 	build_eiffel_tower()
 	build_balloon()
@@ -271,12 +301,13 @@ func build_scenery() -> void:
 	# Pit garages on the left of the start straight, in front of the Grand Prix Plaza, and the
 	# main grandstand on the right.
 	build_pit_garages(Color("#c8102e"))
-	for section in range(6):
-		var s := LINE-120+section*29
-		if not in_building(flat(road(s,30)),2.0): grandstand(s,18,27.5,6,Color("#c8102e"),true)
-	crowd_spots.append(road(LINE-15,26)+Vector3.UP*3.0)
-	# Stands outside Turns 1, 5, 7, 12 and 14 where the buildings leave room.
-	for bend_index in [0, 4, 6, 11, 13]:
+	const Bank := preload("res://src/tracks/imola_terraces.gd")
+	var crowd := Bank.crowd_material()
+	crowd.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	Bank.bank(self,crowd,"EastHarmon",LINE-140,LINE+92,21,16)
+	Bank.bank(self,crowd,"TMobile",1620,1740,32,13)
+	# Stands outside Turns 1, 5, 7 and 14 where the buildings leave room.
+	for bend_index in [0, 4, 6, 13]:
 		var corner: Vector2 = bends[bend_index]
 		var middle := (corner.x+corner.y)*0.5
 		var outside := outside_of(corner)
@@ -285,16 +316,8 @@ func build_scenery() -> void:
 		grandstand(middle,outside*32,30,5,Color("#d4a017"))
 		crowd_spots.append(road(middle,outside*36)+Vector3.UP*3.0)
 	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
-	# Sparse low blocks fill open ground between the mapped resorts, and distant towers frame
-	# the valley horizon without bloating MultiMesh node count.
+	# Keep real open lots between OSM podiums, with the distant valley skyline.
 	var city := Town.new(self,2023)
-	city.wall_colours = [Color("#e2d6c0"),Color("#d3c3a5"),Color("#c9b99b"),Color("#e9e2d4"),Color("#b9ad98"),Color("#d8cbb4")]
-	city.pitched_share = 0.0
-	city.empty_share = 0.88
-	city.floors = Vector2i(1,3)
-	city.tall_share = 0.06
-	city.tall_floors = Vector2i(8,15)
-	city.build()
 	city.skyline(330.0,30.0,2500.0,4500.0,32,30.0,130.0)
 	city.skyline(30.0,330.0,200.0,1500.0,24,10.0,40.0)
 	build_dressing()
@@ -304,20 +327,17 @@ func build_scenery() -> void:
 	tree_mix = {"palm":0.85,"broadleaf":0.15}
 	build_forest(rng,140)
 
-# The race weekend on the open lots between the resorts: stands outside the bends and in pairs
-# down the straights, fans on open ground outside the slower bends and along the walls into every
-# bend, and tents, team buildings and car parks beside the lap and inside it. None of it stands
-# on a resort's ground.
+# Temporary spectator areas in the race zones.
 const Dressing := preload("res://src/tracks/dressing.gd")
 const STAND_RED := Color("#c8102e")
 const STAND_GOLD := Color("#d4a017")
-var crowd_ground: Array = []
+
 func build_dressing() -> void:
 	gather_boxes(self)
 	var dressing := Dressing.new(self)
 	dressing.mark_taken()
 	var k := 0
-	for i in [0, 2, 4, 6, 8, 11, 13, 16]:
+	for i in [0, 2, 4, 6, 8, 13, 16]:
 		var bend: Vector2 = bends[i]
 		var side := outside_of(bend)
 		var s := bend.x-48.0
@@ -328,7 +348,7 @@ func build_dressing() -> void:
 				k += 1
 			s += 36.0
 	# Occasional stands down the long straights where open lots allow.
-	for i in [4, 11, 15]:
+	for i in [15]:
 		var to: float = bends[i+1].x-140.0 if i+1<bends.size() else length_m-400.0
 		var s: float = bends[i].y+120.0
 		while s<to:
@@ -344,13 +364,8 @@ func build_dressing() -> void:
 	dressing.mark_taken()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2024
-	# Fans on the open lots outside key sweeping bends, on the first 160 m of each at most.
-	for i in [2, 5, 7, 9, 14]:
-		var bend: Vector2 = bends[i]
-		var slope := dressing.hillside_crowd(bend.x-50.0,minf(bend.y+15.0,bend.x+110.0),outside_of(bend),rng,lot_open)
-		if not slope.is_empty(): crowd_ground.append(slope)
-	# Crowds along both walls on the way into each heavy braking zone.
-	for i in BRAKING:
+	# Ticketed viewing at Koval and the Sphere, not on open service lots.
+	for i in [0,4,6,8]:
 		var from := bends[i].x-140.0
 		if i>0: from = maxf(bends[i-1].y+20.0,from)
 		if bends[i].x-from<=50.0: continue
@@ -367,13 +382,16 @@ func lot_open(location: Vector3) -> bool:
 	return not in_building(flat(location),6.0)
 
 var sphere_material: ShaderMaterial
+var balloon_material: ShaderMaterial
 
 func set_night(value: bool) -> void:
 	super.set_night(value)
+	if balloon_material!=null: balloon_material.set_shader_parameter("night",value)
 	if sphere_material!=null: sphere_material.set_shader_parameter("night",value)
 
 func set_wet(value: bool) -> void:
 	super.set_wet(value)
+	if balloon_material!=null: balloon_material.set_shader_parameter("wet",value)
 	if sphere_material!=null: sphere_material.set_shader_parameter("wet",value)
 
 # The Sphere: a ball of LED panels 157 m across, set into the ground so that it stands 112 m
@@ -406,7 +424,7 @@ func build_sphere() -> void:
 # meeting at the second platform, a tapering shaft to the top and a mast. It is lit gold at night.
 func build_eiffel_tower() -> void:
 	var at := forest_floor(plan_point(EIFFEL_AT))
-	var look := night_material(Color("#6e5a44"),Color("#ffb347"))
+	var look := night_material(Color("#6e5a44"),Color("#ffca69"))
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	# Corner offsets and heights of the legs' joints: the base, the first platform, the second
 	# and the top.
@@ -433,15 +451,72 @@ func build_balloon() -> void:
 	var ball := SphereMesh.new()
 	ball.radius = 12.5
 	ball.height = 27.0
+	ball.radial_segments = 32
+	ball.rings = 16
 	var item := MeshInstance3D.new()
 	item.name = "ParisBalloon"
 	item.mesh = ball
-	item.material_override = night_material(Color("#2f5aa8"),Color("#e85a7a"))
+	balloon_material = ShaderMaterial.new()
+	balloon_material.shader = preload("res://src/tracks/vegas_balloon.gdshader")
+	balloon_material.set_shader_parameter("night",night)
+	balloon_material.set_shader_parameter("wet",wet)
+	item.material_override = balloon_material
 	item.position = at+Vector3.UP*32.0
 	add_child(item)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	scenery.add_box(Vector3(5,18,5),Transform3D(Basis.IDENTITY,at+Vector3.UP*9.0),material(Color("#d9cdb6")),shade,true)
 	scenery.add_box(Vector3(9,3,9),Transform3D(Basis.IDENTITY,at+Vector3.UP*18.5),material(Color("#b8343f")),shade,false)
+
+# The 2026 race saw an enclosed blue shell, before the hotel opened.
+# Loft the body, waist, shoulders and neck over the former Mirage frontage.
+func build_guitar() -> void:
+	# Align the shell with the axis of the mapped construction podium.
+	# Its centre is offset towards the rear, leaving the Strip entrance clear.
+	var base := forest_floor(plan_point(Vector2(-1634,-275)))
+	var along := (plan_point(Vector2(-1593,-326))-plan_point(Vector2(-1666,-263))).normalized()
+	var across_strip := along.cross(Vector3.UP)
+	var footprint := PackedVector2Array()
+	for corner: Vector2 in [Vector2(-1,-1),Vector2(1,-1),Vector2(1,1),Vector2(-1,1)]:
+		footprint.append(flat(base+along*corner.x*65+across_strip*corner.y*16))
+	building_outlines.append(footprint)
+	var bounds := Rect2(footprint[0],Vector2.ZERO)
+	for p in footprint: bounds = bounds.expand(p)
+	building_rects.append(bounds)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var last: Array[Vector3] = []
+	const Skin := preload("res://src/tracks/covered_tribune.gd")
+	for section: Vector3 in [Vector3(0,43,14),Vector3(19,55,16),Vector3(52,59,16),
+			Vector3(86,42,16),Vector3(110,50,15),Vector3(127,39,14),
+			Vector3(135,11,9),Vector3(184,9,8),Vector3(187,14,8),Vector3(201,13,8)]:
+		var ring: Array[Vector3] = []
+		for corner: Vector2 in [Vector2(-1,-1),Vector2(1,-1),Vector2(1,1),Vector2(-1,1)]:
+			ring.append(base+Vector3.UP*section.x+along*section.y*corner.x+across_strip*section.z*corner.y)
+		if not last.is_empty():
+			for k in 4:
+				var j := (k+1)%4
+				var tint := Color("#4985aa") if k%2==0 else Color("#9aabb5")
+				Skin.panel(st,last[k],last[j],ring[j],ring[k],tint)
+				if k%2==0:
+					var lip := across_strip*(-1.0 if k==0 else 1.0)*0.24
+					for f: float in [0.02,0.41,0.47,0.53,0.59,0.98]:
+						var a := last[k].lerp(last[j],f)+lip
+						var b := ring[k].lerp(ring[j],f)+lip
+						Skin.panel(st,a,b,b+along*0.7,a+along*0.7,Color("#e0e7ed"))
+		last = ring
+	Skin.panel(st,last[0],last[1],last[2],last[3],Color("#96a6b9"))
+	var item := MeshInstance3D.new()
+	item.name = "GuitarTower"
+	item.mesh = st.commit()
+	var shell := StandardMaterial3D.new()
+	shell.vertex_color_use_as_albedo = true
+	shell.vertex_color_is_srgb = true
+	shell.cull_mode = BaseMaterial3D.CULL_DISABLED
+	shell.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	shell.albedo_color = Color("#8294af")
+	item.material_override = shell
+	item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	scenery.add_child(item)
 
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
@@ -452,13 +527,13 @@ func build_landmarks() -> void:
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var flat_sh := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# 1. Grand Prix Plaza / F1 Pit Building neon roofline & Race Control tower.
-	for k in range(3):
-		var s := LINE-125.0+k*44.0
-		var mid := road(s,-22.5)
+	for k in range(6):
+		var s := LINE-110.0+k*44.0
+		var mid := road(s,-26.6)
 		var b := Basis(Vector3.UP,atan2(-direction(s).x,-direction(s).z))
 		var foot := forest_floor(mid)
-		scenery.add_box(Vector3(1.2,0.45,42.0),Transform3D(b,foot+Vector3.UP*6.1),neon_red,flat_sh,false)
-		scenery.add_box(Vector3(0.9,0.28,40.0),Transform3D(b,foot+Vector3.UP*5.6),neon_gold,flat_sh,false)
+		scenery.add_box(Vector3(1.2,0.85,44.0),Transform3D(b,foot+Vector3.UP*15.9),neon_red,flat_sh,false)
+		scenery.add_box(Vector3(0.9,0.4,44.0),Transform3D(b,foot+Vector3.UP*10.8),neon_gold,flat_sh,false)
 	var ts := bends[0].x-42.0
 	var tf := forest_floor(road(ts,-28.0))
 	if clear_of_road(tf,20.0):
@@ -484,10 +559,10 @@ func build_landmarks() -> void:
 		var u := (float(j)/24.0-0.5)*2.0
 		var z_off := u*(lake_l*0.42)
 		var arc := 1.0-u*u
-		var h := 14.0+34.0*arc+8.0*absf(sin(float(j)*1.35))
+		var h := 5.0+22.0*arc+6.0*absf(sin(float(j)*1.35))
 		var x_off := -10.0+12.0*sin(u*PI)
 		var pos := lake_at+strip_right*x_off+strip_ahead*z_off+Vector3.UP*(h*0.5+0.35)
-		scenery.add_box(Vector3(1.15,h,1.15),Transform3D(lake_basis,pos),neon_cyan,flat_sh,false)
+		scenery.add_box(Vector3(0.65,h,0.65),Transform3D(lake_basis,pos),neon_cyan,flat_sh,false)
 		if j%3==0:
 			var sub_h := h*0.55
 			scenery.add_box(Vector3(0.85,sub_h,0.85),Transform3D(lake_basis,lake_at+strip_right*(x_off+14.0)+strip_ahead*z_off+Vector3.UP*(sub_h*0.5+0.35)),neon_gold,flat_sh,false)
@@ -501,8 +576,8 @@ func build_landmarks() -> void:
 	building_rects.append(lake_rect)
 	# 3. High Roller: 167 m illuminated observation wheel rising behind the LINQ / Koval Lane.
 	var wheel_at := forest_floor(plan_point(HIGH_ROLLER_AT))
-	var wheel_r := 74.0
-	var hub_y := 92.0
+	var wheel_r := 77.0
+	var hub_y := 88.0
 	var hub := wheel_at+Vector3.UP*hub_y
 	var wheel_yaw := Basis(Vector3.UP,0.72)
 	# Four angled A-frame steel legs supporting the central axle.
@@ -516,8 +591,8 @@ func build_landmarks() -> void:
 			var leg_b := Basis(side_v,up_v,side_v.cross(up_v))
 			scenery.add_box(Vector3(3.2,foot.distance_to(top),3.2),Transform3D(leg_b,(foot+top)*0.5),paint,shade,true,Color("#c8ccd2"))
 	scenery.add_box(Vector3(7.0,7.0,18.0),Transform3D(wheel_yaw,hub),neon_gold,flat_sh,false)
-	# 16-segment illuminated neon rim, spokes, and passenger cabins.
-	const WHEEL_SEGS := 16
+	# 28-segment illuminated neon rim, spokes, and passenger cabins.
+	const WHEEL_SEGS := 28
 	var chord := 2.0*wheel_r*sin(PI/WHEEL_SEGS)+1.2
 	for k in range(WHEEL_SEGS):
 		var a0 := TAU*k/WHEEL_SEGS
@@ -525,11 +600,11 @@ func build_landmarks() -> void:
 		var am := (a0+a1)*0.5
 		var rim_pos := hub+wheel_yaw*Vector3(cos(am)*wheel_r,sin(am)*wheel_r,0.0)
 		var rim_b := wheel_yaw*Basis(Vector3.BACK,am)
-		var rim_mat := neon_cyan if k%3==0 else (neon_red if k%3==1 else neon_gold)
+		var rim_mat := neon_cyan
 		scenery.add_box(Vector3(3.2,chord,4.2),Transform3D(rim_b,rim_pos),rim_mat,flat_sh,false)
 		# Passenger pod on outer rim.
 		var pod_pos := hub+wheel_yaw*Vector3(cos(a0)*(wheel_r+4.2),sin(a0)*(wheel_r+4.2),0.0)
-		scenery.add_box(Vector3(5.0,4.8,5.6),Transform3D(wheel_yaw,pod_pos),neon_gold if k%2==0 else neon_cyan,flat_sh,false)
+		scenery.add_box(Vector3(5.0,4.8,5.6),Transform3D(wheel_yaw,pod_pos),neon_cyan,flat_sh,false)
 		# Radial spoke (every other segment to stay lean).
 		if k%2==0:
 			var spoke_pos := hub+wheel_yaw*Vector3(cos(a0)*wheel_r*0.5,sin(a0)*wheel_r*0.5,0.0)
@@ -539,9 +614,9 @@ func build_landmarks() -> void:
 	building_rects.append(wheel_rect)
 	# 4. Illuminated neon overhead pedestrian/sponsor bridges across the Strip and Koval Lane.
 	for site: Array in [
-		[bends[4].y+280.0,neon_red],
-		[bends[11].y+380.0,neon_cyan],
-		[bends[13].x-340.0,neon_gold]
+		[bends[4].x-490.0,neon_red],
+		[bends[11].y+85.0,neon_cyan],
+		[bends[13].x-110.0,neon_gold]
 	]:
 		var bs: float = site[0]
 		var trim_mat: StandardMaterial3D = site[1]
