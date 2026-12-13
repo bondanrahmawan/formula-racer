@@ -153,8 +153,8 @@ func build_layout() -> void:
 
 func _init() -> void:
 	# Pale paving and dust between the city's blocks, with Baku's white-and-red street kerbs.
-	grass_color = Color("#9a927c")
-	verge_color = Color("#a19983")
+	grass_color = Color("#898782")
+	verge_color = Color("#797b79")
 	curb_light = Color("#f2f0ea")
 	curb_dark = Color("#d4262c")
 	hillside_grade = 0.0
@@ -401,6 +401,26 @@ func has_outside_runoff(s: float) -> bool:
 func runoff_paved_at(_s: float) -> bool:
 	return true
 
+# Retained avenue markings share the existing chalk surfaces by road sector.
+func build_road() -> void:
+	var chalk := Color("#f2f0d8")
+	for stretch: Vector2 in [Vector2(298,494),Vector2(640,1380),Vector2(1800,1950),
+			Vector2(2130,2370),Vector2(2900,3150),Vector2(5080,5600)]:
+		for s in range(int(stretch.x),int(stretch.y),14):
+			for lane: float in [-2.15,2.15]:
+				ribbon(s,s+3,lane-0.065,lane+0.065,0.025,chalk)
+	# Faded crossing bars at the intersections on either end of the long avenue.
+	for s in [610,1400]:
+		for i in range(-6,6):
+			ribbon(s,s+3.2,i+0.28,i+0.72,0.026,chalk)
+	# FIA 2026 competition notes, section 26.
+	var apex := roundi((bends[14].x+bends[14].y)*0.25)*2
+	for s in range(apex-8,apex+8,2):
+		ribbon(s,s+2,-HALF+0.18,-HALF+0.38,0.022,chalk)
+	for s in range(4064,4104,2):
+		ribbon(s,s+2,HALF+1.15,HALF+1.36,0.025,APRON_BLUE)
+	super.build_road()
+
 # Azerbaijan-accented blue, red and green painted run-off aprons at heavy braking corners.
 const APRON_BLUE := Color("#0098d4")
 const APRON_RED := Color("#c8322b")
@@ -419,6 +439,18 @@ func tree_excluded(s: float,side: float) -> bool:
 func on_land(location: Vector3) -> bool:
 	return not in_sea(Vector2(location.x,location.z))
 
+# Paved quayside, a planted strip along the boulevard, then city paving.
+func hill_colours(vertices: PackedVector3Array, _normals: PackedVector3Array) -> PackedColorArray:
+	var tints := PackedColorArray()
+	for point in vertices:
+		var at := flat(point)
+		var shore := shore_distance_near(at)
+		var park := smoothstep(10,28,shore)*(1.0-smoothstep(60,80,shore))
+		var tint := Color("#eeece9").lerp(Color("#88b26c"),park)
+		if Rect2(-150,-140,140,280).has_point(at/plan_scale): tint = Color("#aaaeb4")
+		tints.append(tint)
+	return tints
+
 func on_dry_ground(location: Vector3) -> bool:
 	return on_land(location)
 
@@ -427,6 +459,8 @@ func in_old_city(at: Vector2) -> bool:
 
 func tree_allowed(location: Vector3) -> bool:
 	var at := Vector2(location.x,location.z)
+	var plan := at/plan_scale
+	if Rect2(-173,-65,173,148).has_point(plan) or Rect2(-266,1405,166,134).has_point(plan): return false
 	return on_land(location) and not in_old_city(at) and not in_taken_ground(at) and not in_building(at,4.0) and not Dressing.in_crowd(crowd_ground,at)
 
 # Which part of the city a town block may stand in: the Old City inside its walls, or the rest of
@@ -448,6 +482,83 @@ func in_taken_ground(at: Vector2) -> bool:
 func build_barriers() -> void:
 	pass
 
+# The generic 20 m cutback is for permanent circuits. Restore the street
+# frontages behind the fence, retaining space at the pits and escape roads.
+func _append_road_band(run: PackedVector2Array, gap: float) -> void:
+	if gap==BUILDING_GAP and not run.is_empty():
+		var p := run[run.size()/2]/plan_scale
+		if Rect2(-320,1340,250,300).has_point(p):
+			gap = WALL+3.0
+		elif p.y>0 and p.y<1320 and p.x<-60:
+			gap = 17.5
+	super._append_road_band(run,gap)
+
+# Bake the shopfronts and cornices into the mapped building's own 160 m cell.
+func add_building(surfaces: Dictionary, outline: PackedVector2Array, height: float, underside: float, colour: Color, number: int) -> void:
+	# The inner houses must stay behind the masonry once the street is widened.
+	if number==68:
+		for part in Geometry2D.intersect_polygons(outline,old_city_core):
+			super.add_building(surfaces,part,height,underside,colour,number)
+		return
+	# Low temporary paddock units in Azadliq Square, between Government
+	# House and pit lane. Preserve the gaps between their mapped footprints.
+	if number in [187,192,193,198,200,201,209,220]:
+		super.add_building(surfaces,outline,7.1,0,Color("#ced4d4"),number)
+		return
+	if number==9:
+		super.add_building(surfaces,outline,9.6,0,Color("#476071"),number)
+		add_canopy(surfaces,outline,9.6,0.6,Color("#e9eced"))
+		return
+	var hotel := number==1 # Four Seasons, a stone facade on the waterfront.
+	var glass := colour==FACADES[2] and not hotel
+	var tint := Color("#e2cba7") if hotel else colour
+	if glass:
+		tint = Color("#416679").lerp(Color("#75919a"),fposmod(number*0.618,1.0))
+	else:
+		tint = tint.lerp(Color("#b19169"),fposmod(number*0.618,1.0)*0.4)
+	var count := building_outlines.size()
+	super.add_building(surfaces,outline,height,underside,tint,number)
+	if building_outlines.size()==count or height<8 or underside>0: return
+	var centre := building_rects[-1].get_center()
+	if clear_of_road(Vector3(centre.x,0,centre.y),110+building_rects[-1].size.length()*0.5): return
+	var key := Vector2i(floori(outline[0].x/BUILDING_CELL),floori(outline[0].y/BUILDING_CELL))
+	var surface: SurfaceTool = surfaces[key]
+	var ground := ground_under(outline)
+	var top := ground.y+height
+	for k in outline.size():
+		var a := outline[k]
+		var b := outline[(k+1)%outline.size()]
+		if a.distance_squared_to(b)<49: continue
+		var n := Vector3(b.y-a.y,0,a.x-b.x).normalized()
+		var p := Vector3(a.x,0,a.y)
+		var q := Vector3(b.x,0,b.y)
+		# A circle tangent to the facade only reaches streets in front of it.
+		# Leave rear courtyards in the original facade mesh without shop trim.
+		var reach := 43.0
+		var gap := sqrt(reach*reach+a.distance_squared_to(b)*0.25)
+		if clear_of_road((p+q)*0.5+n*reach,gap): continue
+		var trim := Color("#adc0c4") if glass else tint.lightened(0.32)
+		facade_strip(surface,p,q,n,top-0.74,top+0.08,trim,0.24)
+		facade_strip(surface,p,q,n,ground.x+0.5,ground.x+3.25,tint.darkened(0.52),0.06)
+		facade_strip(surface,p,q,n,ground.x+3.25,ground.x+3.82,trim,0.3)
+		if not glass:
+			# Stone belt courses and corner pilasters on the boulevard blocks.
+			facade_strip(surface,p,p.move_toward(q,0.9),n,ground.x,top-0.7,trim,0.18)
+			for floor_index in range(2,mini(7,floori(height/3.6))):
+				var sill := ground.x+3.6*floor_index
+				facade_strip(surface,p,q,n,sill-0.18,sill+0.12,trim,0.15)
+			for j in range(0,ceili(a.distance_to(b)),5):
+				var pier := p.move_toward(q,j)
+				facade_strip(surface,pier,pier.move_toward(q,0.72),n,ground.x+0.4,ground.x+3.3,tint,0.12)
+
+func facade_strip(surface: SurfaceTool, a: Vector3, b: Vector3, normal: Vector3, low: float, high: float, tint: Color, depth: float) -> void:
+	surface.set_color(tint)
+	surface.set_normal(normal)
+	surface.set_uv(Vector2(0,-10))
+	var corners := [a+Vector3.UP*high,b+Vector3.UP*high,b+Vector3.UP*low,a+Vector3.UP*low]
+	for i in [0,2,1,0,3,2]:
+		surface.add_vertex(corners[i]+normal*depth)
+
 func build_scenery() -> void:
 	build_start_bridge("B A K U")
 	build_corner_boards(BENDS,BRAKING)
@@ -458,14 +569,17 @@ func build_scenery() -> void:
 	build_city_walls()
 	build_maiden_tower()
 	build_flame_towers()
-	build_buildings(Map.FOOTPRINTS,FACADES)
+	var blocks := Map.FOOTPRINTS.duplicate()
+	var house := []
+	for point: Vector2 in GOVERNMENT_HOUSE: house.append_array([point.x,point.y])
+	blocks.append([36.0,0.0,0,house])
+	build_buildings(blocks,FACADES)
 	taken_ground.append_array(building_rects)
 	build_landmarks()
 	# Pit garages on the left of the start straight and the main grandstand on the right.
 	build_pit_garages(Color("#00a3e0"))
-	for section in range(5):
-		grandstand(LINE-110+section*29,18,27.5,6,Color("#00a3e0"),true)
-	crowd_spots.append(road(LINE-15,26)+Vector3.UP*3.0)
+	var absheron := preload("res://src/tracks/covered_tribune.gd").new(STAND_BLUE)
+	absheron.build(self,"Absheron",LINE-132,LINE+60,19.5,17,5,Color("#26668c"),3.0)
 	# Stands outside Turns 1, 3, 15 and 16 where there is room.
 	for bend_index in [0, 2, 14, 15]:
 		var corner: Vector2 = bends[bend_index]
@@ -492,6 +606,20 @@ func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var flat_shade := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Static unlit poles on the wide approaches only, clear of the braking boards.
+	for stretch: Vector2 in [Vector2(686,1250),Vector2(5080,5480)]:
+		for s in range(int(stretch.x),int(stretch.y),44):
+			var right := across(s)
+			var basis := Basis(right,Vector3.UP,right.cross(Vector3.UP))
+			for side: float in [-1,1]:
+				var base := verge_floor(s,side*13.5)
+				if in_building(flat(base),1.5) or not clear_of_road(base,12.5) or in_pits(base,2): continue
+				scenery.add_box(Vector3(0.18,8.7,0.18),Transform3D(basis,base+Vector3.UP*4.25),paint,flat_shade,false,Color("#454b4e"))
+				# Share the pole's box batch and visibility instead of opening a
+				# second batch for a single smaller fitting on every street cell.
+				var arm := basis*Basis.from_scale(Vector3(1.8,0.2,0.38))
+				var pose := Transform3D(arm,base+Vector3.UP*8.6-right*side*0.8)
+				scenery.add(scenery.unit_box,pose,paint,flat_shade,Color("#bfc2bb"),0.0,0.0)
 	# Race Control / Timing tower on the pit-lane side of Azadliq Square.
 	var ts := LINE+42.0
 	var tf := forest_floor(road(ts,-34.0))
@@ -570,7 +698,7 @@ func build_dressing() -> void:
 	var dressing := Dressing.new(self)
 	dressing.mark_taken()
 	var k := 0
-	for i in range(bends.size()):
+	for i in [0,1,2,3,4,6,14,15,16,17,18,19]:
 		var bend: Vector2 = bends[i]
 		var side := outside_of(bend)
 		var s := bend.x-60.0
@@ -580,8 +708,8 @@ func build_dressing() -> void:
 				dressing.claim(dressing.frame(s,side*34.5),Vector2(5.0,14.0))
 				k += 1
 			s += 30.0
-	# A pair of stands about every 400 m down the long straights, on whichever side has room.
-	for i in range(bends.size()):
+	# Keep temporary seating on the public boulevards, off the castle climb.
+	for i in [1,5,18,19]:
 		var from: float = bends[i].y+80.0
 		var to: float = bends[i+1].x-120.0 if i+1<bends.size() else length_m-400.0
 		var s := from
@@ -601,12 +729,13 @@ func build_dressing() -> void:
 	rng.seed = 2017
 	# Fans on the open ground outside the slower bends, on the first 200 m of each at most.
 	for i in range(bends.size()):
-		if BRAKING.has(i): continue
+		if BRAKING.has(i) or i in [7,8,9,10,11]: continue
 		var bend: Vector2 = bends[i]
 		var slope := dressing.hillside_crowd(bend.x-60.0,minf(bend.y+20.0,bend.x+140.0),outside_of(bend),rng,tree_allowed)
 		if not slope.is_empty(): crowd_ground.append(slope)
 	# Crowds along both walls on the way into every bend.
 	for i in range(bends.size()):
+		if i in [7,8,9,10,11]: continue
 		var from := bends[i].x-150.0
 		if i>0: from = maxf(bends[i-1].y+20.0,from)
 		if bends[i].x-from<=50.0: continue
@@ -656,7 +785,7 @@ func build_sea() -> void:
 	for point in sea_outline: box = box.expand(point)
 	# Over the shallows beyond the ground the horizon falls to the same level (hill_track.gd build_skirt).
 	box = box.intersection(ground.grow(SEA_REACH))
-	const CELL := 16.0
+	const CELL := 24.0
 	for row in range(ceili(box.size.y/CELL)):
 		for column in range(ceili(box.size.x/CELL)):
 			var corner := box.position+Vector2(column,row)*CELL
@@ -668,28 +797,9 @@ func build_sea() -> void:
 	var water := MeshInstance3D.new()
 	water.name = "Caspian"
 	water.mesh = surface.commit()
-	water.material_override = water_material(Color("#3d6e80"))
+	water.material_override = water_material(Color("#246878"))
+	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(water)
-
-# A footprint raised as straight walls under a flat roof.
-func extrude(outline: PackedVector2Array, base: float, height: float, color: Color) -> MeshInstance3D:
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	surface.set_material(material(color))
-	for k in range(outline.size()):
-		var a := outline[k]
-		var b := outline[(k+1)%outline.size()]
-		var low_a := Vector3(a.x,base,a.y)
-		var low_b := Vector3(b.x,base,b.y)
-		for v in [low_a,low_b,low_a+Vector3.UP*height,low_b,low_b+Vector3.UP*height,low_a+Vector3.UP*height]:
-			surface.add_vertex(v)
-	for index in Geometry2D.triangulate_polygon(outline):
-		surface.add_vertex(Vector3(outline[index].x,base+height,outline[index].y))
-	surface.generate_normals()
-	var item := MeshInstance3D.new()
-	item.mesh = surface.commit()
-	add_child(item)
-	return item
 
 func outline_bounds(outline: PackedVector2Array) -> Rect2:
 	var bounds := Rect2(outline[0],Vector2.ZERO)
@@ -710,26 +820,52 @@ func ground_under(outline: PackedVector2Array) -> Vector2:
 func build_government_house() -> void:
 	var outline := world_outline(GOVERNMENT_HOUSE)
 	var ground := ground_under(outline)
-	var house := extrude(outline,ground.x-0.6,ground.y-ground.x+36.6,Color("#d8c9a6"))
-	house.name = "GovernmentHouse"
 	var bounds := outline_bounds(outline)
-	var centre := bounds.get_center()
-	var tower := block(Vector3(16,14,16),Vector3(centre.x,ground.y+43.0,centre.y),Color("#cdbd98"))
-	tower.name = "GovernmentHouseTower"
+	# The taller centre is supported by the rear wing, not over the courtyard.
+	var stone := material(Color.WHITE)
+	var flat_sh := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for plan: Vector2 in [Vector2(-155,10),Vector2(-109,-30),Vector2(-109,52)]:
+		var point := Vector3(plan.x*plan_scale,ground.y+36,plan.y*plan_scale)
+		var rise := 13.0 if plan.x==-155 else 5.0
+		scenery.add_box(Vector3(15,rise+0.5,18),Transform3D(Basis.IDENTITY,point+Vector3.UP*(rise*0.5-0.25)),stone,flat_sh,false,Color("#c9b591"))
+		scenery.add_box(Vector3(16,1,19),Transform3D(Basis.IDENTITY,point+Vector3.UP*rise),stone,flat_sh,false,Color("#eee0c4"))
+		for j in range(-2,3):
+			scenery.add_box(Vector3(0.25,rise*0.72,1.8),Transform3D(Basis.IDENTITY,point+Vector3(7.5,rise*0.47,j*3.2)),stone,flat_sh,false,Color("#645942"))
 	taken_ground.append(bounds.grow(4.0))
 
 # The Old City's walls, about 9 m high with towers every 40 m or so, along the mapped edge of the
 # walled city where it comes near the road; never on the road or within reach of it.
 const CITY_WALL_HEIGHT := 9.0
 const CITY_WALL_REACH := 120.0
+
+# Fit the old masonry around the game's widened castle passage. Move shared
+# endpoints together so the corner does not disappear where the survey crosses
+# the game's fence line.
+func castle_edge(point: Vector2) -> Vector2:
+	if not Rect2(-210,1410,115,160).has_point(point/plan_scale): return point
+	var nearest := Vector2.ZERO
+	var distance := INF
+	for j in range(1280,1430):
+		var candidate := Geometry2D.get_closest_point_to_segment(point,flat(centres[j]),flat(centres[j+1]))
+		var d := point.distance_squared_to(candidate)
+		if d<distance:
+			distance = d
+			nearest = candidate
+	if distance>=15*15: return point
+	var away := (point-nearest).normalized()
+	if away.dot(Vector2(1,1))<0: away = -away
+	return nearest+away*15
+
 func build_city_walls() -> void:
-	var stone := material(Color("#cfb488"))
+	var stone := material(Color.WHITE)
+	var flat_sh := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var since_tower := 0.0
 	for k in range(old_city.size()):
-		var a := old_city[k]
-		var b := old_city[(k+1)%old_city.size()]
+		var a := castle_edge(old_city[k])
+		var b := castle_edge(old_city[(k+1)%old_city.size()])
 		var length := a.distance_to(b)
+		if length<0.1: continue
 		var pieces := maxi(1,ceili(length/6.0))
 		for p in range(pieces):
 			var from := a.lerp(b,float(p)/pieces)
@@ -737,16 +873,23 @@ func build_city_walls() -> void:
 			var middle := (from+to)*0.5
 			var foot := forest_floor(Vector3(middle.x,0,middle.y))
 			since_tower += from.distance_to(to)
-			if clear_of_road(foot,CITY_WALL_REACH) or not clear_of_road(foot,half_width+6.0): continue
+			if clear_of_road(foot,CITY_WALL_REACH) or not clear_of_road(foot,13.0): continue
 			var turn := Basis(Vector3.UP,atan2(-(to.x-from.x),-(to.y-from.y)))
 			var size := Vector3(3.0,CITY_WALL_HEIGHT+2.0,from.distance_to(to)+0.4)
-			scenery.add_box(size,Transform3D(turn,foot+Vector3.UP*(CITY_WALL_HEIGHT*0.5-1.0)),stone,shade,true)
+			var tint := Color("#b69770").lerp(Color("#dfc49a"),0.5+0.32*sin(k*4.0+p))
+			scenery.add_box(size,Transform3D(turn,foot+Vector3.UP*(CITY_WALL_HEIGHT*0.5-1.0)),stone,shade,true,tint)
+			scenery.add_box(Vector3(3.25,1.8,size.z),Transform3D(turn,foot+Vector3.UP*0.55),stone,flat_sh,false,tint.darkened(0.24))
 			# Battlements along the top.
-			scenery.add_box(Vector3(3.2,0.9,1.6),Transform3D(turn,foot+Vector3.UP*(CITY_WALL_HEIGHT+0.45)),stone,shade,false)
-			if since_tower>=40.0:
+			var merlons := maxi(1,roundi(size.z/2.6))
+			for j in merlons:
+				var at := foot+turn.z*((j+0.5)/merlons-0.5)*size.z
+				scenery.add_box(Vector3(3.0,1.05,1.25),Transform3D(turn,at+Vector3.UP*(CITY_WALL_HEIGHT+0.5)),stone,flat_sh,false,tint.lightened(0.1))
+			if since_tower>=40.0 and clear_of_road(foot,15.6):
 				since_tower = 0.0
 				for spin: float in [0.0,PI*0.25]:
-					scenery.add_box(Vector3(7.0,CITY_WALL_HEIGHT+5.0,7.0),Transform3D(turn*Basis(Vector3.UP,spin),foot+Vector3.UP*(CITY_WALL_HEIGHT*0.5+1.5)),stone,shade,true)
+					var frame := turn*Basis(Vector3.UP,spin)
+					scenery.add_box(Vector3(7.0,CITY_WALL_HEIGHT+5.0,7.0),Transform3D(frame,foot+Vector3.UP*(CITY_WALL_HEIGHT*0.5+1.5)),stone,shade,true,tint)
+					scenery.add_box(Vector3(7.6,0.6,7.6),Transform3D(frame,foot+Vector3.UP*12.55),stone,flat_sh,false,tint.lightened(0.16))
 
 # The Old City's mapped edge shrunk by the walls' depth and a lane inside them: its houses keep
 # within it.
@@ -760,7 +903,7 @@ func shrink_old_city() -> void:
 func build_maiden_tower() -> void:
 	var outline := world_outline(MAIDEN_TOWER)
 	var bounds := outline_bounds(outline)
-	var centre := bounds.get_center()
+	var centre := Vector2(133.5,1549.8)*plan_scale
 	var foot := forest_floor(Vector3(centre.x,0,centre.y))
 	var keep := MeshInstance3D.new()
 	keep.name = "MaidenTower"
@@ -774,7 +917,7 @@ func build_maiden_tower() -> void:
 	keep.position = foot+Vector3.UP*14.25
 	add_child(keep)
 	# The buttress juts from the keep's east side.
-	var east := Vector3(-north.y,0,north.x)
+	var east := Vector3(12.1,0,-14.5).normalized()
 	var buttress := block(Vector3(7,27.5,10),foot+Vector3.UP*12.75+east*9.0,Color("#c2a476"))
 	buttress.basis = Basis(Vector3.UP,atan2(east.x,east.z))
 	buttress.name = "MaidenTowerButtress"
@@ -804,7 +947,7 @@ func build_flame_towers() -> void:
 # A flame-shaped tower height metres tall above a sunk foot: an oval plan, widest a little above
 # the ground, narrowing ever faster to a point that leans to one side.
 const FLAME_RADIUS := 24.0
-const FLAME_SIDES := 20
+const FLAME_SIDES := 16
 const FLAME_LEVELS := 14
 func flame_mesh(height: float) -> ArrayMesh:
 	var surface := SurfaceTool.new()
@@ -818,7 +961,8 @@ func flame_mesh(height: float) -> ArrayMesh:
 		var ring := PackedVector3Array()
 		for k in range(FLAME_SIDES):
 			var angle := TAU*k/FLAME_SIDES
-			ring.append(Vector3(cos(angle)*radius*0.62+lean,f*total,sin(angle)*radius))
+			# Continue the base through the sloping horizon skirt below the DEM.
+			ring.append(Vector3(cos(angle)*radius*0.62+lean,-90.0 if level==0 else f*total,sin(angle)*radius))
 		rings.append(ring)
 	for level in range(FLAME_LEVELS):
 		for k in range(FLAME_SIDES):

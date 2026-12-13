@@ -121,14 +121,29 @@ func _init() -> void:
 	fill_grade = 0.2
 	embankment_width = 30.0
 	embankment_most = 48.0
-	upland_rise = 0.0
-	upland_reach = Vector2(60.0,240.0)
+	# Round out the transition from the graded verge to the surveyed slopes.
+	upland_rise = 5.0
+	upland_reach = Vector2(86.0,135.0)
 	upland_seed = 1986
 	# Dry Hungarian summer grass and red-and-white kerbs.
 	grass_color = Color("#929054")
 	verge_color = Color("#878e51")
 	curb_light = Color("#f0ece2")
 	curb_dark = Color("#c4332b")
+
+# Keep the valley bottom green and let the exposed higher ground dry out.
+# The paddock and the spectator plaza are on opposite sides of the straight.
+func hill_colours(vertices: PackedVector3Array, normals: PackedVector3Array) -> PackedColorArray:
+	var result := PackedColorArray()
+	for i in vertices.size():
+		var point := flat(vertices[i])/plan_scale
+		var dry := smoothstep(-32,3,vertices[i].y+5*sin(point.y*0.038+point.x*0.021))
+		var tint := Color("#a5be91").lerp(Color("#fff0d6"),dry)
+		tint = tint.lerp(Color("#dfac88"),smoothstep(0.015,0.075,1.0-normals[i].y))
+		if Rect2(26,-267,52,316).has_point(point) or Rect2(-96,-230,57,267).has_point(point):
+			tint = Color("#9299b3")
+		result.append(tint)
+	return result
 
 # Run-off outside the heavy braking zones and fast sweeping bends.
 func has_outside_runoff(s: float) -> bool:
@@ -154,12 +169,31 @@ func add_building(surfaces: Dictionary, outline: PackedVector2Array, height: flo
 	# Recessed glazing behind projecting terrace edges and a light roof.
 	# Work in the mapped facade batch, including the taller control end.
 	var roof := 19.5 if number==5 else 16.0
-	super.add_building(surfaces,outline,roof,0.0,Color("#485462"),number)
-	var terrace := outline.duplicate()
-	for i in terrace.size():
-		if terrace[i].x<30: terrace[i].x -= 1.6
-	for y: float in [5.5,9.0,12.5,roof-0.1]:
-		add_canopy(surfaces,terrace,y,0.65,Color("#dddeda"))
+	super.add_building(surfaces,outline,roof,0.0,Color("#354859"),number)
+	# Graduated sunshades above the garages and the upper hospitality decks.
+	var roof_high := -INF
+	for level: Vector2 in [Vector2(5.5,2.6),Vector2(9.0,2.0),Vector2(12.5,1.4),Vector2(roof,2.8)]:
+		var terrace := outline.duplicate()
+		for i in terrace.size():
+			if terrace[i].x<30: terrace[i].x -= level.y
+		add_canopy(surfaces,terrace,level.x,0.48,Color("#d5d9db"))
+		if level.x==roof:
+			for p in terrace:
+				roof_high = maxf(roof_high,forest_floor(Vector3(p.x,0,p.y)).y)
+	# Group the photovoltaic modules into long banks on the roof slab.
+	var bounds := Rect2(outline[0],Vector2.ZERO)
+	for p in outline:
+		bounds = bounds.expand(p)
+	if bounds.size.y<12 or bounds.size.x<6: return
+	var key := Vector2i(floori(outline[0].x/BUILDING_CELL),floori(outline[0].y/BUILDING_CELL))
+	var surface: SurfaceTool = surfaces[key]
+	for bank in 2:
+		var x := bounds.position.x+0.6+3.0*bank
+		for uv: Vector2 in [Vector2.ZERO,Vector2.RIGHT,Vector2.DOWN,Vector2.RIGHT,Vector2.ONE,Vector2.DOWN]:
+			surface.set_normal(Vector3.UP)
+			surface.set_color(Color("#314258"))
+			surface.set_uv(Vector2(0,-10))
+			surface.add_vertex(Vector3(x+uv.x*2.6,roof_high+roof+0.54,lerpf(bounds.position.y+2,bounds.end.y-2,uv.y)))
 
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+260 or s>length_m-300 or in_landmark_zone(s,side)
@@ -172,7 +206,8 @@ func build_scenery() -> void:
 	build_pit_garages(Color("#444c54"))
 	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
 	var main := preload("res://src/tracks/covered_tribune.gd").new(STAND_RED)
-	main.build(self,"Hungaroring",25.0,295.0,-22.0,27.0,0.0,Color("#404852"),3.0)
+	# Raised sightline and a deep cantilever above the new single seating rake.
+	main.build(self,"Hungaroring",25.0,295.0,-20.5,28.5,0.0,Color("#303a42"),3.0,0.0,3.4)
 	const Terrace := preload("res://src/tracks/imola_terraces.gd")
 	var fans := Terrace.crowd_material()
 	# The Silver 5 survey lies 40 m to the left on the run to Turn 12.
@@ -247,25 +282,30 @@ func build_fields() -> void:
 				lane += push
 				break
 		if not clear_of_road(centre,FIELD_SIZE.length()*0.5+15.0): continue
-		var ahead := direction(s)
+		var vineyard := k%2==1
+		# Align the crop strips with the heightfield triangles. A rotated
+		# sheet cut straight across the steeper banks and floated at the ends.
+		var ahead := direction(s) if vineyard else Vector3.BACK
+		if not vineyard:
+			var grid := ((flat(centre)-hill_origin)/grid_spacing).round()
+			centre = hill_vertex(int(grid.x),int(grid.y))
 		var along := Vector3(ahead.x,0,ahead.z).normalized()
 		var across_field := Vector3(-along.z,0,along.x)
 		field_spots.append(Transform3D(Basis(across_field,Vector3.UP,along),centre))
-		if k%2==1:
+		if vineyard:
 			# A vineyard: rows of low vines across the slope.
 			for row in range(14):
 				planted_rows.append(["bush",s-60.0+row*0.4,side*(lane-36.0+row*5.4),40,3.0,1.2])
 			continue
-		var strips := int(FIELD_SIZE.y/3.0)
+		var strips := 12
 		for strip in range(strips):
-			var a := -FIELD_SIZE.y*0.5+strip*3.0
+			var a := -36.0+strip*6.0
 			var surface := rows if strip%2==0 else leaves
-			var steps := int(FIELD_SIZE.x/10.0)
-			for step in range(steps):
-				var b := -FIELD_SIZE.x*0.5+step*10.0
+			for step in 20:
+				var b := -60.0+step*6.0
 				var corners: Array[Vector3] = []
-				for p: Vector2 in [Vector2(a,b),Vector2(a,b+10.0),Vector2(a+3.0,b),Vector2(a+3.0,b+10.0)]:
-					corners.append(forest_floor(centre+across_field*p.x+along*p.y)+Vector3.UP*(0.35 if surface==rows else 0.2))
+				for p: Vector2 in [Vector2(a,b),Vector2(a+6,b),Vector2(a,b+6),Vector2(a+6,b+6)]:
+					corners.append(forest_floor(centre+Vector3(p.x,0,p.y))+Vector3.UP*0.1)
 				add_quad(surface,corners[0],corners[1],corners[2],corners[3])
 	for part: Array in [[rows,Color("#ae9140"),"SunflowerRows"],[leaves,Color("#79803c"),"SunflowerLeaves"]]:
 		var surface: SurfaceTool = part[0]
@@ -310,8 +350,14 @@ func build_dressing() -> void:
 	# The valley sides outside Turns 3, 4, 6, 12 and 13, on the first 200 m of each bend at most.
 	for i: int in [2,3,5,11,12]:
 		var bend: Vector2 = bends[i]
-		var slope := dressing.hillside_crowd(bend.x-60.0,minf(bend.y+20.0,bend.x+140.0),outside_of(bend),rng)
-		if not slope.is_empty(): crowd_ground.append(slope)
+		# Keep an access aisle through the bank and break up the continuous
+		# strip of people on the steep approach to the blind left.
+		var start := bend.x-(28.0 if i in [2,3] else 60.0)
+		var end := minf(bend.y+20.0,bend.x+140.0)
+		var aisle := start+floorf((end-start)/16.0)*8.0
+		for span: Vector2 in [Vector2(start,aisle),Vector2(aisle+8.0,end)]:
+			var slope := dressing.hillside_crowd(span.x,span.y,outside_of(bend),rng)
+			if not slope.is_empty(): crowd_ground.append(slope)
 	# The long straights have walls on both sides.
 	for straight: Array in dressing.wall_straights():
 		if straight[1]-straight[0]>600.0: dressing.wall_run(straight[0],straight[1],-straight[2])
@@ -325,6 +371,9 @@ func build_dressing() -> void:
 # Whether a tree, or a piece of the dressing, may stand at this ground point: off mapped buildings,
 # off the fields and vineyards, and off the slopes the fans stand on.
 func tree_allowed(location: Vector3) -> bool:
+	# Open sightline across the spectator bank between the straight and T2.
+	if Rect2(38,-470,59,325).has_point(flat(location)/plan_scale): return false
+	if Rect2(-100,-235,60,280).has_point(flat(location)/plan_scale): return false
 	if in_building(flat(location),4.0): return false
 	if Dressing.in_crowd(crowd_ground,flat(location)): return false
 	for spot: Transform3D in field_spots:

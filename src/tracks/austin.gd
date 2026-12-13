@@ -140,8 +140,8 @@ func _init() -> void:
 	upland_reach = Vector2(60.0,240.0)
 	upland_seed = 2012
 	# Central Texas dry prairie grass and COTA's red-and-white kerbs.
-	grass_color = Color("#918959")
-	verge_color = Color("#8b925c")
+	grass_color = Color("#96835d")
+	verge_color = Color("#828e59")
 	curb_light = Color("#f2f0e6")
 	curb_dark = Color("#c8282b")
 
@@ -171,9 +171,10 @@ func runoff_color_at(s: float) -> Color:
 	for i in [0, 2, 3, 4, 5, 10, 11, 14, 18, 19]:
 		var bend: Vector2 = bends[i]
 		if at>=bend.x-16 and at<=bend.y+12:
-			var split := (bend.x+bend.y)*0.5
-			if absf(at-split)<4.0: return APRON_WHITE
-			return APRON_BLUE if at<split else APRON_RED
+			# Broad blue field leading into the alternating Texas stripes.
+			var progress := (at-bend.x+14.0)/(bend.y-bend.x+24.0)
+			if progress<0.32: return APRON_BLUE
+			return APRON_WHITE if int((progress-0.32)*10)%2==0 else APRON_RED
 	return APRON_RED
 
 func tree_excluded(s: float,side: float) -> bool:
@@ -199,7 +200,7 @@ func build_tower() -> void:
 				break
 	tower_at = foot+Vector3.UP*38.5
 	# The red spine curls over the viewing platform and fans out towards
-	# the amphitheatre south along the local Z axis. All ribs share the box batch.
+	# the mapped amphitheatre (-338,115) along the local X axis.
 	var tb := Basis(Vector3.UP,-PI*0.5-0.22)
 	var white := Color("#edf0ee")
 	var glass := Color("#304455")
@@ -207,8 +208,12 @@ func build_tower() -> void:
 	scenery.add_box(Vector3(5,68,5),Transform3D(tb,foot+Vector3.UP*34),paint,shade,true,glass)
 	for side: float in [-1,1]:
 		scenery.add_box(Vector3(6,66,0.65),Transform3D(tb,foot+tb*Vector3(0,34,side*2.7)),paint,flat_sh,false,white)
-	for level in 15:
-		scenery.add_box(Vector3(7,0.55,7),Transform3D(tb,foot+Vector3.UP*(4+level*4.2)),paint,flat_sh,false,white)
+	# Cross bracing on the two exposed faces of the elevator shaft.
+	for level in 10:
+		for side: float in [-1,1]:
+			var angle := 0.79 if level%2==0 else -0.79
+			var brace := tb*Basis(Vector3.BACK,angle*side)
+			scenery.add_box(Vector3(9.2,0.58,0.55),Transform3D(brace,foot+tb*Vector3(0,4+level*6.4,side*3.25)),paint,flat_sh,false,white)
 	for deck: Vector3 in [Vector3(65,1.4,14),Vector3(67,2.6,13),Vector3(68.6,0.65,14)]:
 		scenery.add_box(Vector3(deck.z,deck.y,12),Transform3D(tb,foot+tb*Vector3(-2,deck.x,0)),paint,flat_sh,false,glass if deck.x==67 else white)
 	# Stage beneath the fan, with a rear wall and a dark canopy soffit.
@@ -225,14 +230,15 @@ func build_tower() -> void:
 			var height := 5.0+row*1.8
 			var centre := foot+radial.x*radius+Vector3.UP*(height*0.5-3.0)
 			scenery.add_box(Vector3(5.6,height,radius*0.115),Transform3D(radial,centre),paint,flat_sh,true,glass if row%2==0 else Color("#606872"))
-	for k in range(-5,6):
-		var z := k*0.95
+	for k in range(-4,5):
+		# Pair the eighteen tubes for readability at racing distance.
+		var z := k*1.2
 		var previous := foot+tb*Vector3(-8.7,69,z)
-		for point: Vector3 in [Vector3(-3,76.5,z),Vector3(2,76,z),Vector3(5,71,z),
-				Vector3(5,26,z),Vector3(8,18,z*1.4),Vector3(15,14,z*2),Vector3(26,13,z*2.6)]:
+		for point: Vector3 in [Vector3(-6,74,z),Vector3(-2,76.3,z),Vector3(2,75,z),Vector3(5,70,z),
+				Vector3(5,26,z*0.75),Vector3(7,19,z),Vector3(12,15,z*1.7),Vector3(18,13.6,z*2.2),Vector3(26,13.4,z*2.6)]:
 			var next := foot+tb*point
 			var axis := Basis.looking_at(next-previous,Vector3.FORWARD)
-			scenery.add_box(Vector3(0.52,0.52,previous.distance_to(next)+0.24),Transform3D(axis,(previous+next)*0.5),paint,flat_sh,false,APRON_RED)
+			scenery.add_box(Vector3(0.68,0.68,previous.distance_to(next)+0.24),Transform3D(axis,(previous+next)*0.5),paint,flat_sh,false,APRON_RED)
 			previous = next
 	landmark_zones.append(Vector3(middle-120.0,middle+120.0,inside))
 
@@ -240,6 +246,16 @@ func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var flat_sh := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# 2026 hospitality on the outside of Big Red. Step the suites up
+	# the bank behind the terrace, leaving the general admission lawn open.
+	for bay in 3:
+		var site := Vector3(60-bay*3,0,-276-bay*21)*plan_scale
+		var base := forest_floor(site)
+		var frame := Basis(Vector3.UP,0.14)
+		for part: Vector3 in [Vector3(12,10,1),Vector3(13,3,7.5),Vector3(15,0.55,9.3)]:
+			var tint := Color("#334957") if part.x==13 else Color("#ebe8dd")
+			scenery.add_box(Vector3(part.x,part.y,20),Transform3D(frame,base+Vector3.UP*part.z),paint,flat_sh,true,tint)
+		taken_ground.append(Rect2(flat(base)-Vector2(9,11),Vector2(18,22)))
 	# Pit Control Tower on the pit side (left / inside of the start straight near pit exit).
 	var ts := LINE+165.0
 	var tf := forest_floor(road(ts,pit_side*34.0))
@@ -275,6 +291,26 @@ func build_landmarks() -> void:
 		for face: float in [-1.39,1.39]:
 			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat_sh,false,stripe_c)
 
+# The first five OSM outlines are the connected blocks of the paddock.
+# Follow their clipped track-facing edges so the suites clear the pit boxes.
+func add_building(surfaces: Dictionary, outline: PackedVector2Array, height: float, underside: float, colour: Color, number: int) -> void:
+	super.add_building(surfaces,outline,height,underside,colour,number)
+	if number>5: return
+	var top := -INF
+	for p in outline:
+		top = maxf(top,forest_floor(Vector3(p.x,0,p.y)).y+height)
+	var paint := material(Color.WHITE)
+	for i in outline.size():
+		var a := outline[i]
+		var b := outline[(i+1)%outline.size()]
+		if minf(a.x,b.x)<-33 or absf(b.y-a.y)<3: continue
+		var frame := Basis(Vector3.UP,atan((b.x-a.x)/(b.y-a.y)))
+		var mid := (a+b)*0.5
+		for band: Vector3 in [Vector3(0.45,6.8,4.5),Vector3(2,0.55,4.5),Vector3(3.6,0.7,0)]:
+			var pos := Vector3(mid.x,top-band.z,mid.y)
+			var tint := Color("#314956") if band.y>1 else Color("#e5e3db")
+			scenery.add_box(Vector3(band.x,band.y,a.distance_to(b)),Transform3D(frame,pos),paint,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,tint)
+
 func build_scenery() -> void:
 	build_start_bridge("A U S T I N")
 	build_corner_boards(BENDS,BRAKING)
@@ -286,7 +322,7 @@ func build_scenery() -> void:
 	build_pit_garages(Color("#2c4f8f"))
 	# Leave the mapped Plaza buildings behind the upper deck.
 	var covered := preload("res://src/tracks/covered_tribune.gd").new(STAND_RED)
-	covered.build(self,"Main",LINE-330,LINE+35,20,21,9,STAND_RED)
+	covered.build(self,"Main",LINE-330,LINE+35,20,21,9,Color("#e1ded6"),5.5,1.85)
 	covered.build(self,"TurnFour",949,1035,42,19,8,STAND_RED)
 	covered.build(self,"TurnNineteen",4640,4740,34,19,7,STAND_RED)
 	var seats := Terraces.crowd_material()
@@ -302,8 +338,9 @@ func build_scenery() -> void:
 	# Clumps of live oak and Ashe juniper on the prairie.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2012
-	tree_mix = {"broadleaf":0.62,"conifer":0.33,"poplar":0.05}
-	build_forest(rng,250)
+	tree_mix = {"broadleaf":0.80,"conifer":0.20}
+	# Fewer, broader clumps leave the intervening pasture visible.
+	build_forest(rng,210)
 
 const Terraces := preload("res://src/tracks/imola_terraces.gd")
 const Dressing := preload("res://src/tracks/dressing.gd")
@@ -350,6 +387,7 @@ func build_hillside_crowd() -> void:
 			var lane := outside*(54.0+row*5.6+rng.randf_range(-1.8,1.8))
 			var foot := forest_floor(road(s,lane))
 			if not clear_of_road(foot,46.0) or in_building(flat(foot),4.0) or rng.randf()<0.2: continue
+			if Rect2(40,-335,32,77).has_point(flat(foot)/plan_scale): continue
 			var turn := Basis(Vector3.UP,atan2(-direction(s).x,-direction(s).z)+rng.randf_range(-0.4,0.4))
 			var blanket: Color = BLANKETS[rng.randi_range(0,BLANKETS.size()-1)]
 			scenery.add_box(Vector3(2.0,0.06,2.6),Transform3D(turn,foot+Vector3.UP*0.04),canvas,flat_sh,false,blanket,true)
@@ -358,7 +396,7 @@ func build_hillside_crowd() -> void:
 				var height := 1.7 if standing else 0.95
 				var spot := foot+turn*Vector3(rng.randf_range(-0.7,0.7),0,rng.randf_range(-0.9,0.9))
 				var shirt: Color = SHIRTS[rng.randi_range(0,SHIRTS.size()-1)]
-				scenery.add_box(Vector3(0.5,height,0.34),Transform3D(turn,spot+Vector3.UP*height*0.5),canvas,shade,true,shirt,true)
+				scenery.add_box(Vector3(0.5,height,0.34),Transform3D(turn,spot+Vector3.UP*height*0.5),canvas,flat_sh,true,shirt,true)
 			if rng.randf()<0.12:
 				# A pop-up shade: a square canopy on four legs.
 				var top: Color = [Color.WHITE,Color("#2c4f8f"),Color("#c8321f")][rng.randi_range(0,2)]

@@ -47,7 +47,7 @@ static func panel(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector
 # Cross sections run from the track to the back of the stand. The roof
 # shelters the upper deck, leaving the lower terrace open to the sky.
 func build(track, label: String, start: float, end: float, lane: float, depth: float,
-		lower: float, fascia: Color, overhang := 2.0) -> void:
+		lower: float, fascia: Color, overhang := 2.0, roof_relief := 0.0, front_height := 1.9) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_material(mat)
@@ -67,13 +67,17 @@ func build(track, label: String, start: float, end: float, lane: float, depth: f
 		var back: Vector3 = track.forest_floor(front+out*depth)
 		outline.append(track.flat(front))
 		outline.insert(0,track.flat(back))
-		var a := front+UP*1.9
+		var a := front+UP*front_height
 		var b := a+out*lower+UP*(lower*0.42)
 		var c := b+UP*(2.4 if lower>0 else 0.0)
 		var d := c+out*(depth-lower)+UP*((depth-lower)*0.54)
 		d.y = maxf(d.y,back.y+2.0)
 		var e := d+UP*3.0
 		var lip := e-out*(depth-lower+overhang)+UP*1.6
+		# Alternating high and low points of a tensioned fabric canopy.
+		if roof_relief!=0 and i%2==1:
+			lip += UP*roof_relief
+			e -= UP*roof_relief*0.35
 		var foot := minf(front.y,back.y)-3.0
 		var row: Array[Vector3] = [Vector3(a.x,foot,a.z),a,b,c,d,e,lip,lip-UP*0.8,Vector3(d.x,foot,d.z)]
 		if i==0 or i==count:
