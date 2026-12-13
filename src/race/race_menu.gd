@@ -62,6 +62,7 @@ const OPTIONS := {
 	"vibration":["Controller vibration","Slides, curbs and grass shake the controller."],
 	"engine":["Engine volume","The sound of your engine and the rivals'."],
 	"radio_volume":["Engineer voice","Your race engineer on the radio."],
+	"radio_frequency":["Radio frequency","Essential keeps core calls. Balanced adds race updates. Detailed adds more frequent advice."],
 	"effects":["Effects volume","Tyres, impacts, rain, the crowd and menu sounds."],
 	"music":["Menu music","The music on the menus."],
 	"detail":["Graphics","Low lowers the 3D resolution and turns off shadows. Standard casts real shadows. High adds anti-aliasing, filmic tone mapping and light glow."],
@@ -86,7 +87,7 @@ const SETTINGS_CATEGORIES := {
 	"audio": {
 		"title":"Audio",
 		"hint":"Adjust the engines, race engineer, effects and menu music.",
-		"options":["engine","radio_volume","effects","music"],
+		"options":["engine","radio_volume","radio_frequency","effects","music"],
 	},
 	"graphics": {
 		"title":"Graphics",
@@ -1732,6 +1733,7 @@ func option_values(key: String) -> Array:
 		"sensitivity": return [0.5,0.75,1.0,1.25,1.5]
 		"dead_zone": return [0.05,0.12,0.20,0.30]
 		"engine","radio_volume","effects","music": return [0.0,0.2,0.4,0.6,0.8,1.0]
+		"radio_frequency": return range(Profile.RADIO_FREQUENCY_NAMES.size())
 		"steering_aid","traction_aid","abs","stability_aid","aero_aid","vibration","camera_shake","name_tags","ghost","qualifying": return [true,false]
 		"hybrid": return [false,true]
 		"fullscreen","fps_counter": return [false,true]
@@ -1747,6 +1749,7 @@ func shown_value(key: String) -> String:
 		"hybrid": return "2026 hybrid" if val else "Engine only"
 		"frame_limit": return str(Profile.FRAME_NAMES[int(val)])
 		"radio_volume","effects","engine","dead_zone","music": return "%d%%" % roundi(float(val)*100)
+		"radio_frequency": return str(Profile.RADIO_FREQUENCY_NAMES[int(val)])
 		"racing_line": return str(Profile.LINE_NAMES[int(val)])
 		"sensitivity": return "%.2f×" % val
 		"weather": return str(Profile.WEATHER_NAMES[int(val)])

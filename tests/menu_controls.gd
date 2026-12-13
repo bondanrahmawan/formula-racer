@@ -119,7 +119,7 @@ func check_settings_navigation() -> void:
 	var categories := {
 		"driving_aids":["steering_aid","traction_aid","abs","stability_aid","aero_aid","racing_line","back"],
 		"controls":["sensitivity","dead_zone","vibration","remap","back"],
-		"audio":["engine","radio_volume","effects","music","back"],
+		"audio":["engine","radio_volume","radio_frequency","effects","music","back"],
 		"graphics":["detail","fullscreen","frame_limit","camera_shake","back"],
 		"hud":["fps_counter","name_tags","ghost","back"],
 	}
@@ -137,6 +137,15 @@ func check_settings_navigation() -> void:
 				and voice.has_focus() and menu.row_text(voice).ends_with("%d%%" % roundi(next*100)),
 				"Audio edits the current engineer volume in place and keeps focus")
 			press_key(KEY_LEFT)
+			var frequency := menu.find_row("radio_frequency")
+			frequency.grab_focus()
+			check(menu.row_text(frequency).ends_with("Balanced"),"Radio frequency defaults to Balanced")
+			press_key(KEY_RIGHT)
+			check(menu.profile.options.radio_frequency==2 and frequency.has_focus()
+				and menu.row_text(frequency).ends_with("Detailed"),"Audio changes radio frequency in place")
+			press_key(KEY_RIGHT)
+			check(menu.profile.options.radio_frequency==0 and menu.row_text(frequency).ends_with("Essential"),
+				"Radio frequency wraps from Detailed to Essential")
 		press_key(KEY_ESCAPE)
 		check(menu.page=="settings" and root.gui_get_focus_owner()==menu.find_row(category),
 			"Back restores the "+category+" link in Settings")

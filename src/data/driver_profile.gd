@@ -6,7 +6,7 @@ const Teams := preload("res://src/data/team_grid.gd")
 const FILE := "user://driver.cfg"
 const Tyres := preload("res://src/car/tyres.gd")
 const CarSetup := preload("res://src/car/car_setup.gd")
-const DEFAULTS := {"sensitivity":1.0,"dead_zone":0.12,"engine":0.8,"radio_volume":0.8,"effects":0.8,"detail":1,"fullscreen":false,"steering_aid":true,"traction_aid":true,"abs":true,"stability_aid":true,"rival_skill":1,"laps":3,"start_tyre":Tyres.SOFT,"qualifying":false,"vibration":true,"camera":0,"weather":0,"time_of_day":0,"racing_line":2,"camera_shake":true,"name_tags":true,"ghost":true,"music":0.4,"team":0,"grid_size":6,"fps_counter":false,"frame_limit":0,"aero_aid":true,"hybrid":false}
+const DEFAULTS := {"sensitivity":1.0,"dead_zone":0.12,"engine":0.8,"radio_volume":0.8,"radio_frequency":1,"effects":0.8,"detail":1,"fullscreen":false,"steering_aid":true,"traction_aid":true,"abs":true,"stability_aid":true,"rival_skill":1,"laps":3,"start_tyre":Tyres.SOFT,"qualifying":false,"vibration":true,"camera":0,"weather":0,"time_of_day":0,"racing_line":2,"camera_shake":true,"name_tags":true,"ghost":true,"music":0.4,"team":0,"grid_size":6,"fps_counter":false,"frame_limit":0,"aero_aid":true,"hybrid":false}
 const KEYS := {"gas":KEY_W,"brake":KEY_S,"left":KEY_A,"right":KEY_D,"restart":KEY_R,"recover":KEY_F,"camera":KEY_C,"pit":KEY_P,"radio":KEY_T,"ers_mode":KEY_M,"boost":KEY_SPACE,"override":KEY_E,"aero":KEY_Q}
 # Axes are encoded above the controller button range, with direction in the low binary digit.
 const PADS := {"gas":111,"brake":109,"left":100,"right":101,"restart":JOY_BUTTON_X,"recover":JOY_BUTTON_Y,"camera":JOY_BUTTON_RIGHT_SHOULDER,"pit":JOY_BUTTON_LEFT_SHOULDER,"radio":JOY_BUTTON_RIGHT_STICK,"ers_mode":JOY_BUTTON_DPAD_RIGHT,"boost":JOY_BUTTON_A,"override":JOY_BUTTON_B,"aero":JOY_BUTTON_LEFT_STICK}
@@ -21,6 +21,7 @@ const LINE_NAMES := ["Off","Braking","Full"]
 # Frame pacing: wait for the display, cap at 30 or 60 frames per second, or run uncapped.
 const FRAME_NAMES := ["VSync","30 FPS","60 FPS","Unlimited"]
 const DETAIL_NAMES := ["Low","Standard","High"]
+const RADIO_FREQUENCY_NAMES := ["Essential","Balanced","Detailed"]
 const NAME_LENGTH := 12
 # Championship rounds in order, and points by finishing place.
 const SEASON := ["monza","spa","suzuka","imola","interlagos","silverstone","monaco","zandvoort","mexico","bahrain","jeddah","spielberg","austin","hungaroring","barcelona","montreal","melbourne","las_vegas","baku","singapore","abu_dhabi","shanghai","portimao","sepang","miami"]
@@ -229,6 +230,7 @@ func load_driver() -> void:
 			"sensitivity": options[key] = clampf(value,0.5,1.5)
 			"dead_zone": options[key] = clampf(value,0.05,0.30)
 			"engine","effects","radio_volume": options[key] = clampf(value,0,1)
+			"radio_frequency": options[key] = clampi(value,0,RADIO_FREQUENCY_NAMES.size()-1)
 			"detail": options[key] = clampi(value,0,DETAIL_NAMES.size()-1)
 			"rival_skill": options[key] = clampi(value,0,SKILL_NAMES.size()-1)
 			"start_tyre": options[key] = clampi(value,Tyres.SOFT,Tyres.WET)

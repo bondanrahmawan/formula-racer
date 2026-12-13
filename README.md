@@ -238,6 +238,7 @@ The road follows USGS 3DEP heights from the 10 m national dataset, sampled every
 | Restart session | R | X |
 | Chase or nose camera | C | Right bumper |
 | Pit stop this lap, or cancel it | P | Left bumper |
+| Team radio during a race | T | Right stick click |
 | Energy mode (2026 hybrid) | M | D-pad right |
 | Boost, held (2026 hybrid) | Space | A |
 | Manual Override when offered (2026 hybrid) | E | B |
@@ -252,13 +253,21 @@ Open **Settings** from Home or the pause menu and select a category. Changes sav
 |---|---|
 | Driving aids | Steering, traction control, anti-lock brakes, stability, active aero assist and the racing line |
 | Controls | Steering response, stick dead zone, controller vibration and **Remap driving controls** |
-| Audio | Engine volume, engineer voice, effects and menu music |
+| Audio | Engine volume, engineer voice, radio frequency, effects and menu music |
 | Graphics | Quality, fullscreen, frame limit and camera shake |
 | HUD | Frame counter, rival name tags and Time Trial ghost |
 
 When assigning a binding, Escape or controller Start cancels capture. The frame counter shows FPS along with the average and slowest frame time over the last two seconds.
 
 The aids are on by default. The steering aid limits steering to what the front tyres can grip at the current speed. Traction control trims power when the rear wheels spin. Anti-lock brakes stop the wheels from locking. The stability aid counter-steers and brakes one front wheel when the car starts to spin. With the 2026 hybrid, the active aero assist opens the wing flaps by itself in the active aero zones. Rivals always drive with every aid. Standard graphics casts real shadows. Low graphics turns shadows off, shows a dark pad under each car, and reduces the internal 3D resolution while keeping the dashboard at the window resolution. It also leaves out most of the trees, the standing spectators, the paddock, the car park, the lamp posts on the service roads, the far blocks of the towns at Monaco and Jeddah, and about a third of the distant towers.
+
+## Team radio
+
+Choose **Settings → Audio → Radio frequency**. **Balanced** is the default. The engineer outlines the plan on the grid, tracks gaps to nearby rivals and suggests when to pit as tyres wear or the racing line changes. **Detailed** gives more frequent updates. **Essential** keeps the core calls, including punctures, race control and hybrid energy advice. Set **Engineer voice** to zero to keep the subtitles without speech.
+
+When a nearby rival enters the pits, listen for a chance to push on clear track or a warning that the car behind could gain time on fresh tyres. The engineer checks whether your own stop makes sense before suggesting you cover the rival. Online, these calls depend on the other driver's game reporting pit entry.
+
+Press **T** or click the **right stick** to ask a question while driving. Move with **[** and **]** or the D-pad, then press **Enter** or **A**. Ask **Where would I rejoin?** to check for traffic at the projected pit exit. You can also check whether the tyres will last or compare sectors with a clean lap in similar conditions. Advice never books a stop. Use **Pit orders** or the **Pit stop** control to choose a compound.
 
 ## Racing line
 

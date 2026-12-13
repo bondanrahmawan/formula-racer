@@ -75,6 +75,7 @@ func fill(profile: Profile) -> void:
 			profile.best_traces[id] = trace
 			profile.best_telemetry[id] = lap(index)
 	profile.options.hybrid = true
+	profile.options.radio_frequency = 2
 
 func queued_records() -> void:
 	var profile := GatedProfile.new()
@@ -105,6 +106,7 @@ func queued_records() -> void:
 		"both laps enqueue while the first write is blocked")
 	profile.driver_name = "Later"
 	profile.options.hybrid = false
+	profile.options.radio_frequency = 0
 	profile.season_places[0][0] = 42
 	profile.season_points[0] = 42
 	profile.running_details.player_result.sequence = 42
@@ -153,6 +155,7 @@ func legacy_record() -> void:
 	out.store_var({"monza":data})
 	out.close()
 	profile.load_driver()
+	check(profile.options.radio_frequency==1,"legacy driver files default to Balanced radio frequency")
 	profile.options.hybrid = true
 	profile.best = 80.0
 	profile.save_personal_best_async(lap(4))

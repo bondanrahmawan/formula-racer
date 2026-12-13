@@ -13,6 +13,19 @@ const MODE_NAMES := ["Harvest","Balanced","Push","Qualifying"]
 const LOW_STORE := 0.15
 const FINAL_STORE := 0.3
 const PLAN_MARGIN := 0.1
+const PRIORITY_ROUTINE := 0
+const PRIORITY_STRATEGY := 1
+const PRIORITY_LEGACY := 2
+const PRIORITY_URGENT := 3
+const PRIORITY_DIRECT := 4
+const HEAVY_BRAKING := 0.6
+const SAMPLE_INTERVAL := 1.0
+const GAP_TREND_INTERVAL := 4.0
+const PIT_ADVICE_FROM := -1000.0
+const PIT_ORDER_LEAD_TIME := 4.0
+const PIT_BATTLE_GAP := 5.0
+const PIT_BATTLE_COOLDOWN := 20.0
+enum PitReason { NONE, CONDITIONS, DAMAGE, WEAR }
 var race: Node
 var header := Label.new()
 var pit_context := Label.new()
@@ -38,6 +51,32 @@ var lap_ok := false
 var lap_conditions := -1
 var references := {}
 var pace_reply := ""
+var radio_time := 0.0
+var next_sample := 0.0
+var next_routine := 0.0
+var pending_calls: Dictionary = {}
+var active_key := ""
+var active_priority := PRIORITY_DIRECT
+var position_seen := 0
+var position_stable := 0
+var gap_sample_time := 0.0
+var gap_rivals := Vector2i(-1,-1)
+var gap_values := Vector2.ZERO
+var line_compound := -1
+var next_line_compound := -1
+var stint_stops := 0
+var wear_called := false
+var wear_forecast_called := false
+var hot_since := -1.0
+var heat_called := false
+var pit_window := -1
+var pit_reason := PitReason.NONE
+var pit_compound := -1
+var pit_flag := -1
+var pit_recommends_stop := false
+var pit_cover_rival := -1
+var recent_pit_rival := -1
+var next_pit_battle := 0.0
 
 func _ready() -> void:
 	position = Vector2(26,246)
@@ -95,6 +134,28 @@ func speak(text: String, volume: int) -> void:
 
 func reset() -> void:
 	dismiss()
+	pending_calls.clear()
+	radio_time = 0.0
+	next_sample = 0.0
+	next_routine = 0.0
+	position_seen = 0
+	position_stable = 0
+	reset_gap_trend()
+	line_compound = -1
+	next_line_compound = -1
+	stint_stops = 0
+	wear_called = false
+	wear_forecast_called = false
+	hot_since = -1.0
+	heat_called = false
+	pit_window = -1
+	pit_reason = PitReason.NONE
+	pit_compound = -1
+	pit_flag = -1
+	pit_recommends_stop = false
+	pit_cover_rival = -1
+	recent_pit_rival = -1
+	next_pit_battle = 0.0
 	references.clear()
 	lap_ok = false
 	was_flat = false
@@ -106,6 +167,8 @@ func dismiss() -> void:
 	if orders: selected = 0
 	orders = false
 	offer_orders = false
+	active_key = ""
+	active_priority = PRIORITY_DIRECT
 	if speaking: speak("",0)
 	hide()
 
@@ -113,7 +176,7 @@ func _process(_dt: float) -> void:
 	if not visible: return
 	if selecting and orders and race.elapsed>=next_order_refresh:
 		refresh_pit_context()
-	elif not selecting and race.elapsed>=expires:
+	elif not selecting and radio_time>=expires:
 		offer_orders = false
 		hide()
 
@@ -131,7 +194,10 @@ func update_shortcuts() -> void:
 			var move := "↑ / ↓" if race.profile.keys.radio in [KEY_BRACKETLEFT,KEY_BRACKETRIGHT] else "[ / ]"
 			shortcuts.text = "%s  Move  ·  Enter  Select  ·  %s  Close" % [move,race.profile.binding_name("keys","radio")]
 	elif offer_orders:
-		shortcuts.text = ("A" if using_pad else "Enter")+"  Pit orders"
+		if using_pad and active_priority<PRIORITY_DIRECT:
+			shortcuts.text = "%s  Pit stop" % race.profile.binding_name("pads","pit")
+		else:
+			shortcuts.text = ("A" if using_pad else "Enter")+"  Pit orders"
 
 func show_choices() -> void:
 	var items := ORDERS if orders else QUESTIONS
@@ -159,7 +225,7 @@ func handle(event: InputEvent) -> bool:
 	if visible and was_using_pad!=using_pad: update_shortcuts()
 	var toggle := event.is_action_pressed("key_radio") or event.is_action_pressed("pad_radio")
 	var confirm := key in [KEY_ENTER,KEY_KP_ENTER] or pad_button==JOY_BUTTON_A
-	if visible and offer_orders and confirm:
+	if visible and offer_orders and confirm and (pad_button!=JOY_BUTTON_A or active_priority==PRIORITY_DIRECT):
 		open_orders(using_pad)
 		return true
 	if selecting and confirm:
@@ -188,8 +254,9 @@ func handle(event: InputEvent) -> bool:
 			show_choices()
 			return true
 	if not toggle: return false
-	if visible: dismiss()
+	if visible and (selecting or active_priority==PRIORITY_DIRECT): dismiss()
 	else:
+		dismiss()
 		selecting = true
 		orders = false
 		show_choices()
@@ -204,15 +271,310 @@ func open_orders(pad_mode: bool) -> void:
 	show_choices()
 
 func say(message: String) -> void:
+	show_call(message,PRIORITY_DIRECT,"")
+
+func show_call(message: String, priority: int, key: String) -> void:
 	selecting = false
+	active_priority = priority
+	active_key = key
 	header.text = "RACE ENGINEER"
 	pit_context.hide()
 	body.text = message
 	update_shortcuts()
-	expires = race.elapsed+maxf(5.0,message.length()/12.0)
+	expires = radio_time+maxf(5.0,message.length()/12.0)
 	reset_size()
 	show()
 	speak_message(message)
+
+func frequency() -> int:
+	return int(race.profile.options.get("radio_frequency",1))
+
+func queue_call(key: String, message: String, priority: int, lifetime: float, pit_offer := false) -> void:
+	if pending_calls.has(key) and pending_calls[key].message==message and pending_calls[key].expires>radio_time: return
+	if visible and active_key==key and body.text==message and expires>radio_time: return
+	pending_calls[key] = {"message":message,"priority":priority,"expires":radio_time+lifetime,"pit_offer":pit_offer}
+
+func dispatch(brake: float) -> void:
+	if pending_calls.is_empty(): return
+	var enabled := frequency()>0
+	var occupied := visible and radio_time<expires
+	var best := ""
+	var priority := -1
+	for key: String in pending_calls.keys():
+		var call: Dictionary = pending_calls[key]
+		var rank: int = call.priority
+		if call.expires<=radio_time or (not enabled and rank<PRIORITY_LEGACY) or not call_current(key):
+			pending_calls.erase(key)
+			continue
+		if selecting or (occupied and (rank<=active_priority or rank<PRIORITY_URGENT)): continue
+		if rank<PRIORITY_URGENT and brake>=HEAVY_BRAKING: continue
+		if rank==PRIORITY_ROUTINE and radio_time<next_routine: continue
+		if rank>priority:
+			best = key
+			priority = rank
+	if best.is_empty(): return
+	var call: Dictionary = pending_calls[best]
+	pending_calls.erase(best)
+	if priority<=PRIORITY_STRATEGY and best!="grid":
+		next_routine = radio_time+(12.0 if frequency()>=2 else 20.0)
+	offer_orders = call.pit_offer and race.can_order_pit() and not race.pit_called[0]
+	using_pad = race.hud.using_pad
+	show_call(call.message,priority,best)
+
+func call_current(key: String) -> bool:
+	match key:
+		"grid": return race.countdown>0
+		"override": return race.override_offer>=0.0
+		"pit_strategy":
+			if pit_cover_rival>=0 and not rival_pit_relevant(pit_cover_rival):
+				pit_window = -1
+				return false
+			return pit_approaching()
+		"rival_pit": return rival_pit_relevant(recent_pit_rival)
+	return true
+
+func tick(dt: float, brake: float) -> void:
+	radio_time += dt
+	if race.countdown<=0 and race.elapsed>=6.0 and radio_time>=next_sample:
+		next_sample = radio_time+SAMPLE_INTERVAL
+		if frequency()>0:
+			sample_tactics()
+			sample_tyres()
+			sample_strategy()
+	if visible and offer_orders and active_priority<PRIORITY_DIRECT:
+		if not race.can_order_pit() or race.pit_called[0] or (active_key=="pit_strategy" and race.track.pit_approach(race.cars[0].s)>=10.0):
+			offer_orders = false
+			update_shortcuts()
+	dispatch(brake)
+
+func grid_plan() -> void:
+	if frequency()==0 or race.countdown<=0: return
+	var compound: int = race.cars[0].compound
+	line_compound = race.suited_tyre(Tyres.SOFT)
+	var plan := "%s tyres. Watch how the line develops." % Tyres.NAMES[compound]
+	if not race.tyre_suits(compound):
+		plan = "%s fitted. Expect less grip at launch." % Tyres.NAMES[compound]
+	elif Tyres.is_slick(compound):
+		var stint := Tyres.estimated_laps(compound)
+		if race.race_laps<=stint: plan = "%s tyres. Aim for a no-stop." % Tyres.NAMES[compound]
+		else: plan = "%s tyres. Plan to box around lap %d." % [Tyres.NAMES[compound],stint]
+	queue_call("grid",plan,PRIORITY_ROUTINE,5.0)
+
+func race_finished(position: int) -> void:
+	pending_calls.clear()
+	if frequency()==0 or race.clocks[0].finished_at<0: return
+	var feedback := "P%d at the flag." % position
+	var gained: int = race.start_place-position
+	if gained>0: feedback += " Up %d %s." % [gained,"place" if gained==1 else "places"]
+	speak_message(feedback)
+
+func rain_changed() -> void:
+	if frequency()==0: return
+	var call := "Rain starting. Watch the grip." if race.wet else "Rain stopping. The line will dry first."
+	queue_call("rain",call,PRIORITY_ROUTINE,12.0)
+
+func reset_gap_trend() -> void:
+	gap_rivals = Vector2i(-1,-1)
+	gap_sample_time = radio_time
+	pending_calls.erase("gap_ahead")
+	pending_calls.erase("gap_behind")
+
+func sample_tactics() -> void:
+	if race.pit_phase[0]>0 or race.control.state!=Flags.GREEN:
+		reset_gap_trend()
+		pending_calls.erase("position")
+		position_seen = 0
+		position_stable = 0
+		return
+	var grid: Array = race.ordered_grid()
+	var index := grid.find(0)
+	var rivals := Vector2i(nearest_running_neighbour(grid,index,-1),nearest_running_neighbour(grid,index,1))
+	var suppress_position := radio_time<next_pit_battle or rival_still_pitting(recent_pit_rival)
+	if suppress_position:
+		position_seen = 0
+		position_stable = 0
+	else:
+		sample_position(index+1,rivals)
+	# Keep a pending gap valid only while that driver is still the nearest car on that side.
+	if rivals.x!=gap_rivals.x: pending_calls.erase("gap_ahead")
+	if rivals.y!=gap_rivals.y: pending_calls.erase("gap_behind")
+	if rivals==gap_rivals and radio_time-gap_sample_time<GAP_TREND_INTERVAL: return
+	var gaps := Vector2(absf(signed_gap(rivals.x)) if rivals.x>=0 else 0.0,absf(signed_gap(rivals.y)) if rivals.y>=0 else 0.0)
+	if radio_time-gap_sample_time>=GAP_TREND_INTERVAL:
+		if rivals.y>=0 and rivals.y==gap_rivals.y and gaps.y<=3.0 and gap_values.y-gaps.y>=0.35:
+			queue_call("gap_behind","%s is closing, %.1f seconds behind." % [race.driver_name(rivals.y),gaps.y],PRIORITY_ROUTINE,7.0)
+		if rivals.x>=0 and rivals.x==gap_rivals.x and gaps.x<=5.0 and gap_values.x-gaps.x>=0.35:
+			queue_call("gap_ahead","You're closing on %s, %.1f seconds ahead." % [race.driver_name(rivals.x),gaps.x],PRIORITY_ROUTINE,7.0)
+		elif frequency()>=2 and rivals.x>=0 and rivals.x==gap_rivals.x and gaps.x<=5.0 and gaps.x-gap_values.x>=0.35:
+			queue_call("gap_ahead","%s is pulling away, %.1f seconds ahead." % [race.driver_name(rivals.x),gaps.x],PRIORITY_ROUTINE,7.0)
+	gap_rivals = rivals
+	gap_values = gaps
+	gap_sample_time = radio_time
+
+func sample_position(place: int, rivals: Vector2i) -> void:
+	if position_stable==0: position_stable = place
+	if place!=position_seen: pending_calls.erase("position")
+	if place!=position_stable and place==position_seen:
+		var gained := place<position_stable
+		var rival := rivals.y if gained else rivals.x
+		var direction := "Up to" if gained else "Now"
+		var message := "%s P%d." % [direction,place]
+		if rival>=0:
+			var gap := absf(signed_gap(rival))
+			if gap<=5.0: message += " %s is %.1f seconds %s." % [race.driver_name(rival),gap,"behind" if gained else "ahead"]
+		queue_call("position",message,PRIORITY_ROUTINE,8.0)
+		position_stable = place
+	position_seen = place
+
+func running_neighbour(grid: Array, index: int) -> int:
+	if index<0 or index>=grid.size(): return -1
+	var rival: int = grid[index]
+	return rival if not race.clocks[rival].out_of_race() and not rival_still_pitting(rival) else -1
+
+func nearest_running_neighbour(grid: Array, index: int, step: int) -> int:
+	for place in range(index+step,grid.size() if step>0 else -1,step):
+		var rival := running_neighbour(grid,place)
+		if rival>=0: return rival
+	return -1
+
+func rival_still_pitting(i: int) -> bool:
+	if i<=0 or race.clocks[i].out_of_race(): return false
+	var pitting: Variant = race.rival_pit_state(i)
+	return pitting is bool and pitting
+
+func rival_pit_relevant(i: int) -> bool:
+	return rival_still_pitting(i) and race.can_order_pit() and not race.pit_called[0] \
+		and race.control.state==Flags.GREEN and not race.control.yellow_at(race.cars[0].s) \
+		and race.clocks[0].lap<race.race_laps \
+		and not race.cars[0].punctured.has(true)
+
+func rival_pitting(i: int) -> void:
+	if frequency()==0 or radio_time<next_pit_battle or not rival_pit_relevant(i): return
+	if absf(signed_gap(i))>PIT_BATTLE_GAP: return
+	var grid: Array = race.ordered_grid()
+	var player_place := grid.find(0)
+	var rival_place := grid.find(i)
+	var ahead := rival_place<player_place
+	var step := -1 if ahead else 1
+	for place in range(player_place+step,rival_place,step):
+		if running_neighbour(grid,place)>=0: return
+	recent_pit_rival = i
+	next_pit_battle = radio_time+PIT_BATTLE_COOLDOWN
+	pending_calls.erase("gap_ahead" if ahead else "gap_behind")
+	pending_calls.erase("position")
+	if pit_approaching(): sample_strategy(i)
+	var car = race.cars[0]
+	if pit_recommends_stop and pit_window==pit_window_at(race.track.pit_approach(car.s)): return
+	pending_calls.erase("pit_strategy")
+	var report := "%s has pitted. Watch the gap."
+	if race.tyre_suits(car.compound) and stop_reason(recommended_compound())==PitReason.NONE:
+		report = "%s pits ahead. Push if the track is clear." if ahead else "%s pits behind. Build the gap to cover the undercut."
+	queue_call("rival_pit",report % race.driver_name(i),PRIORITY_STRATEGY,8.0)
+
+func sample_tyres() -> void:
+	var car = race.cars[0]
+	var clock = race.clocks[0]
+	if clock.stops!=stint_stops:
+		stint_stops = clock.stops
+		wear_called = false
+		wear_forecast_called = false
+		hot_since = -1.0
+		heat_called = false
+		pending_calls.erase("tyre_wear")
+		pending_calls.erase("tyre_heat")
+	sample_crossover()
+	if race.pit_phase[0]>0 or car.punctured.has(true): return
+	if not wear_called:
+		var wheel: int = car.wear.find(Array(car.wear).max())
+		var worn: float = car.wear[wheel]
+		if worn>=Tyres.CLIFF-0.10:
+			wear_called = true
+			pending_calls.erase("tyre_wear")
+			queue_call("tyre_wear","%s down to %d percent tread. Keep it smooth." % [WHEELS[wheel],roundi(100.0*(1.0-worn))],PRIORITY_ROUTINE,14.0)
+		elif not wear_forecast_called and race.tyre_metres[0]>=race.track.length_m*0.5 and projected_wear()>=Tyres.CLIFF+0.15:
+			wear_forecast_called = true
+			queue_call("tyre_wear","At this rate the %s will fade before the flag." % WHEELS[wheel].to_lower(),PRIORITY_ROUTINE,14.0)
+	var hot: int = car.tyre_temp.find(Array(car.tyre_temp).max())
+	if car.tyre_temp[hot]<Tyres.WINDOW[car.compound].y+Tyres.HOT_WEAR_SPAN:
+		hot_since = -1.0
+		heat_called = false
+		pending_calls.erase("tyre_heat")
+	elif hot_since<0.0:
+		hot_since = radio_time
+	elif not heat_called and radio_time-hot_since>=5.0:
+		heat_called = true
+		queue_call("tyre_heat","%s overheating. Ease off to cool it." % WHEELS[hot],PRIORITY_ROUTINE,10.0)
+
+func forecast_line_water(seconds: float) -> float:
+	var rate: float = 1.0/race.RAIN_SOAK if race.wet else -1.0/race.DRY_LINE
+	return clampf(race.line_wetness+rate*seconds,0.0,1.0)
+
+static func tyre_call_name(compound: int) -> String:
+	return "Slicks" if Tyres.is_slick(compound) else Tyres.NAMES[compound]+" tyres"
+
+func sample_crossover() -> void:
+	var suited: int = race.suited_tyre(Tyres.SOFT)
+	var next := Tyres.suited(forecast_line_water(10.0))
+	if race.pit_phase[0]==0 and not pit_approaching():
+		if suited!=line_compound and not race.tyre_suits(race.cars[0].compound):
+			pending_calls.erase("crossover_soon")
+			queue_call("crossover","%s suit the line now." % tyre_call_name(suited),PRIORITY_STRATEGY,12.0,race.clocks[0].lap<race.race_laps)
+		elif next!=next_line_compound and next!=suited:
+			queue_call("crossover_soon","%s could suit the line soon." % tyre_call_name(next),PRIORITY_ROUTINE,8.0)
+	else:
+		pending_calls.erase("crossover_soon")
+	if race.pit_phase[0]>0 or race.tyre_suits(race.cars[0].compound): pending_calls.erase("crossover")
+	line_compound = suited
+	next_line_compound = next
+
+func pit_approaching() -> bool:
+	if not race.can_order_pit() or race.pit_called[0] or race.clocks[0].lap>=race.race_laps: return false
+	var car = race.cars[0]
+	var approach: float = race.track.pit_approach(car.s)
+	var latest: float = race.PIT_ENTRY_TRIGGER-PIT_ORDER_LEAD_TIME*maxf(25.0,car.speed)
+	return approach>=PIT_ADVICE_FROM and approach<=latest
+
+func pit_window_at(approach: float) -> int:
+	return roundi((race.cars[0].s-approach-Track.LINE-race.track.pit_from)/race.track.length_m)
+
+func sample_strategy(cover_rival := -1) -> void:
+	if frequency()==0 or not pit_approaching(): return
+	var car = race.cars[0]
+	if car.punctured.has(true): return
+	var approach: float = race.track.pit_approach(car.s)
+	var compound := recommended_compound()
+	var reason := stop_reason(compound)
+	if reason==PitReason.NONE:
+		pit_reason = reason
+		pit_recommends_stop = false
+		pending_calls.erase("pit_strategy")
+		return
+	var window := pit_window_at(approach)
+	var flag: int = Flags.GREEN if race.control.ending else race.control.state
+	if window==pit_window and reason==pit_reason and compound==pit_compound and flag==pit_flag:
+		if cover_rival>=0 and pit_recommends_stop and pending_calls.has("pit_strategy"):
+			queue_strategy_stop(compound,reason,cover_rival)
+		return
+	pit_window = window
+	pit_reason = reason
+	pit_compound = compound
+	pit_flag = flag
+	pit_cover_rival = -1
+	pending_calls.erase("pit_strategy")
+	pit_recommends_stop = stop_is_worthwhile(reason,compound)
+	if not pit_recommends_stop:
+		if frequency()>=2: queue_call("pit_strategy","Stay out this lap. A stop would cost more than the wear.",PRIORITY_STRATEGY,10.0)
+		return
+	queue_strategy_stop(compound,reason,cover_rival)
+
+func queue_strategy_stop(compound: int, reason: PitReason, cover_rival: int) -> void:
+	pending_calls.erase("crossover")
+	pending_calls.erase("rival_pit")
+	pit_cover_rival = cover_rival
+	var why := stop_reason_message(reason,compound)
+	if cover_rival>=0:
+		why = "Cover %s's stop." % race.driver_name(cover_rival)
+	queue_call("pit_strategy","Box for %s. %s %s" % [Tyres.NAMES[compound].to_lower(),why,rejoin_context()],PRIORITY_STRATEGY,10.0,true)
 
 # Results and the podium already identify the recipient. Keep the driving HUD closed.
 func announce_driver_of_the_day(driver: int) -> void:
@@ -231,7 +593,12 @@ func order(choice: int) -> String:
 		return "Stay out. No stop booked."
 	var compound := choice-1
 	if not race.book_pit(compound): return "Pit orders are unavailable."
-	return "Box for %s." % Tyres.NAMES[compound].to_lower()
+	return pit_confirmation(compound)
+
+func pit_confirmation(compound: int) -> String:
+	var message := "Box for %s." % Tyres.NAMES[compound].to_lower()
+	if frequency()>0: message += " "+rejoin_context()
+	return message
 
 func pit_summary() -> String:
 	var car = race.cars[0]
@@ -307,8 +674,12 @@ func conditions() -> int:
 func observe(outside: bool) -> void:
 	var flat: bool = race.cars[0].punctured.has(true)
 	if flat and not was_flat:
-		offer_orders = false
-		say(flat_report())
+		pending_calls.erase("pit_strategy")
+		pending_calls.erase("tyre_wear")
+		pending_calls.erase("tyre_heat")
+		queue_call("puncture",flat_report(),PRIORITY_URGENT,20.0,true)
+	elif not flat and was_flat:
+		pending_calls.erase("puncture")
 	was_flat = flat
 	if outside or race.pit_phase[0]>0 or race.control.state!=Flags.GREEN or conditions()!=lap_conditions:
 		lap_ok = false
@@ -325,6 +696,7 @@ func sector_crossed(sector: int) -> void:
 
 func lap_crossed() -> void:
 	var clock = race.clocks[0]
+	var clean_lap: bool = lap_ok and clock.last_was_valid
 	if lap_ok and clock.last_was_valid and clock.lap>2:
 		var start: float = Track.LINE+(clock.lap-2)*race.track.length_m
 		var splits: Vector2 = race.track.sector_splits
@@ -358,7 +730,37 @@ func lap_crossed() -> void:
 				references[lap_conditions] = sectors
 	lap_conditions = conditions()
 	lap_ok = race.pit_phase[0]==0 and race.control.state==Flags.GREEN
-	energy_call()
+	var energy_called := energy_call()
+	if frequency()>0 and not energy_called: lap_objective(clean_lap)
+
+func lap_objective(clean_lap: bool) -> void:
+	var clock = race.clocks[0]
+	if clock.lap>race.race_laps or race.pit_phase[0]>0: return
+	var final: bool = clock.lap==race.race_laps
+	if not lap_ok:
+		if final: queue_call("lap","Final lap. Hold position under caution.",PRIORITY_STRATEGY,12.0)
+		return
+	if not final and (clock.lap<=1 or race.elapsed<6.0): return
+	var grid: Array = race.ordered_grid()
+	var spot := grid.find(0)
+	var ahead := running_neighbour(grid,spot-1)
+	var behind := running_neighbour(grid,spot+1)
+	var goal := ""
+	if behind>=0 and absf(signed_gap(behind))<1.5:
+		goal = "Keep %s behind you." % race.driver_name(behind)
+	elif ahead>=0 and absf(signed_gap(ahead))<4.0:
+		goal = "Target %s ahead." % race.driver_name(ahead)
+	elif final:
+		goal = "Bring it home."
+	elif clean_lap and clock.lap>2 and frequency()>=2:
+		if absf(clock.last_lap-clock.session_best)<0.001: goal = "Best lap so far. Keep that pace."
+		elif pace_reply.begins_with("Last lap"): goal = pace_reply.get_slice(". ",0).trim_suffix(".")+"."
+	elif projected_wear()>Tyres.CLIFF:
+		goal = "Look after the tyres this lap. Wear is building."
+	elif spot==0 and clock.lap==2:
+		goal = "You're leading. Aim for a clean lap."
+	if final: queue_call("lap","Final lap. "+goal,PRIORITY_STRATEGY,12.0)
+	elif not goal.is_empty(): queue_call("lap",goal,PRIORITY_ROUTINE,9.0)
 
 # The hybrid's store, mode and plan, and whether Override is on offer.
 func energy_report() -> String:
@@ -375,20 +777,21 @@ func energy_report() -> String:
 	return report
 
 # At the line: on the last lap, use the whole store; on any other, a low store calls for Harvest.
-func energy_call() -> void:
+func energy_call() -> bool:
 	var unit = race.cars[0].power_unit
-	if unit==null or selecting or race.control.state!=Flags.GREEN or race.pit_phase[0]>0: return
+	if unit==null or race.control.state!=Flags.GREEN or race.pit_phase[0]>0 or race.clocks[0].lap>race.race_laps: return false
 	if race.clocks[0].lap==race.race_laps:
 		if unit.charge()>FINAL_STORE and unit.mode!=PowerUnit.Mode.QUALIFYING:
-			say("Last lap. Qualifying mode, use the whole store.")
+			queue_call("energy","Last lap. Qualifying mode, use the whole store.",PRIORITY_LEGACY,12.0)
+			return true
 	elif unit.charge()<LOW_STORE and unit.mode in [PowerUnit.Mode.BALANCED,PowerUnit.Mode.PUSH]:
-		say("Store low, %d percent. Harvest this lap." % roundi(unit.charge()*100.0))
+		queue_call("energy","Store low, %d percent. Harvest this lap." % roundi(unit.charge()*100.0),PRIORITY_LEGACY,12.0)
+		return true
+	return false
 
 # Said when the player is offered Manual Override for the next straight.
 func override_offered() -> void:
-	if selecting: return
-	offer_orders = false
-	say("Override available.")
+	queue_call("override","Override available.",PRIORITY_LEGACY,5.0)
 
 # Added to the safety car and VSC calls: a car not harvesting is told to fill its store.
 func caution_note() -> String:
@@ -396,15 +799,19 @@ func caution_note() -> String:
 	if unit==null or unit.mode==PowerUnit.Mode.HARVEST: return ""
 	return " Harvest mode, fill the store."
 
-func signed_gap(i: int) -> float:
+func signed_gap(i: int, physical := false) -> float:
 	var player = race.cars[0]
 	var rival = race.cars[i]
-	var ahead: bool = rival.s>=player.s
+	var distance: float = rival.s-player.s
+	if physical:
+		var length: float = race.track.length_m
+		distance = wrapf(distance,-length*0.5,length*0.5)
+	var ahead := distance>=0.0
 	var leader := i if ahead else 0
 	var follower := 0 if ahead else i
-	var station: float = race.cars[follower].s
+	var station: float = race.cars[leader].s-absf(distance)
 	var then: float = race.time_at(race.passes[leader],station,race.GAP_BIN)
-	var seconds: float = race.elapsed-then if is_finite(then) and then>0 else absf(rival.s-player.s)/maxf(8.0,race.cars[follower].speed)
+	var seconds: float = race.elapsed-then if is_finite(then) and then>0 else absf(distance)/maxf(8.0,race.cars[follower].speed)
 	return seconds if ahead else -seconds
 
 func gap_report(ahead: bool) -> String:
@@ -445,26 +852,48 @@ func pit_loss() -> float:
 		d += metres
 	return loss
 
-func rejoin() -> String:
-	if race.pit_phase[0]>0: return "Already in the pit lane."
-	var loss := pit_loss()
+func rejoin_projection(loss: float) -> Dictionary:
 	var place := 1
 	var nearest := -1
 	var margin := INF
+	var uncertain := false
 	for i in range(1,race.cars.size()):
 		if race.clocks[i].finished_at>=0:
 			place += 1
 			continue
 		if not race.clocks[i].retired.is_empty() or not race.cars[i].visible: continue
+		var pitting: Variant = race.rival_pit_state(i)
+		if not pitting is bool or pitting:
+			uncertain = true
+			continue
 		var after := signed_gap(i)+loss
 		if after>=0: place += 1
-		if absf(after)<absf(margin):
-			margin = after
+		# A lapped car can still be alongside at the exit.
+		var exit_gap := signed_gap(i,true)+loss
+		if absf(exit_gap)<absf(margin):
+			margin = exit_gap
 			nearest = i
-	var report := "Estimated pit loss %.0f seconds." % loss
-	if nearest<0: return report+" Clear rejoin."
-	if absf(margin)<3.0: return report+" Close at pit exit with "+race.driver_name(nearest)+"."
-	return report+" Likely P%d, %s %s if they stay out." % [place,"behind" if margin>0 else "ahead of",race.driver_name(nearest)]
+	return {"place":place,"nearest":nearest,"margin":margin,"uncertain":uncertain}
+
+func rejoin_context() -> String:
+	return rejoin_message(rejoin_projection(pit_loss()))
+
+func rejoin_message(projection: Dictionary) -> String:
+	var nearest: int = projection.nearest
+	var margin: float = projection.margin
+	if nearest>=0 and absf(margin)<3.0: return "Watch for %s at pit exit." % race.driver_name(nearest)
+	if projection.uncertain: return "Pit exit traffic is uncertain."
+	if nearest<0: return "Clear rejoin expected."
+	return "Clear air expected. %s %.0f seconds %s." % [race.driver_name(nearest),absf(margin),"ahead" if margin>0.0 else "behind"]
+
+func rejoin() -> String:
+	if race.pit_phase[0]>0: return "Already in the pit lane."
+	var loss := pit_loss()
+	var projection := rejoin_projection(loss)
+	var report := "Estimated pit loss %.0f seconds. %s" % [loss,rejoin_message(projection)]
+	if not projection.uncertain and absf(projection.margin)>=3.0:
+		report += " Likely P%d if rivals stay out." % projection.place
+	return report
 
 # Compare the remaining running time on this set with a fresh set using
 # the grip-to-speed relationship from the rival pace model.
@@ -488,21 +917,54 @@ func wear_saving(compound: int) -> float:
 		saving += (1.0/sqrt(old_grip)-1.0/sqrt(new_grip))*laps*lap_seconds/8.0
 	return saving
 
+func recommended_slick() -> int:
+	return Tyres.HARD if remaining()>race.track.length_m*Tyres.estimated_laps(Tyres.SOFT) else Tyres.SOFT
+
 func recommended_compound() -> int:
-	var slick := Tyres.HARD if remaining()>race.track.length_m*Tyres.estimated_laps(Tyres.SOFT) else Tyres.SOFT
+	var slick := recommended_slick()
+	var car = race.cars[0]
+	var approach: float = race.track.pit_approach(car.s)
+	if race.countdown<=0 and race.pit_phase[0]==0 and approach>=PIT_ADVICE_FROM and approach<10.0:
+		var arrival: float = maxf(0.0,-approach)/maxf(40.0,car.speed)+race.box_of(0)/Track.PIT_SPEED+race.PIT_SERVICE
+		return Tyres.suited(forecast_line_water(arrival),slick)
 	return race.suited_tyre(slick)
+
+static func same_road_compound(a: int, b: int) -> bool:
+	return a==b or (Tyres.is_slick(a) and Tyres.is_slick(b))
+
+func stop_reason(compound: int) -> PitReason:
+	var car = race.cars[0]
+	if not same_road_compound(car.compound,compound): return PitReason.CONDITIONS
+	if car.front_wing>=race.WING_CHANGE_FROM: return PitReason.DAMAGE
+	if projected_wear()>=Tyres.CLIFF: return PitReason.WEAR
+	return PitReason.NONE
+
+func stop_is_worthwhile(reason: PitReason, compound: int) -> bool:
+	match reason:
+		PitReason.CONDITIONS,PitReason.DAMAGE: return true
+		PitReason.WEAR: return wear_saving(compound)>pit_loss()
+	return false
+
+func stop_reason_message(reason: PitReason, compound: int) -> String:
+	match reason:
+		PitReason.CONDITIONS:
+			if race.tyre_suits(compound): return "The line has changed."
+			return "The line is getting wetter." if race.wet else "The line is drying."
+		PitReason.DAMAGE: return "We'll replace the front wing."
+		PitReason.WEAR:
+			if not race.control.ending:
+				if race.control.state==Flags.VSC: return "Cheaper under the VSC."
+				if race.control.state==Flags.SAFETY_CAR: return "Cheaper under the safety car."
+			return "Fresh tyres should recover the pit time."
+	return ""
 
 func strategy() -> String:
 	if race.pit_phase[0]>0: return "Already committed to this stop."
 	var car = race.cars[0]
-	var compound := recommended_compound()
 	if car.punctured.has(true): return flat_report()
-	if remaining()<race.track.length_m and race.clocks[0].lap>=race.race_laps: return "Stay out. This is the final lap."
-	var reason := ""
-	if not race.tyre_suits(car.compound): reason = "Track conditions have changed."
-	elif car.front_wing>=race.WING_CHANGE_FROM: reason = "We can replace the front wing."
-	elif projected_wear()>Tyres.CLIFF:
-		if wear_saving(compound)>pit_loss(): reason = "Fresh tyres should recover the pit time."
-		else: return "Stay out. Wear is costing grip, but a stop is likely to cost more."
-	if reason=="": return "Stay out for now. No stop needed this lap."
-	return "%s Box for %s. %s" % [reason,Tyres.NAMES[compound].to_lower(),rejoin()]
+	if race.clocks[0].lap>=race.race_laps: return "Stay out. This is the final lap."
+	var compound := recommended_compound()
+	var reason := stop_reason(compound)
+	if reason==PitReason.NONE: return "Stay out for now. No stop needed this lap."
+	if not stop_is_worthwhile(reason,compound): return "Stay out. Wear is costing grip, but a stop is likely to cost more."
+	return "%s Box for %s. %s" % [stop_reason_message(reason,compound),Tyres.NAMES[compound].to_lower(),rejoin()]

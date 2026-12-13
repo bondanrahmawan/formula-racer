@@ -50,7 +50,8 @@ var hud := Display.new()
 const CURSOR_IDLE_SECONDS := 3.0
 var mouse_idle := 0.0
 var cursor_hidden := false
-var radio := preload("res://src/race/race_engineer.gd").new()
+const Radio := preload("res://src/race/race_engineer.gd")
+var radio := Radio.new()
 var countdown := 3.0
 var elapsed := 0.0
 var finished := false
@@ -146,7 +147,9 @@ const PIT_MARGIN := [0.0,0.06,-0.04,0.10,0.0,-0.06]
 # A called stop is taken at the next pit entry. Tyre metres count distance on the current set.
 var next_compound := PackedInt32Array()
 var pit_phase := PackedInt32Array()
+var remote_pitting: Dictionary = {}
 var pit_called: Array[bool] = []
+const PIT_ENTRY_TRIGGER := -160.0
 var pit_timer := PackedFloat32Array()
 # Each car's stop length in seconds, with the wing change when one is due.
 var pit_total := PackedFloat32Array()
@@ -610,6 +613,7 @@ func configure_grid() -> void:
 	if _wake_positions.size()!=cars.size(): _wake_positions.resize(cars.size())
 	next_compound.resize(cars.size())
 	pit_phase.resize(cars.size())
+	remote_pitting.clear()
 	pit_timer.resize(cars.size())
 	pit_total.resize(cars.size())
 	pit_called.resize(cars.size())
@@ -1545,6 +1549,7 @@ func reset_grid() -> void:
 	qualifying_clock = 0.0
 	qualifying_times.clear()
 	pit_phase.fill(0)
+	remote_pitting.clear()
 	pit_called.fill(false)
 	pit_timer.fill(0.0)
 	pit_total.fill(PIT_SERVICE)
@@ -1645,6 +1650,7 @@ func reset_grid() -> void:
 	camera_direction = track.direction(cars[0].s)
 	update_camera(1.0,true)
 	refresh_hud()
+	if has_player_radio(): radio.grid_plan()
 
 # The session's clock for car states: elapsed once the lights are out, and before that negative,
 # counting up through the grid shot and the lights, so that the clocks of two computers can be
@@ -1682,6 +1688,9 @@ func watch_clock(clock: float) -> void:
 # Watching a race no one drives at this computer: the host's online, or spectating one here.
 func watching() -> bool:
 	return spectate or bool(online_setup.get("watch",false))
+
+func has_player_radio() -> bool:
+	return session_active and mode=="race" and player_drives(0) and not watching()
 
 # A car's place on the grid, counted from the front: its number, or after qualifying its place.
 func grid_slot(i: int) -> int:
@@ -2163,6 +2172,7 @@ func update_weather(dt: float) -> void:
 		rain_change_at = -1.0
 		set_raining(not wet,true)
 		notify_driver("Rain starting" if wet else "Rain stopping · the line will dry first")
+		if has_player_radio() and not finished and not clocks[0].out_of_race(): radio.rain_changed()
 	if sky_wetness!=float(wet):
 		sky_update_time += dt
 		if sky_update_time>=0.1:
@@ -2485,7 +2495,7 @@ func menu_command(action: String) -> void:
 			if menu.visible and menu.page=="pit_tyres" and not online.shared_race() \
 					and book_pit(["box_soft","box_hard","box_inter","box_wet"].find(action)):
 				menu_command("resume")
-				notify_driver("Box this lap · "+Tyres.NAMES[next_compound[0]])
+				notify_driver(radio.pit_confirmation(next_compound[0]))
 		"race":
 			set_spectate(false)
 			if grid_order.is_empty(): roll_weather()
@@ -2935,12 +2945,13 @@ func update_pit(i: int, dt: float) -> void:
 	var box := box_of(i)
 	match pit_phase[i]:
 		0:
-			if pit_called[i] and d>-160.0 and d<10.0:
+			if pit_called[i] and d>PIT_ENTRY_TRIGGER and d<10.0:
 				pit_called[i] = false
 				pit_phase[i] = 1
 				clocks[i].pit_entry_laps.append(clocks[i].lap)
 				end_mistake(i)
 				if i==0: notify_driver("Pit entry")
+				elif has_player_radio(): radio.rival_pitting(i)
 		1:
 			if (box-d<1.5 and car.speed<1.5) or box-d<-2.0:
 				pit_phase[i] = 2
@@ -3088,6 +3099,7 @@ func hand_to_remote(i: int) -> void:
 	end_mistake(i)
 	pit_called[i] = false
 	pit_phase[i] = 0
+	remote_pitting.erase(i)
 	drivers[i] = Driver.REMOTE
 	remotes[i] = RemoteDriver.new()
 	remotes[i].push(car.snapshot(race_clock()))
@@ -3103,6 +3115,7 @@ func hand_to_ai(i: int) -> void:
 	var car := cars[i]
 	var newest: Dictionary = remotes[i].states[-1] if not remotes[i].is_empty() else {}
 	drivers[i] = Driver.AI
+	remote_pitting.erase(i)
 	remotes[i] = null
 	car.freeze_mode = RigidBody3D.FREEZE_MODE_STATIC
 	car.gravity_scale = 1.0
@@ -3121,11 +3134,18 @@ func hand_to_ai(i: int) -> void:
 func receive_remote(i: int, state: Dictionary) -> void:
 	if is_remote(i): remotes[i].push(state)
 
-# A car's timing as its computer reports it online: when it finished, its penalties, stops and
-# lap times, and why and when it retired.
+# Remote pit reports are for radio only. Missing reports from older clients are unknown.
+func rival_pit_state(i: int) -> Variant:
+	if is_remote(i): return remote_pitting.get(i)
+	return pit_phase[i]>0
+
+# The host relays the pit state it has heard from remote cars with their other timing fields.
 func timing(i: int) -> Dictionary:
 	var clock := clocks[i]
-	return {"fin":clock.finished_at,"pen":clock.penalty,"stops":clock.stops,"ret":clock.retired,"at":clock.retired_at,"laps":Array(clock.lap_times)}
+	var report := {"fin":clock.finished_at,"pen":clock.penalty,"stops":clock.stops,"ret":clock.retired,"at":clock.retired_at,"laps":Array(clock.lap_times)}
+	var pitting: Variant = rival_pit_state(i)
+	if pitting is bool: report.pitting = pitting
+	return report
 
 # The timing reported for a car driven at another computer replaces this computer's own; a
 # retirement reported for it is handled as if the car had retired here.
@@ -3152,6 +3172,13 @@ func apply_timing(i: int, report: Dictionary) -> void:
 		retire_car(i)
 		var at := float(report.get("at",elapsed))
 		if is_finite(at): clock.retired_at = minf(at,elapsed)
+	var pitting: Variant = report.get("pitting")
+	if not pitting is bool or clock.out_of_race():
+		remote_pitting.erase(i)
+	else:
+		var entered: bool = pitting and not remote_pitting.get(i,false)
+		remote_pitting[i] = pitting
+		if entered and i>0 and has_player_radio(): radio.rival_pitting(i)
 
 # A car taken off the track: hidden, still and out of everyone's way.
 func withdraw_car(i: int) -> void:
@@ -3505,11 +3532,15 @@ func notify_driver(value: String) -> void:
 			message = value
 			message_until = elapsed+2.5
 		return
-	if session_active and mode=="race" and (value=="Pit entry" or value.to_upper().begins_with("SAFETY CAR") or value.to_upper().begins_with("VSC") or value.begins_with("VIRTUAL SAFETY CAR")):
-		radio.offer_orders = false
-		# Sent out, the safety car and the VSC come with energy advice for the hybrid.
-		var deployed := value.begins_with("SAFETY CAR ·") or value.begins_with("VIRTUAL SAFETY CAR")
-		radio.say(value+(radio.caution_note() if deployed else ""))
+	if has_player_radio() and not finished and not clocks[0].out_of_race():
+		if value=="Pit entry":
+			radio.queue_call("pit_entry",value,Radio.PRIORITY_LEGACY,7.0)
+		elif value.begins_with("SAFETY CAR") or value.begins_with("VSC") or value.begins_with("VIRTUAL SAFETY CAR"):
+			var deployed := value.begins_with("SAFETY CAR ·") or value.begins_with("VIRTUAL SAFETY CAR")
+			radio.queue_call("race_control",value+(radio.caution_note() if deployed else ""),Radio.PRIORITY_LEGACY,9.0)
+		elif value.begins_with("GREEN FLAG"):
+			if radio.frequency()>0: radio.queue_call("race_control",value,Radio.PRIORITY_STRATEGY,8.0)
+			else: radio.pending_calls.erase("race_control")
 	message = value
 	message_until = elapsed+2.5
 
@@ -3554,7 +3585,7 @@ func update_progress(i: int,dt: float) -> void:
 	# From the velocity, which a car driven on another computer takes from the network too.
 	clock.top_speed = maxf(clock.top_speed,car.linear_velocity.dot(car.global_transform.basis.z))
 	if mode=="race":
-		if own: radio.observe(outside)
+		if own and has_player_radio(): radio.observe(outside)
 		tyre_metres[i] += car.speed*dt
 		# A rival with a broken front wing or a flat tyre stops at the end of the lap, unless
 		# it is the last lap.
@@ -3621,12 +3652,12 @@ func update_progress(i: int,dt: float) -> void:
 	var gate_before := clock.next_gate
 	var new_lap := clock.advance(previous,car.s,Track.LINE,track.length_m,elapsed,dt)
 	if own and mode=="race" and not new_lap and gate_before!=clock.next_gate and clock.sector_done>=0:
-		radio.sector_crossed(clock.sector_done)
+		if has_player_radio(): radio.sector_crossed(clock.sector_done)
 		if championship: mark_running_round()
 	if new_lap:
 		# The hybrid's lap counters (its harvest allowance) start again at the line.
 		if car.power_unit: car.power_unit.new_lap()
-		if mode=="race" and own: radio.lap_crossed()
+		if own and has_player_radio(): radio.lap_crossed()
 		if is_ai(i):
 			var wobble: float = SKILL_WOBBLE[int(profile.options.rival_skill)]
 			lap_pace[i] = 1.0+pace_rng.randf_range(-wobble,wobble)
@@ -3787,6 +3818,8 @@ func _physics_process(dt: float) -> void:
 		if car.visible:
 			if is_remote(i): follow_remote(i,dt)
 			else: car.drive(command.x,command.y,command.z,dt)
+		if i==0 and not finished and not clocks[0].out_of_race() and has_player_radio():
+			radio.tick(dt,command.z if countdown<=0 else 0.0)
 		effects.update_car(car,camera.global_position)
 		if car.visible and DisplayServer.get_name()!="headless":
 			if car.player_audio:
@@ -3832,6 +3865,7 @@ func _physics_process(dt: float) -> void:
 		replay.hold(4.0)
 		frozen_result = results[0]
 		finish_session()
+		if has_player_radio(): radio.race_finished(frozen_result)
 		if mode in ["race","sprint"]:
 			finish_reveal = elapsed+2.8
 			menu.hide()
