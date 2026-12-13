@@ -196,8 +196,8 @@ func build_layout() -> void:
 
 func _init() -> void:
 	# Summer island parkland and Montreal's Canadian white-and-crimson kerbs.
-	grass_color = Color("#638547")
-	verge_color = Color("#6f8f53")
+	grass_color = Color("#537744")
+	verge_color = Color("#618249")
 	curb_light = Color("#f2f0e6")
 	curb_dark = Color("#cc2929")
 	# Level ground around the circuit, not a hillside: the island lies just below the road
@@ -330,70 +330,30 @@ func on_land(location: Vector3) -> bool:
 
 func tree_allowed(location: Vector3) -> bool:
 	if not on_land(location): return false
+	# No park trees on the narrow median between the hairpin legs.
+	var plan := flat(location)/plan_scale
+	if plan.y>1500 and plan.y<1640 and plan.x>96 and plan.x<134: return false
 	if in_building(flat(location),4.0): return false
 	var at := Vector2(location.x,location.z)
 	return not casino_outlines.any(func(outline: PackedVector2Array) -> bool: return Geometry2D.is_point_in_polygon(at,outline))
 
-# Race-weekend dressing (dressing.gd), not from the map: stands round the outside of the braking
-# corners, crowds behind the walls on the way into them and along the straights, and villages of
-# tents, low buildings and parked cars on the island's lawns, all on land and back from the shore.
-# The concrete walls stay as they are: no board walls are added.
+const Terraces := preload("res://src/tracks/imola_terraces.gd")
 const Dressing := preload("res://src/tracks/dressing.gd")
 const STAND_RED := Color("#c8322b")
-const STAND_BLUE := Color("#2f5f9a")
-func build_dressing() -> void:
-	gather_boxes(self)
-	var dressing := Dressing.new(self)
-	dressing.mark_taken()
-	for i: int in BRAKING:
-		var bend: Vector2 = bends[i]
-		var side := outside_of(bend)
-		var s := bend.x-70.0
-		var k := 0
-		while s<bend.y+20.0:
-			# Each stand's footprint: rows reaching about 9 m back from 28 m out, 27 m long.
-			var place := dressing.frame(s,side*32.5)
-			if island_open(road(s,side*40.0)) and island_open(place.origin) and dressing.allowed(s,side*32.5,place,Vector2(5.0,14.0)):
-				grandstand(s,side*28.0,27,6 if k%3==1 else 5,STAND_RED if k%2==0 else STAND_BLUE,k%3==1,true)
-				dressing.claim(place,Vector2(5.0,14.0))
-			s += 30.0
-			k += 1
-	# Taken again, so nothing lands on the new stands.
-	gather_boxes(self)
-	dressing = Dressing.new(self)
-	dressing.mark_taken()
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 1978
-	# Crowds along both sides on the way into each braking corner, and down the straights.
-	for i: int in BRAKING:
-		var from := bends[i].x-200.0
-		if i>0: from = maxf(bends[i-1].y+20.0,from)
-		for side: float in [-1.0,1.0]:
-			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,island_open)
-
-# Whether a ground point is free for dressing: on the island's lawns, off the casino's ground and
-# more than SHORE_GAP metres from any shore. The shores' edges are filed once by the SHORE_CELL
-# square of ground each reaches, so a point is measured against only the few nearby.
-const SHORE_GAP := 12.0
-const SHORE_CELL := 32.0
-var shore_cells := {}
-func island_open(location: Vector3) -> bool:
-	if not tree_allowed(location): return false
-	if shore_cells.is_empty():
-		for outline: PackedVector2Array in land_outlines+lake_outlines:
-			for k in range(outline.size()):
-				var a: Vector2 = outline[k]
-				var b: Vector2 = outline[(k+1)%outline.size()]
-				var low := Vector2i(((a.min(b)-Vector2.ONE*SHORE_GAP)/SHORE_CELL).floor())
-				var high := Vector2i(((a.max(b)+Vector2.ONE*SHORE_GAP)/SHORE_CELL).floor())
-				for x in range(low.x,high.x+1):
-					for z in range(low.y,high.y+1):
-						if not shore_cells.has(Vector2i(x,z)): shore_cells[Vector2i(x,z)] = []
-						shore_cells[Vector2i(x,z)].append([a,b])
-	var at := Vector2(location.x,location.z)
-	for edge: Array in shore_cells.get(Vector2i((at/SHORE_CELL).floor()),[]):
-		if at.distance_to(Geometry2D.get_closest_point_to_segment(at,edge[0],edge[1]))<SHORE_GAP: return false
-	return true
+# Keep the seating in discrete banks, clear of the basin and the park channels.
+func build_tribunes() -> void:
+	var seats := Terraces.crowd_material()
+	Terraces.bank(self,seats,"Grandstand16",-295,-226,18,10)
+	Terraces.bank(self,seats,"Grandstand1",-217,76,18,11)
+	Terraces.bank(self,seats,"Senna11",330,385,-27,16)
+	Terraces.bank(self,seats,"Senna12",392,458,-27,16)
+	Terraces.bank(self,seats,"Grandstand10",470,554,-21,13)
+	Terraces.bank(self,seats,"Grandstand33",820,918,22,14)
+	Terraces.bank(self,seats,"Grandstand32",1195,1285,22,14)
+	Terraces.bank(self,seats,"Grandstand31",1930,2020,22,14)
+	Terraces.bank(self,seats,"Hairpin21",2560,2710,-22,15)
+	Terraces.bank(self,seats,"Hairpin15",2720,2759,-24,15)
+	Terraces.bank(self,seats,"LanceStroll24",2795,2860,-19,15)
 
 # Concrete walls stand where the tyre walls would on a permanent circuit.
 func build_barriers() -> void:
@@ -404,38 +364,30 @@ func build_scenery() -> void:
 	build_corner_boards(BENDS,BRAKING)
 	build_concrete_walls(WALL,FENCE_HEIGHT)
 	build_water()
-	build_buildings(Map.FOOTPRINTS,FACADES)
+	# The narrow sawtooth strip in front of the Olympic boathouse is the
+	# hairpin viewing area. Keep the three boathouse sections behind it.
+	var buildings := Map.FOOTPRINTS.filter(func(item: Array) -> bool:
+		return item[3][0]!=68.2 or item[3][1]!=1537.7)
+	build_buildings(buildings,FACADES)
 	taken_ground.append_array(building_rects)
 	build_basin()
 	build_sailboats()
 	# Pit garages on the left of the start straight and the main grandstand on the right.
 	build_pit_garages(Color("#c8322b"))
-	for section in range(6):
-		grandstand(LINE-110+section*29,18,27.5,6,Color("#c8322b"),true)
-	crowd_spots.append(road(LINE-15,26)+Vector3.UP*3.0)
-	# Stands outside the Senna corner, the hairpin and the last chicane, where they stand on land.
-	for bend_index in [1, 9, 12]:
-		var corner: Vector2 = bends[bend_index]
-		var middle := (corner.x+corner.y)*0.5
-		var outside := outside_of(corner)
-		if not on_land(road(middle,outside*40)): continue
-		grandstand(middle,outside*32,30,5,Color("#2f5f9a"))
-		crowd_spots.append(road(middle,outside*36)+Vector3.UP*3.0)
+	build_tribunes()
 	build_wall_of_champions()
 	build_landmarks()
 	build_biosphere()
-	# Tall covered stands round the lap, before the rest of the dressing takes the ground.
-	gather_boxes(self)
-	var stands := Dressing.new(self)
-	stands.mark_taken()
-	stands.tall_stands(island_open,[STAND_RED,STAND_BLUE])
-	build_dressing()
 	# Belts of the island park's Quebec maples, birches and pines close behind the walls and
 	# farther out, so trees stand over the walls' catch fences all round the lap.
 	gather_boxes(self)
 	var belts := Dressing.new(self)
 	belts.mark_taken()
-	belts.tree_belts(1980,[Vector2(18.0,30.0),Vector2(45.0,70.0),Vector2(85.0,110.0)],{"broadleaf":0.82,"conifer":0.18},tree_allowed,16.0)
+	belts.tree_belts(1980,[Vector2(18.0,30.0),Vector2(45.0,70.0),Vector2(90.0,110.0)],{"broadleaf":0.82,"conifer":0.18},func(location: Vector3) -> bool:
+		# Keep the paddock and basin service strip clear of roadside planting.
+		var p := flat(location)/plan_scale
+		if p.y > -15 and p.y < 410 and p.x > -55 and p.x < 47: return false
+		return tree_allowed(location),16.0)
 	# Downtown's towers across the river to the north-west, the tallest about 200 m, and the low
 	# blocks of the south shore.
 	var city := Town.new(self,1967)
@@ -452,7 +404,7 @@ func build_water() -> void:
 	var level := road(LINE).y-WATER_BELOW
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	surface.set_material(material(Color("#3d6f84")))
+	surface.set_material(material(Color("#346678")))
 	var cell := 40.0
 	var origin := Vector2(ground_centre.x,ground_centre.z)-Vector2(ground_size.x,ground_size.z)*0.5
 	var bounds: Array[Rect2] = []
@@ -491,23 +443,41 @@ func build_biosphere() -> void:
 	var radius := BIOSPHERE.z*plan_scale
 	var centre := plan_point(Vector2(BIOSPHERE.x,BIOSPHERE.y))
 	centre.y = forest_floor(centre).y+62.0-radius
-	var sphere := SphereMesh.new()
-	sphere.radius = radius
-	sphere.height = radius*2.0
-	sphere.radial_segments = 32
-	sphere.rings = 16
+	# Open steel triangles instead of a translucent shell. Stagger the rings
+	# by half a bay, tapering to a single cap at the pole.
 	var lattice := StandardMaterial3D.new()
-	lattice.albedo_color = Color(0.82,0.85,0.86,0.55)
-	lattice.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	lattice.metallic = 0.5
-	lattice.roughness = 0.35
+	lattice.albedo_color = Color("#dce3e6")
 	lattice.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var steel := SurfaceTool.new()
+	steel.begin(Mesh.PRIMITIVE_TRIANGLES)
+	steel.set_material(lattice)
+	var previous: Array[Vector3] = []
+	const BAYS := 16
+	for row in 10:
+		var latitude := lerpf(-0.75,PI*0.5,row/9.0)
+		var ring: Array[Vector3] = []
+		for i in BAYS:
+			var angle := TAU*(i+row*0.5)/BAYS
+			ring.append(Vector3(cos(angle)*cos(latitude),sin(latitude),sin(angle)*cos(latitude))*radius)
+		for i in BAYS:
+			var j := (i+1)%BAYS
+			if row<9: strut(steel,ring[i],ring[j])
+			if row>0:
+				strut(steel,previous[i],ring[i])
+				if row<9: strut(steel,previous[j],ring[i])
+		previous = ring
 	var dome := MeshInstance3D.new()
 	dome.name = "Biosphere"
-	dome.mesh = sphere
-	dome.material_override = lattice
+	dome.mesh = steel.commit()
+	dome.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	dome.position = centre
 	add_child(dome)
+
+static func strut(steel: SurfaceTool, a: Vector3, b: Vector3) -> void:
+	var edge := a.cross(b).normalized()*0.32
+	for point: Vector3 in [a-edge,a+edge,b+edge,a-edge,b+edge,b-edge]:
+		steel.set_normal(point.normalized())
+		steel.add_vertex(point)
 
 # The wall on the outside of the exit of the last chicane, which has caught many champions, with
 # its painted welcome and batched Quebec blue-and-white backing panel.
@@ -536,6 +506,21 @@ func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var flat_shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# The timber roof projects over the viewing gallery on the circuit side
+	# of the mapped paddock. Keep the working garage fronts unobstructed.
+	for i in 25:
+		var s := -236.0+i*12.0
+		var frame := Basis(across(s),Vector3.UP,-direction(s))
+		var foot := road(s,-23.0)
+		scenery.add_box(Vector3(8,5,12.1),Transform3D(frame,foot+Vector3.UP*8),paint,flat_shadow,false,Color("#30434b"))
+		scenery.add_box(Vector3(9,0.45,12.1),Transform3D(frame,foot+Vector3.UP*10.5),paint,flat_shadow,false,Color("#dce1e4"))
+		scenery.add_box(Vector3(13,0.65,12.1),Transform3D(frame,foot+Vector3.UP*14.3),paint,flat_shadow,false,Color("#e6e4da"))
+		for sign_x: float in [-1,1]:
+			var beam := frame*Basis(Vector3.UP,sign_x*0.75)
+			scenery.add_box(Vector3(16.5,0.65,0.45),Transform3D(beam,foot+Vector3.UP*13.7),paint,flat_shadow,false,Color("#b77d47"))
+		scenery.add_box(Vector3(0.55,3.4,0.55),Transform3D(frame,foot+frame.x*3.65+Vector3.UP*12.2),paint,flat_shadow,false,Color("#595e60"))
+		if s < LINE+pit_box_from-6 or s > LINE+pit_from+pit_box_at(10)+6:
+			scenery.add_box(Vector3(8,6,12.1),Transform3D(frame,foot+Vector3.UP*2.5),paint,flat_shadow,true,Color("#848d91"))
 	# Modern Pit Control / Paddock Tower on the pit-building side near the start line.
 	var ts := LINE+85.0
 	var tf := forest_floor(road(ts,-28.0))

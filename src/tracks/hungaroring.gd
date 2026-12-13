@@ -85,7 +85,7 @@ const FACADES := [Color("#ebe3d0"),Color("#cfd2d4"),Color("#4a5866"),Color("#b04
 func build_layout() -> void:
 	# True north on the game plane, from fitting the map to its surveyed route.
 	north = Vector2(0.779,-0.627)
-	land_tint = Color("#5f6e44")
+	land_tint = Color("#676a41")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 28.0
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
@@ -125,8 +125,8 @@ func _init() -> void:
 	upland_reach = Vector2(60.0,240.0)
 	upland_seed = 1986
 	# Dry Hungarian summer grass and red-and-white kerbs.
-	grass_color = Color("#949c5e")
-	verge_color = Color("#9aa366")
+	grass_color = Color("#929054")
+	verge_color = Color("#878e51")
 	curb_light = Color("#f0ece2")
 	curb_dark = Color("#c4332b")
 
@@ -144,15 +144,22 @@ func runoff_paved_at(s: float) -> bool:
 		if at>=bends[i].x-14 and at<=bends[i].y+12: return true
 	return false
 
-# Hungarian red-and-green striped tarmac run-off aprons at Turn 1 and Turn 14.
-const APRON_RED := Color("#b63930")
-const APRON_GREEN := Color("#367245")
-func runoff_color_at(s: float) -> Color:
-	var at := fposmod(s,length_m)
-	for i in [0, 13]:
-		if at>=bends[i].x-14 and at<=bends[i].y+12:
-			return APRON_RED if posmod(floori(at/9.0),2)==0 else APRON_GREEN
-	return super.runoff_color_at(s)
+# Replace the mapped Super Gold halls, Silver 5 and final corner blocks with spectator
+# decks below. The five pit sections step down the slope towards Turn 1.
+func add_building(surfaces: Dictionary, outline: PackedVector2Array, height: float, underside: float, colour: Color, number: int) -> void:
+	if (number>=7 and number<=13) or number in [51,52]: return
+	if number>5:
+		super.add_building(surfaces,outline,height,underside,colour,number)
+		return
+	# Recessed glazing behind projecting terrace edges and a light roof.
+	# Work in the mapped facade batch, including the taller control end.
+	var roof := 19.5 if number==5 else 16.0
+	super.add_building(surfaces,outline,roof,0.0,Color("#485462"),number)
+	var terrace := outline.duplicate()
+	for i in terrace.size():
+		if terrace[i].x<30: terrace[i].x -= 1.6
+	for y: float in [5.5,9.0,12.5,roof-0.1]:
+		add_canopy(surfaces,terrace,y,0.65,Color("#dddeda"))
 
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+260 or s>length_m-300 or in_landmark_zone(s,side)
@@ -162,23 +169,18 @@ func build_scenery() -> void:
 	build_corner_boards(BENDS,BRAKING)
 	build_buildings(Map.FOOTPRINTS,FACADES)
 	taken_ground.append_array(building_rects)
-	# Pit garages on the right of the start straight and the Super Gold main grandstand on the left.
-	build_pit_garages(Color("#3c7a4a"))
-	# A large screen beyond the outside of Turn 1 marks the end of the main straight.
+	build_pit_garages(Color("#444c54"))
 	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
-	for section in range(6):
-		grandstand(LINE-110+section*29,-18,27.5,6,STAND_RED if section%2==0 else STAND_GREEN,true)
-	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
-	# Spectators fill the valley sides: stands outside Turn 1, Turn 2, Turn 4 and Turn 6, standing
-	# on the slope.
-	for bend_index in [0, 1, 3, 5]:
-		var corner: Vector2 = bends[bend_index]
-		var middle := (corner.x+corner.y)*0.5
-		var outside := outside_of(corner)
-		var front := verge_floor(middle,outside*32)
-		if not in_building(flat(front),8.0):
-			grandstand(middle,outside*32,30,5,STAND_GREEN,false,true)
-			crowd_spots.append(verge_floor(middle,outside*36)+Vector3.UP*3.0)
+	var main := preload("res://src/tracks/covered_tribune.gd").new(STAND_RED)
+	main.build(self,"Hungaroring",25.0,295.0,-22.0,27.0,0.0,Color("#404852"),3.0)
+	const Terrace := preload("res://src/tracks/imola_terraces.gd")
+	var fans := Terrace.crowd_material()
+	# The Silver 5 survey lies 40 m to the left on the run to Turn 12.
+	Terrace.bank(self,fans,"Silver5",3359.0,3407.0,-40.0,9.0)
+	Terrace.bank(self,fans,"Grid",-140.0,16.0,-26.0,17.0)
+	Terrace.bank(self,fans,"T1",491.0,611.0,-28.0,18.0)
+	Terrace.bank(self,fans,"Chicane",2320.0,2400.0,-28.0,13.0)
+	Terrace.bank(self,fans,"Apex",4035.0,4200.0,-33.0,17.0)
 	build_landmarks()
 	build_fields()
 	build_village()
@@ -186,7 +188,7 @@ func build_scenery() -> void:
 	# Oak and acacia woods on the hills around the valley.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1986
-	tree_mix = {"broadleaf":0.82,"conifer":0.18}
+	tree_mix = {"broadleaf":0.94,"conifer":0.06}
 	build_forest(rng,520)
 
 func build_landmarks() -> void:
@@ -194,17 +196,6 @@ func build_landmarks() -> void:
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var flat_sh := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var white := Color("#f0ece2")
-	# Hungaroring Race Control / Paddock Tower on the inside right near pit exit.
-	var ts := LINE+118.0
-	var tf := forest_floor(road(ts,29.0))
-	if clear_of_road(tf,20.0):
-		var tb := Basis(Vector3.UP,atan2(-direction(ts).x,-direction(ts).z))
-		scenery.add_box(Vector3(6.8,14.0,6.8),Transform3D(tb,tf+Vector3.UP*7.0),paint,shade,true,Color("#e8e4da"))
-		scenery.add_box(Vector3(9.2,3.4,9.2),Transform3D(tb,tf+Vector3.UP*15.2),paint,shade,false,Color("#394854"))
-		scenery.add_box(Vector3(9.6,0.55,9.6),Transform3D(tb,tf+Vector3.UP*17.2),paint,shade,false,STAND_RED)
-		scenery.add_box(Vector3(7.2,0.5,7.2),Transform3D(tb,tf+Vector3.UP*11.4),paint,flat_sh,false,STAND_RED)
-		scenery.add_box(Vector3(7.2,0.5,7.2),Transform3D(tb,tf+Vector3.UP*10.9),paint,flat_sh,false,white)
-		scenery.add_box(Vector3(7.2,0.5,7.2),Transform3D(tb,tf+Vector3.UP*10.4),paint,flat_sh,false,STAND_GREEN)
 	# Overhead pedestrian / sponsor bridges across the start straight, approach to Turn 4, and Turn 11->12.
 	for site: Array in [
 		[bends[0].x-165.0,Color("#3e4d59"),STAND_RED],
@@ -231,17 +222,11 @@ func build_landmarks() -> void:
 		for face: float in [-1.34,1.34]:
 			scenery.add_box(Vector3(span_len-2.0,0.45,0.08),Transform3D(basis,Vector3(mid.x,deck_y+0.35,mid.z)+along*face),paint,flat_sh,false,stripe_c)
 			scenery.add_box(Vector3(span_len-2.0,0.35,0.08),Transform3D(basis,Vector3(mid.x,deck_y-0.25,mid.z)+along*face),paint,flat_sh,false,white)
-	# Super Gold grandstand roof fascia trim along the main straight.
-	var sg_mid := road(LINE-37.5,-21.5)
-	var sg_b := Basis(Vector3.UP,atan2(-direction(LINE-37.5).x,-direction(LINE-37.5).z))
-	scenery.add_box(Vector3(0.35,0.45,172.0),Transform3D(sg_b,sg_mid+Vector3.UP*8.4),paint,flat_sh,false,STAND_RED)
-	scenery.add_box(Vector3(0.35,0.35,172.0),Transform3D(sg_b,sg_mid+Vector3.UP*8.0),paint,flat_sh,false,white)
-	scenery.add_box(Vector3(0.35,0.45,172.0),Transform3D(sg_b,sg_mid+Vector3.UP*7.6),paint,flat_sh,false,STAND_GREEN)
 
 # Sunflower fields and vineyards on the valley sides, away from the corners: a field is a sheet of
 # yellow rows between strips of green leaves laid over the ground, and a vineyard rows of low
 # vines. Woods keep off both.
-const FIELDS := [[0.18,1.0,150.0],[0.4,-1.0,170.0],[0.62,1.0,160.0],[0.84,-1.0,150.0]]
+const FIELDS := [[0.18,-1.0,175.0],[0.4,-1.0,170.0],[0.62,-1.0,170.0],[0.84,-1.0,150.0]]
 const FIELD_SIZE := Vector2(130.0,80.0)
 var field_spots: Array[Transform3D] = []
 func build_fields() -> void:
@@ -282,7 +267,7 @@ func build_fields() -> void:
 				for p: Vector2 in [Vector2(a,b),Vector2(a,b+10.0),Vector2(a+3.0,b),Vector2(a+3.0,b+10.0)]:
 					corners.append(forest_floor(centre+across_field*p.x+along*p.y)+Vector3.UP*(0.35 if surface==rows else 0.2))
 				add_quad(surface,corners[0],corners[1],corners[2],corners[3])
-	for part: Array in [[rows,Color("#e3b52a"),"SunflowerRows"],[leaves,Color("#4f6b2e"),"SunflowerLeaves"]]:
+	for part: Array in [[rows,Color("#ae9140"),"SunflowerRows"],[leaves,Color("#79803c"),"SunflowerLeaves"]]:
 		var surface: SurfaceTool = part[0]
 		surface.set_material(material(part[1]))
 		var item := MeshInstance3D.new()
@@ -303,10 +288,10 @@ func build_dressing() -> void:
 	gather_boxes(self)
 	var dressing := Dressing.new(self)
 	dressing.mark_taken()
-	for i: int in BRAKING:
+	for i: int in [0,1,11,12]:
 		var bend: Vector2 = bends[i]
 		var side := outside_of(bend)
-		var s := bend.x-60.0
+		var s := bend.x+60.0 if i==0 else bend.x-60.0
 		var k := 0
 		while s<bend.y+20.0:
 			# Each stand's footprint: rows reaching about 9 m back from 30 m out, 27 m long.
@@ -322,20 +307,20 @@ func build_dressing() -> void:
 	dressing.mark_taken()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1988
-	# The valley sides outside Turns 3, 5, 9, 10 and 13, on the first 200 m of each bend at most.
-	for i: int in [2,4,8,9,12]:
+	# The valley sides outside Turns 3, 4, 6, 12 and 13, on the first 200 m of each bend at most.
+	for i: int in [2,3,5,11,12]:
 		var bend: Vector2 = bends[i]
 		var slope := dressing.hillside_crowd(bend.x-60.0,minf(bend.y+20.0,bend.x+140.0),outside_of(bend),rng)
 		if not slope.is_empty(): crowd_ground.append(slope)
 	# The long straights have walls on both sides.
 	for straight: Array in dressing.wall_straights():
 		if straight[1]-straight[0]>600.0: dressing.wall_run(straight[0],straight[1],-straight[2])
-	# Crowds along both sides on the way into each braking corner.
+	# Crowds on the outside on the way into each braking corner.
 	for i: int in BRAKING:
 		var from := bends[i].x-150.0
 		if i>0: from = maxf(bends[i-1].y+20.0,from)
-		for side: float in [-1.0,1.0]:
-			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
+		if bends[i].x-from>50.0:
+			dressing.crowd_line(from,bends[i].x-10.0,outside_of(bends[i]),rng,tree_allowed)
 
 # Whether a tree, or a piece of the dressing, may stand at this ground point: off mapped buildings,
 # off the fields and vineyards, and off the slopes the fans stand on.
@@ -372,4 +357,4 @@ func build_village() -> void:
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:
 	# The Gödöllő Hills around the valley, Budapest far to the south-west.
-	return [[0,360,"hills",2.0,0.7],[200,245,"city",0.5,0.35]]
+	return [[0,360,"hills",2.45,0.78],[200,245,"city",0.5,0.35]]

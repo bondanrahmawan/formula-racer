@@ -101,7 +101,7 @@ const PROFILE := [
 const Map := preload("res://src/tracks/suzuka_map.gd")
 # Wall colours of the mapped buildings: warm Japanese plaster/concrete, pit/industrial
 # concrete, dark glass hospitality/hotel, and Suzuka red grandstand/Motopia trim.
-const FACADES := [Color("#dfd9cc"),Color("#c9ccd0"),Color("#4a5866"),Color("#a8463e")]
+const FACADES := [Color("#dfd9cc"),Color("#aab4bd"),Color("#4a5866"),Color("#a8463e")]
 
 # The upper road clears the lower one by at least this much at the crossover, in metres.
 const DECK_HEIGHT := 8.0
@@ -314,22 +314,21 @@ func tree_excluded(s: float,_side: float) -> bool:
 func build_scenery() -> void:
 	build_start_bridge("S U Z U K A")
 	build_corner_boards(BENDS,[0,3,5,6,8])
-	build_buildings(Map.FOOTPRINTS,FACADES)
+	# The four 14 m V2 sections are seating. Keep the VIP suite and the
+	# Motopia buildings, which use the same facade palette.
+	build_buildings(Map.FOOTPRINTS.filter(func(item): return item[0]!=14 or item[2]!=3),FACADES)
 	taken_ground.append_array(building_rects)
 	build_ferris_wheel()
 	build_landmarks()
 	build_pit_garages(Color("#984b47"))
-	for section in range(4):
-		grandstand(LINE-43+section*29,-20,27.5,5,Color("#ad4d48"),true)
-	crowd_spots.append(road(LINE,-25)+Vector3.UP*3.0)
+	# Open V1 terrace in front of the covered V2 deck. The surveyed upper
+	# bank spans plan z=46..233 m and sits 37..60 m left of the straight.
+	var stand := preload("res://src/tracks/covered_tribune.gd").new(STAND_BLUE)
+	stand.build(self,"V1V2",LINE-233*plan_scale,LINE-46*plan_scale,-20.0,40.0,17.5,Color("#e2e6ea"),5.0)
 	build_roller_coaster()
 	build_hillside_stands()
 	build_tea_fields()
-	# Tall covered stands round the lap, before the rest of the dressing takes the ground.
-	gather_boxes(self)
-	var stands := Dressing.new(self)
-	stands.mark_taken()
-	stands.tall_stands(dressing_open,[STAND_RED,STAND_BLUE])
+	# Only the upper main stand is roofed. Keep the wooded west course open.
 	build_dressing()
 	# Belts of Japanese cedar, cypress and broadleaf wood behind the tyre walls and farther out on
 	# the hills, so trees stand against the sky all round the lap.
@@ -341,13 +340,18 @@ func build_scenery() -> void:
 	rng.seed = 1962
 	# Japanese cedar, cypress and pine, with deciduous broadleaf woods between.
 	tree_mix = {"conifer":0.62,"broadleaf":0.38}
-	build_forest(rng,640)
+	build_forest(rng,600)
 
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var no_shade := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# Suzuka Control Tower / Timing Tower on the inside right of the pit straight.
+	# White continuous canopy and dark glazing above the pit garages.
+	for i in 6:
+		var base := forest_floor(Vector3(40,0,218-i*58)*plan_scale)
+		base.y = maxf(base.y,forest_floor(base+Vector3.BACK*29).y)
+		scenery.add_box(Vector3(34.0,0.65,58.0),Transform3D(Basis.IDENTITY,base+Vector3.UP*15.4),paint,no_shade,false,Color("#e0e5ec"))
+		scenery.add_box(Vector3(1.2,5.4,57.5),Transform3D(Basis.IDENTITY,base+Vector3(-13.8,12.4,0)),paint,no_shade,false,Color("#2a4056"))
 	var ts := LINE+28.0
 	var tf := forest_floor(road(ts,34.0))
 	if clear_of_road(tf,24.0):
@@ -425,7 +429,7 @@ func build_dressing() -> void:
 		while s<bend.y+10.0:
 			var front := verge_floor(s,side*30.0)
 			if not in_pits(front,12.0) and clear_of_road(front,26.0) and not in_building(flat(front),8.0) and dressing.level_enough(s,side*30.0,12.0):
-				grandstand(s,side*30.0,27,6 if k%3==1 else 5,STAND_RED if k%2==0 else STAND_BLUE,k%3==1,true)
+				grandstand(s,side*30.0,27,6 if k%3==1 else 5,STAND_RED if k%2==0 else STAND_BLUE,false,true)
 			s += 33.0
 			k += 1
 		crowd_spots.append(verge_floor((bend.x+bend.y)*0.5,side*34.0)+Vector3.UP*3.0)
@@ -532,8 +536,10 @@ func build_roller_coaster() -> void:
 func build_ferris_wheel() -> void:
 	# A static landmark outside the final chicane. Batch all framing into one surface.
 	var wheel := MeshInstance3D.new()
-	wheel.position = forest_floor(road(bends[8].y,-78))
-	wheel.rotation.y = -0.5
+	wheel.name = "CircuitWheel"
+	wheel.position = forest_floor(Vector3(-95,0,412)*plan_scale)
+	wheel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	wheel.rotation.y = PI*0.40
 	add_child(wheel)
 	var frame := SurfaceTool.new()
 	var cabins := SurfaceTool.new()
@@ -541,20 +547,22 @@ func build_ferris_wheel() -> void:
 	cabins.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var box := BoxMesh.new()
 	box.size = Vector3.ONE
-	var hub := Vector3(0,26,0)
+	var hub := Vector3(0,27,0)
 	for side in [-1.0,1.0]:
 		for foot in [-1.0,1.0]:
-			wheel_beam(frame,box,Vector3(foot*8,0,side*5),hub+Vector3(0,0,side*2),0.85)
-	for i in range(20):
-		var angle := TAU*i/20
-		var next := angle+TAU/20
-		var rim := hub+Vector3(cos(angle),sin(angle),0)*21
-		var next_rim := hub+Vector3(cos(next),sin(next),0)*21
-		wheel_beam(frame,box,hub,rim,0.33)
+			wheel_beam(cabins,box,Vector3(foot*9,0,side*6),hub+Vector3(0,0,side*2),1.15)
+	const SPOKES := 32
+	for i in range(SPOKES):
+		var angle := TAU*i/SPOKES
+		var next := angle+TAU/SPOKES
+		var rim := hub+Vector3(cos(angle),sin(angle),0)*23
+		var next_rim := hub+Vector3(cos(next),sin(next),0)*23
+		wheel_beam(frame,box,hub,rim,0.22)
+		wheel_beam(cabins,box,hub.lerp(rim,0.86),hub.lerp(next_rim,0.86),0.45)
 		wheel_beam(frame,box,rim,next_rim,0.61)
 		cabins.append_from(box,0,Transform3D(Basis.from_scale(Vector3(1.9,2.3,2.3)),rim+Vector3.DOWN*1.2))
 	frame.set_material(material(Color("#ddd6c3")))
-	cabins.set_material(material(Color("#ae5042")))
+	cabins.set_material(material(Color("#cd2c2d")))
 	var geometry := frame.commit()
 	cabins.commit(geometry)
 	wheel.mesh = geometry

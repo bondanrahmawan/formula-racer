@@ -75,7 +75,7 @@ const FACADES := [Color("#dfd3be"), Color("#cfc6b5"), Color("#4b5a66"), Color("#
 func build_layout() -> void:
 	# True north on the game plane, from fitting the map to its surveyed route.
 	north = Vector2(-0.028,-1.0)
-	land_tint = Color("#b59a72")
+	land_tint = Color("#a99479")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 25.0
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
@@ -111,8 +111,8 @@ func _init() -> void:
 	upland_reach = Vector2(60.0,240.0)
 	upland_seed = 2004
 	# Sakhir desert sand and stone, with Bahrain's white and crimson-red kerbs.
-	grass_color = Color("#c8ad7f")
-	verge_color = Color("#bba27a")
+	grass_color = Color("#b4a182")
+	verge_color = Color("#a59276")
 	curb_light = Color("#f2efe6")
 	curb_dark = Color("#c8282b")
 	runoff_paved = true
@@ -123,31 +123,136 @@ func has_outside_runoff(s: float) -> bool:
 		if s>=bends[i].x-14 and s<bends[i].y+10: return true
 	return false
 
-# Mixed asphalt + gravel run-off: paved painted tarmac aprons at Turns 1, 4, 8, 10 and 14–15;
-# desert gravel traps at outer Turns 11 and 13.
+# The 2025 FIA notes extend the T4 gravel bed. Approximate the exit
+# portion with the last quarter of the bend and its run-out. Both driving
+# and rendering sample the same boundary at the road mesh resolution.
 func runoff_paved_at(s: float) -> bool:
-	var at := fposmod(s,length_m)
-	for i in [0, 3, 7, 9, 13, 14]:
-		if at>=bends[i].x-14 and at<=bends[i].y+10: return true
+	var at := floorf(fposmod(s,length_m)/STEP)*STEP
+	if at>=lerpf(bends[3].x,bends[3].y,0.75) and at<bends[3].y+10: return false
+	for i in [0,3,7,9,13,14]:
+		if at>=bends[i].x-14 and at<bends[i].y+10: return true
 	return false
 
-# Bahrain's painted desert-white, crimson and blue tarmac run-off aprons at T1, T4, T8, T10 and T14–15.
-const APRON_RED := Color("#c42b2e")
-const APRON_WHITE := Color("#ebe6da")
-const APRON_BLUE := Color("#235b96")
 func runoff_color_at(s: float) -> Color:
-	var at := fposmod(s,length_m)
-	for i in [0, 13, 14]:
-		if at>=bends[i].x-14 and at<=bends[i].y+10:
-			return APRON_RED if posmod(floori(at/8.0),2)==0 else APRON_WHITE
-	for i in [3, 7, 9]:
-		if at>=bends[i].x-14 and at<=bends[i].y+10:
-			return APRON_BLUE if posmod(floori(at/8.0),2)==0 else APRON_WHITE
-	return super.runoff_color_at(s)
+	if not runoff_paved_at(s): return GRAVEL
+	return Color("#56585b")
+
+func build_road() -> void:
+	# FIA Bahrain 2025 event notes §25. Batch the blue lines with
+	# the kerbs and follow the white edge where the kerb ends.
+	for i in [1,3,5,9,10,12,13,14]:
+		var bend: Vector2 = bends[i]
+		var side := outside_of(bend)
+		if i in [3,5]: blue_line(bend.x-32.0,bend.x+6.0,side)
+		if i!=5: blue_line(bend.y-24.0,bend.y+26.0,side)
+	super.build_road()
+
+func blue_line(start: float, end: float, side: float) -> void:
+	var s := floorf(start/STEP)*STEP
+	while s<end:
+		var edge := half_width+CarModel.CURB_WIDTH if has_curb(s) else half_width
+		ribbon(s,s+STEP,side*edge,side*(edge+0.32),0.024,Color("#2269a7"),Pavement.KERB)
+		s += STEP
 
 # No scrub on the pit garages, the main grandstand or the Sakhir VIP Tower beside the line.
 func tree_excluded(s: float,side: float) -> bool:
 	return (s>LINE-150 and s<LINE+140) or in_landmark_zone(s,side)
+
+const Tribune := preload("res://src/tracks/covered_tribune.gd")
+const CANVAS := Color("#f1ede0")
+
+# Use the survey polygon for the tower's curtain wall. Eight overhanging
+# balcony rims and the tapering cap share its existing facade batch.
+func add_building(surfaces: Dictionary, outline: PackedVector2Array, height: float, underside: float, colour: Color, number: int) -> void:
+	super.add_building(surfaces,outline,height,underside,colour,number)
+	if number<=10:
+		add_canopy(surfaces,outline,height-0.1,0.55,CANVAS)
+	if number!=13: return
+	var centre := Vector2(88.9,-413.9)*plan_scale
+	var top := -INF
+	for p in outline: top = maxf(top,forest_floor(Vector3(p.x,0,p.y)).y)
+	var bands := SurfaceTool.new()
+	bands.begin(Mesh.PRIMITIVE_TRIANGLES)
+	bands.set_material(night_material(Color("#a92b32"),Color("#ff3035")))
+	var rim := PackedVector2Array()
+	for p in outline: rim.append(centre+(p-centre)*1.10)
+	var rim_height := -INF
+	for p in rim: rim_height = maxf(rim_height,forest_floor(Vector3(p.x,0,p.y)).y)
+	for level in range(1,9):
+		var y := height*level/8.0
+		add_canopy(surfaces,rim,top-rim_height+y-0.35,0.68,CANVAS)
+		for i in rim.size():
+			var a := rim[i]
+			var b := rim[(i+1)%rim.size()]
+			var left := Vector3(a.x,top+y-0.78,a.y)
+			var right := Vector3(b.x,top+y-0.78,b.y)
+			Tribune.panel(bands,left,right,right+Vector3.UP*0.44,left+Vector3.UP*0.44,Color.WHITE)
+	for tier in 4:
+		var cap := PackedVector2Array()
+		for p in outline: cap.append(centre+(p-centre)*(0.93-tier*0.2))
+		var cap_height := -INF
+		for p in cap: cap_height = maxf(cap_height,forest_floor(Vector3(p.x,0,p.y)).y)
+		add_canopy(surfaces,cap,top-cap_height+height+0.3+tier*1.35,1.38,Color("#c69d77"))
+	finish_structure(bands,"TowerBands")
+
+func finish_structure(st: SurfaceTool, label: String) -> void:
+	var item := MeshInstance3D.new()
+	item.name = label
+	item.mesh = st.commit()
+	item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	scenery.add_child(item)
+
+# The taut fabric rises to one peak per bay. Keep the panels opaque
+# and use the blank part of the spectator atlas for the canopy.
+func sail_stand(mat: Material, label: String, start: float, end: float, lane: float, depth: float, bays: int) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_material(mat)
+	var outline := PackedVector2Array()
+	var last: Array[Vector3] = []
+	for i in range(bays+1):
+		var s := lerpf(start,end,float(i)/bays)
+		var front := verge_floor(s,lane)
+		var back := verge_floor(s,lane+signf(lane)*depth)
+		outline.append(flat(front))
+		outline.insert(0,flat(back))
+		var a := front+Vector3.UP*2.0
+		var b := back+Vector3.UP*maxf(1.5,a.y+depth*0.51-back.y)
+		var c := b+Vector3.UP*3.4
+		var d := c+(a-b).slide(Vector3.UP)*1.08+Vector3.UP*1.2
+		var base := minf(front.y,back.y)-2.0
+		var row: Array[Vector3] = [Vector3(a.x,base,a.z),a,b,c,d,Vector3(b.x,base,b.z)]
+		if i==0 or i==bays: Tribune.panel(st,row[0],a,b,row[5],Tribune.CONCRETE)
+		if i>0:
+			Tribune.panel(st,last[0],row[0],a,last[1],Tribune.CONCRETE)
+			Tribune.panel(st,last[1],a,b,last[2],Color.WHITE,0.0,a.distance_to(last[1])/40.0)
+			Tribune.panel(st,last[2],b,c,last[3],Tribune.GLASS)
+			Tribune.panel(st,last[5],row[5],b,last[2],Tribune.CONCRETE)
+			var peak := (last[3]+last[4]+c+d)*0.25+Vector3.UP*6.0
+			# Fixed lamp banks along the main stand light up with the pit fascia.
+			if label=="Main":
+				var mid := (last[4]+d)*0.5
+				var frame := Basis(across(s),Vector3.UP,-direction(s).slide(Vector3.UP).normalized())
+				var strip := night_material(Color("#4f5f66"),Color("#ffd996"))
+				scenery.add_box(Vector3(0.7,0.65,6.0),Transform3D(frame,mid+frame.x*0.28),strip,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,Color.WHITE)
+			var edge := [last[3],c,d,last[4]]
+			for j in 4:
+				var p: Vector3 = edge[j]
+				var q: Vector3 = edge[(j+1)%4]
+				var normal := (q-p).cross(peak-p).normalized()
+				st.set_normal(normal if normal.y>0 else -normal)
+				st.set_color(CANVAS.darkened([0.08,0.25,0.12,0.18][j]))
+				st.set_uv(Vector2(0.5,0.1))
+				for point: Vector3 in [p,q,peak]: st.add_vertex(point)
+			Tribune.panel(st,last[4],d,d-Vector3.UP*0.65,last[4]-Vector3.UP*0.65,Color("#a93331"))
+		last = row
+	finish_structure(st,label)
+	var bounds := Rect2(outline[0],Vector2.ZERO)
+	for p in outline: bounds = bounds.expand(p)
+	building_rects.append(bounds)
+	building_outlines.append(outline)
+	taken_ground.append(bounds)
+	crowd_spots.append(verge_floor((start+end)*0.5,lane)+Vector3.UP*4.0)
 
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
@@ -156,46 +261,15 @@ func build_landmarks() -> void:
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var flat_sh := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	# Illuminated terraced crown & beacon atop the cylindrical OSM Sakhir Tower at plan (88.9, -413.9).
-	var osm_tower := Vector3(88.9*plan_scale,0.0,-413.9*plan_scale)
-	var st_floor := forest_floor(osm_tower)
-	for k in range(3):
-		var rot := Basis(Vector3.UP,k*PI/3.0)
-		scenery.add_box(Vector3(38.4,1.3,16.5),Transform3D(rot,st_floor+Vector3.UP*35.3),glow_warm,flat_sh,false,Color.WHITE)
-		scenery.add_box(Vector3(40.2,1.1,17.4),Transform3D(rot,st_floor+Vector3.UP*36.5),paint,shade,false,Color("#efe6d3"))
-	scenery.add_box(Vector3(24.0,1.2,24.0),Transform3D(Basis.IDENTITY,st_floor+Vector3.UP*37.7),paint,shade,false,Color("#bd7d55"))
-	scenery.add_box(Vector3(14.0,1.8,14.0),Transform3D(Basis.IDENTITY,st_floor+Vector3.UP*39.2),glow_warm,flat_sh,false,Color.WHITE)
-	scenery.add_box(Vector3(3.6,2.0,3.6),Transform3D(Basis.IDENTITY,st_floor+Vector3.UP*41.1),glow_red,flat_sh,false,Color.WHITE)
-
-	# Paddock VIP / Race Control Tower behind the pit garages, beside the start/finish line.
-	var at := LINE+40.0
-	var tf := forest_floor(road(at,46.0))
-	var tb := Basis(Vector3.UP,atan2(-direction(at).x,-direction(at).z))
-	landmark_zones.append(Vector3(at,46.0,22.0))
-	scenery.add_box(Vector3(16.0,35.2,16.0),Transform3D(tb,tf+Vector3.UP*16.4),paint,shade,true,Color("#d9cdb4"))
-	for level in range(1,8):
-		scenery.add_box(Vector3(16.4,1.15,16.4),Transform3D(tb,tf+Vector3.UP*(level*4.2)),glow_warm,flat_sh,false,Color.WHITE)
-	scenery.add_box(Vector3(20.0,1.4,20.0),Transform3D(tb,tf+Vector3.UP*34.6),paint,shade,false,Color("#efe6d3"))
-	for k in range(3):
-		var w := 19.0-k*3.0
-		scenery.add_box(Vector3(w,0.75,w),Transform3D(tb,tf+Vector3.UP*(36.0+k*1.55)),paint,shade,false,Color("#bd7d55"))
-	scenery.add_box(Vector3(3.2,1.6,3.2),Transform3D(tb,tf+Vector3.UP*40.8),glow_red,flat_sh,false,Color.WHITE)
-
-	# Tensioned white sail-roof canopy accents over the Main Grandstand (left of start/finish)
-	# and the Batelco Grandstand overlooking the back straight into Turn 11.
-	for sail_site: Array in [[LINE-16.5,-22.0,6,29.0],[bends[10].x-95.0,outside_of(bends[10])*30.0,3,28.0]]:
-		var base_s: float = sail_site[0]
-		var lane: float = sail_site[1]
-		var bays: int = sail_site[2]
-		var pitch: float = sail_site[3]
-		var sb := Basis(Vector3.UP,atan2(-direction(base_s).x,-direction(base_s).z))
-		for bay in range(bays):
-			var bs := base_s+(bay-(bays-1)*0.5)*pitch
-			var sf := verge_floor(bs,lane)
-			if in_building(flat(sf),4.0): continue
-			# White tensioned sail canopy peak and slender mast sunk into the ground.
-			scenery.add_box(Vector3(11.0,0.35,pitch-3.0),Transform3D(sb*Basis(Vector3.BACK,signf(lane)*0.16),sf+Vector3.UP*11.8),paint,shade,false,Color("#f4f0e6"))
-			scenery.add_box(Vector3(0.45,14.0,0.45),Transform3D(sb,sf+Vector3.UP*6.5+sb*Vector3(0,0,-pitch*0.42)),paint,flat_sh,false,Color("#d8d4ca"))
+	# Garage suites and roofline lamps fill the gap in the perimeter
+	# mast run at the pit lane. The strips share the bridge night material.
+	for k in 11:
+		var s := LINE+pit_from+pit_box_at(k)
+		var frame := Basis(across(s),Vector3.UP,-direction(s).slide(Vector3.UP).normalized())
+		var base := road(s,22.0)
+		scenery.add_box(Vector3(9.0,3.65,9.96),Transform3D(frame,base+Vector3.UP*7.25),paint,flat_sh,false,Color("#405563"))
+		scenery.add_box(Vector3(10.8,0.62,10.0),Transform3D(frame,base+Vector3.UP*9.35),paint,flat_sh,false,CANVAS)
+		scenery.add_box(Vector3(0.32,0.42,8.5),Transform3D(frame,base+Vector3.UP*9.32-frame.x*5.45),glow_warm,flat_sh,false,Color.WHITE)
 
 	# Overhead illuminated sponsor bridges approaching Turn 4 and Turn 14.
 	for site: Array in [[bends[3].x-160.0,Color("#2c343d"),glow_red],[bends[13].x-180.0,Color("#2c343d"),glow_warm]]:
@@ -226,103 +300,46 @@ func build_scenery() -> void:
 	taken_ground.append_array(building_rects)
 	# Pit garages on the right of the start straight and the covered Main Grandstand on the left.
 	build_pit_garages(Color("#b8945a"))
-	for section in range(6):
-		grandstand(LINE-89.0+section*29.0,-18,27.5,6 if section%2==1 else 5,Color("#aa7542") if section%2==0 else Color("#b8423a"),true)
-	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
-	# Batelco Grandstand aligned directly beneath its 3 white sail-roof canopies approaching Turn 11.
-	var bat_side := outside_of(bends[10])
-	for bay in range(3):
-		var bs := bends[10].x-95.0+(bay-1)*28.0
-		var bf := verge_floor(bs,bat_side*30.0)
-		if not in_building(flat(bf),6.0) and clear_of_road(bf,24.0):
-			grandstand(bs,bat_side*30.0,26.5,6,Color("#aa7542") if bay!=1 else Color("#b8423a"),true,true)
-	crowd_spots.append(verge_floor(bends[10].x-95.0,bat_side*34.0)+Vector3.UP*3.0)
+	var stand := Tribune.new(Color("#bd4135"))
+	sail_stand(stand.mat,"Main",-90.0,190.0,-24.0,26.0,12)
+	sail_stand(stand.mat,"TurnOne",422.0,596.0,-32.0,20.0,8)
+	sail_stand(stand.mat,"University",1262.0,1390.0,-23.0,13.0,6)
+	sail_stand(stand.mat,"Batelco",2268.0,2390.0,-26.0,15.0,5)
+	sail_stand(stand.mat,"Victory",4640.0,4775.0,-32.0,18.0,6)
 	build_landmarks()
 	build_outcrops()
 	build_pumpjacks()
 	build_dressing()
-	# Sparse belts of date palms and desert scrub behind them, on the sand still free.
-	gather_boxes(self); var belts := Dressing.new(self); belts.mark_taken()
-	belts.tree_belts(2009,[Vector2(26.0,46.0),Vector2(65.0,95.0)],{"palm":0.82,"bush":0.18},belt_open,24.0,10.0)
-	# Sparse date-palm oasis scatter well back from the road.
+	# Scrub predominates beyond the landscaped visitor areas.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2004
-	tree_mix = {"palm":0.85,"bush":0.15}
+	tree_mix = {"palm":0.22,"bush":0.78}
 	build_forest(rng,90)
 
-# Race-weekend and desert dressing: stands at Bahrain's real spectator zones
-# (Turn 1, University/Turn 4, Turn 8, Turn 10/11, Victory/Turn 14–15), fans on the sand banks,
-# walls with boards down the straights, crowds on the way into the braking corners, and sparse
-# oasis palm groves. Real OSM Sakhir buildings replace generic villages and infield clutter.
 const Dressing := preload("res://src/tracks/dressing.gd")
 func build_dressing() -> void:
 	gather_boxes(self)
 	var dressing := Dressing.new(self)
 	dressing.mark_taken()
-	# Spectator grandstands at Turn 1, Turn 4 (University), Turn 8, Turn 10 and Turn 14 (Victory).
-	for spec: Array in [[0,-65.0,4,32.0],[3,-70.0,4,34.0],[7,-55.0,3,34.0],[9,-40.0,2,32.0],[13,-65.0,4,32.0]]:
-		var bend: Vector2 = bends[spec[0]]
-		var side := outside_of(bend)
-		var start_s: float = bend.x+spec[1]
-		var count: int = spec[2]
-		var pitch: float = spec[3]
-		for k in range(count):
-			var s := start_s+k*pitch
-			var place := dressing.frame(s,side*34.5)
-			var front := verge_floor(s,side*30.0)
-			if not in_building(flat(front),8.0) and clear_of_road(front,26.0) and dressing.allowed(s,side*34.5,place,Vector2(5.0,14.0)) and dressing.level_enough(s,side*30.0,12.0):
-				grandstand(s,side*30.0,27,7 if k%3==1 else 5,Color("#aa7542") if k%2==0 else Color("#b8423a"),k%2==1,true)
-				dressing.claim(place,Vector2(5.0,14.0))
-		crowd_spots.append(verge_floor((bend.x+bend.y)*0.5,side*34.0)+Vector3.UP*3.0)
-	gather_boxes(self)
-	dressing = Dressing.new(self)
-	dressing.mark_taken()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2007
-	# Fans on the sand banks outside selected sweeping bends, on the first 180 m of each at most.
-	for i: int in [1,4,6,11,12]:
-		var bend: Vector2 = bends[i]
-		var slope := dressing.hillside_crowd(bend.x-50.0,minf(bend.y+20.0,bend.x+130.0),outside_of(bend),rng)
-		if not slope.is_empty(): crowd_ground.append(slope)
 	# Walls with boards down the straights; the long ones on both sides.
 	for straight: Array in dressing.wall_straights():
 		if straight[1]-straight[0]>600.0: dressing.wall_run(straight[0],straight[1],-straight[2])
-	# Crowds along both sides on the way into each braking corner. Their ground is taken
-	# afterwards, so the palm groves keep off them.
-	for i: int in [0,3,7,9,10,13]:
-		var from := bends[i].x-150.0
-		if i>0: from = maxf(bends[i-1].y+20.0,from)
-		for side: float in [-1.0,1.0]:
-			if bends[i].x-from<=50.0: continue
-			dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
-			var s := from
-			while s<bends[i].x-10.0:
-				dressing.claim(dressing.frame(s+3.0,side*(BARRIER+8.5)),Vector2(4.0,3.0))
-				s += 6.0
-	# Sparse oasis palm groves along the desert perimeter, clear of mapped buildings.
-	var s := LINE+220.0
-	while s<length_m-180.0:
-		for lane: float in [-36.0,36.0]:
-			if rng.randf()<0.5:
-				var at := road(s+rng.randf_range(-20.0,20.0),signf(lane)*(absf(lane)+rng.randf_range(-4.0,22.0)))
-				if tree_allowed(at):
-					dressing.palm_grove(at,13.0,rng.randi_range(5,9),rng)
-		s += 140.0
+	# Date palms in the landscaped paddock and entrance areas only.
+	for s in range(-135,500,45):
+		for lane: float in [-72.0,58.0]:
+			var at := road(s,lane)
+			if tree_allowed(at) and clear_of_road(at,36.0):
+				dressing.palm_grove(at,9.0,rng.randi_range(3,6),rng)
 
-# Whether a palm, or a piece of the dressing, may stand at this ground point: clear of mapped
-# buildings and off the sand banks the fans stand on.
-var crowd_ground: Array = []
 func tree_allowed(location: Vector3) -> bool:
-	return not in_building(flat(location),4.0) and not Dressing.in_crowd(crowd_ground,flat(location))
-
-# The belts also keep off the outcrops and the pumpjacks, which the dressing cannot see.
-func belt_open(location: Vector3) -> bool:
-	if not tree_allowed(location): return false
-	var at := Vector2(location.x,location.z)
+	if in_building(flat(location),6.0): return false
+	var at := flat(location)
 	for rock: Vector3 in outcrops:
-		if at.distance_to(Vector2(rock.x,rock.z))<50.0: return false
+		if at.distance_squared_to(flat(rock))<2500.0: return false
 	for well: Vector3 in pumpjacks:
-		if at.distance_to(Vector2(well.x,well.z))<12.0: return false
+		if at.distance_squared_to(flat(well))<144.0: return false
 	return true
 
 # Outcrops of banded sandstone stand out of the desert well back from the road: a few blocks of
@@ -336,7 +353,7 @@ func build_outcrops() -> void:
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var placed := 0
 	for k in range(40):
-		if placed==14: break
+		if placed==10: break
 		var s := rng.randf_range(LINE+300.0,length_m-200.0)
 		var side := -1.0 if rng.randf()<0.5 else 1.0
 		var centre := forest_floor(road(s,side*rng.randf_range(130.0,300.0)))
@@ -347,9 +364,9 @@ func build_outcrops() -> void:
 			# A butte: a broad base and one or two narrower tiers set back on top of it.
 			var at := centre+Vector3(rng.randf_range(-20.0,20.0),0,rng.randf_range(-20.0,20.0))
 			var turn := Basis(Vector3.UP,rng.randf_range(0.0,TAU))
-			var colour := Color("#b8925f").lerp(Color("#9c7247"),rng.randf())
+			var colour := Color("#b09372").lerp(Color("#97795c"),rng.randf())
 			var foot := forest_floor(at).y-1.5
-			var size := Vector3(rng.randf_range(14.0,28.0),rng.randf_range(5.0,10.0),rng.randf_range(12.0,24.0))
+			var size := Vector3(rng.randf_range(14.0,28.0),rng.randf_range(3.0,6.0),rng.randf_range(12.0,24.0))
 			for tier in range(rng.randi_range(1,3)):
 				var shift := turn*Vector3(rng.randf_range(-0.15,0.15)*size.x,0,rng.randf_range(-0.15,0.15)*size.z)
 				var middle := Vector3(at.x,foot+size.y*0.5,at.z)+shift
@@ -358,7 +375,7 @@ func build_outcrops() -> void:
 				for band in range(int(size.y/3.0)):
 					scenery.add_box(Vector3(size.x+0.2,0.45,size.z+0.2),Transform3D(turn,Vector3(middle.x,foot+2.2+band*3.0,middle.z)),rock,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,colour.darkened(0.22),true)
 				foot += size.y
-				size = Vector3(size.x*rng.randf_range(0.5,0.75),rng.randf_range(3.0,7.0),size.z*rng.randf_range(0.5,0.75))
+				size = Vector3(size.x*rng.randf_range(0.5,0.75),rng.randf_range(2.0,4.0),size.z*rng.randf_range(0.5,0.75))
 				colour = colour.lightened(0.05)
 
 # Pumpjacks of the oil field beside Sakhir, nodding in the desert beyond the back of the circuit: a
@@ -373,11 +390,11 @@ func build_pumpjacks() -> void:
 	var flat_sh := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var placed := 0
 	for k in range(60):
-		if placed==12: break
+		if placed==4: break
 		var s := rng.randf_range(LINE+400.0,length_m-300.0)
 		var side := -1.0 if rng.randf()<0.5 else 1.0
 		var foot := forest_floor(road(s,side*rng.randf_range(90.0,260.0)))
-		if not clear_of_road(foot,70.0) or in_building(flat(foot),16.0): continue
+		if foot.x<740 or not clear_of_road(foot,100.0) or in_building(flat(foot),16.0): continue
 		var crowded := false
 		for rock: Vector3 in outcrops: crowded = crowded or Vector2(rock.x-foot.x,rock.z-foot.z).length()<60.0
 		if crowded: continue
@@ -402,4 +419,4 @@ func build_pumpjacks() -> void:
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:
 	# Low desert ridges all round.
-	return [[0,360,"hills",0.45,0.6]]
+	return [[0,360,"hills",0.68,0.56]]

@@ -97,7 +97,7 @@ const Map := preload("res://src/tracks/silverstone_map.gd")
 # Wall colours of the mapped buildings: Northamptonshire stone/cream, silver-grey cladding of the
 # Wing and Silverstone Park units, dark architectural glass (Hilton, Museum, Porsche Centre), and
 # warm British brick.
-const FACADES := [Color("#dcd5c5"),Color("#bfc6cc"),Color("#4b5b69"),Color("#9b5444")]
+const FACADES := [Color("#dcd5c5"),Color("#929da7"),Color("#4b5b69"),Color("#9b5444")]
 
 func build_layout() -> void:
 	# True north on the game plane, from fitting the map to its surveyed route.
@@ -141,8 +141,8 @@ func _init() -> void:
 	upland_reach = Vector2(60.0,240.0)
 	upland_seed = 1948
 	# British airfield grass and Silverstone's black-and-white kerbs.
-	grass_color = Color("#6c8248")
-	verge_color = Color("#748a4f")
+	grass_color = Color("#6a794a")
+	verge_color = Color("#738452")
 	curb_light = Color("#f2f0e6")
 	curb_dark = Color("#26292e")
 
@@ -157,15 +157,17 @@ func has_outside_runoff(s: float) -> bool:
 # Becketts, Vale, Club) with gravel traps on the outside of Brooklands, Luffield, Copse and Stowe.
 func runoff_paved_at(s: float) -> bool:
 	var at := fposmod(s,length_m)
+	if at>=bends[14].y-50 and at<=bends[14].y+12: return false
 	for i in [0,2,3,9,10,13,14]:
 		if at>=bends[i].x-16 and at<=bends[i].y+12: return true
 	return false
 
-# Red-and-white painted tarmac aprons along Maggotts/Becketts and Club.
+# Red-and-white aprons at Maggotts/Becketts and Club, with gravel at the Turn 18 exit.
 const APRON_RED := Color("#b8362e")
 const APRON_WHITE := Color("#e8e6de")
 func runoff_color_at(s: float) -> Color:
 	var at := fposmod(s,length_m)
+	if not runoff_paved_at(at): return GRAVEL
 	if (at>=bends[9].x-16 and at<=bends[10].y+12) or (at>=bends[14].x-16 and at<=bends[14].y+12):
 		return APRON_RED if posmod(floori(at/9.0),2)==0 else APRON_WHITE
 	return super.runoff_color_at(s)
@@ -173,22 +175,64 @@ func runoff_color_at(s: float) -> Color:
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+240 or s>length_m-260 or in_landmark_zone(s,side)
 
+# Folded roof along the surveyed Wing footprint. The six mapped sections
+# share one continuous track-facing edge, glazing and a dark solar array.
+const Tribune := preload("res://src/tracks/covered_tribune.gd")
+func build_wing() -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_material(material(Color.WHITE))
+	var silver := Color("#a9b5bf")
+	var glass := Color("#293947")
+	var heights := [9.0,3.0,1.0,4.0,1.0,3.5,1.0,5.0,1.0,3.5,1.0,2.0,0.5]
+	var last: Array[Vector3] = []
+	for i in range(heights.size()):
+		var t := float(i)/(heights.size()-1)
+		var z := lerpf(145.0,-245.0,t)*plan_scale
+		var x := lerpf(32.0,20.0,t)*plan_scale
+		var base := forest_floor(Vector3(x+13,0,z)).y+17.0
+		var front := Vector3(maxf(19.5,x-6.0),base+heights[i],z)
+		var rear := Vector3(x+30.0,base+0.8,z)
+		var rim := front+Vector3.DOWN*0.95
+		var top := Vector3(maxf(23.0,x-1.0),rim.y,z)
+		var bottom := Vector3(top.x,base-9.0,z)
+		var panel_a := front.lerp(rear,0.32)
+		var panel_b := front.lerp(rear,0.90)
+		var foot := Vector3(maxf(27.0,x),bottom.y,z)
+		var plinth := Vector3(foot.x,base-20.0,z)
+		var tail := Vector3(rear.x,plinth.y,z)
+		if i>0:
+			Tribune.panel(st,last[0],front,panel_a,last[5],silver)
+			Tribune.panel(st,last[6],panel_b,rear,last[1],silver)
+			Tribune.panel(st,last[7],foot,plinth,last[8],Color("#727b82"))
+			Tribune.panel(st,last[4],bottom,foot,last[7],silver)
+			Tribune.panel(st,last[1],rear,tail,last[9],Color("#7b848e"))
+			Tribune.panel(st,top,bottom,bottom+Vector3.BACK*0.45,top+Vector3.BACK*0.45,silver)
+			Tribune.panel(st,last[0],front,rim,last[2],Color("#e5e8e8"))
+			Tribune.panel(st,last[2],rim,top,last[3],silver)
+			Tribune.panel(st,last[3],top,bottom,last[4],glass)
+			Tribune.panel(st,last[5],panel_a,panel_b,last[6],Color("#324354"))
+		if i==0 or i==heights.size()-1:
+			Tribune.panel(st,front,rear,Vector3(rear.x,bottom.y,z),bottom,glass)
+			Tribune.panel(st,foot,Vector3(rear.x,bottom.y,z),tail,plinth,silver)
+		last = [front,rear,rim,top,bottom,panel_a,panel_b,foot,plinth,tail]
+	var wing := MeshInstance3D.new()
+	wing.name = "WingRoof"
+	wing.mesh = st.commit()
+	wing.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	scenery.add_child(wing)
+
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var flat_shade := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# Silverstone Wing: angled silver-slate cantilevered roof blades above the Wing pit complex.
-	for k in range(5):
-		var ws := wrapf(LINE-95.0+k*64.0,0.0,length_m)
-		var base := forest_floor(road(ws,40.0))
-		var along := direction(ws)
-		along.y = 0.0
-		along = along.normalized()
-		var right := across(ws)
-		var basis := Basis(right,Vector3.UP,-along)
-		var tilt := basis*Basis(Vector3.BACK,-0.16 if k%2==0 else 0.12)
-		scenery.add_box(Vector3(34.0,1.2,52.0),Transform3D(tilt,base+Vector3.UP*16.8),paint,shade,false,Color("#cfd5da"))
-		scenery.add_box(Vector3(35.0,0.55,2.2),Transform3D(tilt,base+Vector3.UP*17.5+along*25.0),paint,flat_shade,false,APRON_RED)
+	build_wing()
+	# Enclosed 80 m walkway between the Hilton and the Wing, past the grid gantry.
+	var centre := road(LINE+58.0,-3.0)+Vector3.UP*12.0
+	for part: Array in [[0.0,3.3,Color("#243744")],[1.85,0.45,APRON_WHITE],[-1.85,0.45,STAND_BLUE]]:
+		scenery.add_box(Vector3(80.0,part[1],4.2),Transform3D(Basis.IDENTITY,centre+Vector3.UP*part[0]),paint,flat_shade,false,part[2])
+	for k in range(-9,10):
+		scenery.add_box(Vector3(0.22,3.55,4.35),Transform3D(Basis.IDENTITY,centre+Vector3.RIGHT*k*4.0),paint,flat_shade,false,Color("#909ba3"))
 	# Race Control / BRDC Timing Tower overlooking the pit exit and Abbey approach.
 	var ts := wrapf(LINE+195.0,0.0,length_m)
 	var tf := forest_floor(road(ts,34.0))
@@ -262,11 +306,8 @@ func build_scenery() -> void:
 	taken_ground.append_array(building_rects)
 	# Pit garages on the right of the Hamilton Straight and grandstands opposite on the left.
 	build_pit_garages(Color("#3d4f86"))
-	for section in range(5):
-		var s := LINE-80.0+section*30.0
-		if not in_building(flat(verge_floor(s,-18.0)),8.0):
-			grandstand(s,-18,27.5,5,STAND_BLUE if section%2==0 else Color("#f1f1ec"),true)
-	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
+	var stand := Tribune.new(STAND_BLUE)
+	stand.build(self,"HamiltonStraight",LINE-119.0,LINE+41.0,-20.0,17.0,0.0,STAND_BLUE)
 	# A covered stand on the outside of Luffield.
 	var corner := bends[6]
 	var middle := (corner.x+corner.y)*0.5
@@ -281,7 +322,7 @@ func build_scenery() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1948
 	tree_mix = {"broadleaf":0.82,"conifer":0.18}
-	build_forest(rng,700)
+	build_forest(rng,490)
 
 # Race-weekend dressing: stands at the major spectator corners, walls with boards down the
 # straights, and crowds before the braking zones. Mapped OSM buildings replace generic infield
@@ -305,21 +346,8 @@ func build_dressing() -> void:
 	dressing.mark_taken()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1951
-	# Stands behind the walls on the longer straights.
-	for straight: Array in dressing.wall_straights():
-		var from: float = straight[0]
-		var to: float = straight[1]
-		var side: float = straight[2]
-		if to-from<300.0: continue
-		for k in range(5):
-			var at := lerpf(from,to,0.5)+(k-2)*34.0
-			var front := verge_floor(at,side*28.0)
-			if not in_landmark_zone(at,side) and not in_pits(front,12.0) and clear_of_road(front,26.0) and not in_building(flat(front),8.0) and tree_allowed(verge_floor(at,side*42.0)):
-				grandstand(at,side*28.0,30,6,STAND_BLUE if k%2==0 else Color("#b8423a"),k==2,true)
-		crowd_spots.append(verge_floor(lerpf(from,to,0.5),side*32.0)+Vector3.UP*3.0)
-	gather_boxes(self)
-	dressing = Dressing.new(self)
-	dressing.mark_taken()
+	# Leave the airfield sightlines along Hangar and Wellington open.
+	dressing.wall_straights()
 	# Crowds along both sides on the way into each bend.
 	for i in range(1,bends.size()):
 		for side: float in [-1.0,1.0]:
@@ -500,6 +528,9 @@ func plot_clear(spot: Transform3D) -> bool:
 
 func tree_allowed(location: Vector3) -> bool:
 	if in_building(flat(location),4.0): return false
+	# Open airfield between the infield circuit and Hangar Straight.
+	var p := flat(location)/plan_scale
+	if p.x>85.0 and p.x<565.0 and p.y> -550.0 and p.y<55.0: return false
 	for spot: Transform3D in plot_spots:
 		var local := spot.affine_inverse()*location
 		if absf(local.x)<PLOT_SIZE.y*0.5+6.0 and absf(local.z)<PLOT_SIZE.x*0.5+6.0: return false

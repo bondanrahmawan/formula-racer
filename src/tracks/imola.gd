@@ -65,7 +65,7 @@ const BENDS := [
 const Map := preload("res://src/tracks/imola_map.gd")
 # Wall colours of the mapped buildings: Emilia-Romagna ochre plaster, modern concrete pit/paddock,
 # warm Italian terracotta/sienna, and cream limestone villas.
-const FACADES := [Color("#d8be98"), Color("#d2cfc6"), Color("#b6684c"), Color("#e4dccb")]
+const FACADES := [Color("#d8be98"), Color("#a7aeb1"), Color("#b6684c"), Color("#e4dccb")]
 
 func build_layout() -> void:
 	# True north on the game plane, from fitting the map to its surveyed route.
@@ -102,9 +102,9 @@ func _init() -> void:
 	embankment_width = 30.0
 	embankment_most = 45.0
 	upland_rise = 0.0
-	# Warm Emilia-Romagna hillside grass and Imola's Italian green-and-red kerbs.
-	grass_color = Color("#7e8a54")
-	verge_color = Color("#87925b")
+	# Warm Emilia-Romagna hillside grass and Imola's Italian tricolour kerbs.
+	grass_color = Color("#657943")
+	verge_color = Color("#75884c")
 	curb_light = Color("#2d8a4e")
 	curb_dark = Color("#c9332b")
 
@@ -115,20 +115,22 @@ func has_outside_runoff(s: float) -> bool:
 		if s>=bends[i].x-14 and s<=bends[i].y+10: return true
 	return false
 
-# Imola has gravel traps at Tamburello, Villeneuve, Tosa, Piratella, Acque Minerali,
-# and Rivazza 1/2, with paved tarmac run-off at Variante Alta.
+# The paved entry to Variante Alta gives way to gravel on the exit of
+# Turn 15 (2025 FIA event notes). Use the same transition for grip and art.
 func runoff_paved_at(s: float) -> bool:
 	var at := fposmod(s,length_m)
-	return at>=bends[5].x-16 and at<=bends[5].y+12
+	return at>=bends[5].x-14 and at<(bends[5].x+bends[5].y)*0.5
 
-# Italian green-and-red painted tarmac apron through Variante Alta.
-const APRON_GREEN := Color("#2a7545")
-const APRON_RED := Color("#b8342c")
+const TRICOLORE := [Color("#218351"),Color("#f3f0e7"),Color("#c4312c")]
 func runoff_color_at(s: float) -> Color:
-	var at := fposmod(s,length_m)
-	if at>=bends[5].x-16 and at<=bends[5].y+12:
-		return APRON_GREEN if posmod(floori(at/8.0),2)==0 else APRON_RED
-	return super.runoff_color_at(s)
+	if runoff_paved_at(s): return TRICOLORE[posmod(floori(s/8.0),3)]
+	return GRAVEL
+
+# Retain the existing kerb mesh, contact width and single pavement batch.
+func ribbon(s: float, end: float, left: float, right: float, height: float, color: Color, pavement := Pavement.NONE) -> void:
+	if pavement==Pavement.KERB:
+		color = TRICOLORE[posmod(roundi(s/STEP),3)]
+	super.ribbon(s,end,left,right,height,color,pavement)
 
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+220 or s>length_m-260 or in_landmark_zone(s,side)
@@ -137,23 +139,30 @@ func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var flat_s := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# Imola Control / Timing Tower on the inside right of the pit straight.
-	var ts := LINE+90.0
-	var tf := forest_floor(road(ts,34.0))
-	if clear_of_road(tf,24.0):
-		var tb := Basis(Vector3.UP,atan2(-direction(ts).x,-direction(ts).z))
-		scenery.add_box(Vector3(7.4,15.5,7.4),Transform3D(tb,tf+Vector3.UP*7.75),paint,shade,true,Color("#e2ddd2"))
-		scenery.add_box(Vector3(9.8,3.6,9.8),Transform3D(tb,tf+Vector3.UP*16.5),paint,shade,false,Color("#394854"))
-		scenery.add_box(Vector3(10.2,0.7,10.2),Transform3D(tb,tf+Vector3.UP*18.65),paint,shade,false,Color("#c9332b"))
-		scenery.add_box(Vector3(7.8,0.8,7.8),Transform3D(tb,tf+Vector3.UP*11.0),paint,flat_s,false,Color("#2d8a4e"))
-		landmark_spots.append(tf)
-	# Braking for Tosa: yellow footbridge over the road 170 m before the corner.
-	var tosa := bends[2]
-	var side := outside_of(tosa)
-	var bridge_at := tosa.x-170.0
-	var ahead := direction(bridge_at)
-	if clear_of_road(road(bridge_at,-18.0),13.0) and clear_of_road(road(bridge_at,18.0),13.0):
-		build_footbridge(bridge_at,ahead,paint,shade)
+	# Torre at pit exit. Follow the mapped footprint rather than building
+	# another tower beside the grid. Seven levels share the static box batch.
+	var ts := LINE+236.0
+	var tf := verge_floor(ts,24.5)
+	var tb := Basis(Vector3.UP,atan2(-direction(ts).x,-direction(ts).z))
+	var red := Color("#b62e2a")
+	var silver := Color("#b2b7b9")
+	var glass := Color("#253844")
+	scenery.add_box(Vector3(10.0,22.0,14.0),Transform3D(tb,tf+Vector3.UP*10.0),paint,flat_s,true,glass)
+	for floor_index in 7:
+		var centre := tf+Vector3.UP*(floor_index*3.0+2.65)
+		scenery.add_box(Vector3(11.4,0.78,15.6),Transform3D(tb,centre),paint,flat_s,false,red if floor_index%2==0 else silver)
+	for z: float in [-6.5,6.5]:
+		scenery.add_box(Vector3(1.2,21.2,1.0),Transform3D(tb,tf+tb*Vector3(-5.0,10.5,z)),paint,flat_s,false,silver)
+	landmark_spots.append(tf)
+	# Raised pit suites with a projecting silver roof and continuous glazing
+	# above the six mapped garage sections. Leave the team bays visible.
+	for i in 6:
+		var z := (170.8-i*39.5)*plan_scale
+		var centre := forest_floor(Vector3((35.8-i*0.55)*plan_scale,0,z))
+		var basis := Basis(Vector3.UP,0.015)
+		scenery.add_box(Vector3(17.8,3.0,39.3),Transform3D(basis,centre+Vector3.UP*7.2),paint,flat_s,false,glass)
+		scenery.add_box(Vector3(21.0,0.55,39.4),Transform3D(basis,centre+Vector3.UP*8.95+Vector3.LEFT),paint,flat_s,false,silver)
+		scenery.add_box(Vector3(0.5,0.55,39.4),Transform3D(basis,centre+Vector3.UP*6.15+Vector3.LEFT*9.0),paint,flat_s,false,red)
 	# Emilia-Romagna / Santerno sponsor bridge on the fast descent toward Rivazza.
 	var riv_s := bends[6].x-240.0
 	var mid := road(riv_s)
@@ -173,121 +182,70 @@ func build_landmarks() -> void:
 		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(bbasis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,Color("#2f4f45"))
 		for face: float in [-1.34,1.34]:
 			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(bbasis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat_s,false,Color("#c9332b"))
-	# Brick bell tower on the outside approaching Tosa.
-	var tower_at := tosa.x-95.0
-	var lane := side*40.0
-	var t_foot := forest_floor(road(tower_at,lane))
-	if not clear_of_road(t_foot,24.0): return
-	var t_basis := Basis(Vector3.UP,atan2(-direction(tower_at).x,-direction(tower_at).z))
-	scenery.add_box(Vector3(6.0,26.0,6.0),Transform3D(t_basis,t_foot+Vector3.UP*13.0),paint,shade,true,Color("#a8553e"))
-	scenery.add_box(Vector3(6.8,4.5,6.8),Transform3D(t_basis,t_foot+Vector3.UP*28.25),paint,shade,false,Color("#7f3e2e"))
-	for face in range(4):
-		var f_basis := t_basis*Basis(Vector3.UP,face*PI/2)
-		var face_pos := t_foot+Vector3.UP*27.8+f_basis*Vector3(0,0,3.5)
-		scenery.add_box(Vector3(2.0,2.0,0.13),Transform3D(f_basis,face_pos),paint,flat_s,false,Color("#f1dfbf"))
-		scenery.add_box(Vector3(0.15,0.78,0.12),Transform3D(f_basis,face_pos+f_basis*Vector3(0,0.28,0.12)),paint,flat_s,false,Color("#383632"))
-	var cone := CylinderMesh.new()
-	cone.top_radius = 0.0
-	cone.bottom_radius = 5.0
-	cone.height = 7.0
-	cone.radial_segments = 4
-	cone.rings = 0
-	var roof_pose := Transform3D(t_basis*Basis(Vector3.UP,PI/4),t_foot+Vector3.UP*34.0)
-	scenery.add(cone,roof_pose,paint,shade,Color("#5c2a22"))
-	landmark_spots.append(t_foot)
-	landmark_zones.append(Vector3(tower_at-30.0,tower_at+30.0,side))
-
-func build_footbridge(bridge_at: float, ahead: Vector3, paint: StandardMaterial3D, shade: GeometryInstance3D.ShadowCastingSetting) -> void:
-	var yaw := atan2(-ahead.x,-ahead.z)
-	var b_basis := Basis(Vector3.UP,yaw)
-	var deck_pos := road(bridge_at)+Vector3.UP*7.4
-	scenery.add_box(Vector3(38.0,1.1,2.8),Transform3D(b_basis,deck_pos),paint,shade,false,Color("#f2c230"))
-	for lane: float in [-18.0,18.0]:
-		var foot := forest_floor(road(bridge_at,lane))
-		var ph := maxf(4.0,deck_pos.y+0.6-foot.y)
-		scenery.add_box(Vector3(1.3,ph,1.3),Transform3D(b_basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#c9a02a"))
-	var title := Label3D.new()
-	title.text = "TOSA"
-	title.font_size = 72
-	title.pixel_size = 0.02
-	title.modulate = Color("#24302f")
-	title.outline_size = 0
-	title.position = deck_pos-ahead*1.45
-	title.rotation.y = yaw
-	add_child(title)
 
 func build_scenery() -> void:
 	build_start_bridge("I M O L A")
 	build_corner_boards(BENDS,[0,1,2,3,5,6])
-	build_buildings(Map.FOOTPRINTS,FACADES)
+	# The 20 m Torre Aruba footprint is represented by the detailed tower.
+	build_buildings(Map.FOOTPRINTS.filter(func(item): return item[0]!=20 or item[2]!=1),FACADES)
 	taken_ground.append_array(building_rects)
 	# Pit garages on one side of the start straight and a grandstand on the other.
 	build_pit_garages(Color("#b8463c"))
-	# The main grandstand runs most of the way down the start straight, from before the pit
-	# entrance to beyond the start bridge.
-	for section in range(-3,9):
-		grandstand(LINE-60+section*29,-18,27.5,5 if section%3==1 else 4,STAND_RED if section%2==0 else STAND_YELLOW,true)
+	# Partenza 1–2 are roofed. The temporary grid-end sections are open.
+	for section in range(-5,5):
+		grandstand(LINE+section*30,-20,29.4,5,STAND_RED,section>=-1,true)
 	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
-	# A second stand on the outside of Tosa.
-	var corner := bends[2]
-	var middle := (corner.x+corner.y)*0.5
-	var outside := outside_of(corner)
-	var tosa_front := verge_floor(middle,outside*30)
-	if not in_building(flat(tosa_front),8.0):
-		grandstand(middle,outside*30,24,4,STAND_RED,false,true)
-	crowd_spots.append(road(middle,outside*34)+Vector3.UP*3.0)
 	build_landmarks()
 	build_countryside()
 	build_dressing()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1953
-	tree_mix = {"broadleaf":0.56,"poplar":0.24,"conifer":0.20}
-	build_forest(rng,780)
+	tree_mix = {"broadleaf":0.73,"poplar":0.21,"conifer":0.06}
+	build_forest(rng,625)
 
 func build_countryside() -> void:
 	var tosa := bends[2].x
 	var alta := bends[5].x
 	# Short hedges trace field boundaries; narrow poplars and cypresses frame the hill crests.
 	planted_rows = [
+		# Mature park trees frame Tamburello and the run along the Santerno.
+		["broadleaf",bends[0].x-200,-30,15,10,14],
+		["broadleaf",bends[0].x-45,-48,23,9,15],
+		["broadleaf",bends[0].y+10,32,28,11,15],
+		["broadleaf",bends[4].x-65,-60,20,10,14],
+		["broadleaf",bends[4].y-42,-62,13,10,16],
+		["poplar",bends[0].y+105,-34,14,9,16],
 		["bush",tosa+110,-24,48,1.6,1.55],["broadleaf",tosa+126,-38,14,7,10],
 		["bush",bends[4].x-105,24,52,1.6,1.65],["broadleaf",bends[4].x-98,39,17,7,11],
 		["poplar",alta-158,48,15,7,13],["bush",alta-161,44,62,1.7,1.8],
 		["poplar",alta+85,-52,12,7,11],["bush",alta+92,-47,46,1.6,1.6]]
-	var rivazza := bends[6]
-	var outside := outside_of(rivazza)
-	for s: float in [rivazza.y+12.0,rivazza.y+39.0]:
-		var front := verge_floor(s,outside*23)
-		if not in_building(flat(front),8.0):
-			grandstand(s,outside*23,21,4,Color("#a64a36"),false,true)
-		crowd_spots.append(verge_floor(s,outside*26)+Vector3.UP*3)
 
-# Race-weekend dressing (dressing.gd), not from the map: stands at Tamburello, Villeneuve and
-# Variante Alta, spectators on the grass slopes at Piratella, Acque Minerali and Rivazza, walls
-# with boards down the straights, and crowds on the way into the braking corners.
+# Approximate the 2025 seating plan in lap metres. The wide hillside
+# sections use static crowd strips, close freestanding tribunes use seats.
+const Terraces := preload("res://src/tracks/imola_terraces.gd")
 const Dressing := preload("res://src/tracks/dressing.gd")
-const STAND_RED := Color("#9d453e")
-const STAND_YELLOW := Color("#e0b23a")
+const STAND_RED := Color("#b32928")
+const STAND_BLUE := Color("#305383")
 func build_dressing() -> void:
-	var dressing := Dressing.new(self)
-	for i: int in [0,1,5]:
-		var bend: Vector2 = bends[i]
-		var side := outside_of(bend)
-		var s := bend.x-60.0
-		var k := 0
-		while s<bend.y+10.0:
-			var front := verge_floor(s,side*30.0)
-			if not in_landmark_zone(s,side) and not in_pits(front,12.0) and clear_of_road(front,26.0) and not in_building(flat(front),8.0) and dressing.level_enough(s,side*30.0,12.0):
-				grandstand(s,side*30.0,27,6 if k%3==1 else 5,STAND_RED if k%2==0 else STAND_YELLOW,k%3==1,true)
-			s += 33.0
-			k += 1
-		crowd_spots.append(verge_floor((bend.x+bend.y)*0.5,side*34.0)+Vector3.UP*3.0)
+	var mat := Terraces.crowd_material()
+	Terraces.bank(self,mat,"Villeneuve",1300,1370,-31,12)
+	Terraces.bank(self,mat,"Tosa",1750,1826,34,16)
+	Terraces.bank(self,mat,"AcqueMinerali",2945,3055,-33,15)
+	Terraces.bank(self,mat,"Gresini",3475,3550,35,13)
+	Terraces.bank(self,mat,"Rivazza",4385,4570,-34,19)
+	# Opposite Acque Minerali, inside Variante Alta, and between the two
+	# Rivazza left-handers. These sections have no roof.
+	for site: Array in [[3000,31],[3370,-30],[3400,-30],[4242,28],[4272,28]]:
+		var front := verge_floor(site[0],site[1])
+		if clear_of_road(front,24.0) and not in_building(flat(front),10.0):
+			grandstand(site[0],site[1],27.0,5,STAND_BLUE if site[0]<4000 else STAND_RED,false,true)
 	# Taken again, so nothing lands on the new stands.
 	gather_boxes(self)
-	dressing = Dressing.new(self)
+	var dressing := Dressing.new(self)
 	dressing.mark_taken()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1955
-	for i: int in [3,4,6]:
+	for i: int in [0,3,6]:
 		var slope := dressing.hillside_crowd(bends[i].x-70.0,bends[i].y+20.0,outside_of(bends[i]),rng)
 		if not slope.is_empty(): crowd_ground.append(slope)
 	dressing.wall_straights()

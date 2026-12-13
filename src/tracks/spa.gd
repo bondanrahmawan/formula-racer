@@ -91,7 +91,7 @@ const PROFILE := [
 const Map := preload("res://src/tracks/spa_map.gd")
 # Wall colours of the mapped buildings: Ardennes stone/cream, concrete pit complex, dark glass
 # hospitality/hotel, and terracotta brick of the Endurance pit building.
-const FACADES := [Color("#d9d2c2"),Color("#c8c6be"),Color("#5d6a75"),Color("#9e5140")]
+const FACADES := [Color("#d9d2c2"),Color("#9a9da0"),Color("#5d6a75"),Color("#625e56")]
 
 func build_layout() -> void:
 	# True north on the game plane, from fitting the map to its surveyed route.
@@ -140,8 +140,8 @@ func _init() -> void:
 	upland_grade = 0.32
 	upland_seed = 1921
 	# Deeper Ardennes hillside green and Spa's Belgian yellow-and-red kerbs.
-	grass_color = Color("#5b7040")
-	verge_color = Color("#657a48")
+	grass_color = Color("#526b42")
+	verge_color = Color("#627b48")
 	curb_light = Color("#e6c229")
 	curb_dark = Color("#c8322b")
 
@@ -242,11 +242,11 @@ func has_outside_runoff(s: float) -> bool:
 		if s>=bends[i].x-15 and s<=bends[i].y+10: return true
 	return false
 
-# Real-life Spa mixes paved tarmac run-off (La Source, Eau Rouge/Raidillon, Bus Stop) with
-# gravel traps at the faster sweeping bends and heavy braking zones.
+# Spa restored gravel at La Source in 2022. Eau Rouge/Raidillon and Bus Stop retain
+# asphalt runoff.
 func runoff_paved_at(s: float) -> bool:
 	var at := fposmod(s,length_m)
-	for i in [0,1,2,12]:
+	for i in [1,2,12]:
 		if at>=bends[i].x-18 and at<=bends[i].y+12: return true
 	return false
 
@@ -280,11 +280,11 @@ func build_scenery() -> void:
 	for section in range(8):
 		grandstand(LINE-120+section*29,-18,27.5,6 if section%3==1 else 5,STAND_RED if section%2==0 else STAND_SLATE,true)
 	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
-	# The modern covered Raidillon grandstand (Gold 3) perched high on the hillside overlooking
-	# the climb out of Eau Rouge.
-	for section in range(7):
-		grandstand(bends[2].y-96+section*16,-24,15,6,STAND_SLATE if section%2==0 else STAND_RED,true,true)
-	crowd_spots.append(verge_floor(bends[2].y-48,-31)+Vector3.UP*3.5)
+	# Endurance overlooks the downhill run opposite the old pit garages.
+	# Gold 3 sits back from the outside of Raidillon at the crest.
+	var stands := preload("res://src/tracks/covered_tribune.gd").new(STAND_SLATE)
+	stands.build(self,"Endurance",606.0,833.0,-28.0,31.0,12.0,STAND_SLATE)
+	stands.build(self,"Gold3",bends[2].x+30.0,bends[2].y-12.0,-51.0,24.0,0.0,STAND_SLATE,4.0)
 	build_stream()
 	build_landmarks()
 	build_spruce_plantation()
@@ -295,11 +295,11 @@ func build_scenery() -> void:
 	gather_boxes(self)
 	var belts := Dressing.new(self)
 	belts.mark_taken()
-	belts.tree_belts(1926,[Vector2(30.0,52.0),Vector2(70.0,108.0)],{"conifer":0.8,"broadleaf":0.2},off_kemmel,30.0)
+	belts.tree_belts(1926,[Vector2(30.0,52.0),Vector2(70.0,108.0)],{"conifer":0.8,"broadleaf":0.2},off_kemmel,30.0,9.0)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1925
 	tree_mix = {"conifer":0.78,"broadleaf":0.22}
-	build_forest(rng,1450)
+	build_forest(rng,790)
 
 # The Eau Rouge in its valley: water over a stony bed from the foot of the road's embankment
 # on each side, where it leaves a stone culvert under the road, wandering away down the valley.
@@ -361,6 +361,12 @@ func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var flat := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Continuous dark glazing and pale projecting slab over the F1 garages.
+	for i in range(6):
+		var at := LINE-144.0+i*48.0
+		var base := road(at,37.5)
+		scenery.add_box(Vector3(25.0,0.65,47.95),Transform3D(Basis.IDENTITY,base+Vector3.UP*14.7),paint,flat,false,Color("#c2c6c9"))
+		scenery.add_box(Vector3(1.25,4.6,47.4),Transform3D(Basis.IDENTITY,base+Vector3(-11.3,12.1,0)),paint,flat,false,Color("#30404c"))
 	# Race Control tower on the inside right of La Source / pit exit.
 	var ts := bends[0].x-36.0
 	var tf := forest_floor(road(ts,28.0))
@@ -406,10 +412,10 @@ func build_spruce_plantation() -> void:
 			var length := minf(110.0+fposmod(block*67.0+side*23.0,90.0),to_s-s)
 			var set_back := 31.0+fposmod(block*5.0+side*3.0,9.0)
 			var height := 10.0+fposmod(block*3.1+side*1.7,5.0)
-			for row in range(6):
+			for row in range(4):
 				var spacing := 6.2
 				var count := floori((length-row*1.5)/spacing)
-				planted_rows.append(["conifer",s+fposmod(row*3.1,spacing),side*(set_back+row*5.4),count,spacing,height+row*0.35])
+				planted_rows.append(["conifer",s+fposmod(row*3.1,spacing),side*(set_back+row*8.5),count,spacing,height+row*0.35])
 			s += length+45.0+fposmod(block*41.0,50.0)
 			block += 1
 
@@ -454,7 +460,7 @@ func build_campsite() -> void:
 					scenery.add_box(Vector3(0.04,0.36,1.6),piece,canvas,flat,false,flag[band],true)
 
 # Race-weekend dressing (dressing.gd), not from the map: stands round the outside of La Source,
-# Les Combes, Pouhon and the Bus Stop, fans on the grass banks at Bruxelles, Pouhon, Fagnes and
+# Les Combes and the Bus Stop, fans on the grass banks at Bruxelles, Pouhon, Fagnes and
 # Blanchimont, walls with boards down the straights, and crowds on the way into the braking
 # corners. The infield stays wooded like the real Ardennes rather than filled with generic lots,
 # and the Kemmel straight keeps its spruce plantations.
@@ -464,7 +470,7 @@ const STAND_RED := Color("#b83a32")
 var crowd_ground: Array = []
 func build_dressing() -> void:
 	var dressing := Dressing.new(self)
-	for i: int in [0,3,7,12]:
+	for i: int in [0,3,12]:
 		var bend: Vector2 = bends[i]
 		var side := outside_of(bend)
 		var s := bend.x-50.0

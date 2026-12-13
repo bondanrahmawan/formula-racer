@@ -170,11 +170,11 @@ func build_layout() -> void:
 	for outline: Array in ISLANDS: island_outlines.append(world_outline(outline))
 
 func _init() -> void:
-	# Mown Albert Park grass and Australian white-and-red kerbs.
-	grass_color = Color("#638443")
-	verge_color = Color("#6f904e")
-	curb_light = Color("#f2f0e8")
-	curb_dark = Color("#cc2f28")
+	# Mown Albert Park grass and green-and-gold kerbs.
+	grass_color = Color("#788551")
+	verge_color = Color("#709054")
+	curb_light = Color("#ffcd35")
+	curb_dark = Color("#087454")
 	# Level park around the lake: the ground eases between the road's own heights, blends into the
 	# regional SRTM 30 m DEM beyond 55 m, and shelves under the lake at its shore.
 	hillside_grade = 0.0
@@ -265,7 +265,12 @@ func build_rolling_heights() -> void:
 
 # Run-off beyond Turns 1, 2, 3, 4, 6, 9, 10, 11, 12, 13 and 14.
 func has_outside_runoff(s: float) -> bool:
-	for i in [0, 1, 2, 3, 5, 8, 9, 10, 11, 12, 13]:
+	# FIA 2026 competition notes §28. End the trap/apron at the bend
+	# exit so the following strip is the standard grass verge in both
+	# the ribbon mesh and runoff_sides. The exact strip lengths are estimated.
+	for i in [5,9]:
+		if s>=bends[i].x-12 and s<bends[i].y: return true
+	for i in [0, 1, 2, 3, 8, 10, 11, 12, 13]:
 		if s>=bends[i].x-12 and s<bends[i].y+10: return true
 	return false
 
@@ -321,11 +326,16 @@ func build_scenery() -> void:
 	taken_ground.append_array(building_rects)
 	# Pit garages on the right of the start straight and the main grandstand on the left.
 	build_pit_garages(Color("#1f4e9c"))
-	for section in range(6):
-		grandstand(LINE-110+section*29,-18,27.5,6,Color("#1f4e9c"),true)
-	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
-	# Stands outside Turns 1, 3, 6, 9, 11 and 13, where they stand on land and clear of buildings.
-	for bend_index in [0, 2, 5, 8, 10, 12]:
+	# Fangio's covered upper tier and open lower rows. Jones and Brabham
+	# flank the braking zone, ending before the screen and the first apex.
+	var tribune := preload("res://src/tracks/covered_tribune.gd").new(STAND_BLUE)
+	tribune.build(self,"Fangio",LINE-188,LINE+100,-21,25,11,STAND_BLUE)
+	var terraces := preload("res://src/tracks/imola_terraces.gd")
+	var seats := terraces.crowd_material()
+	terraces.bank(self,seats,"Jones",LINE+197,LINE+306,-25,18)
+	terraces.bank(self,seats,"Brabham",LINE+208,LINE+302,26,18)
+	# Other outside stands where they clear the lake and buildings.
+	for bend_index in [2, 5, 8, 10, 12]:
 		var corner: Vector2 = bends[bend_index]
 		var middle := (corner.x+corner.y)*0.5
 		var outside := outside_of(corner)
@@ -339,11 +349,8 @@ func build_scenery() -> void:
 	# the Melbourne CBD skyline beyond the north end of the lake.
 	build_landmarks()
 	build_cbd_skyline()
-	# Tall covered stands round the lap, before the rest of the dressing takes the ground.
-	gather_boxes(self)
-	var stands := Dressing.new(self)
-	stands.mark_taken()
-	stands.tall_stands(park_open,[STAND_BLUE,STAND_GOLD])
+	# Keep Lakeside Drive open. Place temporary stands at the spectator
+	# corners in build_dressing instead of repeating roofs down every straight.
 	build_dressing()
 	# Belts of the park's elms, river red gums, cypresses and palms close behind the walls and
 	# farther out, so trees stand over the walls' catch fences all round the lap.
@@ -408,14 +415,14 @@ func build_cbd_skyline() -> void:
 	var base_y := water_level()+3.0
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1996
-	# [east_offset, north_dist, width, depth, height, colour, gold_crown]
+	# [east_offset, north_dist, width, depth, height, colour, feature]
 	var heroes := [
-		[-120.0,1880.0,52.0,52.0,297.0,Color("#3d5368"),true],   # Eureka Tower
-		[35.0,1830.0,58.0,54.0,317.0,Color("#465d73"),true],     # Australia 108
-		[-340.0,2100.0,62.0,46.0,251.0,Color("#394b5c"),false],  # Rialto Towers
-		[260.0,2150.0,54.0,54.0,260.0,Color("#5c6b78"),false],   # 101 Collins
-		[150.0,1980.0,48.0,48.0,235.0,Color("#4d6272"),false],
-		[-220.0,2020.0,50.0,46.0,220.0,Color("#566673"),false]
+		[-120.0,1880.0,52.0,52.0,297.0,Color("#304c67"),"Eureka"],   # Eureka Tower
+		[35.0,1830.0,58.0,54.0,317.0,Color("#41596e"),"Starburst"],     # Australia 108
+		[-340.0,2100.0,62.0,46.0,251.0,Color("#394b5c"),""],  # Rialto Towers
+		[260.0,2150.0,54.0,54.0,260.0,Color("#5c6b78"),""],   # 101 Collins
+		[150.0,1980.0,48.0,48.0,235.0,Color("#4d6272"),""],
+		[-220.0,2020.0,50.0,46.0,220.0,Color("#566673"),""]
 	]
 	for h: Array in heroes:
 		var eo: float = h[0]
@@ -427,11 +434,17 @@ func build_cbd_skyline() -> void:
 		var pos := pivot+e_dir*eo+n_dir*nd+Vector3.UP*(base_y+ht*0.5)
 		var basis := Basis(Vector3.UP,atan2(e_dir.x,e_dir.z))
 		scenery.add_box(Vector3(w,ht,d),Transform3D(basis,pos),paint,flat_shade,false,col)
-		if h[6]:
-			var crown_pos := pivot+e_dir*eo+n_dir*nd+Vector3.UP*(base_y+ht*0.86)
-			scenery.add_box(Vector3(w+4.0,18.0,d+4.0),Transform3D(basis,crown_pos),paint,flat_shade,false,STAND_GOLD)
+		var base := pos-Vector3.UP*ht*0.5
+		if h[6]=="Eureka":
+			# Gold glazing on the top ten storeys and the red vertical seam.
+			scenery.add_box(Vector3(w+1,33,d+1),Transform3D(basis,base+Vector3.UP*(ht-16.5)),paint,flat_shade,false,STAND_GOLD)
+			scenery.add_box(Vector3(3,ht,5),Transform3D(basis,pos-n_dir*w*0.5),paint,flat_shade,false,Color("#ab3233"))
+		elif h[6]=="Starburst":
+			# Australia 108's projecting star at the sky lobby below the summit.
+			for angle in [0.0,PI/4]:
+				scenery.add_box(Vector3(w+14,13,d+14),Transform3D(basis*Basis(Vector3.UP,angle),base+Vector3.UP*212),paint,flat_shade,false,STAND_GOLD)
 	var shades := [Color("#546473"),Color("#62717e"),Color("#465564"),Color("#727d87"),Color("#5e6a73")]
-	for i in range(26):
+	for i in range(24):
 		var eo := rng.randf_range(-950.0,950.0)
 		var nd := rng.randf_range(1650.0,2500.0)
 		var w := rng.randf_range(34.0,66.0)
@@ -455,7 +468,7 @@ func build_dressing() -> void:
 	gather_boxes(self)
 	var dressing := Dressing.new(self)
 	dressing.mark_taken()
-	for i: int in BRAKING+[1,3,9,11,13]:
+	for i: int in BRAKING.slice(1)+[1,3,9,11,13]:
 		var bend: Vector2 = bends[i]
 		var side := outside_of(bend)
 		var s := bend.x-60.0

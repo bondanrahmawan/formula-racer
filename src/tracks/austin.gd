@@ -140,8 +140,8 @@ func _init() -> void:
 	upland_reach = Vector2(60.0,240.0)
 	upland_seed = 2012
 	# Central Texas dry prairie grass and COTA's red-and-white kerbs.
-	grass_color = Color("#878f58")
-	verge_color = Color("#919860")
+	grass_color = Color("#918959")
+	verge_color = Color("#8b925c")
 	curb_light = Color("#f2f0e6")
 	curb_dark = Color("#c8282b")
 
@@ -164,13 +164,17 @@ func runoff_paved_at(s: float) -> bool:
 const APRON_RED := Color("#c8282b")
 const APRON_WHITE := Color("#f0ede4")
 const APRON_BLUE := Color("#285496")
-const APRON_COLORS := [APRON_RED, APRON_WHITE, APRON_BLUE]
 func runoff_color_at(s: float) -> Color:
+	if not runoff_paved_at(s): return GRAVEL
 	var at := fposmod(s,length_m)
+	# Broad colour fields with a narrow white divider, aligned to each corner.
 	for i in [0, 2, 3, 4, 5, 10, 11, 14, 18, 19]:
-		if at>=bends[i].x-16 and at<=bends[i].y+12:
-			return APRON_COLORS[posmod(floori(at/7.0),3)]
-	return super.runoff_color_at(s)
+		var bend: Vector2 = bends[i]
+		if at>=bend.x-16 and at<=bend.y+12:
+			var split := (bend.x+bend.y)*0.5
+			if absf(at-split)<4.0: return APRON_WHITE
+			return APRON_BLUE if at<split else APRON_RED
+	return APRON_RED
 
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+220 or s>length_m-260 or in_landmark_zone(s,side)
@@ -194,22 +198,42 @@ func build_tower() -> void:
 				foot = alt
 				break
 	tower_at = foot+Vector3.UP*38.5
-	var yaw := atan2(-direction(middle).x,-direction(middle).z)
-	var tb := Basis(Vector3.UP,yaw)
-	# Plinth, slim 77 m elevator shaft, glass-and-white observation deck, and red ribs.
-	scenery.add_box(Vector3(11.0,2.4,11.0),Transform3D(tb,foot+Vector3.UP*1.2),paint,shade,true,Color("#c5c7c4"))
-	scenery.add_box(Vector3(5.8,77.0,5.8),Transform3D(tb,foot+Vector3.UP*38.5),paint,shade,true,Color("#c9ccca"))
-	var crown := foot+Vector3.UP*77.0
-	scenery.add_box(Vector3(15.5,2.2,15.5),Transform3D(tb,crown-Vector3.UP*6.0),paint,shade,false,Color("#eef0ee"))
-	scenery.add_box(Vector3(15.0,2.8,15.0),Transform3D(tb,crown-Vector3.UP*3.6),paint,flat_sh,false,Color("#364452"))
-	scenery.add_box(Vector3(16.2,1.1,16.2),Transform3D(tb,crown-Vector3.UP*1.7),paint,shade,false,Color("#f2f0e6"))
-	var red := Color("#c8282b")
-	for k in range(18):
-		var angle := TAU*k/18.0
-		var rib_foot := foot+Vector3(cos(angle)*25.0,0.0,sin(angle)*25.0)
-		var span := crown.distance_to(rib_foot)
-		var rib_basis := Basis.looking_at((rib_foot-crown).normalized(),Vector3.UP)
-		scenery.add_box(Vector3(0.68,0.68,span),Transform3D(rib_basis,(crown+rib_foot)*0.5),paint,shade,false,red)
+	# The red spine curls over the viewing platform and fans out towards
+	# the amphitheatre south along the local Z axis. All ribs share the box batch.
+	var tb := Basis(Vector3.UP,-PI*0.5-0.22)
+	var white := Color("#edf0ee")
+	var glass := Color("#304455")
+	scenery.add_box(Vector3(10,4,10),Transform3D(tb,foot+Vector3.UP),paint,shade,true,white)
+	scenery.add_box(Vector3(5,68,5),Transform3D(tb,foot+Vector3.UP*34),paint,shade,true,glass)
+	for side: float in [-1,1]:
+		scenery.add_box(Vector3(6,66,0.65),Transform3D(tb,foot+tb*Vector3(0,34,side*2.7)),paint,flat_sh,false,white)
+	for level in 15:
+		scenery.add_box(Vector3(7,0.55,7),Transform3D(tb,foot+Vector3.UP*(4+level*4.2)),paint,flat_sh,false,white)
+	for deck: Vector3 in [Vector3(65,1.4,14),Vector3(67,2.6,13),Vector3(68.6,0.65,14)]:
+		scenery.add_box(Vector3(deck.z,deck.y,12),Transform3D(tb,foot+tb*Vector3(-2,deck.x,0)),paint,flat_sh,false,glass if deck.x==67 else white)
+	# Stage beneath the fan, with a rear wall and a dark canopy soffit.
+	scenery.add_box(Vector3(18,4,24),Transform3D(tb,foot+tb*Vector3(17,0,0)),paint,flat_sh,true,glass)
+	scenery.add_box(Vector3(2,11,19),Transform3D(tb,foot+tb*Vector3(9,7,0)),paint,flat_sh,false,glass)
+	scenery.add_box(Vector3(18,1,21),Transform3D(tb,foot+tb*Vector3(17,12.5,0)),paint,flat_sh,false,glass)
+	for h: float in [27,46,63]:
+		scenery.add_box(Vector3(4,0.5,10),Transform3D(tb,foot+tb*Vector3(3.3,h,0)),paint,flat_sh,false,white)
+	# The mapped curved amphitheatre footprint is a bank of seats facing the stage.
+	for bay in range(-5,6):
+		var radial := tb*Basis(Vector3.UP,bay*0.113)
+		for row in 5:
+			var radius := 42.0+row*5.5
+			var height := 5.0+row*1.8
+			var centre := foot+radial.x*radius+Vector3.UP*(height*0.5-3.0)
+			scenery.add_box(Vector3(5.6,height,radius*0.115),Transform3D(radial,centre),paint,flat_sh,true,glass if row%2==0 else Color("#606872"))
+	for k in range(-5,6):
+		var z := k*0.95
+		var previous := foot+tb*Vector3(-8.7,69,z)
+		for point: Vector3 in [Vector3(-3,76.5,z),Vector3(2,76,z),Vector3(5,71,z),
+				Vector3(5,26,z),Vector3(8,18,z*1.4),Vector3(15,14,z*2),Vector3(26,13,z*2.6)]:
+			var next := foot+tb*point
+			var axis := Basis.looking_at(next-previous,Vector3.FORWARD)
+			scenery.add_box(Vector3(0.52,0.52,previous.distance_to(next)+0.24),Transform3D(axis,(previous+next)*0.5),paint,flat_sh,false,APRON_RED)
+			previous = next
 	landmark_zones.append(Vector3(middle-120.0,middle+120.0,inside))
 
 func build_landmarks() -> void:
@@ -254,48 +278,34 @@ func build_landmarks() -> void:
 func build_scenery() -> void:
 	build_start_bridge("A U S T I N")
 	build_corner_boards(BENDS,BRAKING)
-	build_buildings(Map.FOOTPRINTS,FACADES)
+	var buildings := Map.FOOTPRINTS.filter(func(item: Array) -> bool:
+		return item[3][0]!=-318 or item[3][1]!=126.5) # Germania amphitheatre, modelled with the tower.
+	build_buildings(buildings,FACADES)
 	taken_ground.append_array(building_rects)
 	# Pit garages on the left of the start straight and the covered Main Grandstand on the right.
 	build_pit_garages(Color("#2c4f8f"))
-	for section in range(6):
-		grandstand(LINE-105+section*29,18,27.5,6,STAND_RED if section%2==0 else STAND_BLUE,true)
-	crowd_spots.append(road(LINE-15,26)+Vector3.UP*3.0)
-	# Stands on the hill outside Turn 1 and around the stadium section, standing on the ground
-	# rather than at the road's height.
-	for bend_index in [0, 11, 14]:
-		var corner: Vector2 = bends[bend_index]
-		var middle := (corner.x+corner.y)*0.5
-		var outside := outside_of(corner)
-		var spot := verge_floor(middle,outside*32)
-		if not in_building(flat(spot),8.0):
-			grandstand(middle,outside*32,32,6,STAND_BLUE,false,true)
-		crowd_spots.append(verge_floor(middle,outside*36)+Vector3.UP*3.0)
+	# Leave the mapped Plaza buildings behind the upper deck.
+	var covered := preload("res://src/tracks/covered_tribune.gd").new(STAND_RED)
+	covered.build(self,"Main",LINE-330,LINE+35,20,21,9,STAND_RED)
+	covered.build(self,"TurnFour",949,1035,42,19,8,STAND_RED)
+	covered.build(self,"TurnNineteen",4640,4740,34,19,7,STAND_RED)
+	var seats := Terraces.crowd_material()
+	Terraces.bank(self,seats,"BigRed",268,366,35,17)
+	Terraces.bank(self,seats,"TurnNine",1730,1830,36,15)
+	Terraces.bank(self,seats,"TurnTwelve",3310,3470,38,21)
+	Terraces.bank(self,seats,"TurnFifteen",3880,4010,37,22)
 	build_tower()
 	build_landmarks()
 	build_hillside_crowd()
-	# Tall covered stands round the lap, before the rest of the dressing takes the ground.
-	gather_boxes(self)
-	var stands := Dressing.new(self)
-	stands.mark_taken()
-	stands.tall_stands(tree_allowed,[STAND_RED,STAND_BLUE])
 	build_dressing()
-	# Belts of live oak and Ashe juniper behind the tyre walls and farther out on the prairie, so
-	# trees stand against the sky all round the lap.
-	gather_boxes(self)
-	var belts := Dressing.new(self)
-	belts.mark_taken()
-	belts.tree_belts(2015,[Vector2(35.0,55.0),Vector2(75.0,105.0)],{"broadleaf":0.62,"conifer":0.38},tree_allowed,28.0)
+	# Keep the long back straight and the sight lines across the esses open.
 	# Clumps of live oak and Ashe juniper on the prairie.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2012
 	tree_mix = {"broadleaf":0.62,"conifer":0.33,"poplar":0.05}
 	build_forest(rng,250)
 
-# Race-weekend dressing (dressing.gd), not from the map: stands round the outside of the braking
-# corners and the Esses, fans on the prairie slopes through the Esses and the stadium section,
-# walls with boards down the back straight, and crowds on the way into the braking corners.
-# Generic villages and infield clutter are omitted now that real OSM buildings fill the circuit.
+const Terraces := preload("res://src/tracks/imola_terraces.gd")
 const Dressing := preload("res://src/tracks/dressing.gd")
 const STAND_RED := Color("#a33b32")
 const STAND_BLUE := Color("#2c4f8f")
@@ -304,43 +314,19 @@ func build_dressing() -> void:
 	gather_boxes(self)
 	var dressing := Dressing.new(self)
 	dressing.mark_taken()
-	for i: int in BRAKING+[1,5,7]:
-		var bend: Vector2 = bends[i]
-		var side := outside_of(bend)
-		var s := bend.x-60.0
-		var k := 0
-		while s<bend.y+20.0:
-			# Each stand's footprint: rows reaching about 9 m back from 30 m out, 27 m long.
-			var place := dressing.frame(s,side*34.5)
-			var front := verge_floor(s,side*30.0)
-			if not in_building(flat(front),8.0) and dressing.allowed(s,side*34.5,place,Vector2(5.0,14.0)) and dressing.level_enough(s,side*30.0,12.0):
-				grandstand(s,side*30.0,27,6 if k%3==1 else 5,STAND_RED if k%2==0 else STAND_BLUE,k%3==1,true)
-				dressing.claim(place,Vector2(5.0,14.0))
-			s += 30.0
-			k += 1
-	# Taken again, so nothing lands on the new stands.
-	gather_boxes(self)
-	dressing = Dressing.new(self)
-	dressing.mark_taken()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2013
 	# On the first 200 m of each bend at most.
-	for i: int in [2,4,6,8,13,17]:
+	for i: int in [2,4,6,17]:
 		var bend: Vector2 = bends[i]
 		var slope := dressing.hillside_crowd(bend.x-60.0,minf(bend.y+20.0,bend.x+140.0),outside_of(bend),rng)
 		if not slope.is_empty(): crowd_ground.append(slope)
 	# The long straights have walls on both sides.
 	for straight: Array in dressing.wall_straights():
 		if straight[1]-straight[0]>600.0: dressing.wall_run(straight[0],straight[1],-straight[2])
-	# Crowds along both sides on the way into each braking corner and a few slower ones.
-	for i: int in BRAKING+[5,12,15]:
-		var from := bends[i].x-150.0
-		if i>0: from = maxf(bends[i-1].y+20.0,from)
-		for side: float in [-1.0,1.0]:
-			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
 
 func tree_allowed(location: Vector3) -> bool:
-	return not in_building(flat(location),4.0) and not Dressing.in_crowd(crowd_ground,flat(location))
+	return flat(location).distance_to(flat(tower_at))>74 and not in_building(flat(location),4.0) and not Dressing.in_crowd(crowd_ground,flat(location))
 
 const SHIRTS := [Color("#d24a3a"),Color("#f0eee6"),Color("#2f5d9c"),Color("#f2a33a"),Color("#3b3b3f"),
 	Color("#5aa06a"),Color("#e7d36b"),Color("#9c4f8e")]

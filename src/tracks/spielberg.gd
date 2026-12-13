@@ -66,7 +66,7 @@ const BRAKING := [0, 2, 3, 5, 6, 8, 9]
 const Map := preload("res://src/tracks/spielberg_map.gd")
 # Wall colours of the mapped buildings: Styrian cream plaster, concrete/silver pit complex,
 # dark slate/glass hospitality & grandstands, Red Bull / Austrian crimson stands, and timber barns.
-const FACADES := [Color("#ece6d8"),Color("#c8cccf"),Color("#3e4b58"),Color("#b03a32"),Color("#745339")]
+const FACADES := [Color("#ece6d8"),Color("#aab1b7"),Color("#3e4b58"),Color("#b03a32"),Color("#745339")]
 
 func build_layout() -> void:
 	# True north on the game plane, from fitting the map to its surveyed route.
@@ -112,8 +112,8 @@ func _init() -> void:
 	upland_grade = 0.32
 	upland_seed = 1969
 	# Styrian alpine meadow and Austrian red-and-white kerbs.
-	grass_color = Color("#6a8444")
-	verge_color = Color("#748c4e")
+	grass_color = Color("#607743")
+	verge_color = Color("#72884e")
 	curb_light = Color("#f0eee8")
 	curb_dark = Color("#c82c26")
 
@@ -122,51 +122,64 @@ func has_outside_runoff(s: float) -> bool:
 		if s>=bends[i].x-12 and s<bends[i].y+10: return true
 	return false
 
-# Real-life Red Bull Ring mixes painted tarmac run-off aprons at Turns 1, 3, 9 and 10 with
-# gravel traps at Turns 4, 6 and 7.
-func runoff_paved_at(s: float) -> bool:
-	var at := fposmod(s,length_m)
-	for i in [0, 2, 8, 9]:
-		if at>=bends[i].x-14 and at<=bends[i].y+12: return true
-	return false
-
-# Austrian red-white-red painted tarmac aprons at Turns 1, 9 and 10, and Red Bull blue
-# and crimson/white aprons at Turn 3.
+# FIA Austrian GP layout, June 2024. The final two right-handers have
+# 2.5 m of gravel directly behind the left exit kerb, then painted apron.
+const EXIT_GRAVEL := 2.5
 const APRON_RED := Color("#c4302b")
 const APRON_WHITE := Color("#e8e6df")
 const APRON_BLUE := Color("#234278")
-func runoff_color_at(s: float) -> Color:
+
+func runoff_paved_at(s: float) -> bool:
 	var at := fposmod(s,length_m)
-	for i in [0, 8, 9]:
-		if at>=bends[i].x-14 and at<=bends[i].y+12:
-			var band := posmod(floori(at/7.0),3)
-			return APRON_WHITE if band==1 else APRON_RED
-	if at>=bends[2].x-14 and at<=bends[2].y+12:
-		var band := posmod(floori(at/7.0),3)
-		if band==0: return APRON_BLUE
-		return APRON_WHITE if band==1 else APRON_RED
-	return super.runoff_color_at(s)
+	for i in [0,2,8,9]:
+		var bend: Vector2 = bends[i]
+		if at>=bend.x-12 and at<(bend.x+bend.y)*0.5: return true
+	return false
+
+func apron_color(s: float) -> Color:
+	return APRON_WHITE if posmod(floori(s/9.0),3)==1 else APRON_RED
+
+func runoff_color_at(s: float) -> Color:
+	if not runoff_paved_at(s): return GRAVEL
+	if s>=bends[2].x-12 and s<bends[2].y:
+		return APRON_BLUE
+	return apron_color(s)
+
+# Only the last two corners have split runoff. Keep the two surfaces in
+# the existing road batches, with no extra collision meshes.
+func ribbon(s: float, end: float, left: float, right: float, height: float, color: Color, pavement := Pavement.NONE) -> void:
+	if color==GRAVEL and left<0 and s>=bends[8].x:
+		var inner := -half_width-CarModel.CURB_WIDTH
+		var edge := inner-EXIT_GRAVEL
+		super.ribbon(s,end,edge,inner,height,GRAVEL)
+		super.ribbon(s,end,left,edge,height,apron_color(s))
+		super.ribbon(s,end,-half_width-0.12,-half_width,0.026,Color("#71bada"))
+		return
+	super.ribbon(s,end,left,right,height,color,pavement)
 
 func tree_excluded(s: float,side: float) -> bool:
-	return s<LINE+220 or s>length_m-260 or in_landmark_zone(s,side) or in_farm_meadow(s,side)
+	return s<LINE+220 or s>length_m-260 or in_landmark_zone(s,side)
 
 func tree_allowed(location: Vector3) -> bool:
+	# Keep the open bowl between the uphill grandstand and the infield bends.
+	var p := flat(location)/plan_scale
+	if p.x>45.0 and p.x<590.0 and p.y>-390.0 and p.y<120.0: return false
+	# Leave sight lines from the T10, Ost and Nord stands clear.
+	if p.y>430.0 and p.y<555.0 and p.x<205.0 and p.x> -25.0: return false
+	if p.y>145.0 and p.y<285.0 and p.x>490.0 and p.x<680.0: return false
 	return not in_building(flat(location),4.0) and not Dressing.in_crowd(crowd_ground,flat(location))
 
 func build_scenery() -> void:
 	build_start_bridge("S P I E L B E R G")
 	build_corner_boards(BENDS,BRAKING)
-	build_buildings(Map.FOOTPRINTS,FACADES)
+	# Categories 2 and 3 are spectator seating, not a block of windowed facades.
+	build_buildings(Map.FOOTPRINTS.filter(func(item): return item[2] not in [2,3]),FACADES)
+	preload("res://src/tracks/spielberg_stands.gd").build(self,Map.FOOTPRINTS)
 	taken_ground.append_array(building_rects)
 	# Pit garages on the right of the start straight and spectator areas beside the mapped stands.
 	build_pit_garages(Color("#c23a2e"))
 	# A large screen beyond the outside of Turn 1 marks the end of the main straight.
 	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
-	for section in range(5):
-		var gs := LINE-80+section*29
-		var front := road(gs,-18)
-		if not in_building(flat(front),6.0):
-			grandstand(gs,-18,27.5,6,STAND_RED,true)
 	crowd_spots.append(road(LINE-10,-26)+Vector3.UP*3.0)
 	# Hillside spectator spots outside Turn 1, Turn 3 and Turn 4; add procedural stands only where
 	# no mapped OSM grandstand already covers the slope.
@@ -179,13 +192,12 @@ func build_scenery() -> void:
 			grandstand(middle,outside*32,30,5,STAND_RED,false,true)
 		crowd_spots.append(verge_floor(middle,outside*36)+Vector3.UP*3.0)
 	build_landmarks()
-	build_farmsteads()
 	build_dressing()
 	# Dense Styrian spruce woods on the slopes around the circuit, with alpine beech and larch.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1969
 	tree_mix = {"conifer":0.72,"broadleaf":0.23,"poplar":0.05}
-	build_forest(rng,640)
+	build_forest(rng,565)
 
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
@@ -197,13 +209,24 @@ func build_landmarks() -> void:
 	if clear_of_road(bull_pos,38.0) and not in_building(flat(bull_pos),8.0):
 		var bf := forest_floor(bull_pos)
 		var bb := Basis(Vector3.UP,-0.55)
+		# The circuit gives 17.2 m to the crown. Reuse the static box batch
+		# for a steel arc behind the bull, with both feet buried.
+		var previous := bf+bb*Vector3(-13.5,-1.5,-2.0)
+		for k in range(1,19):
+			var angle := PI*k/18.0
+			var point := bf+bb*Vector3(-13.5*cos(angle),18.3*sin(angle)-1.5,-2.0)
+			var segment := point-previous
+			var axis := segment.normalized()
+			var frame := Basis(axis,bb.z.cross(axis),bb.z)
+			scenery.add_box(Vector3(segment.length()+0.18,0.8,1.1),Transform3D(frame,(previous+point)*0.5),paint,flat,false,Color("#8e9499"))
+			previous = point
 		# Three-tier stepped alpine stone plinth.
 		scenery.add_box(Vector3(16.0,1.2,11.0),Transform3D(bb,bf+Vector3.UP*0.6),paint,shade,true,Color("#a6a298"))
 		scenery.add_box(Vector3(13.2,1.1,8.6),Transform3D(bb,bf+Vector3.UP*1.75),paint,shade,false,Color("#bab6ac"))
 		scenery.add_box(Vector3(10.6,0.9,6.4),Transform3D(bb,bf+Vector3.UP*2.75),paint,shade,false,Color("#ccc8be"))
 		# Charging bronze bull silhouette facing the Turn 6–7 complex.
-		var bronze := Color("#8a5d2e")
-		var highlight := Color("#b07b3e")
+		var bronze := Color("#57301f")
+		var highlight := Color("#763f26")
 		var by := bf+Vector3.UP*3.2
 		# Hindquarters and muscular main torso.
 		scenery.add_box(Vector3(4.8,3.0,2.7),Transform3D(bb*Basis(Vector3.BACK,0.08),by+bb*Vector3(-1.4,4.2,0.0)),paint,shade,false,bronze)
@@ -223,9 +246,9 @@ func build_landmarks() -> void:
 		scenery.add_box(Vector3(2.6,0.32,0.32),Transform3D(bb*Basis(Vector3.BACK,0.58),by+bb*Vector3(-4.5,5.3,0.0)),paint,flat,false,highlight)
 	# 2. Sweeping Voestalpine Wing architectural silver/glass cantilevered roof pavilion beside the
 	#    paddock at the Turn 1 end of the pit complex.
-	var ws := LINE+105.0
-	var wf := forest_floor(road(ws,58.0))
-	if clear_of_road(wf,36.0):
+	var ws := LINE+85.0
+	var wf := forest_floor(road(ws,38.0))+Vector3.UP*6.0
+	if clear_of_road(wf,32.0):
 		var wb := Basis(Vector3.UP,atan2(-direction(ws).x,-direction(ws).z))
 		var silver := Color("#d4d8dc")
 		var steel := Color("#8d959e")
@@ -272,61 +295,6 @@ func build_landmarks() -> void:
 		for face: float in [-1.34,1.34]:
 			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat,false,stripe_c)
 
-# Styrian farmsteads in the meadows round the circuit: a white farmhouse with a dark roof beside
-# a timber barn (guarded against real OSM footprints), and round bales of hay wrapped in white
-# plastic in the field beyond. The bales are left out with Low graphics.
-const FARMS := [[0.12,1.0,150.0],[0.24,-1.0,190.0],[0.43,1.0,170.0],[0.55,-1.0,150.0],[0.68,1.0,210.0],
-	[0.8,-1.0,170.0],[0.9,1.0,150.0]]
-func build_farmsteads() -> void:
-	var houses := Town.new(self,1970)
-	houses.wall_colours = [Color("#f1ede3"),Color("#ece4d2"),Color("#f4efe6")]
-	houses.roof_colour = Color("#4d3a33")
-	houses.pitched_share = 1.0
-	houses.floors = Vector2i(2,2)
-	houses.tall_share = 0.0
-	var barns := Town.new(self,1971)
-	barns.wall_colours = [Color("#6e4b32"),Color("#5d4130"),Color("#7a5638")]
-	barns.roof_colour = Color("#5a5f63")
-	barns.pitched_share = 1.0
-	barns.floors = Vector2i(2,3)
-	barns.tall_share = 0.0
-	var bale := CylinderMesh.new()
-	bale.top_radius = 0.75
-	bale.bottom_radius = 0.75
-	bale.height = 1.25
-	bale.radial_segments = 10
-	bale.rings = 1
-	var wrap := material(Color.WHITE)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 1972
-	for farm: Array in FARMS:
-		var s: float = length_m*float(farm[0])
-		var side: float = farm[1]
-		var lane: float = farm[2]
-		var yaw := atan2(-direction(s).x,-direction(s).z)+rng.randf_range(-0.3,0.3)
-		var house := road(s,side*lane)
-		var barn := road(s+26.0,side*(lane+8.0))
-		if not in_building(flat(house),18.0):
-			houses.plot(Vector2(house.x,house.z),12.0,15.0,yaw)
-		if not in_building(flat(barn),18.0):
-			barns.plot(Vector2(barn.x,barn.z),14.0,24.0,yaw+PI*0.5)
-		# The farm's meadow: no woods on this side of the road round it.
-		farm_meadows.append(Vector3(s-110.0,s+110.0,side))
-		for k in range(12):
-			var spot := forest_floor(road(s-40.0+rng.randf_range(-30.0,30.0),side*(lane+40.0+rng.randf_range(0.0,45.0))))
-			if not clear_of_road(spot,34.0) or in_building(flat(spot),8.0): continue
-			var roll := Basis(Vector3.UP,rng.randf_range(0.0,TAU))*Basis(Vector3.BACK,PI*0.5)
-			var tint := Color("#eef0ec") if rng.randf()<0.7 else Color("#d9c37c")
-			scenery.add(bale,Transform3D(roll,spot+Vector3.UP*0.72),wrap,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,tint,0.0,-1.0,true)
-
-# Each farm's meadow as [from, to, side]: woods keep off it, but stands and crowds by the road
-# do not, since the farm itself stands well back.
-var farm_meadows: Array[Vector3] = []
-func in_farm_meadow(s: float, side: float) -> bool:
-	for zone in farm_meadows:
-		if signf(side)==zone.z and fposmod(s-zone.x,length_m)<=zone.y-zone.x: return true
-	return false
-
 # Race-weekend dressing (dressing.gd), not from the map: stands round the outside of Turns 6, 7,
 # 9 and 10 (where not already occupied by mapped OSM grandstands), fans on the grass slopes
 # outside Turns 1, 3, 4 and 6, walls with boards down the straights, and crowds on the way into
@@ -371,5 +339,5 @@ func build_dressing() -> void:
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:
-	# The snow-capped Seckau Alps to the north and lower forested ranges to the south.
-	return [[280,80,"snow",8.0,0.55],[80,280,"mountains",4.0,0.45]]
+	# Summer ridges of the Seckau Alps to the north and lower forested ranges to the south.
+	return [[280,80,"mountains",9.0,0.62],[80,280,"mountains",5.5,0.5]]

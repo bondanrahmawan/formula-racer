@@ -381,11 +381,30 @@ func mast_allowed(base: Vector3) -> bool:
 
 func town_allowed(location: Vector3) -> bool:
 	var at := Vector2(location.x,location.z)
+	# Keep the pit precinct, Flyer and Padang clear of procedural city blocks.
+	var plan := at/plan_scale
+	if plan.x > -340 or Rect2(-1430,-175,355,326).has_point(plan): return false
 	return not in_water(at) and shore_distance(at)>30.0 and not in_building(at,8.0)
 
 # Concrete walls stand where the tyre walls would on a permanent circuit.
 func build_barriers() -> void:
 	pass
+
+# SkyPark is one projecting deck across the three mapped hotel towers.
+# Keep it in their facade batch, with an unwindowed belly and a pale rim.
+func add_building(surfaces: Dictionary, outline: PackedVector2Array, height: float, underside: float, colour: Color, number: int) -> void:
+	if underside==193 and colour==FACADES[9]:
+		# A neighbouring tower may share this cell and needs facade seeds in UV2.
+		var key := Vector2i((outline[0]/BUILDING_CELL).floor())
+		if not surfaces.has(key):
+			var batch := SurfaceTool.new()
+			batch.begin(Mesh.PRIMITIVE_TRIANGLES)
+			batch.set_uv2(Vector2.ZERO)
+			surfaces[key] = batch
+		add_canopy(surfaces,outline,191,12,Color("#5b6b78"))
+		add_canopy(surfaces,outline,203,4,Color("#e4dfce"))
+		return
+	super.add_building(surfaces,outline,height,underside,colour,number)
 
 func build_scenery() -> void:
 	build_start_bridge("S I N G A P O R E")
@@ -399,12 +418,12 @@ func build_scenery() -> void:
 	taken_ground.append_array(building_rects)
 	# Pit garages on the left of the start straight and the main grandstand on the right.
 	build_pit_garages(Color("#e10600"))
-	for section in range(6):
-		var s := LINE-120+section*29
-		if not in_building(flat(road(s,30)),2.0) and not in_water(flat(road(s,30))): grandstand(s,18,27.5,6,Color("#e10600"),true)
-	crowd_spots.append(road(LINE-15,26)+Vector3.UP*3.0)
-	# Stands outside Turns 1, 7, 14 and 16 where the buildings and the water leave room.
-	for bend_index in [0, 6, 13, 15]:
+	var terraces := preload("res://src/tracks/imola_terraces.gd")
+	var spectators := terraces.crowd_material()
+	terraces.bank(self,spectators,"PitGrandstand",LINE-174,LINE+100,20,22)
+	terraces.bank(self,spectators,"TurnOne",LINE+141,bends[0].x-10,24,17)
+	# Other outside stands where the buildings and the water leave room.
+	for bend_index in [6, 13, 15]:
 		var corner: Vector2 = bends[bend_index]
 		var middle := (corner.x+corner.y)*0.5
 		var outside := outside_of(corner)
@@ -460,7 +479,31 @@ func build_water() -> void:
 # and wide as its outline and as tall as the map gives it, clad in pale aluminium sunshades that
 # glow faintly at night.
 func build_esplanade() -> void:
-	var cladding := night_material(Color("#a9a597"),Color("#c9a878"))
+	var cladding := night_material(Color.WHITE,Color("#ffe4b1"))
+	cladding.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
+	# Stagger alternating rings to pick out triangular sunshades. Both
+	# halls share the unit shell and scale to their own mapped ellipses.
+	var panels := SurfaceTool.new()
+	panels.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var previous := PackedVector3Array()
+	for ring in 11:
+		var row := PackedVector3Array()
+		var latitude := ring*PI/20.0
+		for i in 32:
+			var angle := (i+0.5*(ring%2))*TAU/32.0
+			row.append(Vector3(cos(latitude)*cos(angle),sin(latitude),cos(latitude)*sin(angle)))
+		if ring>0:
+			for i in 32:
+				var j := (i+1)%32
+				var k := i if ring%2 else j
+				var points := [previous[i],previous[j],row[k],row[i],row[j],previous[j if ring%2 else i]]
+				for v in (3 if ring==10 else 6):
+					var p: Vector3 = points[v]
+					panels.set_normal(p)
+					panels.set_color(Color("#dfc79b") if v<3 else Color("#ab9e88"))
+					panels.add_vertex(p)
+		previous = row
+	var shell := panels.commit()
 	for item: Array in Map.FOOTPRINTS:
 		if item[2]!=ESPLANADE: continue
 		var flat_points: Array = item[3]
@@ -489,13 +532,6 @@ func build_esplanade() -> void:
 		var foot := forest_floor(Vector3(centre.x,0,centre.y))
 		var dome := MeshInstance3D.new()
 		dome.name = "EsplanadeDome"
-		var shell := SphereMesh.new()
-		shell.radius = 1.0
-		# A hemisphere is the top half of a sphere this tall: one unit high.
-		shell.height = 2.0
-		shell.is_hemisphere = true
-		shell.radial_segments = 32
-		shell.rings = 10
 		dome.mesh = shell
 		dome.material_override = cladding
 		dome.transform = Transform3D(Basis(Vector3.UP,-angle)*Basis.from_scale(Vector3(length,item[0],width)),foot+Vector3.DOWN*0.6)
@@ -531,14 +567,14 @@ func build_flyer() -> void:
 	# A torus lies flat: stand it up in the wheel's plane.
 	rim.transform = Transform3D(turn*Basis(Vector3.RIGHT,PI*0.5),hub)
 	add_child(rim)
-	var grey := material(Color("#c3c9cc"))
+	var grey := material(Color("#a2b3c2"))
 	# Spokes from the hub to the rim, and the capsules.
 	for k in range(28):
 		var angle := TAU*k/28.0
 		var out := turn*Vector3(cos(angle),sin(angle),0)
 		var spoke := Basis.looking_at(out,turn.z if absf(out.dot(turn.z))<0.9 else Vector3.UP)
 		scenery.add_box(Vector3(0.4,0.4,FLYER_RADIUS),Transform3D(spoke,hub+out*FLYER_RADIUS*0.5),grey,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
-		scenery.add_box(Vector3(4.0,4.0,7.0),Transform3D(turn,hub+out*(FLYER_RADIUS+2.5)),grey,shade)
+		scenery.add_box(Vector3(4.0,4.0,7.0),Transform3D(turn,hub+out*(FLYER_RADIUS+2.0)),steel,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 	scenery.add_box(Vector3(6,6,10),Transform3D(turn,hub),grey,shade)
 	# Two pairs of legs from the ground to the hub, splayed along the wheel's plane.
 	for side: float in [-1.0,1.0]:
@@ -560,15 +596,10 @@ func build_landmarks() -> void:
 	var glow_white := night_material(Color("#eef2f5"),Color("#d8eeff"))
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var flat_s := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# 1. Illuminated F1 Race Control Tower beside the pit building near the start/finish line.
-	var ts := LINE+26.0
-	var tf := forest_floor(road(ts,-31.0))
-	if not in_water(flat(tf)):
-		var tb := Basis(Vector3.UP,atan2(-direction(ts).x,-direction(ts).z))
-		scenery.add_box(Vector3(7.5,16.0,9.5),Transform3D(tb,tf+Vector3.UP*8.0),paint,shade,true,Color("#e4e6e8"))
-		scenery.add_box(Vector3(9.8,3.6,11.6),Transform3D(tb,tf+Vector3.UP*17.2),paint,shade,false,Color("#2d3e4f"))
-		scenery.add_box(Vector3(10.6,0.7,12.4),Transform3D(tb,tf+Vector3.UP*19.3),glow_white,flat_s)
-		scenery.add_box(Vector3(8.0,0.65,10.0),Transform3D(tb,tf+Vector3.UP*11.8),paint,flat_s,false,Color("#e10600"))
+	# The race control rooms are part of the mapped pit building. Trace the
+	# roof line above the garages instead of planting a tower through them.
+	var roof := forest_floor(plan_point(Vector2(-18,5)))+Vector3.UP*15.3
+	scenery.add_box(Vector3(4,0.8,166*plan_scale),Transform3D(Basis.IDENTITY,roof),glow_white,flat_s)
 	# 2. Anderson Bridge historic white steel arches over the Singapore River mouth (first bridge span).
 	if not bridges.is_empty():
 		var span := bridges[0]

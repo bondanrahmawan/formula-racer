@@ -105,8 +105,8 @@ func build_layout() -> void:
 
 func _init() -> void:
 	# Warm Red Sea coastal sand beside the reclaimed Corniche shore, with Saudi green-and-white kerbs.
-	grass_color = Color("#cbb488")
-	verge_color = Color("#bca57c")
+	grass_color = Color("#c2b69d")
+	verge_color = Color("#888887")
 	curb_light = Color("#f0f0e8")
 	curb_dark = Color("#1e824c")
 	# Level ground around the circuit, not a hillside: the reclaimed shore lies just below the
@@ -244,7 +244,7 @@ func runoff_color_at(s: float) -> Color:
 	var at := fposmod(s,length_m)
 	for i in [0, 1, 3, 12, 21, 26]:
 		if at>=bends[i].x-14 and at<=bends[i].y+12:
-			return APRON_GREEN if posmod(floori(at/10.0),2)==0 else APRON_DARK
+			return APRON_GREEN if at < bends[i].y else APRON_DARK
 	return APRON_DARK
 
 func tree_excluded(_s: float,_side: float) -> bool:
@@ -260,32 +260,22 @@ func build_scenery() -> void:
 	build_concrete_walls(WALL,FENCE_HEIGHT)
 	build_buildings(Map.FOOTPRINTS,FACADES)
 	taken_ground.append_array(building_rects)
-	# Pit garages on the left of the start straight and a grandstand on the right.
 	build_pit_garages(Color("#1f7a52"))
-	for section in range(5):
-		grandstand(LINE-90+section*29,18,27.5,6,Color("#2b8a5c"),true)
-	crowd_spots.append(road(LINE-15,26)+Vector3.UP*3.0)
-	# Stands on the mound outside the banked Turn 13, looking down across the banking.
-	var banked: Vector2 = bends[12]
-	var middle := (banked.x+banked.y)*0.5
-	var outside := signf(bank_at(middle))
-	for offset: float in [-62.0,0.0,62.0]:
-		grandstand(middle+offset,outside*30,30,5,Color("#2b8a5c"),false,true)
-	crowd_spots.append(verge_floor(middle,outside*34)+Vector3.UP*3.0)
+	# Main A faces the garages. B continues towards the first braking zone.
+	var stands := preload("res://src/tracks/covered_tribune.gd").new(Color("#157966"))
+	stands.build(self,"MainA",LINE-162,LINE+8,21,24,8,Color("#dce5ee"))
+	stands.build(self,"MainB",LINE+16,LINE+156,21,19,6,Color("#dce5ee"))
+	# Central seating on the narrow strip between the two legs of the esses.
+	stands.build(self,"CentralA",1070,1155,-22,13,0,Color("#e4e7eb"))
+	stands.build(self,"CentralB",1195,1240,-22,12,0,Color("#e4e7eb"))
+	stands.build(self,"CentralC",1310,1390,-23,13,0,Color("#e4e7eb"))
+	Terraces.bank(self,Terraces.crowd_material(),"CentralD",1400,1480,-24,13)
 	build_sea()
 	build_corniche()
-	build_fountain()
 	build_landmarks()
 	build_palm_avenues()
 	build_infield_groves()
 	build_city()
-	# Tall covered stands round the lap, before the rest of the dressing takes the ground.
-	gather_boxes(self)
-	var stands := Dressing.new(self)
-	stands.mark_taken()
-	stands.tall_stands(build_open,[STAND_GREEN,STAND_WHITE],func(i: int) -> float:
-		return signf(bank_at((bends[i].x+bends[i].y)*0.5)) if i==12 else outside_of(bends[i]))
-	build_dressing()
 	# Belts of date palms and coastal shade trees on the sand behind the walls and farther out, off
 	# the corniche, which has its own palms, so trees stand over the catch fences all round the lap.
 	gather_boxes(self)
@@ -371,42 +361,6 @@ func deck_corners(s: float, end: float, a: float, b: float, deck: float, deck_en
 	for k in range(4): corners[k].y = deck if k%2==0 else deck_end
 	return corners
 
-var fountain_at := Vector3.INF
-# King Fahd's Fountain: a jet of water rising out of the sea off the corniche and falling back in a
-# broad plume, lit at night.
-func build_fountain() -> void:
-	var span := corniche_span()
-	var s := lerpf(span.x,span.y,0.55)
-	var base := road(s,SHORE+560.0)
-	base.y = road(s).y-1.2
-	fountain_at = base
-	var spray := night_material(Color("#eef2f2"),Color("#b9d6ea"))
-	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	const HEIGHT := 150.0
-	for k in range(10):
-		var width := 2.2+k*0.35
-		var piece := Transform3D(Basis(Vector3.UP,k*0.4),base+Vector3.UP*(k+0.5)*HEIGHT/10.0)
-		scenery.add_box(Vector3(width,HEIGHT/10.0+0.5,width),piece,spray,shade,false,Color.WHITE)
-	var crown := base+Vector3.UP*HEIGHT
-	# The plume falls on every side: each fall bends outward and down in four strokes, an outer
-	# veil and a shorter inner one, with a bulb of spray at the crown.
-	for k in range(3):
-		scenery.add_box(Vector3(9,14,9),Transform3D(Basis(Vector3.UP,k*0.5),crown+Vector3.UP*(2.0-k*5.0)),spray,shade,false,Color.WHITE)
-	for k in range(33):
-		var inner := k>=22
-		var angle := TAU*k/22.0 if not inner else TAU*(k-22+0.5)/11.0
-		var outward := Vector3(cos(angle),0,sin(angle))
-		var scale := 0.55 if inner else 1.0
-		var from := crown
-		for stroke: Vector2 in [Vector2(9.0,4.0),Vector2(12.0,-30.0),Vector2(10.0,-62.0),Vector2(6.0,-58.0)]:
-			var to := from+outward*stroke.x*scale+Vector3.UP*stroke.y*(1.0 if not inner else 0.45)
-			var turn := Basis.looking_at((to-from).normalized(),Vector3.UP if absf((to-from).normalized().y)<0.95 else Vector3.RIGHT)
-			scenery.add_box(Vector3(3.0,3.0,from.distance_to(to)+1.2),Transform3D(turn,(from+to)*0.5),spray,shade,false,Color.WHITE)
-			from = to
-	# Foam where it lands.
-	for k in range(4):
-		scenery.add_box(Vector3(46,1.2,46),Transform3D(Basis(Vector3.UP,k*PI/8.0),base+Vector3.UP*0.3),spray,shade,false,Color.WHITE)
-
 # Groves of palms on round lawns in the infield, between the outward leg and the corniche, where
 # the reclaimed ground is otherwise bare sand. The lawns are one mesh so the palms may stand on them.
 var grove_centres: Array[Vector2] = []
@@ -438,66 +392,8 @@ func build_infield_groves() -> void:
 	item.mesh = lawn.commit()
 	add_child(item)
 
-# The race weekend on the bare reclaimed sand: stands outside the bends where there is room, fans
-# on the sand outside the slower bends and along the walls into every bend, and tents, team
-# buildings and car parks beside the lap and across the open infield. Fans may stand on the
-# corniche's lawn, but nothing is built on it, on the groves' lawns or in the sea.
 const Dressing := preload("res://src/tracks/dressing.gd")
-const STAND_GREEN := Color("#2b8a5c")
-const STAND_WHITE := Color("#e9e6de")
-var crowd_ground: Array = []
-func build_dressing() -> void:
-	gather_boxes(self)
-	var dressing := Dressing.new(self)
-	dressing.mark_taken()
-	var k := 0
-	for i in range(bends.size()):
-		if i==12: continue
-		var bend: Vector2 = bends[i]
-		var side := outside_of(bend)
-		var s := bend.x-60.0
-		while s<bend.y+20.0:
-			var place := dressing.frame(s,side*34.5)
-			if build_open(place.origin) and dressing.allowed(s,side*34.5,place,Vector2(5.0,14.0)) and dressing.level_enough(s,side*30.0,12.0):
-				grandstand(s,side*30.0,27,5 if k%3!=1 else 6,STAND_GREEN if k%2==0 else STAND_WHITE,k%3==1,true)
-				dressing.claim(place,Vector2(5.0,14.0))
-				k += 1
-			s += 30.0
-	gather_boxes(self)
-	dressing = Dressing.new(self)
-	dressing.mark_taken()
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 2022
-	# Fans on the sand outside the slower bends, on the first 200 m of each at most.
-	for i in range(bends.size()):
-		if BRAKING.has(i) or i==12: continue
-		var bend: Vector2 = bends[i]
-		var slope := dressing.hillside_crowd(bend.x-60.0,minf(bend.y+20.0,bend.x+140.0),outside_of(bend),rng,crowd_open)
-		if not slope.is_empty(): crowd_ground.append(slope)
-	# Crowds along both walls on the way into every bend.
-	for i in range(bends.size()):
-		var from := bends[i].x-150.0
-		if i>0: from = maxf(bends[i-1].y+20.0,from)
-		if bends[i].x-from<=50.0: continue
-		for side: float in [-1.0,1.0]:
-			dressing.crowd_line(from,bends[i].x-10.0,side,rng,crowd_open)
-	dressing.villages(rng,build_open,Color("#e6e0d2"),Color("#2b8a5c"))
-	# Outer hospitality/parking pockets where the sand runs toward the city, trimmed to stay
-	# clear of mapped OSM buildings and keep draw calls lean.
-	var s := LINE+320.0
-	var built := 0
-	while s<length_m-260.0:
-		for lane: float in [-105.0,105.0]:
-			var place := dressing.frame(s,lane)
-			if not build_open(place.origin) or not dressing.allowed(s,lane,place,Vector2(13.0,13.0)): continue
-			dressing.claim(place,Vector2(13.0,13.0))
-			match built%3:
-				0: dressing.parking(place,rng)
-				1: dressing.hospitality(place)
-				2: dressing.low_building(place,rng,Color("#e6e0d2"),Color("#2b8a5c"))
-			built += 1
-		s += 155.0
-	dressing.fill_infield(2023,build_open,Color("#e6e0d2"),Color("#2b8a5c"))
+const Terraces := preload("res://src/tracks/imola_terraces.gd")
 
 # Whether fans may stand at this ground point: out of the sea, off mapped buildings, and off the groves' lawns.
 func crowd_open(location: Vector3) -> bool:
@@ -537,7 +433,7 @@ func corniche_ground() -> PackedVector2Array:
 	return corniche_cache
 
 func tree_allowed(location: Vector3) -> bool:
-	return not in_building(flat(location),4.0) and not Dressing.in_crowd(crowd_ground,Vector2(location.x,location.z))
+	return not in_building(flat(location),4.0)
 
 # Palms line the circuit behind its walls, one every 26 m on each side. They keep off the inside
 # of every bend, so the view through it stays open, off the braking zones of the slow corners, and
@@ -588,7 +484,7 @@ func town_allowed(location: Vector3) -> bool:
 				inland_edge[k] = maxf(inland_edge.get(k,-INF),at.dot(east))
 	var spot := Vector2(location.x,location.z)
 	var key := floori(spot.dot(north)/INLAND_BAND)
-	return inland_edge.has(key) and spot.dot(east)>inland_edge[key]
+	return inland_edge.has(key) and spot.dot(east)>inland_edge[key]+110.0
 
 # The Red Sea lies west of the return leg along the corniche, on the driver's right there.
 func build_sea() -> void:
@@ -619,33 +515,25 @@ func build_landmarks() -> void:
 	var glow_green := night_material(Color("#24a064"),Color("#2be088"))
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var no_shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# Cantilevered illuminated architectural fins and Race Control tower above the pit building
-	# on the left (infield) side of the start/finish straight.
-	var rc_s := LINE-45.0
-	var rc_foot := forest_floor(road(rc_s,-34.0))
-	var rc_basis := Basis(Vector3.UP,atan2(-direction(rc_s).x,-direction(rc_s).z))
-	scenery.add_box(Vector3(10.0,16.0,14.0),Transform3D(rc_basis,rc_foot+Vector3.UP*8.0),paint,shade,true,Color("#d8dde0"))
-	scenery.add_box(Vector3(13.5,3.2,16.5),Transform3D(rc_basis,rc_foot+Vector3.UP*17.2),paint,shade,false,Color("#2e424e"))
-	scenery.add_box(Vector3(14.0,0.6,17.0),Transform3D(rc_basis,rc_foot+Vector3.UP*19.1),glow_green,no_shadow,false,Color.WHITE)
-	for k in range(8):
-		var fs := LINE-150.0+k*36.0
-		var ff := forest_floor(road(fs,-30.0))
-		var fb := Basis(Vector3.UP,atan2(-direction(fs).x,-direction(fs).z))
-		var slant := fb*Basis(Vector3.BACK,0.22)
-		scenery.add_box(Vector3(11.0,1.2,1.6),Transform3D(slant,ff+Vector3.UP*13.8+fb*Vector3(4.5,0,0)),paint,shade,false,Color("#e8ecea"))
-		scenery.add_box(Vector3(11.2,0.38,1.7),Transform3D(slant,ff+Vector3.UP*14.6+fb*Vector3(4.5,0,0)),glow_white if k%2==0 else glow_green,no_shadow,false,Color.WHITE)
-	# Corniche Marina Lighthouse / Jeddah Yacht Club illuminated beacon overlooking Turn 13.
-	var ms := (bends[12].x+bends[12].y)*0.5
-	var m_out := signf(bank_at(ms))
-	var mf := forest_floor(road(ms,m_out*125.0))
-	if not in_building(flat(mf),8.0):
-		var mb := Basis(Vector3.UP,atan2(-direction(ms).x,-direction(ms).z))
-		scenery.add_box(Vector3(11.0,5.0,11.0),Transform3D(mb,mf+Vector3.UP*2.5),paint,shade,true,Color("#e8e2d5"))
-		scenery.add_box(Vector3(5.6,28.0,5.6),Transform3D(mb,mf+Vector3.UP*19.0),paint,shade,true,Color("#f0eee8"))
-		for band in range(3):
-			scenery.add_box(Vector3(6.2,0.9,6.2),Transform3D(mb,mf+Vector3.UP*(12.0+band*8.5)),glow_green,no_shadow,false,Color.WHITE)
-		scenery.add_box(Vector3(7.4,4.2,7.4),Transform3D(mb,mf+Vector3.UP*35.0),glow_white,no_shadow,false,Color.WHITE)
-		scenery.add_box(Vector3(1.2,7.0,1.2),Transform3D(mb,mf+Vector3.UP*40.5),glow_green,no_shadow,false,Color.WHITE)
+	# Hardstanding behind the garages, ending before the return leg narrows
+	# the paddock. The slab sits just above the level reclaimed ground.
+	var apron_frame := Basis(across(LINE),Vector3.UP,-direction(LINE))
+	var apron := road(LINE-70,-32.0)-Vector3.UP*(GROUND_BELOW+0.12)
+	scenery.add_box(Vector3(28,0.36,210),Transform3D(apron_frame,apron),paint,no_shadow,false,Color("#84878b"))
+	# Two ribbon-glazed hospitality levels sit directly on the eleven garage bays.
+	# A continuous pale roof ties the inclined fins together.
+	var shell := Color("#e9eceb")
+	for i in 11:
+		var station := LINE+pit_from+pit_box_at(i)
+		var frame := Basis(across(station),Vector3.UP,-direction(station))
+		var foot := road(station,-21.0)
+		for floor_index in 2:
+			var base := foot+Vector3.UP*(5.5+floor_index*3.5)
+			scenery.add_box(Vector3(7.5,3.2,10),Transform3D(frame,base+Vector3.UP*1.6),paint,no_shadow,false,Color("#314859"))
+			scenery.add_box(Vector3(10,0.36,10),Transform3D(frame,base+Vector3.UP*3.35),paint,no_shadow,false,shell)
+		var rib := frame*Basis(Vector3.BACK,-0.24)
+		scenery.add_box(Vector3(11,0.48,1),Transform3D(rib,foot+Vector3.UP*12.7),paint,no_shadow,false,shell)
+		scenery.add_box(Vector3(0.32,0.32,10),Transform3D(frame,foot+frame.x*4.95+Vector3.UP*11.4),glow_white,no_shadow,false,Color.WHITE)
 	# Glowing night-race overhead sponsor bridges approaching Turn 13, Turn 22 and Turn 27.
 	for site: Array in [[bends[12].x-140.0,glow_green],[bends[21].x-160.0,glow_white],[bends[26].x-150.0,glow_green]]:
 		var bs: float = site[0]

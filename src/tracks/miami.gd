@@ -132,7 +132,7 @@ func build_layout() -> void:
 
 func _init() -> void:
 	# Sunlit south Florida Bermuda grass and Miami's white-and-turquoise kerbs.
-	grass_color = Color("#6f8d4e")
+	grass_color = Color("#788459")
 	verge_color = Color("#7d985c")
 	curb_light = Color("#f4f6f7")
 	curb_dark = Color("#16a6a3")
@@ -277,16 +277,22 @@ func build_scenery() -> void:
 	# Pit garages on the right of the start straight, in front of the paddock building, and the
 	# start and finish grandstand on the left.
 	build_pit_garages(Color("#ff5a8a"))
-	for section in range(8):
-		var s := LINE-180+section*29
-		if not in_building(flat(road(s,-30)),2.0): grandstand(s,-18,27.5,7,STAND_TEAL,true)
-	crowd_spots.append(road(LINE-60,-26)+Vector3.UP*3.0)
+	var tribune := preload("res://src/tracks/covered_tribune.gd").new(STAND_TEAL)
+	tribune.build(self,"StartFinish",LINE-193,LINE+37,-20,20,6,STAND_TEAL)
 	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
-	# Tall covered stands round the lap, before the rest of the dressing takes the ground.
+	# Continuous open lower seats around the outside of the marina.
+	var terraces := preload("res://src/tracks/imola_terraces.gd")
+	terraces.bank(self,terraces.crowd_material(),"Marina",bends[5].x+18,bends[6].y,-28,15)
 	gather_boxes(self)
 	var stands := Dressing.new(self)
 	stands.mark_taken()
-	stands.tall_stands(lot_open,[STAND_TEAL,STAND_PINK])
+	# Keep the Turnpike and long service-road straights free of invented bleachers.
+	for i in STAND_BENDS:
+		var bend: Vector2 = bends[i]
+		var s := bend.x-90.0
+		while s<bend.y+30.0:
+			stands.tall_stand(s,outside_of(bend),lot_open,STAND_PINK if i in [10,11] else STAND_TEAL)
+			s += 30.0
 	build_dressing()
 	# Belts of South Florida royal palms and tropical shade trees along the campus edges, standing
 	# over the catch fences around the lap.
@@ -301,7 +307,7 @@ func build_scenery() -> void:
 	suburbs.roof_colour = Color("#9a6a52")
 	suburbs.empty_share = 0.55
 	suburbs.floors = Vector2i(1,3)
-	suburbs.tall_share = 0.10
+	suburbs.tall_share = 0.0
 	suburbs.tall_floors = Vector2i(6,12)
 	suburbs.build()
 	# Royal palms along the walks and round the stadium, with tropical shade trees.
@@ -336,6 +342,12 @@ func build_stadium() -> void:
 	for k in range(outline.size()):
 		var j := (k+1)%outline.size()
 		add_canopy(surfaces,PackedVector2Array([outer[k],outer[j],inner[j],inner[k]]),STADIUM_BOWL,STADIUM_CANOPY,STADIUM_ROOF)
+	# Recessed shadow line and white fascia under the canopy overhang.
+	for band in [[20.0,6.5,Color("#445159")],[26.5,1.4,STADIUM_ROOF]]:
+		var rim := PackedVector2Array()
+		for point in outline:
+			rim.append(centre+(point-centre)*1.015)
+		add_canopy(surfaces,rim,band[0],band[1],band[2])
 	for key: Vector2i in surfaces:
 		var mesh := MeshInstance3D.new()
 		mesh.name = "HardRockStadium"
@@ -440,7 +452,7 @@ func build_landmarks() -> void:
 			var cable_fwd := cable_right.cross(cable_up).normalized()
 			scenery.add_box(Vector3(0.32,cable_len,0.32),Transform3D(Basis(cable_right,cable_up,cable_fwd),(peak+anchor)*0.5),
 				paint,flat_sh,false,Color("#d8dde2"))
-	# 2. The MIA "Fake Marina" inside Turns 6-8: turquoise deck, white piers, and yachts.
+	# 2. Marina inside Turns 6-8.
 	var m_centre := Vector2(560.0,442.0)*plan_scale
 	var m_floor := forest_floor(Vector3(m_centre.x,0.0,m_centre.y))
 	var m_yaw := -0.22
@@ -449,28 +461,31 @@ func build_landmarks() -> void:
 	var m_d := 46.0
 	marina_bounds = Rect2(m_centre-Vector2(54.0,36.0),Vector2(108.0,72.0))
 	taken_ground.append(marina_bounds)
-	# Painted turquoise "water" deck slab + white boardwalk perimeter + two finger piers.
+	# Painted turquoise "water" deck slab + white boardwalk perimeter.
 	scenery.add_box(Vector3(m_w,0.22,m_d),Transform3D(m_basis,m_floor+Vector3.UP*0.11),paint,flat_sh,false,Color("#1ba5c4"))
 	scenery.add_box(Vector3(m_w+4.4,0.34,2.4),Transform3D(m_basis,m_floor+Vector3.UP*0.17+m_basis*Vector3(0,0,-m_d*0.5-1.0)),paint,flat_sh,false,Color("#f0ece4"))
 	scenery.add_box(Vector3(m_w+4.4,0.34,2.4),Transform3D(m_basis,m_floor+Vector3.UP*0.17+m_basis*Vector3(0,0,m_d*0.5+1.0)),paint,flat_sh,false,Color("#f0ece4"))
 	scenery.add_box(Vector3(2.4,0.34,m_d),Transform3D(m_basis,m_floor+Vector3.UP*0.17+m_basis*Vector3(-m_w*0.5-1.0,0,0)),paint,flat_sh,false,Color("#f0ece4"))
 	scenery.add_box(Vector3(2.4,0.34,m_d),Transform3D(m_basis,m_floor+Vector3.UP*0.17+m_basis*Vector3(m_w*0.5+1.0,0,0)),paint,flat_sh,false,Color("#f0ece4"))
-	# Central spine pier running lengthwise between two rows of moored yachts.
-	scenery.add_box(Vector3(m_w-8.0,0.42,3.4),Transform3D(m_basis,m_floor+Vector3.UP*0.21),paint,flat_sh,false,Color("#e6dfd2"))
-	# Eight white yachts moored in two rows along the central pier.
-	for row: float in [-1.0,1.0]:
-		for k in range(4):
-			var lx := -30.0+k*20.0+(2.5 if row>0 else -2.5)
-			var lz := row*11.5
-			var y_pos := m_floor+Vector3.UP*0.22+m_basis*Vector3(lx,0.0,lz)
-			var y_turn := m_basis*Basis(Vector3.UP,(0.12 if row>0 else PI-0.12)+float(k%2)*0.08)
-			var hull_l := 13.5+float((k+int(row+2))%3)*2.2
-			var hull_w := 4.0+float(k%2)*0.4
-			var stripe := STAND_TEAL if (k+int(row+2))%2==0 else STAND_PINK
-			scenery.add_box(Vector3(hull_w,1.6,hull_l),Transform3D(y_turn,y_pos+Vector3.UP*0.8),paint,shade,false,Color("#f7f8fa"))
-			scenery.add_box(Vector3(hull_w+0.08,0.28,hull_l-1.2),Transform3D(y_turn,y_pos+Vector3.UP*1.15),paint,flat_sh,false,stripe)
-			scenery.add_box(Vector3(hull_w*0.78,1.25,hull_l*0.58),Transform3D(y_turn,y_pos+Vector3.UP*2.15+y_turn*Vector3(0,0,0.6)),paint,shade,false,Color("#273542"))
-			scenery.add_box(Vector3(hull_w*0.66,0.95,hull_l*0.40),Transform3D(y_turn,y_pos+Vector3.UP*3.15+y_turn*Vector3(0,0,1.1)),paint,flat_sh,false,Color("#eef1f4"))
+	# 2026 MSC Yacht Club. Five stepped decks inside the Marina bend,
+	# approximately 264 x 96 x 50 feet. Reuse the marina's unshadowed batch.
+	var white := Color("#cdd6de")
+	var glass := Color("#203849")
+	var hull := Transform3D(m_basis,m_floor)
+	scenery.add_box(Vector3(80,3.8,29),hull.translated_local(Vector3(0,1.1,0)),paint,flat_sh,true,white)
+	# Leave the forward end of the first deck open for the pool.
+	scenery.add_box(Vector3(12,0.15,20),hull.translated_local(Vector3(32,3.06,0)),paint,flat_sh,false,Color("#ad8760"))
+	scenery.add_box(Vector3(8,0.12,15),hull.translated_local(Vector3(32,3.18,0)),paint,flat_sh,false,Color("#158499"))
+	for level in 4:
+		var span := 60.0-level*9.0
+		var cabin := Vector3(-7.0-level*2.0,4.2+level*3.0,0)
+		scenery.add_box(Vector3(span,2.4,23-level),hull.translated_local(cabin),paint,flat_sh,false,glass)
+		scenery.add_box(Vector3(span+6,0.6,28-level),hull.translated_local(cabin+Vector3.UP*1.5),paint,flat_sh,false,white)
+		for side in [-1,1]:
+			var rail := cabin+Vector3(0,-0.88,side*(14.0-level*0.5))
+			scenery.add_box(Vector3(span+4,0.64,0.22),hull.translated_local(rail),paint,flat_sh,false,STAND_TEAL)
+	scenery.add_box(Vector3(33,0.14,20),hull.translated_local(Vector3(-13,15.05,0)),paint,flat_sh,false,Color("#ac9379"))
+	scenery.add_box(Vector3(16,1.6,10),hull.translated_local(Vector3(-19,15.9,0)),paint,flat_sh,false,white)
 	# 3. Branded F1 Paddock Club / Race Control Tower beside the pit straight / pit exit.
 	var ts := bends[0].x-48.0
 	var tf := forest_floor(road(ts,32.0))
@@ -516,7 +531,7 @@ func build_landmarks() -> void:
 const Dressing := preload("res://src/tracks/dressing.gd")
 const STAND_TEAL := Color("#1fb5ad")
 const STAND_PINK := Color("#ff5a8a")
-const STAND_BENDS := [0, 3, 5, 6, 7, 10, 11, 16, 17, 18]
+const STAND_BENDS := [0, 3, 7, 10, 11, 16, 17, 18]
 const CROWD_SLOPE_BENDS := [3, 5, 6, 7, 11, 17]
 const CROWD_LINE_BENDS := [0, 3, 5, 7, 10, 13, 16, 18]
 var crowd_ground: Array = []
