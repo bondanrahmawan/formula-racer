@@ -172,9 +172,6 @@ func runoff_color_at(s: float) -> Color:
 		return APRON_RED if posmod(floori(at/9.0),2)==0 else APRON_WHITE
 	return super.runoff_color_at(s)
 
-func tree_excluded(s: float,side: float) -> bool:
-	return s<LINE+240 or s>length_m-260 or in_landmark_zone(s,side)
-
 # Folded roof along the surveyed Wing footprint. The six mapped sections
 # share one continuous track-facing edge, glazing and a dark solar array.
 const Tribune := preload("res://src/tracks/covered_tribune.gd")
@@ -269,201 +266,284 @@ func build_landmarks() -> void:
 		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
 		for face: float in [-1.34,1.34]:
 			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat_shade,false,stripe_c)
-	# Airfield hangar and old control tower beside the end of the Hangar Straight before Stowe.
-	var stowe := bends[12]
-	var side := outside_of(stowe)
-	var hangar_at := stowe.x-150.0
-	var base := forest_floor(road(hangar_at,side*52.0))
-	if clear_of_road(base,30.0) and not in_building(flat(base),14.0):
-		var vault := CylinderMesh.new()
-		vault.top_radius = 14.0
-		vault.bottom_radius = 14.0
-		vault.height = 48.0
-		vault.radial_segments = 18
-		vault.rings = 0
-		var ahead := direction(hangar_at)
-		var flat_ahead := Vector3(ahead.x,0,ahead.z).normalized()
-		var h_basis := Basis.looking_at(flat_ahead,Vector3.UP)*Basis(Vector3.RIGHT,PI/2)
-		scenery.add(vault,Transform3D(h_basis,base),paint,shade,Color("#a3abaf"))
-		var box_basis := Basis(Vector3.UP,atan2(-ahead.x,-ahead.z))
-		scenery.add_box(Vector3(20,9,0.6),Transform3D(box_basis,base+Vector3.UP*4.5-flat_ahead*24.2),paint,shade,false,Color("#5f6a70"))
-		for k in [-1,0,1]:
-			scenery.add_box(Vector3(2.0,0.5,32),Transform3D(box_basis,base+across(hangar_at)*k*4.0+Vector3.UP*(13.9-absf(k)*0.5)),paint,flat_shade,false,Color("#8ea9b0"))
-		landmark_spots.append(base)
-	var tower_at := stowe.x-60.0
-	var t_foot := forest_floor(road(tower_at,side*48.0))
-	if clear_of_road(t_foot,26.0) and not in_building(flat(t_foot),10.0):
-		var tb := Basis(Vector3.UP,atan2(-direction(tower_at).x,-direction(tower_at).z))
-		scenery.add_box(Vector3(9,10,9),Transform3D(tb,t_foot+Vector3.UP*5.0),paint,shade,true,Color("#e4e1d6"))
-		scenery.add_box(Vector3(10,3.4,10),Transform3D(tb,t_foot+Vector3.UP*11.7),paint,shade,false,Color("#6fa3bd"))
-		landmark_spots.append(t_foot)
-	landmark_zones.append(Vector3(hangar_at-40.0,tower_at+25.0,side))
 
 func build_scenery() -> void:
 	build_start_bridge("S I L V E R S T O N E")
 	build_corner_boards(BENDS,[2,3,5,12,13])
-	build_buildings(Map.FOOTPRINTS,FACADES)
+	build_buildings(Map.FOOTPRINTS.filter(off_stands),FACADES)
 	taken_ground.append_array(building_rects)
 	# Pit garages on the right of the Hamilton Straight and grandstands opposite on the left.
 	build_pit_garages(Color("#3d4f86"))
 	var stand := Tribune.new(STAND_BLUE)
-	stand.build(self,"HamiltonStraight",LINE-119.0,LINE+41.0,-20.0,17.0,0.0,STAND_BLUE)
-	# A covered stand on the outside of Luffield.
-	var corner := bends[6]
-	var middle := (corner.x+corner.y)*0.5
-	var outside := outside_of(corner)
-	if not in_building(flat(verge_floor(middle,outside*30.0)),8.0):
-		grandstand(middle,outside*30,24,5,STAND_BLUE,true,true)
-	crowd_spots.append(road(middle,outside*34)+Vector3.UP*3.0)
-	build_corner_stands()
+	# It starts just past the mapped Hamilton Straight A.
+	stand.build(self,"HamiltonStraight",LINE-58.0,LINE+41.0,-20.0,17.0,0.0,STAND_BLUE)
+	var built := Stands.build(self,Map.STANDS,STAND_SITES)
+	if built.has("Landostand"): landmark_spots.append(forest_floor(road(LINE+4930.0,-59.0)))
 	build_landmarks()
 	build_farmland()
 	build_dressing()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1948
+	# The woods follow the map (mapped_tree_chance()), not the count.
 	tree_mix = {"broadleaf":0.82,"conifer":0.18}
 	build_forest(rng,490)
 
-# Race-weekend dressing: stands at the major spectator corners, walls with boards down the
-# straights, and crowds before the braking zones. Mapped OSM buildings replace generic infield
-# and village clutter.
+# Whether a mapped building keeps off every mapped stand. The two that do not, the Jim Clark stand
+# drawn as a plain block and a low building under Woodcote A, make way for the stands.
+func off_stands(footprint: Array) -> bool:
+	var outline := plan_outline(footprint[3])
+	for stand: Array in Map.STANDS:
+		if not Geometry2D.intersect_polygons(outline,plan_outline(stand[2])).is_empty(): return false
+	return true
+
+# Stands newer than the map, placed by hand: [name, from, to, side, lane, depth, rise, covered], the
+# stations in metres from the start line; a rise of 0 follows from the depth. The Landostand
+# replaced the mapped Stowe stands: about 400 m long and 15 m high at the back, outside Stowe. The
+# map does not show on which side of the road The Loop and Boxpark stand, nor that Club C fills the
+# gap between Club B and Hamilton Straight A; those are inferred.
+const Stands := preload("res://src/tracks/silverstone_stands.gd")
+const STAND_SITES := [
+	["Landostand",4790.0,5070.0,-1.0,46.0,26.0,15.0,false],
+	["The Loop",990.0,1060.0,-1.0,36.0,14.0,0.0,false],
+	["Boxpark",4600.0,4680.0,1.0,40.0,12.0,0.0,false],
+	["Club C",5668.0,5725.0,-1.0,36.0,15.0,0.0,true],
+]
+
+# Race-weekend dressing: the mapped car parks, walls with boards down the straights, and crowds
+# before the braking zones. Mapped OSM buildings replace generic infield and village clutter.
 const Dressing := preload("res://src/tracks/dressing.gd")
 func build_dressing() -> void:
-	for i: int in [0,3,5,12,13]:
-		var bend: Vector2 = bends[i]
-		var side := outside_of(bend)
-		var s := bend.x-60.0
-		var k := 0
-		while s<bend.y+10.0:
-			var front := verge_floor(s,side*30.0)
-			if not in_landmark_zone(s,side) and not in_pits(front,12.0) and clear_of_road(front,26.0) and not in_building(flat(front),8.0) and tree_allowed(verge_floor(s,side*42.0)):
-				grandstand(s,side*30.0,27,7 if k%3==1 else 5,STAND_BLUE if k%2==0 else Color("#f1f1ec"),k%3==1,true)
-			s += 33.0
-			k += 1
-		crowd_spots.append(verge_floor((bend.x+bend.y)*0.5,side*34.0)+Vector3.UP*3.0)
 	gather_boxes(self)
 	var dressing := Dressing.new(self)
 	dressing.mark_taken()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1951
+	build_car_parks(dressing,rng)
 	# Leave the airfield sightlines along Hangar and Wellington open.
 	dressing.wall_straights()
 	# Crowds along both sides on the way into each bend.
 	for i in range(1,bends.size()):
 		for side: float in [-1.0,1.0]:
 			var from := maxf(bends[i-1].y+20.0,bends[i].x-150.0)
-			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
+			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,spectator_ground)
 
 const STAND_BLUE := Color("#465b88")
 
-# Grounded stands where the crowds gather: on the outside of Copse, inside the Maggotts and
-# Becketts sweeps, and beyond the run-off at Club.
-func build_corner_stands() -> void:
-	var copse: Vector2 = bends[8]
-	for section in range(2):
-		var s := copse.x-90.0+section*29.0
-		if not in_building(flat(verge_floor(s,outside_of(copse)*38.0)),8.0):
-			grandstand(s,outside_of(copse)*38.0,27.5,5,STAND_BLUE,true,true)
-	crowd_spots.append(road(copse.x-75.0,outside_of(copse)*44.0)+Vector3.UP*3.0)
-	var becketts: Vector2 = bends[10]
-	var inside := -outside_of(becketts)
-	for section in range(3):
-		var s := becketts.x+90.0+section*29.0
-		if not in_building(flat(verge_floor(s,inside*40.0)),8.0):
-			grandstand(s,inside*40.0,27.5,6,STAND_BLUE,true,true)
-	crowd_spots.append(road(becketts.x+120.0,inside*46.0)+Vector3.UP*3.0)
-	var club: Vector2 = bends[14]
-	for section in range(3):
-		var s := (club.x+club.y)*0.5-45.0+section*29.0
-		if not in_building(flat(verge_floor(s,outside_of(club)*62.0)),8.0):
-			grandstand(s,outside_of(club)*62.0,27.5,5,Color("#f1f1ec"),true,true)
+# Car parks filled with cars, in square bays that lie wholly inside the mapped outlines, the ones
+# nearest the road first.
+const BAY := 28.0
+const MOST_BAYS := 140
+func build_car_parks(dressing: Dressing, rng: RandomNumberGenerator) -> void:
+	var bays := []
+	for item: Array in Map.CAR_PARKS:
+		var outline := plan_outline(item)
+		var along := longest_side(outline)
+		var box := turned_box(outline,along)
+		var v := box.position.y+BAY*0.5
+		while v<=box.end.y-BAY*0.5:
+			var u := box.position.x+BAY*0.5
+			while u<=box.end.x-BAY*0.5:
+				var at := turned_point(Vector2(u,v),along)
+				u += BAY
+				if not bay_inside(outline,at,along) or not on_ground(at,BAY): continue
+				var here := Vector3(at.x,0,at.y)
+				if not clear_of_road(here,36.0) or in_pits(here,BAY*0.5) or in_building(at,BAY*0.6): continue
+				var distance := INF
+				for i in range(0,centres.size()-1,10): distance = minf(distance,at.distance_squared_to(flat(centres[i])))
+				bays.append([distance,at,along])
+			v += BAY
+	bays.sort_custom(func(a: Array,b: Array) -> bool: return a[0]<b[0])
+	var built := 0
+	for bay: Array in bays:
+		if built>=MOST_BAYS: break
+		var at: Vector2 = bay[1]
+		var along: Vector2 = bay[2]
+		var place := Transform3D(Basis(Vector3(-along.y,0,along.x),Vector3.UP,Vector3(-along.x,0,-along.y)),forest_floor(Vector3(at.x,0,at.y)))
+		if not dressing.room_for(place.origin,Vector2(13,13),place.basis): continue
+		dressing.claim(place,Vector2(13,13))
+		dressing.parking(place,rng)
+		built += 1
 
-# The farmland round the old airfield: hedged fields of wheat, rapeseed and cut hay with round
-# bales, and the fans' campsites of tents and caravans. [share of the lap, side, lane, kind]
-const PLOTS := [[0.12,-1.0,80.0,"wheat"],[0.25,1.0,80.0,"rape"],[0.45,1.0,80.0,"hay"],
-	[0.55,1.0,80.0,"camp"],[0.75,1.0,80.0,"camp"],[0.81,1.0,120.0,"wheat"],
-	[0.88,1.0,80.0,"rape"],[0.93,-1.0,80.0,"hay"]]
-# Along the road, then across it.
-const PLOT_SIZE := Vector2(140.0,90.0)
+# Whether a bay's corners and the middles of its sides all lie inside the outline.
+func bay_inside(outline: PackedVector2Array, at: Vector2, along: Vector2) -> bool:
+	for x in [-0.5,0.0,0.5]:
+		for y in [-0.5,0.0,0.5]:
+			if not Geometry2D.is_point_in_polygon(at+turned_point(Vector2(x,y)*BAY,along),outline): return false
+	return true
+
+# A mapped outline, listed as x,y pairs in plan metres, on the game's ground.
+func plan_outline(flat_points: Array) -> PackedVector2Array:
+	var outline := PackedVector2Array()
+	for i in range(0,flat_points.size(),2): outline.append(Vector2(flat_points[i],flat_points[i+1])*plan_scale)
+	return outline
+
+# The direction of an outline's longest side.
+func longest_side(outline: PackedVector2Array) -> Vector2:
+	var longest := Vector2.RIGHT*0.001
+	for i in range(outline.size()):
+		var edge := outline[(i+1)%outline.size()]-outline[i]
+		if edge.length_squared()>longest.length_squared(): longest = edge
+	return longest.normalized()
+
+# A point u metres along the direction and v metres across it, on the ground.
+func turned_point(uv: Vector2, along: Vector2) -> Vector2:
+	return along*uv.x+Vector2(-along.y,along.x)*uv.y
+
+# The box round an outline, measured along the direction and across it.
+func turned_box(outline: PackedVector2Array, along: Vector2) -> Rect2:
+	var aside := Vector2(-along.y,along.x)
+	var box := Rect2(Vector2(outline[0].dot(along),outline[0].dot(aside)),Vector2.ZERO)
+	for point in outline: box = box.expand(Vector2(point.dot(along),point.dot(aside)))
+	return box
+
+# Whether a point lies on the terrain, margin metres in from its edge.
+func on_ground(at: Vector2, margin: float) -> bool:
+	return absf(at.x-ground_centre.x)<ground_size.x*0.5-margin and absf(at.y-ground_centre.z)<ground_size.z*0.5-margin
+
+# What the map says of each LAND_CELL-metre square of the terrain.
+enum Land { OPEN, USED, WOOD, SCRUB, HEDGE, TREE }
+const LAND_CELL := 3.0
+var land := PackedByteArray()
+var land_columns := 0
+var land_rows := 0
+
+func land_corner() -> Vector2:
+	return Vector2(ground_centre.x-ground_size.x*0.5,ground_centre.z-ground_size.z*0.5)
+
+func land_at(at: Vector2) -> int:
+	if land.is_empty(): map_land()
+	var cell := ((at-land_corner())/LAND_CELL).floor()
+	if cell.x<0 or cell.y<0 or cell.x>=land_columns or cell.y>=land_rows: return Land.OPEN
+	return land[int(cell.y)*land_columns+int(cell.x)]
+
+# Later kinds go over earlier ones. Car parks and campsites are USED.
+func map_land() -> void:
+	land_columns = floori(ground_size.x/LAND_CELL)
+	land_rows = floori(ground_size.z/LAND_CELL)
+	land.resize(land_columns*land_rows)
+	land.fill(Land.OPEN)
+	for item: Array in Map.CAR_PARKS+Map.CAMPS: fill_land(plan_outline(item),Land.USED)
+	for wood: Array in Map.WOODS: fill_land(plan_outline(wood[1]),Land.SCRUB if wood[0]=="scrub" else Land.WOOD)
+	for hedge: Array in Map.HEDGES:
+		var line := plan_outline(hedge)
+		for i in range(line.size()-1):
+			var steps := maxi(1,ceili(line[i].distance_to(line[i+1])/LAND_CELL))
+			for k in range(steps+1): mark_land(line[i].lerp(line[i+1],float(k)/steps),Land.HEDGE)
+	for i in range(0,Map.TREES.size(),2): mark_land(Vector2(Map.TREES[i],Map.TREES[i+1])*plan_scale,Land.TREE)
+
+# Marks the squares whose middles lie in an outline, row by row between its crossings.
+func fill_land(outline: PackedVector2Array, kind: Land) -> void:
+	var corner := land_corner()
+	var low := INF
+	var high := -INF
+	for point in outline:
+		low = minf(low,point.y)
+		high = maxf(high,point.y)
+	for row in range(maxi(0,floori((low-corner.y)/LAND_CELL)),mini(land_rows-1,floori((high-corner.y)/LAND_CELL))+1):
+		var crossings := row_crossings(outline,corner.y+(row+0.5)*LAND_CELL)
+		for k in range(0,crossings.size()-1,2):
+			var from := maxi(0,ceili((crossings[k]-corner.x)/LAND_CELL-0.5))
+			var to := mini(land_columns-1,floori((crossings[k+1]-corner.x)/LAND_CELL-0.5))
+			for column in range(from,to+1): land[row*land_columns+column] = kind
+
+# Where an outline crosses the line y, as x values in order; the inside lies between each pair.
+func row_crossings(outline: PackedVector2Array, y: float) -> PackedFloat32Array:
+	var crossings := PackedFloat32Array()
+	for i in range(outline.size()):
+		var a := outline[i]
+		var b := outline[(i+1)%outline.size()]
+		if (a.y>y)!=(b.y>y): crossings.append(a.x+(b.x-a.x)*(y-a.y)/(b.y-a.y))
+	crossings.sort()
+	return crossings
+
+# Marks the square a point lies in and the eight round it.
+func mark_land(at: Vector2, kind: Land) -> void:
+	var cell := Vector2i(((at-land_corner())/LAND_CELL).floor())
+	for z in range(maxi(0,cell.y-1),mini(land_rows-1,cell.y+1)+1):
+		for x in range(maxi(0,cell.x-1),mini(land_columns-1,cell.x+1)+1): land[z*land_columns+x] = kind
+
+# How likely a tree and a bush are at a ground point, for woodland.gd.
+func mapped_tree_chance(at: Vector2) -> Vector2:
+	match land_at(at):
+		Land.WOOD: return Vector2(0.85,0.12)
+		Land.SCRUB: return Vector2(0.12,0.6)
+		Land.HEDGE: return Vector2(0.1,0.75)
+		Land.TREE: return Vector2(0.9,0.0)
+	return Vector2.ZERO
+
+# The mapped farmland, drilled with wheat and rapeseed in turn, the meadows cut for hay with round
+# bales, and the fans' campsites.
 const CROPS := {"wheat":[Color("#c9a447"),Color("#b38e3a")],"rape":[Color("#d6c23c"),Color("#c4ae31")],
 	"hay":[Color("#b9a66a"),Color("#a39058")]}
-const HEDGE := Color("#4b6b34")
 const CANVAS := [Color("#2e6aa8"),Color("#d24a3a"),Color("#3d8a5a"),Color("#f2a33a"),Color("#f1ece1"),Color("#6a4c93")]
-var plot_spots: Array[Transform3D] = []
+# Fields and campsites keep this many metres from the centreline.
+const FIELD_CLEARANCE := 30.0
+# A drilled strip's width and the length of each of its pieces, in metres.
+const STRIP := Vector2(4.0,10.0)
 
 func build_farmland() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1950
-	var surfaces := {}
-	for kind: String in CROPS:
-		var pair: Array[SurfaceTool] = []
-		for k in 2:
-			var surface := SurfaceTool.new()
-			surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-			pair.append(surface)
-		surfaces[kind] = pair
-	var look := material(Color.WHITE)
-	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	for spec: Array in PLOTS:
-		var s: float = length_m*float(spec[0])
-		var side: float = spec[1]
-		var lane: float = spec[2]
-		var kind: String = spec[3]
-		var ahead := direction(s)
-		var along := Vector3(ahead.x,0,ahead.z).normalized()
-		var across_plot := Vector3(-along.z,0,along.x)
-		var centre := road(s,side*lane)
-		# Further out where the plot would come too near another part of the road or a building.
-		var placed := false
-		for push: float in [0.0,20.0,40.0,70.0,100.0]:
-			centre = road(s,side*(lane+push))
-			if plot_clear(Transform3D(Basis(across_plot,Vector3.UP,along),centre)):
-				placed = true
-				break
-		if not placed: continue
-		var spot := Transform3D(Basis(across_plot,Vector3.UP,along),forest_floor(centre))
-		plot_spots.append(spot)
-		if CROPS.has(kind):
-			# Drilled rows in two tones, laid over the ground in ten-metre pieces.
-			var pair: Array = surfaces[kind]
-			var strips := int(PLOT_SIZE.y/4.0)
-			for strip in range(strips):
-				var a := -PLOT_SIZE.y*0.5+strip*4.0
-				var surface: SurfaceTool = pair[strip%2]
-				for step in range(int(PLOT_SIZE.x/10.0)):
-					var b := -PLOT_SIZE.x*0.5+step*10.0
-					var corners: Array[Vector3] = []
-					for p: Vector2 in [Vector2(a,b),Vector2(a,b+10.0),Vector2(a+4.0,b),Vector2(a+4.0,b+10.0)]:
-						corners.append(forest_floor(centre+across_plot*p.x+along*p.y)+Vector3.UP*0.22)
-					add_quad(surface,corners[0],corners[1],corners[2],corners[3])
-		if kind=="hay": lay_bales(spot,rng)
-		if kind=="camp": lay_campsite(spot,rng)
-		# A hedge all round, broken by a gate on the side away from the road.
-		var half := PLOT_SIZE*0.5
-		for edge in range(4):
-			var horizontal := edge<2
-			var count := int((PLOT_SIZE.x if horizontal else PLOT_SIZE.y)/10.0)
-			for k in range(count):
-				if edge==1 and k==count/2: continue
-				var offset := -(PLOT_SIZE.x if horizontal else PLOT_SIZE.y)*0.5+(k+0.5)*10.0
-				var local := Vector3(half.y*(1.0 if edge==1 else -1.0),0,offset) if horizontal else Vector3(offset,0,half.x*(1.0 if edge==3 else -1.0))
-				var foot := forest_floor(spot*local)
-				var height := rng.randf_range(1.9,2.6)
-				var turn := spot.basis if horizontal else spot.basis*Basis(Vector3.UP,PI*0.5)
-				var tone := rng.randf_range(0.85,1.08)
-				scenery.add_box(Vector3(1.8,height,10.4),Transform3D(turn,foot+Vector3.UP*(height*0.5-0.15)),look,shade,true,HEDGE*Color(tone,tone,tone))
-	for kind: String in surfaces:
-		for k in 2:
-			var surface: SurfaceTool = surfaces[kind][k]
-			surface.set_material(material(CROPS[kind][k]))
-			var item := MeshInstance3D.new()
-			item.name = "Crop%s%d" % [kind.capitalize(),k]
-			item.mesh = surface.commit()
-			item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			add_child(item)
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	surface.set_material(material(Color.WHITE))
+	var farmed := 0
+	for field: Array in Map.FIELDS:
+		var outline := plan_outline(field[1])
+		if field[0]=="meadow":
+			drill_field(surface,outline,CROPS.hay)
+			lay_bales(outline,rng)
+		else:
+			drill_field(surface,outline,CROPS.wheat if farmed%2==0 else CROPS.rape)
+			farmed += 1
+	var item := MeshInstance3D.new()
+	item.name = "Fields"
+	item.mesh = surface.commit()
+	item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	scenery.add_child(item)
+	for camp: Array in Map.CAMPS:
+		var outline := plan_outline(camp)
+		var along := longest_side(outline)
+		var box := turned_box(outline,along)
+		var v := box.position.y+45.0
+		while v<box.end.y+45.0:
+			var u := box.position.x+70.0
+			while u<box.end.x+70.0:
+				var at := turned_point(Vector2(u,v),along)
+				lay_campsite(Transform3D(Basis(Vector3(-along.y,0,along.x),Vector3.UP,Vector3(-along.x,0,-along.y)),Vector3(at.x,0,at.y)),outline,rng)
+				u += 140.0
+			v += 90.0
 
-# Round bales of straw left lying across a cut field.
-func lay_bales(spot: Transform3D, rng: RandomNumberGenerator) -> void:
+# Whether part of a field may lie at a ground point.
+func field_ground(at: Vector2) -> bool:
+	return on_ground(at,8.0) and land_at(at) in [Land.OPEN,Land.HEDGE] and clear_of_road(Vector3(at.x,0,at.y),FIELD_CLEARANCE) and not in_building(at,4.0)
+
+# Rows in two tones along a field's longest side, cut off at its outline and laid over the ground
+# in short pieces that follow it.
+func drill_field(surface: SurfaceTool, outline: PackedVector2Array, tones: Array) -> void:
+	var along := longest_side(outline)
+	var turned := PackedVector2Array()
+	for point in outline: turned.append(Vector2(point.dot(along),point.dot(Vector2(-along.y,along.x))))
+	var box := turned_box(outline,along)
+	for strip in range(ceili(box.size.y/STRIP.x)):
+		var v := box.position.y+strip*STRIP.x
+		surface.set_color(tones[strip%2])
+		var crossings := row_crossings(turned,v+STRIP.x*0.5)
+		for k in range(0,crossings.size()-1,2):
+			var u := crossings[k]
+			while u<crossings[k+1]-0.5:
+				var next := minf(u+STRIP.y,crossings[k+1])
+				if field_ground(turned_point(Vector2((u+next)*0.5,v+STRIP.x*0.5),along)):
+					var corners: Array[Vector3] = []
+					for uv: Vector2 in [Vector2(u,v),Vector2(next,v),Vector2(u,v+STRIP.x),Vector2(next,v+STRIP.x)]:
+						var at := turned_point(uv,along)
+						corners.append(forest_floor(Vector3(at.x,0,at.y))+Vector3.UP*0.22)
+					add_quad(surface,corners[0],corners[1],corners[2],corners[3])
+				u = next
+
+# Round bales of straw left lying across a cut field, about one for every BALE_GROUND square metres.
+const BALE_GROUND := 450.0
+func lay_bales(outline: PackedVector2Array, rng: RandomNumberGenerator) -> void:
 	var bale := CylinderMesh.new()
 	bale.top_radius = 0.8
 	bale.bottom_radius = 0.8
@@ -471,17 +551,20 @@ func lay_bales(spot: Transform3D, rng: RandomNumberGenerator) -> void:
 	bale.radial_segments = 10
 	bale.rings = 1
 	var straw := material(Color.WHITE)
-	for k in range(26):
-		var local := Vector3(rng.randf_range(-38.0,38.0),0,rng.randf_range(-62.0,62.0))
-		var foot := forest_floor(spot*local)
-		var roll := spot.basis*Basis(Vector3.UP,rng.randf_range(0,TAU))*Basis(Vector3.RIGHT,PI*0.5)
+	var bounds := Rect2(outline[0],Vector2.ZERO)
+	for point in outline: bounds = bounds.expand(point)
+	for k in range(int(bounds.get_area()/BALE_GROUND)):
+		var at := bounds.position+Vector2(rng.randf(),rng.randf())*bounds.size
+		if not Geometry2D.is_point_in_polygon(at,outline) or not field_ground(at): continue
+		var foot := forest_floor(Vector3(at.x,0,at.y))
+		var roll := Basis(Vector3.UP,rng.randf_range(0,TAU))*Basis(Vector3.RIGHT,PI*0.5)
 		var tone := rng.randf_range(0.9,1.05)
 		scenery.add(bale,Transform3D(roll,foot+Vector3.UP*0.78),straw,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
 			Color("#d9bb67")*Color(tone,tone,tone),0.0,-1.0,true)
 
 # A fans' campsite: rows of ridge tents, caravans with a car beside each and flags on poles,
-# either side of a grass track down the middle.
-func lay_campsite(spot: Transform3D, rng: RandomNumberGenerator) -> void:
+# either side of a grass track down the middle, wherever they fall inside the mapped outline.
+func lay_campsite(spot: Transform3D, outline: PackedVector2Array, rng: RandomNumberGenerator) -> void:
 	var look := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var a := -38.0
@@ -492,7 +575,9 @@ func lay_campsite(spot: Transform3D, rng: RandomNumberGenerator) -> void:
 		var b := -62.0
 		while b<=62.0:
 			var local := Vector3(a+rng.randf_range(-1.2,1.2),0,b+rng.randf_range(-1.2,1.2))
+			b += rng.randf_range(7.0,9.5)
 			var foot := forest_floor(spot*local)
+			if not Geometry2D.is_point_in_polygon(flat(foot),outline) or not camp_ground(flat(foot)): continue
 			var turn := spot.basis*Basis(Vector3.UP,rng.randf_range(-0.25,0.25)+(PI*0.5 if rng.randf()<0.3 else 0.0))
 			var roll := rng.randf()
 			if roll<0.28:
@@ -512,29 +597,17 @@ func lay_campsite(spot: Transform3D, rng: RandomNumberGenerator) -> void:
 					GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,Color("#cfd3d4"),true)
 				scenery.add_box(Vector3(0.05,1.0,1.6),Transform3D(turn,foot+turn*Vector3(-1.8,0,0.8)+Vector3.UP*5.9),look,
 					GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,CANVAS[rng.randi_range(0,CANVAS.size()-1)],true)
-			b += rng.randf_range(7.0,9.5)
 		a += 9.0
 
-# Whether every part of a plot, hedge included, keeps PLOT_CLEARANCE metres from the road and
-# stays clear of mapped buildings.
-const PLOT_CLEARANCE := 30.0
-func plot_clear(spot: Transform3D) -> bool:
-	for a in range(-3,4):
-		for b in range(-5,6):
-			var local := Vector3(PLOT_SIZE.y*0.5*a/3.0,0,PLOT_SIZE.x*0.5*b/5.0)
-			var p := spot*local
-			if not clear_of_road(p,PLOT_CLEARANCE) or in_building(flat(p),10.0): return false
-	return true
+func camp_ground(at: Vector2) -> bool:
+	return on_ground(at,8.0) and land_at(at)==Land.USED and clear_of_road(Vector3(at.x,0,at.y),FIELD_CLEARANCE) and not in_building(at,4.0)
 
 func tree_allowed(location: Vector3) -> bool:
-	if in_building(flat(location),4.0): return false
-	# Open airfield between the infield circuit and Hangar Straight.
-	var p := flat(location)/plan_scale
-	if p.x>85.0 and p.x<565.0 and p.y> -550.0 and p.y<55.0: return false
-	for spot: Transform3D in plot_spots:
-		var local := spot.affine_inverse()*location
-		if absf(local.x)<PLOT_SIZE.y*0.5+6.0 and absf(local.z)<PLOT_SIZE.x*0.5+6.0: return false
-	return true
+	return not in_building(flat(location),4.0)
+
+# Whether spectators may stand at a ground point: clear of buildings, stands and anything growing.
+func spectator_ground(location: Vector3) -> bool:
+	return tree_allowed(location) and land_at(flat(location)) in [Land.OPEN,Land.USED]
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:

@@ -132,9 +132,6 @@ func ribbon(s: float, end: float, left: float, right: float, height: float, colo
 		color = TRICOLORE[posmod(roundi(s/STEP),3)]
 	super.ribbon(s,end,left,right,height,color,pavement)
 
-func tree_excluded(s: float,side: float) -> bool:
-	return s<LINE+220 or s>length_m-260 or in_landmark_zone(s,side)
-
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -189,78 +186,114 @@ func build_scenery() -> void:
 	# The 20 m Torre Aruba footprint is represented by the detailed tower.
 	build_buildings(Map.FOOTPRINTS.filter(func(item): return item[0]!=20 or item[2]!=1),FACADES)
 	taken_ground.append_array(building_rects)
-	# Pit garages on one side of the start straight and a grandstand on the other.
 	build_pit_garages(Color("#b8463c"))
-	# Partenza 1–2 are roofed. The temporary grid-end sections are open.
-	for section in range(-5,5):
-		grandstand(LINE+section*30,-20,29.4,5,STAND_RED,section>=-1,true)
-	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
+	Stands.build(self,Map.STANDS)
 	build_landmarks()
-	build_countryside()
 	build_dressing()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1953
+	# The woods follow the map (mapped_tree_chance()), not the count.
 	tree_mix = {"broadleaf":0.73,"poplar":0.21,"conifer":0.06}
 	build_forest(rng,625)
 
-func build_countryside() -> void:
-	var tosa := bends[2].x
-	var alta := bends[5].x
-	# Short hedges trace field boundaries; narrow poplars and cypresses frame the hill crests.
-	planted_rows = [
-		# Mature park trees frame Tamburello and the run along the Santerno.
-		["broadleaf",bends[0].x-200,-30,15,10,14],
-		["broadleaf",bends[0].x-45,-48,23,9,15],
-		["broadleaf",bends[0].y+10,32,28,11,15],
-		["broadleaf",bends[4].x-65,-60,20,10,14],
-		["broadleaf",bends[4].y-42,-62,13,10,16],
-		["poplar",bends[0].y+105,-34,14,9,16],
-		["bush",tosa+110,-24,48,1.6,1.55],["broadleaf",tosa+126,-38,14,7,10],
-		["bush",bends[4].x-105,24,52,1.6,1.65],["broadleaf",bends[4].x-98,39,17,7,11],
-		["poplar",alta-158,48,15,7,13],["bush",alta-161,44,62,1.7,1.8],
-		["poplar",alta+85,-52,12,7,11],["bush",alta+92,-47,46,1.6,1.6]]
-
-# Approximate the 2025 seating plan in lap metres. The wide hillside
-# sections use static crowd strips, close freestanding tribunes use seats.
-const Terraces := preload("res://src/tracks/imola_terraces.gd")
+const Stands := preload("res://src/tracks/imola_stands.gd")
 const Dressing := preload("res://src/tracks/dressing.gd")
-const STAND_RED := Color("#b32928")
-const STAND_BLUE := Color("#305383")
+# The two lawns on the official 2025 map, where spectators sit on the grass of the hillside: from,
+# to and side, in metres from the start line. Tosa's includes the bank mapped as Tribuna P; the
+# Rivazza lawn runs from the first Rivazza to Tribuna R. The map is a drawing, so their ends are
+# estimates.
+const LAWNS := [[1761.0,2265.0,1.0],[4124.0,4430.0,-1.0]]
+# Places to stand behind the barrier on the same map, estimated as well: inside Tamburello and
+# outside the road down to Tosa.
+const STANDING := [[860.0,940.0,-1.0],[1585.0,1635.0,1.0]]
 func build_dressing() -> void:
-	var mat := Terraces.crowd_material()
-	Terraces.bank(self,mat,"Villeneuve",1300,1370,-31,12)
-	Terraces.bank(self,mat,"Tosa",1750,1826,34,16)
-	Terraces.bank(self,mat,"AcqueMinerali",2945,3055,-33,15)
-	Terraces.bank(self,mat,"Gresini",3475,3550,35,13)
-	Terraces.bank(self,mat,"Rivazza",4385,4570,-34,19)
-	# Opposite Acque Minerali, inside Variante Alta, and between the two
-	# Rivazza left-handers. These sections have no roof.
-	for site: Array in [[3000,31],[3370,-30],[3400,-30],[4242,28],[4272,28]]:
-		var front := verge_floor(site[0],site[1])
-		if clear_of_road(front,24.0) and not in_building(flat(front),10.0):
-			grandstand(site[0],site[1],27.0,5,STAND_BLUE if site[0]<4000 else STAND_RED,false,true)
 	# Taken again, so nothing lands on the new stands.
 	gather_boxes(self)
 	var dressing := Dressing.new(self)
 	dressing.mark_taken()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1955
-	for i: int in [0,3,6]:
-		var slope := dressing.hillside_crowd(bends[i].x-70.0,bends[i].y+20.0,outside_of(bends[i]),rng)
+	for lawn: Array in LAWNS:
+		var slope := dressing.hillside_crowd(LINE+lawn[0],LINE+lawn[1],lawn[2],rng,open_ground)
 		if not slope.is_empty(): crowd_ground.append(slope)
+	for spot: Array in STANDING: dressing.crowd_line(LINE+spot[0],LINE+spot[1],spot[2],rng,open_ground)
 	dressing.wall_straights()
-	# Crowds along both sides on the way into each braking corner.
-	for i: int in [0,1,2,5,6]:
-		var from := bends[i].x-150.0
-		if i>0: from = maxf(bends[i-1].y+20.0,from)
+	# trackside.gd puts spectators at every braking corner where their ground is free. Imola's
+	# stand only where the map has them, so a small patch at the back of that ground is taken.
+	for bend in bends:
 		for side: float in [-1.0,1.0]:
-			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
+			taken_ground.append(Rect2(flat(road(bend.x-70.0,side*(BARRIER+20.0))),Vector2.ZERO).grow(0.5))
 
 # The slopes the hillside crowds stand on (dressing.gd hillside_crowd()), kept free of trees.
 var crowd_ground: Array = []
 
 func tree_allowed(location: Vector3) -> bool:
-	return not in_building(flat(location),4.0) and not Dressing.in_crowd(crowd_ground,flat(location))
+	return not in_building(flat(location),4.0) and not in_pits(location,6.0) and not Dressing.in_crowd(crowd_ground,flat(location))
+
+# Whether spectators may stand at a ground point: clear of buildings, stands and the mapped woods.
+func open_ground(location: Vector3) -> bool:
+	return tree_allowed(location) and ground_kind(flat(location)) not in [Ground.WOODED,Ground.BARE]
+
+# What the map says of each of woodland.gd's squares.
+enum Ground { OPEN, PARKLAND, WOODED, BARE, TREE }
+# Trees line the river's banks for this many metres. That is an assumption: OpenStreetMap does
+# not map the trees there.
+const RIVERBANK := 15.0
+var ground_kinds := PackedByteArray()
+var ground_columns := 0
+var ground_rows := 0
+
+func ground_kind(at: Vector2) -> int:
+	if ground_kinds.is_empty(): map_ground()
+	var cell := ((at-ground_corner())/Woodland.SPACING).floor()
+	if cell.x<0 or cell.y<0 or cell.x>=ground_columns or cell.y>=ground_rows: return Ground.OPEN
+	return ground_kinds[int(cell.y)*ground_columns+int(cell.x)]
+
+func ground_corner() -> Vector2:
+	return Vector2(ground_centre.x-ground_size.x*0.5,ground_centre.z-ground_size.z*0.5)
+
+# Later kinds go over earlier ones.
+func map_ground() -> void:
+	ground_columns = floori(ground_size.x/Woodland.SPACING)
+	ground_rows = floori(ground_size.z/Woodland.SPACING)
+	ground_kinds.resize(ground_columns*ground_rows)
+	ground_kinds.fill(Ground.OPEN)
+	for park: Array in Map.PARKS: mark_ground(plan_outline(park),Ground.PARKLAND)
+	for wood: Array in Map.WOODS: mark_ground(plan_outline(wood),Ground.WOODED)
+	for river: Array in Map.RIVER:
+		for bank in Geometry2D.offset_polygon(plan_outline(river),RIVERBANK): mark_ground(bank,Ground.WOODED)
+	for water: Array in Map.RIVER+Map.PONDS: mark_ground(plan_outline(water),Ground.BARE)
+	for i in range(0,Map.TREES.size(),2):
+		var cell := ((Vector2(Map.TREES[i],Map.TREES[i+1])*plan_scale-ground_corner())/Woodland.SPACING).floor()
+		if cell.x>=0 and cell.y>=0 and cell.x<ground_columns and cell.y<ground_rows:
+			ground_kinds[int(cell.y)*ground_columns+int(cell.x)] = Ground.TREE
+
+func plan_outline(flat_points: Array) -> PackedVector2Array:
+	var outline := PackedVector2Array()
+	for i in range(0,flat_points.size(),2): outline.append(Vector2(flat_points[i],flat_points[i+1])*plan_scale)
+	return outline
+
+# Marks the squares whose middles lie in an outline.
+func mark_ground(outline: PackedVector2Array, kind: Ground) -> void:
+	var bounds := Rect2(outline[0],Vector2.ZERO)
+	for point in outline: bounds = bounds.expand(point)
+	var corner := ground_corner()
+	var low := ((bounds.position-corner)/Woodland.SPACING).floor()
+	var high := ((bounds.end-corner)/Woodland.SPACING).floor()
+	for z in range(maxi(int(low.y),0),mini(int(high.y)+1,ground_rows)):
+		for x in range(maxi(int(low.x),0),mini(int(high.x)+1,ground_columns)):
+			if Geometry2D.is_point_in_polygon(corner+(Vector2(x,z)+Vector2(0.5,0.5))*Woodland.SPACING,outline):
+				ground_kinds[z*ground_columns+x] = kind
+
+# How likely a tree and a bush are at a ground point, for woodland.gd: thick woods, scattered
+# trees in the parks, a few lone ones in the open, and one in every square with a mapped tree.
+func mapped_tree_chance(at: Vector2) -> Vector2:
+	match ground_kind(at):
+		Ground.TREE: return Vector2(1.0,0.0)
+		Ground.WOODED: return Vector2(0.8,0.0)
+		Ground.PARKLAND: return Vector2(0.08,0.0)
+		Ground.BARE: return Vector2.ZERO
+	return Vector2(0.012,0.0)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:

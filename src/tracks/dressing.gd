@@ -150,8 +150,10 @@ func hillside_crowd(from: float, to: float, side: float, random: RandomNumberGen
 			patch = patch.grow(1.5)
 			bounds = bounds.merge(patch) if not blocks.is_empty() else patch
 			blocks.append(patch)
-			mark(patch)
 		s += BLOCK
+	# The blocks are taken only once the slope is done: each one's margin reaches into the next
+	# block, which would otherwise find its ground taken and leave a gap every other block.
+	for patch in blocks: mark(patch)
 	if blocks.is_empty(): return []
 	track.crowd_spots.append(ground((from+to)*0.5,side*(near+12.0))+Vector3.UP*2.0)
 	return [bounds,blocks]

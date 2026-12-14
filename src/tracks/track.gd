@@ -2370,6 +2370,13 @@ func build_forest(rng: RandomNumberGenerator, count: int) -> void:
 func tree_allowed(_location: Vector3) -> bool:
 	return true
 
+# How likely a tree and a bush are at a ground point, as Vector2(tree, bush), for a circuit that
+# maps its woods; woodland.gd then plants by the map instead of its noise clumps. NO_TREE_MAP, the
+# default, says the circuit has no map.
+const NO_TREE_MAP := Vector2(-1.0,-1.0)
+func mapped_tree_chance(_at: Vector2) -> Vector2:
+	return NO_TREE_MAP
+
 # Whether a town block (town.gd) may stand at this ground point; a circuit keeps its town to the
 # side where the real town lies.
 func town_allowed(_location: Vector3) -> bool:

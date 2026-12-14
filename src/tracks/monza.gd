@@ -161,44 +161,60 @@ func build_pit_gallery() -> void:
 		scenery.add_box(Vector3(8,1.5,2.6),Transform3D(rot,centre),paint,off,false,TIFOSI)
 		scenery.add_box(Vector3(8.1,0.25,2.6),Transform3D(rot,centre+Vector3.UP*0.85),paint,off,false,silver)
 
-# Plan metres, simplified from © OpenStreetMap contributors (ODbL).
-# Keep separate banks at the gaps on the 2026 Monza grandstand map.
+# Plan metres, simplified from © OpenStreetMap contributors (ODbL): each pair is a cross section,
+# the front edge nearest the road then the back. Keep separate banks at the gaps on the 2026
+# Monza grandstand map. The covered stands are the ones the 2026 seating guides list as covered;
+# rise sets how steeply a bank climbs, so the big stands by the line stand tallest.
 func build_tifosi_stands() -> void:
 	var atlas := Tribune.new(TIFOSI)
 	var main := Terraces.new(self,atlas.mat,Color("#465458"))
-	main.bank([[-32,508,-50,508],[-33,368,-51,368]])
-	main.bank([[-32,270,-52,270],[-30,160,-50,160],[-27,51,-47,51]],true)
-	main.bank([[-30,34,-54,34],[-28,-33,-52,-34]],true)
-	main.bank([[-25,-47,-45,-47],[-25,-121,-45,-121]],true)
-	main.bank([[-21,-157,-31,-157],[-21,-240,-31,-240]])
-	main.bank([[-21,-367,-31,-367],[-21,-416,-31,-416]])
-	main.bank([[-21,-629,-47,-628],[-21,-703,-48,-703],[-21,-774,-48,-774]])
-	main.bank([[22,-345,32,-345],[22,-437,32,-437],[25,-532,37,-532],[53,-582,66,-582]])
-	# Biassono (7): a small stand on the left at the first chicane's braking zone, opposite the
-	# Alta Velocita stands.
-	main.bank(beside(bends[0].x-135.0,bends[0].x-35.0,-1.0,21.0,10.0))
+	# Vedano (24) and a small bleacher beside it at the exit of the Parabolica.
+	main.bank([[-32,508,-50,508],[-33,368,-51,368]],true,0.6)
+	main.bank([[-30.3,328.7,-33.6,328.6],[-31.0,358.3,-34.3,358.2]],false,0.5)
+	# Laterale Destra, Centrale (1) with its suites and Laterale Sinistra (4) opposite the pits.
+	main.bank([[-32,270,-52,270],[-30,160,-50,160],[-27,51,-47,51]],true,0.6)
+	main.bank([[-30,34,-54,34],[-28,-33,-52,-34]],true,0.65,true)
+	main.bank([[-25,-47,-45,-47],[-25,-121,-45,-121]],true,0.55)
+	# Piscina (5) and Biassono (7), the small stand opposite the Alta Velocita stands.
+	main.bank([[-21,-157,-31,-157],[-21,-240,-31,-240]],false,0.45)
+	main.bank([[-21,-367,-31,-367],[-21,-416,-31,-416]],false,0.45)
+	# Prima Variante Esterna (8A, 8B) outside the first chicane.
+	main.bank([[-21,-629,-47,-628],[-21,-703,-48,-703],[-21,-774,-48,-774]],false,0.5)
+	# Alta Velocita (6A, 6B) on the run to the chicane and 6C angled toward it.
+	main.bank([[22,-345,32,-345],[22,-437,32,-437],[25,-532,37,-532],[53,-582,66,-582]],false,0.55)
+	main.bank([[62.8,-665.0,69.6,-669.0],[69.4,-654.0,76.1,-658.1]],false,0.5)
 	main.finish("Centrale")
 	var park := Terraces.new(self,atlas.mat,TIFOSI)
-	park.bank([[576,-1265,578,-1252],[660,-1278,662,-1265]])
-	park.bank([[306,-450,300,-456],[328,-473,322,-480]])
-	park.bank([[258,-379,253,-380],[255,-348,250,-349]])
-	park.bank([[248,-314,240,-314],[248,-230,238,-230]])
-	park.bank([[239,-137,230,-137],[240,-22,231,-22]])
-	park.bank([[278,452,290,452],[276,585,288,585],[275,702,287,702]])
-	park.bank([[279,714,293,714],[278,796,292,796]])
-	park.bank([[25,450,33,450],[27,552,35,552],[39,613,47,611],[58,668,66,664]])
-	# Placed by lap distance from the 2026 seating guides, which give each stand's corner and
-	# side but no plan: Lesmo 1 Esterna (34) on the outside near the entry, Lesmo 2 Interno
-	# (10 Bis) on the inside, Serraglio (11) on the inside of the lap, and Ascari Esterna (17A,
-	# 17B) on the outside after the chicane, opposite the exit stands.
+	# Seconda Variante (33) on the approach to the Roggia, and the mapped Seconda Variante and
+	# Roggia (9, 10) stands beside the chicane, the first facing back up the approach.
+	park.bank([[576,-1265,578,-1252],[660,-1278,662,-1265]],false,0.5)
+	park.bank([[773.5,-1310.9,782.3,-1308.2],[781.8,-1337.8,790.6,-1335.1]],false,0.5)
+	park.bank([[788.1,-1344.2,793.2,-1336.9],[810.5,-1359.7,815.6,-1352.3]],false,0.5)
+	# Ascari Tre, Due, Uno and Ascari (12 to 16) inside the chicane.
+	park.bank([[306,-450,300,-456],[328,-473,322,-480]],false,0.5)
+	park.bank([[258,-379,253,-380],[255,-348,250,-349]],false,0.5)
+	park.bank([[248,-314,240,-314],[248,-230,238,-230]],false,0.5)
+	# Uscita Ascari A (18, covered), Uscita Ascari B and Museo as the map separates them.
+	park.bank([[239,-137,230,-137],[239,-89,230,-89]],true,0.55)
+	park.bank([[241,-79,231,-79],[241,-48,231,-48]],false,0.5)
+	park.bank([[241,-42,231,-42],[240,-21,231,-21]],false,0.5)
+	# Laterale Parabolica (21) and the covered Parabolica stand (22) outside the last corner, and
+	# the low Parabolica Interna (23) stands inside it.
+	park.bank([[278,452,290,452],[276,585,288,585],[275,702,287,702]],false,0.55)
+	park.bank([[279,714,293,714],[278,796,292,796]],true,0.6)
+	park.bank([[25,450,33,450],[27,552,35,552],[39,613,47,611],[58,668,66,664]],false,0.4)
+	# Not on the map, so placed by lap distance from the 2026 seating guides, which give each
+	# stand's corner and side but no plan: Lesmo 1 Esterna (34) on the outside near the entry,
+	# Lesmo 2 Interno (10 Bis) on the inside, Serraglio (11) on the inside of the lap, and the new
+	# Ascari Esterna (17A, 17B) on the outside after the chicane, opposite the exit stands.
 	var lesmo_1: Vector2 = bends[3]
-	park.bank(beside(lesmo_1.x-25.0,lesmo_1.x+60.0,outside_of(lesmo_1),30.0,12.0))
+	park.bank(beside(lesmo_1.x-25.0,lesmo_1.x+60.0,outside_of(lesmo_1),30.0,10.0),false,0.45)
 	var lesmo_2: Vector2 = bends[4]
-	park.bank(beside(lesmo_2.x-35.0,lesmo_2.x+30.0,-outside_of(lesmo_2),24.0,12.0))
-	park.bank(beside(bends[5].x-90.0,bends[5].x+20.0,1.0,24.0,12.0))
+	park.bank(beside(lesmo_2.x-35.0,lesmo_2.x+30.0,-outside_of(lesmo_2),24.0,10.0),false,0.45)
+	park.bank(beside(bends[5].x-90.0,bends[5].x+20.0,1.0,24.0,12.0),false,0.5)
 	var ascari: Vector2 = bends[6]
-	park.bank(beside(ascari.y+10.0,ascari.y+70.0,-1.0,24.0,12.0))
-	park.bank(beside(ascari.y+85.0,ascari.y+145.0,-1.0,24.0,12.0))
+	park.bank(beside(ascari.y+10.0,ascari.y+70.0,-1.0,24.0,14.0),false,0.55)
+	park.bank(beside(ascari.y+85.0,ascari.y+145.0,-1.0,24.0,14.0),false,0.55)
 	park.finish("Varianti")
 	seating.append_array(main.bays)
 	seating.append_array(park.bays)
@@ -206,10 +222,10 @@ func build_tifosi_stands() -> void:
 	for s: float in [LINE,696,1880,3780,4970]:
 		crowd_spots.append(road(s,-30)+Vector3.UP*4)
 	# Break up the open horizons in the wooded north, leaving the
-	# general admission banks and historic banking accessible.
-	# The rows start after the Lesmo stands.
-	for row: Array in [[837,36,44],[1050,-42,38],[2000,41,19],[2320,-38,27],
-			[2660,40,17],[3000,-37,37],[3210,44,26]]:
+	# general admission banks and historic banking accessible. The rows stand behind the
+	# spectator lawns and start after the Lesmo stands.
+	for row: Array in [[837,52,44],[1050,-52,38],[2000,52,19],[2320,-38,27],
+			[2690,40,15],[3000,-37,37],[3210,52,26]]:
 		planted_rows.append(["broadleaf",row[0],row[1],row[2],12.5,15.5])
 
 # Cross sections in plan metres for a bank that follows the road from station a to b, near to
@@ -233,12 +249,28 @@ func build_dressing() -> void:
 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1950
-	# Banks inside Curva Grande, outside the Lesmos and the run to Ascari, and inside the
-	# Parabolica; on the first 200 m of each bend at most, as long banks slow the build.
-	for bank: Vector2 in [Vector2(1,1),Vector2(3,-1),Vector2(4,-1),Vector2(5,1),Vector2(7,1)]:
-		var bend: Vector2 = bends[int(bank.x)]
-		var side: float = bank.y*outside_of(bend)
-		var slope := dressing.hillside_crowd(bend.x-60.0,minf(bend.y+20.0,bend.x+140.0),side,rng)
+	# Spectator lawns where the general admission crowd stands: both sides of Curva Grande, the
+	# inside of each Lesmo, the Serraglio, the run to Ascari, and both sides of the Parabolica.
+	# Each is [bend, side (1 outside, -1 inside), metres before the bend, metres past its end,
+	# or a negative length to stop that far after the entry]. The outside of the Parabolica stops
+	# early, where the Laterale stands and the gravel take over.
+	for lawn: Array in [[1,1,60.0,20.0],[1,-1,-40.0,0.0],[3,-1,60.0,20.0],[4,-1,60.0,20.0],
+			[5,1,60.0,20.0],[6,-1,220.0,-20.0],[7,1,60.0,-140.0],[7,-1,0.0,0.0]]:
+		var bend: Vector2 = bends[lawn[0]]
+		var side: float = lawn[1]*outside_of(bend)
+		# Ascari's outside is the lap's outside: the left, whatever its first kink does.
+		if lawn[0]==6: side = -1.0
+		var from: float = bend.x-lawn[2]
+		var to: float = bend.x-lawn[3] if lawn[3]<0.0 else bend.y+lawn[3]
+		# The old banking's zone keeps trees and trackside pieces off the whole outside of Curva
+		# Grande, but its slab starts 64 m out and the lawn stops about 45 m out, so the lawn
+		# may use the ground in front of it.
+		var lifted: Array[Vector3] = []
+		for zone in landmark_zones:
+			if zone.z==side and zone.x<to and zone.y>from and lawn[0]==1: lifted.append(zone)
+		for zone in lifted: landmark_zones.erase(zone)
+		var slope := dressing.hillside_crowd(from,to,side,rng)
+		landmark_zones.append_array(lifted)
 		if not slope.is_empty(): crowd_ground.append(slope)
 	# The long straights have walls on both sides.
 	for straight: Array in dressing.wall_straights():

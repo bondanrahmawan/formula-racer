@@ -255,7 +255,7 @@ func begin() -> void:
 		if item.material_override==race.track.tree_material and item.visibility_range_end==race.track.FAR_TREES: far_trees = true
 	check(race.get_viewport().msaa_3d==Viewport.MSAA_4X and race.env.glow_enabled and race.sun.shadow_enabled \
 		and race.sun.directional_shadow_max_distance==race.ULTRA_SHADOW and race.sun.directional_shadow_mode==DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS,"Ultra graphics adds 4x MSAA and far shadows")
-	check(race.cars[0].shell.mesh==race.cars[0].Body.get_detailed_mesh(race.cars[0].team) and race.cars[0].tyre_mesh.radial_segments==40,"Ultra graphics draws the detailed car")
+	check(race.cars[0].shell.mesh==race.cars[0].Body.get_detailed_mesh(race.cars[0].team) and race.cars[0].tyre_mesh.radial_segments==20,"Ultra graphics draws the detailed car")
 	check(far_trees or race.track.scenery.drawn.all(func(item): return item.material_override!=race.track.tree_material),"Ultra graphics draws detailed trees farther out")
 	race.profile.options.detail = 0
 	race.apply_options()

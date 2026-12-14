@@ -326,19 +326,19 @@ func build_scenery() -> void:
 	var stand := preload("res://src/tracks/covered_tribune.gd").new(STAND_BLUE)
 	stand.build(self,"V1V2",LINE-233*plan_scale,LINE-46*plan_scale,-20.0,40.0,17.5,Color("#e2e6ea"),5.0)
 	build_roller_coaster()
-	build_hillside_stands()
-	build_tea_fields()
-	# Only the upper main stand is roofed. Keep the wooded west course open.
+	# Only the upper main stand is roofed.
+	build_surveyed_stands()
 	build_dressing()
 	# Belts of Japanese cedar, cypress and broadleaf wood behind the tyre walls and farther out on
-	# the hills, so trees stand against the sky all round the lap.
+	# the hills, where the land cover map has woods, so their edge stands against the sky.
 	gather_boxes(self)
 	var belts := Dressing.new(self)
 	belts.mark_taken()
-	belts.tree_belts(1965,[Vector2(30.0,50.0),Vector2(70.0,100.0)],{"conifer":0.62,"broadleaf":0.38},dressing_open,25.0)
+	belts.tree_belts(1965,[Vector2(30.0,50.0),Vector2(70.0,100.0)],{"conifer":0.62,"broadleaf":0.38},belt_open,25.0)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1962
-	# Japanese cedar, cypress and pine, with deciduous broadleaf woods between.
+	# Japanese cedar, cypress and pine, with deciduous broadleaf woods between. The woods follow
+	# the land cover map (mapped_tree_chance()), not the count.
 	tree_mix = {"conifer":0.62,"broadleaf":0.38}
 	build_forest(rng,600)
 
@@ -382,65 +382,68 @@ func build_landmarks() -> void:
 		for face: float in [-1.34,1.34]:
 			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,no_shade,false,stripe_c)
 
-# The side of the road, -1 left or 1 right, where the ground rises higher 45 m out.
-func uphill_side(s: float) -> float:
-	var left := forest_floor(road(s,-45.0)).y
-	var right := forest_floor(road(s,45.0)).y
-	return -1.0 if left>right else 1.0
+# Stands from the survey (Map.STANDS), and the two temporary stands it lacks, placed by lap
+# distance from the 2027 seating guides: A2 at the end of the main straight before Turn 1, beside
+# and behind A1, and M in three blocks on the outside of Spoon, on the open grass the land cover
+# map shows at its entry and second apex. Permanent stands have Suzuka red fronts, temporary ones
+# bare steel.
+const Tribune := preload("res://src/tracks/covered_tribune.gd")
+const Terraces := preload("res://src/tracks/terrace_batch.gd")
+const STEEL := Color("#7d8790")
+var seating: Array[Rect2] = []
+func build_surveyed_stands() -> void:
+	var atlas := Tribune.new(STAND_BLUE)
+	var fixed := Terraces.new(self,atlas.mat,STAND_RED)
+	var temporary := Terraces.new(self,atlas.mat,STEEL)
+	# One crowd sound for each seat area, from the middle of its first stand.
+	var spots := {}
+	for stand: Array in Map.STANDS:
+		var sections: Array = stand[2]
+		(temporary if stand[1] else fixed).bank(sections)
+		var area: String = stand[0]
+		var middle: Array = sections[sections.size()/2]
+		if not spots.has(area[0]): spots[area[0]] = plan_point(Vector2(middle[0],middle[1]))
+	temporary.bank(beside(LINE+330.0,LINE+400.0,-1.0,24.0,14.0))
+	for lap: Vector2 in [Vector2(3490.0,3540.0),Vector2(3550.0,3600.0),Vector2(3700.0,3750.0)]:
+		temporary.bank(beside(LINE+lap.x,LINE+lap.y,1.0,26.0,12.0))
+	spots["M"] = road(LINE+3570.0,32.0)
+	fixed.finish("Stands")
+	temporary.finish("TemporaryStands")
+	seating.append_array(fixed.bays)
+	seating.append_array(temporary.bays)
+	taken_ground.append_array(seating)
+	for spot: Vector3 in spots.values():
+		crowd_spots.append(forest_floor(spot)+Vector3.UP*4.0)
 
-# Uncovered stands on the grass banks above the S curves and round the outside of the hairpin,
-# their seats stepping up the slope.
-func build_hillside_stands() -> void:
-	var curves := bends[1]
-	for k in range(3):
-		var s := lerpf(curves.x,curves.y,0.18+k*0.3)
-		var side := uphill_side(s)
-		var front := verge_floor(s,side*31.0)
-		if in_pits(front,12.0) or not clear_of_road(front,26.0) or in_building(flat(front),8.0): continue
-		grandstand(s,side*31.0,24,6,Color("#3f6b8f"),false,true)
-		crowd_spots.append(front+Vector3.UP*3.0)
-	var hairpin := bends[5]
-	var middle := (hairpin.x+hairpin.y)*0.5
-	var a := direction(hairpin.x)
-	var b := direction(middle)
-	var outside := 1.0 if Vector2(a.x,a.z).cross(Vector2(b.x,b.z))<0 else -1.0
-	for offset: float in [-34.0,-6.0]:
-		var s := middle+offset
-		var front := verge_floor(s,outside*30.0)
-		if not clear_of_road(front,25.0) or in_building(flat(front),8.0): continue
-		grandstand(s,outside*30.0,24,5,Color("#ad4d48"),false,true)
-		crowd_spots.append(front+Vector3.UP*3.0)
+# Cross sections in plan metres for a bank that follows the road from station a to b, near to
+# near+depth metres out on one side, about every 25 m.
+func beside(a: float, b: float, side: float, near: float, depth: float) -> Array:
+	var sections := []
+	var count := maxi(1,ceili((b-a)/25.0))
+	for i in count+1:
+		var s := lerpf(a,b,float(i)/count)
+		var front := road(s,side*near)/plan_scale
+		var rear := road(s,side*(near+depth))/plan_scale
+		sections.append([front.x,front.z,rear.x,rear.z])
+	return sections
 
-# Race-weekend dressing (dressing.gd), not from the map: stands round the outside of First and
-# Second, Spoon and the final chicane, fans on the grass banks at Dunlop, Degner and Spoon, walls
-# with boards down the straights, crowds on the way into the braking corners, and villages of
-# tents, low buildings and parked cars on the level ground inside and round the lap.
+# Race-weekend dressing (dressing.gd), not from the map: fans on the grass outside Dunlop and
+# Spoon, walls with boards down the straights, and crowds on the way into the braking corners,
+# none of them in the woods.
 const Dressing := preload("res://src/tracks/dressing.gd")
 const STAND_RED := Color("#ad4d48")
 const STAND_BLUE := Color("#3f6b8f")
 var crowd_ground: Array = []
 func build_dressing() -> void:
-	var dressing := Dressing.new(self)
-	for i: int in [0,6,8]:
-		var bend: Vector2 = bends[i]
-		var side := outside_of(bend)
-		var s := bend.x-50.0
-		var k := 0
-		while s<bend.y+10.0:
-			var front := verge_floor(s,side*30.0)
-			if not in_pits(front,12.0) and clear_of_road(front,26.0) and not in_building(flat(front),8.0) and dressing.level_enough(s,side*30.0,12.0):
-				grandstand(s,side*30.0,27,6 if k%3==1 else 5,STAND_RED if k%2==0 else STAND_BLUE,false,true)
-			s += 33.0
-			k += 1
-		crowd_spots.append(verge_floor((bend.x+bend.y)*0.5,side*34.0)+Vector3.UP*3.0)
-	# Taken again, so nothing lands on the new stands.
 	gather_boxes(self)
-	dressing = Dressing.new(self)
+	var dressing := Dressing.new(self)
 	dressing.mark_taken()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1963
-	for i: int in [2,3,6]:
-		var slope := dressing.hillside_crowd(bends[i].x-80.0,bends[i].y+20.0,outside_of(bends[i]),rng)
+	# Both are left-handers, so their outside is on the right; Spoon turns through 200 degrees,
+	# which outside_of() reads the wrong way round.
+	for i: int in [2,6]:
+		var slope := dressing.hillside_crowd(bends[i].x-80.0,bends[i].y+20.0,1.0,rng,open_ground)
 		if not slope.is_empty(): crowd_ground.append(slope)
 	# The long straights have walls on both sides.
 	for straight: Array in dressing.wall_straights():
@@ -450,59 +453,74 @@ func build_dressing() -> void:
 		var from := bends[i].x-150.0
 		if i>0: from = maxf(bends[i-1].y+20.0,from)
 		for side: float in [-1.0,1.0]:
-			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
+			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,open_ground)
+
+# Whether a ground point is clear of buildings, stands, fans' banks and the mapped woods.
+func open_ground(location: Vector3) -> bool:
+	return tree_allowed(location) and tree_cover(flat(location))<0.5
 
 func tree_allowed(location: Vector3) -> bool:
-	return not in_building(flat(location),4.0) and not Dressing.in_crowd(crowd_ground,flat(location))
+	var at := flat(location)
+	for bay in seating:
+		if bay.has_point(at): return false
+	return not in_building(at,4.0) and not Dressing.in_crowd(crowd_ground,at)
 
-# Ground the tea fields keep: they are planted last, so the dressing cannot find them for itself.
-# Filed by KEEP_CELL square.
-const KEEP_CELL := 32.0
-const KEEP_GAP := 10.0
-var kept := {}
-func keep_clear(at: Vector3) -> void:
-	var key := Vector2i(floori(at.x/KEEP_CELL),floori(at.z/KEEP_CELL))
-	if not kept.has(key): kept[key] = []
-	kept[key].append(Vector2(at.x,at.z))
+# The tree belts keep to the mapped woods.
+func belt_open(location: Vector3) -> bool:
+	return tree_allowed(location) and tree_cover(flat(location))>=0.5
 
-# Whether a piece of the dressing may stand at this ground point: off the fans' banks and clear
-# of the tea fields.
-func dressing_open(location: Vector3) -> bool:
-	if not tree_allowed(location): return false
-	var at := Vector2(location.x,location.z)
-	var cell := Vector2i(floori(at.x/KEEP_CELL),floori(at.y/KEEP_CELL))
-	for dz in range(-1,2):
-		for dx in range(-1,2):
-			for spot: Vector2 in kept.get(cell+Vector2i(dx,dz),[]):
-				if at.distance_to(spot)<KEEP_GAP: return false
-	return true
+# Mapped tree cover at a ground point, 0 to 1, blended between the squares of Map.COVER_ROWS.
+var cover := PackedByteArray()
+var cover_rows := 0
+func tree_cover(at: Vector2) -> float:
+	if cover.is_empty(): decode_cover()
+	var cell := (at/plan_scale-Map.COVER_ORIGIN)/Map.COVER_CELL-Vector2(0.5,0.5)
+	var x := floori(cell.x)
+	var z := floori(cell.y)
+	var fx := cell.x-x
+	var fz := cell.y-z
+	return lerpf(lerpf(cover_at(x,z),cover_at(x+1,z),fx),lerpf(cover_at(x,z+1),cover_at(x+1,z+1),fx),fz)
 
-# Tea grows in low, clipped rows on the slopes of Mie: two fields beside the climb from the
-# hairpin and one before Spoon, on whichever side is clear of other roads.
-func build_tea_fields() -> void:
-	for start: float in [bends[5].y+70.0,bends[5].y+190.0,bends[6].x-210.0]:
-		var side := 1.0
-		for choice: float in [uphill_side(start),-uphill_side(start)]:
-			if clear_of_road(road(start+40.0,choice*52.0),40.0):
-				side = choice
-				break
-		for row in range(9):
-			planted_rows.append(["bush",start+row*0.9,side*(34.0+row*2.3),44,1.75,1.05])
-			if row%4==0:
-				for k in range(0,44,4): keep_clear(road(start+row*0.9+k*1.75,side*(34.0+row*2.3)))
+func cover_at(x: int, z: int) -> float:
+	if x<0 or z<0 or x>=Map.COVER_COLS or z>=cover_rows: return 0.0
+	return cover[z*Map.COVER_COLS+x]
 
-# A roller coaster in the amusement park beside the Ferris wheel: a figure of eight on white
-# trestles, its high side crossing over its low side.
+func decode_cover() -> void:
+	cover_rows = Map.COVER_ROWS.size()
+	cover.resize(cover_rows*Map.COVER_COLS)
+	cover.fill(0)
+	for z in cover_rows:
+		var row: String = Map.COVER_ROWS[z]
+		var x := 0
+		var tree := 0
+		for k in row.length():
+			var run := row.unicode_at(k)-48
+			if tree==1:
+				for i in run: cover[z*Map.COVER_COLS+x+i] = 1
+			x += run
+			tree = 1-tree
+
+# How likely a tree and a bush are at a ground point, for woodland.gd: on the mapped woods a
+# little thinner than its own clumps, which keeps about the tree count of the old noise woods, a
+# fringe of bushes at their edge, broken up a little so the 10 m squares do not show, and a few
+# lone trees in the open.
+var cover_noise: FastNoiseLite
+func mapped_tree_chance(at: Vector2) -> Vector2:
+	if cover_noise==null:
+		cover_noise = FastNoiseLite.new()
+		cover_noise.seed = 1962
+		cover_noise.frequency = 0.08
+	var level := tree_cover(at)-0.5+0.15*cover_noise.get_noise_2d(at.x,at.y)
+	if level>0.0: return Vector2(0.48+0.35*smoothstep(0.0,0.15,level),0.0)
+	if level>-0.05: return Vector2(0.0,0.3)
+	return Vector2(0.012,0.0)
+
+# A roller coaster in Motopia, the amusement park beside the main straight: a figure of eight on
+# white trestles, its high side crossing over its low side. OpenStreetMap maps the park's outline
+# and its wheel but no ride, so it stands clear of both, its long side along the straight.
 func build_roller_coaster() -> void:
-	var s := bends[8].y+30.0
-	var centre := road(s,-150.0)
-	for lane: float in [-150.0,-175.0,-200.0,-130.0]:
-		centre = road(s,lane)
-		if clear_of_road(centre,85.0) and not in_building(flat(centre),35.0): break
-	if not clear_of_road(centre,80.0) or in_building(flat(centre),25.0): return
-	var ahead := direction(s)
-	ahead.y = 0.0
-	var frame := Basis.looking_at(ahead.normalized())
+	var centre := forest_floor(plan_point(Vector2(-205.0,250.0)))
+	var frame := Basis.looking_at(Vector3.RIGHT)
 	var steps := 120
 	var path: Array[Vector3] = []
 	var base := -INF
@@ -534,12 +552,14 @@ func build_roller_coaster() -> void:
 	scenery.add_box(Vector3(10.0,0.5,17.0),Transform3D(frame,Vector3(platform.x,floor_y+4.25,platform.z)),rail,shadows,false,Color("#3f6b8f"))
 
 func build_ferris_wheel() -> void:
-	# A static landmark outside the final chicane. Batch all framing into one surface.
+	# A static landmark in Motopia behind the final corner stands. Batch all framing into one
+	# surface. Its place and the line of its rim, nearly along the straight, are from its
+	# OpenStreetMap outline.
 	var wheel := MeshInstance3D.new()
 	wheel.name = "CircuitWheel"
-	wheel.position = forest_floor(Vector3(-95,0,412)*plan_scale)
+	wheel.position = forest_floor(plan_point(Vector2(-88.5,307.7)))
 	wheel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	wheel.rotation.y = PI*0.40
+	wheel.rotation.y = atan2(-0.998,-0.057)
 	add_child(wheel)
 	var frame := SurfaceTool.new()
 	var cabins := SurfaceTool.new()

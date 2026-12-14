@@ -83,28 +83,39 @@ func plant(count: int, mix: Dictionary) -> void:
 	var shade := FastNoiseLite.new()
 	shade.seed = rng.randi()
 	shade.frequency = 0.01
-	# The clump threshold leaves the wooded share of the ground above it.
+	# A circuit with surveyed woods says how likely a tree and a bush are at each point
+	# (mapped_tree_chance(), as Vector2(tree, bush)); the others grow in noise clumps, whose
+	# threshold leaves the wooded share of the ground above it.
+	var mapped: bool = track.mapped_tree_chance(origin)!=track.NO_TREE_MAP
 	var levels := PackedFloat32Array()
-	levels.resize(columns*rows)
-	for z in range(rows):
-		for x in range(columns):
-			var at := origin+(Vector2(x,z)+Vector2(0.5,0.5))*SPACING
-			levels[z*columns+x] = clumps.get_noise_2d(at.x,at.y)
-	var sorted := levels.duplicate()
-	sorted.sort()
-	var edge: float = sorted[clampi(floori((1.0-cover)*sorted.size()),0,sorted.size()-1)]
+	var edge := 0.0
+	if not mapped:
+		levels.resize(columns*rows)
+		for z in range(rows):
+			for x in range(columns):
+				var at := origin+(Vector2(x,z)+Vector2(0.5,0.5))*SPACING
+				levels[z*columns+x] = clumps.get_noise_2d(at.x,at.y)
+		var sorted := levels.duplicate()
+		sorted.sort()
+		edge = sorted[clampi(floori((1.0-cover)*sorted.size()),0,sorted.size()-1)]
 	var weights := 0.0
 	for name: String in mix: weights += mix[name]
 	for z in range(rows):
 		for x in range(columns):
-			var level := levels[z*columns+x]
 			var kind := ""
-			if level>edge:
-				if rng.randf()<0.55+0.4*smoothstep(edge,edge+0.15,level): kind = pick(mix,weights)
-			elif level>edge-0.05:
-				if rng.randf()<0.3: kind = "bush"
-			elif rng.randf()<0.012:
-				kind = pick(mix,weights)
+			if mapped:
+				var chance: Vector2 = track.mapped_tree_chance(origin+(Vector2(x,z)+Vector2(0.5,0.5))*SPACING)
+				var roll := rng.randf()
+				if roll<chance.x: kind = pick(mix,weights)
+				elif roll<chance.x+chance.y: kind = "bush"
+			else:
+				var level := levels[z*columns+x]
+				if level>edge:
+					if rng.randf()<0.55+0.4*smoothstep(edge,edge+0.15,level): kind = pick(mix,weights)
+				elif level>edge-0.05:
+					if rng.randf()<0.3: kind = "bush"
+				elif rng.randf()<0.012:
+					kind = pick(mix,weights)
 			if kind=="" or occupied[z*columns+x]: continue
 			var at := origin+(Vector2(x,z)+Vector2(rng.randf_range(0.15,0.85),rng.randf_range(0.15,0.85)))*SPACING
 			if not road_allows(at): continue

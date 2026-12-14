@@ -693,9 +693,9 @@ func refresh_model() -> void:
 	shape_wheels()
 
 func shape_wheels() -> void:
-	tyre_mesh.radial_segments = 40 if Body.detailed else 16
-	stripe_mesh.rings = 40 if Body.detailed else 16
-	stripe_mesh.ring_segments = 6 if Body.detailed else 4
+	tyre_mesh.radial_segments = 20 if Body.detailed else 16
+	stripe_mesh.rings = 20 if Body.detailed else 16
+	stripe_mesh.ring_segments = 4
 	hub_mesh.clear_surfaces()
 	build_rim_mesh(discs,alloy,Body.detailed,hub_mesh)
 
@@ -978,7 +978,7 @@ func part(size: Vector3, at: Vector3, mat: StandardMaterial3D) -> MeshInstance3D
 	return node
 
 # Inner brake disc + 5-spoke metallic alloy rim and centre lock nut, in one mesh.
-# detailed gives it more, finer spokes and rounder rings; it is added to into.
+# detailed gives it a sixth spoke and a few more sides; it is added to into.
 static func build_rim_mesh(disc_mat: StandardMaterial3D, alloy_mat: StandardMaterial3D, detailed := false, into: ArrayMesh = null) -> ArrayMesh:
 	var rotor_st := SurfaceTool.new()
 	rotor_st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -986,7 +986,7 @@ static func build_rim_mesh(disc_mat: StandardMaterial3D, alloy_mat: StandardMate
 	disc.top_radius = 0.165
 	disc.bottom_radius = 0.165
 	disc.height = 0.022
-	disc.radial_segments = 32 if detailed else 12
+	disc.radial_segments = 16 if detailed else 12
 	disc.rings = 0
 	rotor_st.append_from(disc,0,Transform3D.IDENTITY)
 	rotor_st.set_material(disc_mat)
@@ -996,12 +996,12 @@ static func build_rim_mesh(disc_mat: StandardMaterial3D, alloy_mat: StandardMate
 	var lip := TorusMesh.new()
 	lip.inner_radius = 0.175
 	lip.outer_radius = 0.215
-	lip.rings = 40 if detailed else 14
-	lip.ring_segments = 8 if detailed else 4
+	lip.rings = 20 if detailed else 14
+	lip.ring_segments = 4
 	alloy_st.append_from(lip,0,Transform3D.IDENTITY)
 	var spoke := BoxMesh.new()
-	var spokes := 10 if detailed else 5
-	spoke.size = Vector3(0.016 if detailed else 0.032,0.026,0.19)
+	var spokes := 6 if detailed else 5
+	spoke.size = Vector3(0.028 if detailed else 0.032,0.026,0.19)
 	for k in range(spokes):
 		var angle := k*TAU/spokes
 		var basis := Basis(Vector3.UP,angle)
@@ -1010,7 +1010,7 @@ static func build_rim_mesh(disc_mat: StandardMaterial3D, alloy_mat: StandardMate
 	nut.top_radius = 0.052
 	nut.bottom_radius = 0.052
 	nut.height = 0.034
-	nut.radial_segments = 12 if detailed else 6
+	nut.radial_segments = 6
 	nut.rings = 0
 	alloy_st.append_from(nut,0,Transform3D.IDENTITY)
 	alloy_st.set_material(alloy_mat)
