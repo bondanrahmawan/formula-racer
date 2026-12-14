@@ -267,17 +267,35 @@ func build_scenery() -> void:
 	build_corner_boards(BENDS,[0,3,5,7,8,12])
 	build_buildings(Map.FOOTPRINTS,FACADES)
 	taken_ground.append_array(building_rects)
+	# Historic wooden chalet overlooking the approach to Eau Rouge.
+	var chalet := landmark_block(Vector3(9,4,14),bends[1].x+18,-32,0,Color("#e2d4b6"))
+	if chalet!=null:
+		for side: float in [-1.0,1.0]:
+			var roof := block(Vector3(5.6,0.5,15),chalet.to_global(Vector3(side*2.4,3.0,0)),Color("#983c39"))
+			roof.basis = chalet.basis*Basis(Vector3.BACK,-side*0.40)
 	sign_at(bends[2].y+160,14,"KEMMEL",7,1.55)
-	# F1 pit garages on the right of the start/finish straight.
+	# F1 pit garages on the right of the start/finish straight, and the covered Main Grandstand
+	# (Gold 1) running opposite them on the left.
 	build_pit_garages(Color("#823f33"))
+	for section in range(8):
+		grandstand(LINE-120+section*29,-18,27.5,6 if section%3==1 else 5,STAND_RED if section%2==0 else STAND_SLATE,true)
+	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
+	# Endurance overlooks the downhill run opposite the old pit garages.
+	# Gold 3 sits back from the outside of Raidillon at the crest.
+	var stands := preload("res://src/tracks/covered_tribune.gd").new(STAND_SLATE)
+	stands.build(self,"Endurance",606.0,833.0,-28.0,31.0,12.0,STAND_SLATE)
+	stands.build(self,"Gold3",bends[2].x+30.0,bends[2].y-12.0,-51.0,24.0,0.0,STAND_SLATE,4.0)
 	build_stream()
 	build_landmarks()
-	build_stands()
+	build_spruce_plantation()
 	build_campsite()
 	build_hamlet()
 	build_dressing()
-	# Ardennes spruce with some broadleaf, where OpenStreetMap maps the woods (spa_forest.gd,
-	# mapped_tree_chance()); the count no longer sets the cover.
+	# Dense Ardennes spruce belts behind the barriers around the wooded back half of the lap.
+	gather_boxes(self)
+	var belts := Dressing.new(self)
+	belts.mark_taken()
+	belts.tree_belts(1926,[Vector2(30.0,52.0),Vector2(70.0,108.0)],{"conifer":0.8,"broadleaf":0.2},off_kemmel,30.0,9.0)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1925
 	tree_mix = {"conifer":0.78,"broadleaf":0.22}
@@ -379,6 +397,27 @@ func build_landmarks() -> void:
 		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
 		for face: float in [-1.34,1.34]:
 			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat,false,stripe_c)
+
+# Rows of spruce planted on the hillsides along the Kemmel straight, stopping well before the
+# braking boards for Les Combes so the corner shows from the end of the climb.
+# The plantations come in blocks of different ages, with rides and clearings between them, so
+# the straight reads as a forest edge rather than an avenue.
+func build_spruce_plantation() -> void:
+	var from_s := bends[2].y+260.0
+	var to_s := bends[3].x-300.0
+	for side: float in [-1.0,1.0]:
+		var s := from_s+(40.0 if side>0 else 0.0)
+		var block := 0
+		while s<to_s-60.0:
+			var length := minf(110.0+fposmod(block*67.0+side*23.0,90.0),to_s-s)
+			var set_back := 31.0+fposmod(block*5.0+side*3.0,9.0)
+			var height := 10.0+fposmod(block*3.1+side*1.7,5.0)
+			for row in range(4):
+				var spacing := 6.2
+				var count := floori((length-row*1.5)/spacing)
+				planted_rows.append(["conifer",s+fposmod(row*3.1,spacing),side*(set_back+row*8.5),count,spacing,height+row*0.35])
+			s += length+45.0+fposmod(block*41.0,50.0)
+			block += 1
 
 # A campsite in a meadow beside the run to Malmedy: tents, camper vans and flags on poles.
 const CAMP_COLOURS := [Color("#d9772c"),Color("#3d6ea8"),Color("#5f8a3a"),Color("#c9b43c"),Color("#b8433b"),Color("#e2ddcf")]
