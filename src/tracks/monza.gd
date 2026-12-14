@@ -119,9 +119,10 @@ func build_scenery() -> void:
 	build_old_banking()
 	build_banking_bridge()
 	# Plane trees line the long run from Ascari to the Parabolica, as the park's avenues do.
-	var avenue_from: float = bends[6].y+70.0
-	var avenue_count := int((bends[7].x-150.0-avenue_from)/14.0)
+	# On the left they start after the Ascari Esterna stands.
 	for side: float in [-1.0,1.0]:
+		var avenue_from: float = bends[6].y+(160.0 if side<0.0 else 70.0)
+		var avenue_count := int((bends[7].x-150.0-avenue_from)/14.0)
 		planted_rows.append(["broadleaf",avenue_from,side*34.0,avenue_count,14.0,15.0])
 	build_dressing()
 	var rng := RandomNumberGenerator.new()
@@ -173,6 +174,9 @@ func build_tifosi_stands() -> void:
 	main.bank([[-21,-367,-31,-367],[-21,-416,-31,-416]])
 	main.bank([[-21,-629,-47,-628],[-21,-703,-48,-703],[-21,-774,-48,-774]])
 	main.bank([[22,-345,32,-345],[22,-437,32,-437],[25,-532,37,-532],[53,-582,66,-582]])
+	# Biassono (7): a small stand on the left at the first chicane's braking zone, opposite the
+	# Alta Velocita stands.
+	main.bank(beside(bends[0].x-135.0,bends[0].x-35.0,-1.0,21.0,10.0))
 	main.finish("Centrale")
 	var park := Terraces.new(self,atlas.mat,TIFOSI)
 	park.bank([[576,-1265,578,-1252],[660,-1278,662,-1265]])
@@ -183,6 +187,18 @@ func build_tifosi_stands() -> void:
 	park.bank([[278,452,290,452],[276,585,288,585],[275,702,287,702]])
 	park.bank([[279,714,293,714],[278,796,292,796]])
 	park.bank([[25,450,33,450],[27,552,35,552],[39,613,47,611],[58,668,66,664]])
+	# Placed by lap distance from the 2026 seating guides, which give each stand's corner and
+	# side but no plan: Lesmo 1 Esterna (34) on the outside near the entry, Lesmo 2 Interno
+	# (10 Bis) on the inside, Serraglio (11) on the inside of the lap, and Ascari Esterna (17A,
+	# 17B) on the outside after the chicane, opposite the exit stands.
+	var lesmo_1: Vector2 = bends[3]
+	park.bank(beside(lesmo_1.x-25.0,lesmo_1.x+60.0,outside_of(lesmo_1),30.0,12.0))
+	var lesmo_2: Vector2 = bends[4]
+	park.bank(beside(lesmo_2.x-35.0,lesmo_2.x+30.0,-outside_of(lesmo_2),24.0,12.0))
+	park.bank(beside(bends[5].x-90.0,bends[5].x+20.0,1.0,24.0,12.0))
+	var ascari: Vector2 = bends[6]
+	park.bank(beside(ascari.y+10.0,ascari.y+70.0,-1.0,24.0,12.0))
+	park.bank(beside(ascari.y+85.0,ascari.y+145.0,-1.0,24.0,12.0))
 	park.finish("Varianti")
 	seating.append_array(main.bays)
 	seating.append_array(park.bays)
@@ -191,9 +207,22 @@ func build_tifosi_stands() -> void:
 		crowd_spots.append(road(s,-30)+Vector3.UP*4)
 	# Break up the open horizons in the wooded north, leaving the
 	# general admission banks and historic banking accessible.
-	for row: Array in [[837,36,44],[1050,-42,38],[2000,41,19],[2190,-38,38],
-			[2520,40,29],[3000,-37,37],[3210,44,26]]:
+	# The rows start after the Lesmo stands.
+	for row: Array in [[837,36,44],[1050,-42,38],[2000,41,19],[2320,-38,27],
+			[2660,40,17],[3000,-37,37],[3210,44,26]]:
 		planted_rows.append(["broadleaf",row[0],row[1],row[2],12.5,15.5])
+
+# Cross sections in plan metres for a bank that follows the road from station a to b, near to
+# near+depth metres out on one side, about every 25 m.
+func beside(a: float, b: float, side: float, near: float, depth: float) -> Array:
+	var sections := []
+	var count := maxi(1,ceili((b-a)/25.0))
+	for i in count+1:
+		var s := lerpf(a,b,float(i)/count)
+		var front := road(s,side*near)/plan_scale
+		var rear := road(s,side*(near+depth))/plan_scale
+		sections.append([front.x,front.z,rear.x,rear.z])
+	return sections
 
 const Dressing := preload("res://src/tracks/dressing.gd")
 var crowd_ground: Array = []
