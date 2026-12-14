@@ -34,6 +34,20 @@ func run() -> void:
 			check(card.size.x<240 and card.size.y<50,"Routine conditions fit on one compact line")
 		else:
 			check(hud.condition_label.get_line_count()>1,"Long race-control message wraps")
+	for detailed in [false,true]:
+		Body.detailed = detailed
+		check_wings()
+	Body.detailed = false
+	for team in Body.Teams.NAMES.size():
+		check(Body.get_detailed_mesh(team).get_surface_count()==3 and Body.get_front_wing(team).get_surface_count()==2,"Detailed car keeps the plain car's surfaces")
+		var triangles := 0
+		for mesh: ArrayMesh in [Body.get_detailed_mesh(team),Body.detailed_fronts[team],Body.detailed_rears[team]]:
+			for k in range(mesh.get_surface_count()): triangles += mesh.surface_get_arrays(k)[Mesh.ARRAY_INDEX].size()/3
+		check(triangles<16000,"Detailed car stays within the measured triangle budget")
+	print("Race visual checks: ",failures," failures")
+	quit(1 if failures else 0)
+
+func check_wings() -> void:
 	var patterns := {}
 	for team in Body.Teams.NAMES.size():
 		var wing := Body.get_rear_wing(team)
@@ -57,5 +71,3 @@ func run() -> void:
 			signature += "X" if covered else "."
 		check(not patterns.has(signature),"Distinct rear wing for "+Body.Teams.NAMES[team])
 		patterns[signature] = true
-	print("Race visual checks: ",failures," failures")
-	quit(1 if failures else 0)

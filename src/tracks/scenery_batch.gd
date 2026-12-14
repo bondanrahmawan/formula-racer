@@ -33,6 +33,8 @@ var extras := Node3D.new()
 var far_woodland_mesh: Mesh
 var far_woodland_batches := []
 var far_extras_visible := true
+# Every batch finish() made, for settings that change how far some are drawn.
+var drawn: Array[MultiMeshInstance3D] = []
 
 # Incrementally projects newly added box_poses into 2D footprints once so Trackside, Town,
 # and Woodland do not re-project the same boxes multiple times per build.
@@ -172,5 +174,6 @@ func finish() -> void:
 		item.cast_shadow = key[2]
 		item.visibility_range_begin = key[5]
 		item.visibility_range_end = key[6]
+		drawn.append(item)
 		(extras if key[7] else self).add_child(item)
 	groups.clear()

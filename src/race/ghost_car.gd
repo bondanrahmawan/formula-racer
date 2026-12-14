@@ -51,6 +51,12 @@ func _ready() -> void:
 		add_child(part)
 	visible = false
 
+# Redraws the ghost after the graphics level changes the car model.
+func refresh_model() -> void:
+	var id := team
+	team = -1
+	if id>=0: set_team(id)
+
 # Dresses the ghost in a team's car, in a lightened shade of its colour.
 func set_team(id: int) -> void:
 	if id==team: return

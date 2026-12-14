@@ -663,6 +663,7 @@ func _new_course(script: GDScript) -> Track:
 func _prepare_course() -> void:
 	cached_qualifying_start = NAN
 	track.scenery.extras.visible = profile.options.detail>=1
+	track.set_far_trees(profile.options.detail>=ULTRA)
 	track.set_setup(track.default_setup())
 	apply_air()
 	if env!=null: refresh_night()
@@ -1037,14 +1038,17 @@ func apply_options() -> void:
 	profile.bind_controls()
 	var detail := int(profile.options.detail)
 	get_viewport().scaling_3d_scale = 1.0 if detail>=1 else 0.72
-	get_viewport().msaa_3d = Viewport.MSAA_2X if detail>=2 else Viewport.MSAA_DISABLED
+	get_viewport().msaa_3d = Viewport.MSAA_4X if detail>=ULTRA else (Viewport.MSAA_2X if detail>=2 else Viewport.MSAA_DISABLED)
 	apply_grade()
+	apply_ultra(detail>=ULTRA)
 	# Standard and High graphics cast real shadows on dry days; Low, night and wet keep a contact pad under each car.
 	sun.shadow_enabled = sun_shadows()
 	for pad in shadow_pads: pad.visible = not sun.shadow_enabled
 	# Low graphics leaves out the extra scenery: most of the trees, the crowds, the paddock and the
 	# far part of a town.
-	if is_instance_valid(track): track.scenery.extras.visible = detail>=1
+	if is_instance_valid(track):
+		track.scenery.extras.visible = detail>=1
+		track.set_far_trees(detail>=ULTRA)
 	if not profile.options.vibration: stop_rumble()
 	# Frame pacing: wait for the display, or cap the frame rate with the display not waited for.
 	apply_frame_limit()
@@ -1064,6 +1068,24 @@ func apply_options() -> void:
 	if not session_active: configure_grid()
 	update_music()
 	set_driver_aids()
+
+# Ultra graphics, for faster graphics cards: the detailed car model, sun shadows in four bands
+# out to ULTRA_SHADOW metres on a larger shadow map, and detailed trees farther out (track.gd
+# set_far_trees()). Its anti-aliasing is set with the other levels'. Contact shading (SSAO) was
+# tried and left out: it changed 2-3% of the picture for about 1.1 ms a frame on a GTX 1050 Ti.
+const ULTRA := 3
+const ULTRA_SHADOW := 350.0
+const ULTRA_SHADOW_MAP := 8192
+const SHADOW_MAP := 4096
+
+func apply_ultra(on: bool) -> void:
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if on else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_max_distance = ULTRA_SHADOW if on else 140.0
+	RenderingServer.directional_shadow_atlas_set_size(ULTRA_SHADOW_MAP if on else SHADOW_MAP,true)
+	if Car.Body.detailed==on: return
+	Car.Body.detailed = on
+	for car in car_pool: car.refresh_model()
+	ghost.refresh_model()
 
 # Rivals always drive with every aid; the player chooses in Settings. Spectating, the AI in car 0
 # has every aid too.

@@ -476,6 +476,12 @@ var toe := PackedFloat32Array([0,0,0,0])
 var punctured := [false,false,false,false]
 var retired := ""
 var damage_rng := RandomNumberGenerator.new()
+# The team whose colours the car wears, and the wheel meshes, which Ultra graphics makes rounder.
+var team := 0
+var tyre_mesh := CylinderMesh.new()
+var hub_mesh := ArrayMesh.new()
+var stripe_mesh := TorusMesh.new()
+var alloy := StandardMaterial3D.new()
 var front_wing_part := MeshInstance3D.new()
 var rear_wing_part := MeshInstance3D.new()
 # Hit sensing: the last HIT_TICKS contact velocity changes in m/s, the largest sum already
@@ -545,7 +551,7 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 	exhaust_flash.visibility_range_end = 90.0
 	exhaust_flash.visible = false
 	add_child(exhaust_flash)
-	var tire := CylinderMesh.new()
+	var tire := tyre_mesh
 	tire.top_radius = WHEEL_RADIUS
 	tire.bottom_radius = WHEEL_RADIUS
 	tire.height = 0.32
@@ -556,18 +562,18 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 	discs.emission = Color("#ff6a1f")
 	discs.emission_enabled = true
 	discs.emission_energy_multiplier = 0.0
-	var alloy := StandardMaterial3D.new()
 	alloy.albedo_color = Color("#9aa3ad")
 	alloy.metallic = 0.72
 	alloy.roughness = 0.28
-	var hub := build_rim_mesh(discs,alloy)
-	var stripe := TorusMesh.new()
+	var hub := hub_mesh
+	var stripe := stripe_mesh
 	stripe.inner_radius = WHEEL_RADIUS*0.79
 	stripe.outer_radius = WHEEL_RADIUS*0.87
 	stripe.rings = 16
 	stripe.ring_segments = 4
 	sidewall.albedo_color = Tyres.COLOURS[compound]
 	stripe.material = sidewall
+	shape_wheels()
 	for mount in MOUNTS:
 		var holder := Node3D.new()
 		holder.position = mount-Vector3(0,SPRING_LENGTH,0)
@@ -674,11 +680,24 @@ func contact_point(body: Object) -> Vector3:
 static func is_barrier(body: Object) -> bool:
 	return body is Node and (body as Node).is_in_group(BARRIER_GROUP)
 
-func set_team(team: int) -> void:
+func set_team(id: int) -> void:
+	team = id
 	shell.mesh = Body.get_mesh(team)
 	front_wing_part.mesh = Body.get_front_wing(team)
 	rear_wing_part.mesh = Body.get_rear_wing(team)
 	paint_material.albedo_color = Color(Body.Teams.BASE[team])
+
+# Redraws the car after the graphics level changes between the plain and the detailed model.
+func refresh_model() -> void:
+	set_team(team)
+	shape_wheels()
+
+func shape_wheels() -> void:
+	tyre_mesh.radial_segments = 40 if Body.detailed else 16
+	stripe_mesh.rings = 40 if Body.detailed else 16
+	stripe_mesh.ring_segments = 6 if Body.detailed else 4
+	hub_mesh.clear_surfaces()
+	build_rim_mesh(discs,alloy,Body.detailed,hub_mesh)
 
 # Sets the car rolling straight ahead at a speed, in the gear that suits it.
 # Engine turns per wheel turn in a gear (1 to 6) with this setup's gearing.
@@ -959,37 +978,39 @@ func part(size: Vector3, at: Vector3, mat: StandardMaterial3D) -> MeshInstance3D
 	return node
 
 # Inner brake disc + 5-spoke metallic alloy rim and centre lock nut, in one mesh.
-static func build_rim_mesh(disc_mat: StandardMaterial3D, alloy_mat: StandardMaterial3D) -> ArrayMesh:
+# detailed gives it more, finer spokes and rounder rings; it is added to into.
+static func build_rim_mesh(disc_mat: StandardMaterial3D, alloy_mat: StandardMaterial3D, detailed := false, into: ArrayMesh = null) -> ArrayMesh:
 	var rotor_st := SurfaceTool.new()
 	rotor_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var disc := CylinderMesh.new()
 	disc.top_radius = 0.165
 	disc.bottom_radius = 0.165
 	disc.height = 0.022
-	disc.radial_segments = 12
+	disc.radial_segments = 32 if detailed else 12
 	disc.rings = 0
 	rotor_st.append_from(disc,0,Transform3D.IDENTITY)
 	rotor_st.set_material(disc_mat)
-	var mesh := rotor_st.commit()
+	var mesh := rotor_st.commit(into)
 	var alloy_st := SurfaceTool.new()
 	alloy_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var lip := TorusMesh.new()
 	lip.inner_radius = 0.175
 	lip.outer_radius = 0.215
-	lip.rings = 14
-	lip.ring_segments = 4
+	lip.rings = 40 if detailed else 14
+	lip.ring_segments = 8 if detailed else 4
 	alloy_st.append_from(lip,0,Transform3D.IDENTITY)
 	var spoke := BoxMesh.new()
-	spoke.size = Vector3(0.032,0.026,0.19)
-	for k in range(5):
-		var angle := k*TAU/5.0
+	var spokes := 10 if detailed else 5
+	spoke.size = Vector3(0.016 if detailed else 0.032,0.026,0.19)
+	for k in range(spokes):
+		var angle := k*TAU/spokes
 		var basis := Basis(Vector3.UP,angle)
 		alloy_st.append_from(spoke,0,Transform3D(basis,basis*Vector3(0,0,0.095)))
 	var nut := CylinderMesh.new()
 	nut.top_radius = 0.052
 	nut.bottom_radius = 0.052
 	nut.height = 0.034
-	nut.radial_segments = 6
+	nut.radial_segments = 12 if detailed else 6
 	nut.rings = 0
 	alloy_st.append_from(nut,0,Transform3D.IDENTITY)
 	alloy_st.set_material(alloy_mat)

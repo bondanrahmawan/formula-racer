@@ -65,7 +65,7 @@ const OPTIONS := {
 	"radio_frequency":["Radio frequency","Essential keeps core calls. Balanced adds race updates. Detailed adds more frequent advice."],
 	"effects":["Effects volume","Tyres, impacts, rain, the crowd and menu sounds."],
 	"music":["Menu music","The music on the menus."],
-	"detail":["Graphics","Low lowers the 3D resolution and turns off shadows. Standard casts real shadows. High adds anti-aliasing, filmic tone mapping and light glow."],
+	"detail":["Graphics","Low lowers the 3D resolution and turns off shadows. Standard casts real shadows. High adds anti-aliasing, filmic tone mapping and light glow. Ultra adds detailed cars, shadows and detailed trees farther out, and stronger anti-aliasing, for faster graphics cards."],
 	"fullscreen":["Fullscreen","Fill the screen, or play in a window."],
 	"frame_limit":["Frame limit","VSync waits for the display. 30 and 60 FPS cap the frame rate; Unlimited does not."],
 	"fps_counter":["Frame counter","Frames per second, with the average and slowest frame time over the last two seconds."],

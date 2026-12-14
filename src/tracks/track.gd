@@ -1466,6 +1466,16 @@ var service_vehicles := false
 # Ground under a circuit's own large buildings, as bounding boxes on the plan: trackside pieces
 # and town blocks keep off it. The buildings' meshes are too large for them to find it there.
 var taken_ground: Array[Rect2] = []
+# Ultra graphics draws the woodland's faceted trees out to FAR_TREES metres, and their few-sided
+# stand-ins only beyond.
+const FAR_TREES := 600.0
+func set_far_trees(far: bool) -> void:
+	var reach := FAR_TREES if far else Woodland.NEAR_REACH
+	for item in scenery.drawn:
+		if item.material_override!=tree_material: continue
+		if item.visibility_range_begin in [Woodland.NEAR_REACH,FAR_TREES]: item.visibility_range_begin = reach
+		elif item.visibility_range_end in [Woodland.NEAR_REACH,FAR_TREES]: item.visibility_range_end = reach
+
 # Woodland (woodland.gd): the circuit's old tree count sets how much ground is wooded, and the
 # species mix by weight.
 const Woodland := preload("res://src/tracks/woodland.gd")

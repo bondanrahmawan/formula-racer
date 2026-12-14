@@ -20,7 +20,7 @@ const TIME_NAMES := ["Circuit","Day","Night"]
 const LINE_NAMES := ["Off","Braking","Full"]
 # Frame pacing: wait for the display, cap at 30 or 60 frames per second, or run uncapped.
 const FRAME_NAMES := ["VSync","30 FPS","60 FPS","Unlimited"]
-const DETAIL_NAMES := ["Low","Standard","High"]
+const DETAIL_NAMES := ["Low","Standard","High","Ultra"]
 const RADIO_FREQUENCY_NAMES := ["Essential","Balanced","Detailed"]
 const NAME_LENGTH := 12
 # Championship rounds in order, and points by finishing place.
