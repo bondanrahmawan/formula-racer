@@ -267,35 +267,18 @@ func build_scenery() -> void:
 	build_corner_boards(BENDS,[0,3,5,7,8,12])
 	build_buildings(Map.FOOTPRINTS,FACADES)
 	taken_ground.append_array(building_rects)
-	# Historic wooden chalet overlooking the approach to Eau Rouge.
-	var chalet := landmark_block(Vector3(9,4,14),bends[1].x+18,-32,0,Color("#e2d4b6"))
-	if chalet!=null:
-		for side: float in [-1.0,1.0]:
-			var roof := block(Vector3(5.6,0.5,15),chalet.to_global(Vector3(side*2.4,3.0,0)),Color("#983c39"))
-			roof.basis = chalet.basis*Basis(Vector3.BACK,-side*0.40)
 	sign_at(bends[2].y+160,14,"KEMMEL",7,1.55)
-	# F1 pit garages on the right of the start/finish straight, and the covered Main Grandstand
-	# (Gold 1) running opposite them on the left.
+	# F1 pit garages on the right of the start/finish straight; every stand is on the official
+	# map (STANDS).
 	build_pit_garages(Color("#823f33"))
-	for section in range(8):
-		grandstand(LINE-120+section*29,-18,27.5,6 if section%3==1 else 5,STAND_RED if section%2==0 else STAND_SLATE,true)
-	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
-	# Endurance overlooks the downhill run opposite the old pit garages.
-	# Gold 3 sits back from the outside of Raidillon at the crest.
-	var stands := preload("res://src/tracks/covered_tribune.gd").new(STAND_SLATE)
-	stands.build(self,"Endurance",606.0,833.0,-28.0,31.0,12.0,STAND_SLATE)
-	stands.build(self,"Gold3",bends[2].x+30.0,bends[2].y-12.0,-51.0,24.0,0.0,STAND_SLATE,4.0)
+	build_stands()
 	build_stream()
 	build_landmarks()
 	build_spruce_plantation()
 	build_campsite()
-	build_hamlet()
 	build_dressing()
-	# Dense Ardennes spruce belts behind the barriers around the wooded back half of the lap.
-	gather_boxes(self)
-	var belts := Dressing.new(self)
-	belts.mark_taken()
-	belts.tree_belts(1926,[Vector2(30.0,52.0),Vector2(70.0,108.0)],{"conifer":0.8,"broadleaf":0.2},off_kemmel,30.0,9.0)
+	# Ardennes spruce with some broadleaf, where OpenStreetMap maps the woods (spa_forest.gd,
+	# mapped_tree_chance()); the count no longer sets the cover.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1925
 	tree_mix = {"conifer":0.78,"broadleaf":0.22}
@@ -398,28 +381,41 @@ func build_landmarks() -> void:
 		for face: float in [-1.34,1.34]:
 			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat,false,stripe_c)
 
-# Rows of spruce planted on the hillsides along the Kemmel straight, stopping well before the
-# braking boards for Les Combes so the corner shows from the end of the climb.
-# The plantations come in blocks of different ages, with rides and clearings between them, so
-# the straight reads as a forest edge rather than an avenue.
+# Rows of spruce planted on the hillside on the right of the Kemmel straight, stopping well
+# before the braking boards for Les Combes so the corner shows from the end of the climb. The
+# left side is the general admission bank. The plantations come in blocks of different ages, with
+# rides and clearings between them, so the straight reads as a forest edge rather than an
+# avenue; a row runs only where OpenStreetMap maps woods.
 func build_spruce_plantation() -> void:
-	var from_s := bends[2].y+260.0
+	var from_s := bends[2].y+300.0
 	var to_s := bends[3].x-300.0
-	for side: float in [-1.0,1.0]:
-		var s := from_s+(40.0 if side>0 else 0.0)
-		var block := 0
-		while s<to_s-60.0:
-			var length := minf(110.0+fposmod(block*67.0+side*23.0,90.0),to_s-s)
-			var set_back := 31.0+fposmod(block*5.0+side*3.0,9.0)
-			var height := 10.0+fposmod(block*3.1+side*1.7,5.0)
-			for row in range(4):
-				var spacing := 6.2
-				var count := floori((length-row*1.5)/spacing)
-				planted_rows.append(["conifer",s+fposmod(row*3.1,spacing),side*(set_back+row*8.5),count,spacing,height+row*0.35])
-			s += length+45.0+fposmod(block*41.0,50.0)
-			block += 1
+	var s := from_s
+	var block := 0
+	while s<to_s-60.0:
+		var length := minf(110.0+fposmod(block*67.0+23.0,90.0),to_s-s)
+		var set_back := 31.0+fposmod(block*5.0+3.0,9.0)
+		var height := 10.0+fposmod(block*3.1+1.7,5.0)
+		for row in range(4):
+			var spacing := 6.2
+			var lane := set_back+row*8.5
+			var first := s+fposmod(row*3.1,spacing)
+			var count := 0
+			for k in range(floori((length-row*1.5)/spacing)):
+				var at := road(first+k*spacing,lane)
+				if forest_at(Vector2(at.x,at.z))==FOREST:
+					count += 1
+					continue
+				if count>1: planted_rows.append(["conifer",first+(k-count)*spacing,lane,count,spacing,height+row*0.35])
+				count = 0
+			var k_end := floori((length-row*1.5)/spacing)
+			if count>1: planted_rows.append(["conifer",first+(k_end-count)*spacing,lane,count,spacing,height+row*0.35])
+		s += length+45.0+fposmod(block*41.0,50.0)
+		block += 1
 
-# A campsite in a meadow beside the run to Malmedy: tents, camper vans and flags on poles.
+# A campsite in a meadow beside the run to Malmedy, on the outside toward the Green Zone the
+# official map signs there: tents, camper vans and flags on poles. Its ground is kept clear of
+# trees (camp_ground).
+var camp_ground := Rect2()
 const CAMP_COLOURS := [Color("#d9772c"),Color("#3d6ea8"),Color("#5f8a3a"),Color("#c9b43c"),Color("#b8433b"),Color("#e2ddcf")]
 const FLAGS := [[Color("#d9772c"),Color("#d9772c"),Color("#d9772c")],[Color("#c8312f"),Color("#c8312f"),Color("#c8312f")],
 	[Color("#c8312f"),Color("#f2f0e8"),Color("#2d4f9b")],[Color("#3f7d45"),Color("#f2f0e8"),Color("#3f7d45")]]
@@ -430,13 +426,14 @@ func build_campsite() -> void:
 	var flat := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var canvas := material(Color.WHITE)
 	var middle := bends[3].y+(bends[4].x-bends[3].y)*0.5
-	var side := -outside_of(bends[4])
+	var side := outside_of(bends[4])
 	for row in range(5):
 		for k in range(9):
 			var s := middle-56.0+k*14.0+rng.randf_range(-3.0,3.0)
 			var lane := side*(52.0+row*11.0+rng.randf_range(-2.0,2.0))
 			var foot := forest_floor(road(s,lane))
-			if not clear_of_road(foot,44.0) or in_building(flat(foot),6.0) or rng.randf()<0.12: continue
+			if not clear_of_road(foot,44.0) or in_building(flat(foot),6.0) or on_seats(flat(foot)) or rng.randf()<0.12: continue
+			camp_ground = Rect2(flat(foot),Vector2.ZERO).grow(5.0) if camp_ground.size==Vector2.ZERO else camp_ground.merge(Rect2(flat(foot),Vector2.ZERO).grow(5.0))
 			var turn := Basis(Vector3.UP,atan2(-direction(s).x,-direction(s).z)+rng.randf_range(-0.5,0.5))
 			var colour: Color = CAMP_COLOURS[rng.randi_range(0,CAMP_COLOURS.size()-1)]
 			if rng.randf()<0.3:
@@ -459,40 +456,138 @@ func build_campsite() -> void:
 					var piece := Transform3D(turn,pole+Vector3.UP*(5.55-band*0.36)+turn*Vector3(0.0,0,-0.85))
 					scenery.add_box(Vector3(0.04,0.36,1.6),piece,canvas,flat,false,flag[band],true)
 
-# Race-weekend dressing (dressing.gd), not from the map: stands round the outside of La Source,
-# Les Combes and the Bus Stop, fans on the grass banks at Bruxelles, Pouhon, Fagnes and
-# Blanchimont, walls with boards down the straights, and crowds on the way into the braking
-# corners. The infield stays wooded like the real Ardennes rather than filled with generic lots,
-# and the Kemmel straight keeps its spruce plantations.
-const Dressing := preload("res://src/tracks/dressing.gd")
+# Stands and general admission banks on the official F1 ticket map
+# (https://ticketing.formula1.com/_astro/circuit-Belgium_nhig0g_1s8iNl.svg, the 2027 edition),
+# fitted to this lap by its track line (37 m rms over the whole lap). Each stand is placed by the
+# front edge of its outline on the map. Where OpenStreetMap maps the stand (Tribune F1, Tribune
+# Endurance, Grandstand Silver 1, Tribune RX, Tribune Raidillon and three at La Source,
+# (c) OpenStreetMap contributors, ODbL), its outline sets the lap distances and the distance from
+# the road; elsewhere the front stands just behind the barrier, or behind the run-off where a
+# corner has one. The map draws the road far wider than it is, so it gives no set-back.
+# [name, lap distance from, to, side (-1 the driver's left), front metres from the centreline,
+# depth in metres, covered]
+const STANDS := [
+	["Gold 1 Pit",6855.0,7031.0,-1.0,24.0,23.0,true],
+	["Gold 9 Bis",44.0,125.0,-1.0,24.0,14.0,false],
+	["Gold 9",132.0,206.0,-1.0,24.0,14.0,true],
+	["Gold 8",228.0,256.0,-1.0,52.0,22.0,false],
+	["Gold 7",258.0,318.0,-1.0,42.0,18.0,true],
+	["Gold 7 Ter",330.0,372.0,-1.0,34.0,14.0,false],
+	["Silver 1",443.0,557.0,-1.0,34.0,19.0,false],
+	["Gold 2",559.0,655.0,-1.0,27.0,30.0,true],
+	["Fan Zone",713.0,833.0,-1.0,62.0,25.0,false],
+	["Gold 4",995.0,1034.0,-1.0,40.0,15.0,false],
+	["Gold 5",990.0,1050.0,1.0,30.0,12.0,false],
+	["Gold 3",1061.0,1209.0,-1.0,36.0,30.0,true],
+	["Combes 1",2530.0,2591.0,-1.0,26.0,16.0,false],
+	["Combes 2",2603.0,2676.0,-1.0,26.0,16.0,true],
+	["Combes 3",2689.0,2751.0,-1.0,26.0,16.0,true],
+	["Combes 4",2763.0,2819.0,-1.0,26.0,16.0,false],
+	["Silver 4",2888.0,2943.0,-1.0,40.0,16.0,true],
+	["Speed Corner",3273.0,3526.0,-1.0,28.0,14.0,false],
+	["Silver 3",3693.0,3789.0,1.0,40.0,16.0,true],
+	["Fan Area",4115.0,4160.0,1.0,34.0,14.0,true],
+	["Silver 5",4164.0,4214.0,1.0,30.0,14.0,false],
+	["Silver 6",4440.0,4490.0,1.0,30.0,14.0,false],
+	["17-27",4790.0,4840.0,-1.0,40.0,14.0,false],
+	["Gold 6",6523.0,6585.0,-1.0,26.0,16.0,true],
+]
+# The general admission banks on the same map: [lap distance from, to, side]. Kemmel on the left
+# from the top of Raidillon to the Les Combes braking zone; inside Bruxelles; the Silver 3 hillside
+# from No Name to Pouhon, and on round the outside of Pouhon to the Orange Zone; round the outside
+# of Stavelot (the 17-27 area); and from Blanchimont down to the Bus Stop on the left. The rest of
+# the lap has no public ground: woods, the paddock and the pits.
+const GENERAL_ADMISSION := [[1215.0,2300.0,-1.0],[2600.0,3120.0,1.0],[3190.0,3690.0,1.0],[3790.0,4110.0,1.0],
+	[4560.0,4785.0,-1.0],[4845.0,5080.0,-1.0],[5800.0,6520.0,-1.0]]
+
+# Each stand a bank of seats rising half a metre for each metre back, cut short where another part
+# of the lap passes close behind it, and broken where its front would come within the barrier's
+# distance of another part of the lap or a mapped building stands on it.
+const Tribune := preload("res://src/tracks/covered_tribune.gd")
+const Terraces := preload("res://src/tracks/terrace_batch.gd")
 const STAND_SLATE := Color("#3d4f5e")
 const STAND_RED := Color("#b83a32")
+var seating: Array[Rect2] = []
+func build_stands() -> void:
+	var atlas := Tribune.new(STAND_RED)
+	var open := Terraces.new(self,atlas.mat,STAND_RED)
+	var covered := Terraces.new(self,atlas.mat,STAND_SLATE)
+	for stand: Array in STANDS:
+		var from: float = stand[1]
+		var to: float = stand[2]
+		var side: float = stand[3]
+		var front: float = stand[4]
+		for run: Array in stand_runs(from,to,side,front,stand[5]):
+			(covered if stand[6] else open).bank(run,stand[6])
+		crowd_spots.append(forest_floor(road(LINE+(from+to)*0.5,side*(front+8.0)))+Vector3.UP*4.0)
+	if not open.bays.is_empty(): open.finish("Stands")
+	if not covered.bays.is_empty(): covered.finish("CoveredStands")
+	seating.append_array(open.bays)
+	seating.append_array(covered.bays)
+	taken_ground.append_array(seating)
+	for bay in seating:
+		for z in range(floori(bay.position.y/SEAT_CELL),floori(bay.end.y/SEAT_CELL)+1):
+			for x in range(floori(bay.position.x/SEAT_CELL),floori(bay.end.x/SEAT_CELL)+1):
+				if not seat_cells.has(Vector2i(x,z)): seat_cells[Vector2i(x,z)] = []
+				seat_cells[Vector2i(x,z)].append(bay)
+
+# Whether a plan point lies on a stand. Each stand's bays are filed by SEAT_CELL square.
+const SEAT_CELL := 64.0
+var seat_cells := {}
+func on_seats(at: Vector2) -> bool:
+	for bay: Rect2 in seat_cells.get(Vector2i((at/SEAT_CELL).floor()),[]):
+		if bay.has_point(at): return true
+	return false
+
+# Cross sections in plan metres about every 12 m along the stand's front, from lap distance from
+# to to, front metres out on one side and depth metres deep, as runs of neighbouring sections. The
+# front is measured along its own line, so a stand round the outside of La Source keeps its
+# sections as close as one along a straight.
+func stand_runs(from: float, to: float, side: float, front: float, depth: float) -> Array:
+	var laps := [from]
+	var last := road(LINE+from,side*front)
+	var at := from
+	while at<to:
+		at = minf(at+1.0,to)
+		var here := road(LINE+at,side*front)
+		if here.distance_to(last)>=12.0 or at>=to:
+			laps.append(at)
+			last = here
+	var runs := []
+	var run := []
+	for lap: float in laps:
+		var s := LINE+lap
+		var near := road(s,side*front)
+		var reach := depth
+		while reach>6.0 and not clear_of_road(road(s,side*(front+reach)),BARRIER+4.0): reach -= 2.0
+		var rear := road(s,side*(front+reach))
+		if not clear_of_road(near,BARRIER+2.0) or in_building(flat(near),2.0) or in_building(flat(rear),2.0):
+			if run.size()>1: runs.append(run)
+			run = []
+			continue
+		run.append([near.x/plan_scale,near.z/plan_scale,rear.x/plan_scale,rear.z/plan_scale])
+	if run.size()>1: runs.append(run)
+	return runs
+
+# Race-weekend dressing (dressing.gd): fans on the general admission banks, and walls with boards
+# down the straights. The infield stays wooded like the real Ardennes rather than filled with
+# generic lots.
+const Dressing := preload("res://src/tracks/dressing.gd")
 var crowd_ground: Array = []
 func build_dressing() -> void:
-	var dressing := Dressing.new(self)
-	for i: int in [0,3,12]:
-		var bend: Vector2 = bends[i]
-		var side := outside_of(bend)
-		var s := bend.x-50.0
-		var k := 0
-		while s<bend.y+10.0:
-			var front := verge_floor(s,side*30.0)
-			if not in_pits(front,12.0) and clear_of_road(front,26.0) and not in_building(flat(front),8.0) and dressing.level_enough(s,side*30.0,12.0):
-				grandstand(s,side*30.0,27,6 if k%3==1 else 5,STAND_SLATE if k%2==0 else STAND_RED,k%3==1,true)
-			s += 33.0
-			k += 1
-		crowd_spots.append(verge_floor((bend.x+bend.y)*0.5,side*34.0)+Vector3.UP*3.0)
-	# Taken again, so nothing lands on the new stands.
 	gather_boxes(self)
-	dressing = Dressing.new(self)
+	var dressing := Dressing.new(self)
 	dressing.mark_taken()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1929
-	# On the first 200 m of each bend at most: Pouhon and Fagnes run on for 300 m and more, and
-	# filling those banks slows the build.
-	for i: int in [5,7,8,11]:
-		var slope := dressing.hillside_crowd(bends[i].x-60.0,minf(bends[i].y+20.0,bends[i].x+140.0),outside_of(bends[i]),rng)
-		if not slope.is_empty(): crowd_ground.append(slope)
+	# Each bank in pieces of up to 160 m, so that its crowd is heard all along it.
+	for area: Array in GENERAL_ADMISSION:
+		var s: float = area[0]
+		while s<area[1]:
+			var to := minf(s+160.0,area[1])
+			var slope := dressing.hillside_crowd(LINE+s,LINE+to,area[2],rng,clear_ground)
+			if not slope.is_empty(): crowd_ground.append(slope)
+			s = to
 	# Walls with boards down the straights, as dressing.gd wall_straights() lays them, but not
 	# along Kemmel; the long ones on both sides.
 	var side := 1.0
@@ -503,52 +598,50 @@ func build_dressing() -> void:
 		dressing.wall_run(from,to,side)
 		if to-from>600.0: dressing.wall_run(from,to,-side)
 		side = -side
-	# Crowds along both sides on the way into each braking corner.
-	for i: int in [0,3,5,7,8,12]:
-		var from := bends[i].x-150.0
-		if i>0: from = maxf(bends[i-1].y+20.0,from)
-		for lane_side: float in [-1.0,1.0]:
-			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,lane_side,rng,off_kemmel)
 
+# Whether a ground point is free for the crowd: clear of mapped buildings, the stands and the
+# campsite.
+func clear_ground(location: Vector3) -> bool:
+	var at := flat(location)
+	return not in_building(at,4.0) and not on_seats(at) and not camp_ground.has_point(at)
+
+# No tree on a mapped building, a stand, the campsite or a general admission bank.
 func tree_allowed(location: Vector3) -> bool:
-	return not in_building(flat(location),4.0) and not Dressing.in_crowd(crowd_ground,flat(location))
+	return clear_ground(location) and not Dressing.in_crowd(crowd_ground,flat(location))
 
-# Whether a ground point is free for dressing: off the crowd slopes, clear of mapped buildings,
-# and more than 70 m from the Kemmel straight, where the spruce plantations stand.
-var kemmel := PackedVector2Array()
-func off_kemmel(location: Vector3) -> bool:
-	if not tree_allowed(location): return false
-	if kemmel.is_empty():
-		var s := bends[2].y+200.0
-		while s<bends[3].x-240.0:
-			var p := road(s)
-			kemmel.append(Vector2(p.x,p.z))
-			s += 20.0
-	var at := Vector2(location.x,location.z)
-	for point in kemmel:
-		if at.distance_squared_to(point)<70.0*70.0: return false
-	return true
+# The woods: spa_forest.gd's squares of OpenStreetMap forest and scrub, read once.
+const Forest := preload("res://src/tracks/spa_forest.gd")
+const OPEN_GROUND := 0
+const FOREST := 1
+const SCRUB := 2
+var forest := PackedByteArray()
+func forest_at(at: Vector2) -> int:
+	if forest.is_empty(): read_forest()
+	var cell := ((at-Forest.ORIGIN)/Forest.CELL).floor()
+	if cell.x<0 or cell.y<0 or cell.x>=Forest.COLUMNS or cell.y>=Forest.ROWS.size(): return OPEN_GROUND
+	return forest[int(cell.y)*Forest.COLUMNS+int(cell.x)]
 
-# A hamlet of stone houses with slate roofs on the hillside beyond Stavelot.
-func build_hamlet() -> void:
-	var hamlet := Town.new(self,1928)
-	hamlet.wall_colours = [Color("#d8d1c2"),Color("#b7ad9c"),Color("#9b9282"),Color("#e7e1d3")]
-	hamlet.roof_colour = Color("#474c55")
-	hamlet.floors = Vector2i(1,2)
-	hamlet.tall_share = 0.0
-	hamlet.pitched_share = 1.0
-	var stavelot := bends[9]
-	var side := outside_of(stavelot)
-	for site: Vector2 in [Vector2(-150,82),Vector2(-118,98),Vector2(-92,76),Vector2(-60,104),
-			Vector2(-30,88),Vector2(-128,130),Vector2(-84,138)]:
-		var s := stavelot.x+site.x
-		var p := road(s,side*site.y)
-		if in_building(flat(p),10.0): continue
-		hamlet.plot(Vector2(p.x,p.z),rng_size(s,9.0,13.0),rng_size(s+7.0,12.0,17.0),atan2(-direction(s).x,-direction(s).z)+sin(s)*0.3)
+func read_forest() -> void:
+	forest.resize(Forest.COLUMNS*Forest.ROWS.size())
+	var i := 0
+	for row: String in Forest.ROWS:
+		var count := 0
+		for c in row:
+			if c>="0" and c<="9":
+				count = count*10+int(c)
+				continue
+			var kind := FOREST if c=="f" else (SCRUB if c=="s" else OPEN_GROUND)
+			for k in range(count): forest[i+k] = kind
+			i += count
+			count = 0
 
-# A size between low and high that depends only on the station, so a plot keeps its size.
-func rng_size(s: float, low: float, high: float) -> float:
-	return lerpf(low,high,0.5+0.5*sin(s*12.9898))
+# How likely a tree and a bush are at a ground point (woodland.gd): dense spruce in the mapped
+# woods, bushes and a few trees in the scrub, and a lone tree now and then in the meadows.
+func mapped_tree_chance(at: Vector2) -> Vector2:
+	match forest_at(at):
+		FOREST: return Vector2(0.7,0.1)
+		SCRUB: return Vector2(0.1,0.45)
+	return Vector2(0.004,0.012)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:
