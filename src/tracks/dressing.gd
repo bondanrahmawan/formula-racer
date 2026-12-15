@@ -110,13 +110,15 @@ func level_enough(s: float, lane: float, depth: float) -> bool:
 # circuit to keep its trees off (in_crowd()). open, when given, says whether a point may be used.
 # reach is how far behind the barrier the crowd stands, lines how many lines of people fill each
 # ROW metres of depth, and shirts the colours they wear, the flags taking all but the first two.
+# start is how far behind the barrier the crowd begins: a circuit whose walls stand nearer the road
+# than the barrier may give less, down to its walls.
 func hillside_crowd(from: float, to: float, side: float, random: RandomNumberGenerator, open := Callable(),
-		reach := 28.0, lines := 2, shirts: Array = SHIRTS) -> Array:
+		reach := 28.0, lines := 2, shirts: Array = SHIRTS, start := 6.0) -> Array:
 	const BLOCK := 8.0
 	# Room is checked once for each cell of a block, ROW metres deep, and the cell's ground taken
 	# as a plane through three of its corners: checking each spectator is slow.
 	const ROW := 4.0
-	var near: float = track.BARRIER+6.0
+	var near: float = track.BARRIER+start
 	var deep: float = track.BARRIER+reach
 	var blocks: Array[Rect2] = []
 	var bounds := Rect2()

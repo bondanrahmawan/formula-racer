@@ -79,9 +79,12 @@ const FLYER_AT := Vector2(-139.3,272.1)
 const BAY_FAR_SIDE := Vector2(-540.0,1060.0)
 # The colour in FACADES of the Esplanade's two domes, which are built as domes rather than as walls.
 const ESPLANADE := 10
-# The Civilian War Memorial's base as Map.FOOTPRINTS maps it (1 m high), in plan metres, and the
-# height of its four pillars.
-const WAR_MEMORIAL := [-934,-246,-928,-241,-939,-228,-945,-233]
+# The Civilian War Memorial's base in plan metres, from its OpenStreetMap outline (way 166311288),
+# placed by fitting the circuit's trace to POINTS (within 1 m). It stands in War Memorial Park
+# about 97 m from the road, behind the Stamford Grandstand. The 1 m footprint about 27 m from the
+# road at Turn 7 (Map.FOOTPRINTS) is the Esplanade MRT station's entrance, not the memorial.
+# WAR_MEMORIAL_HEIGHT is the height of its four pillars.
+const WAR_MEMORIAL := [-1027,-241,-1022,-236,-1018,-241,-1023,-245]
 const WAR_MEMORIAL_HEIGHT := 67.0
 
 func build_layout() -> void:
@@ -139,6 +142,13 @@ func _init() -> void:
 	embankment_most = 34.0
 	# The escape roads are painted asphalt.
 	runoff_paved = true
+	# The real footbridges over the lap are built in build_landmarks.
+	shared_footbridges = false
+
+# The spectators stand where the Circuit Park Map shows them (build_spectator_areas), not at
+# trackside.gd's generic places beside the braking zones.
+func spectators_allowed(_bend: Vector2, _side: float) -> bool:
+	return false
 
 func adjust_centreline(count: int) -> void:
 	ease_points(count,POINTS,EASED)
@@ -370,8 +380,9 @@ func runoff_color_at(s: float) -> Color:
 			return APRON_RED if posmod(floori(at/7.0),3)==0 else APRON_BLUE
 	return super.runoff_color_at(s)
 
+# No trees on Zone 1's paved event ground outside Turns 1 to 4, where the hospitality stands.
 func tree_excluded(s: float,side: float) -> bool:
-	return s<LINE+230 or s>length_m-260 or in_landmark_zone(s,side)
+	return s<LINE+230 or s>length_m-260 or (side>0.0 and s<LINE+600) or in_landmark_zone(s,side)
 
 func tree_allowed(location: Vector3) -> bool:
 	var at := Vector2(location.x,location.z)
@@ -423,9 +434,12 @@ func build_scenery() -> void:
 	# Pit garages on the left of the start straight.
 	build_pit_garages(Color("#e10600"))
 	build_stands()
+	build_hospitality()
 	build_padang()
-	# The screen on the outside of Turn 1 stands behind the Turn 2 Grandstand.
-	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*64.0)
+	# A screen on the inside of Turn 1, behind the Pit Exit Grandstand, faces back down the start
+	# straight to the Pit and Super Pit grandstands.
+	build_big_screen(bends[0].x-42.0,-outside_of(bends[0])*40.0)
+	build_spectator_areas()
 	# Low blocks fill the few gaps the map leaves, and the towers of the city stand beyond.
 	var city := Town.new(self,2008)
 	city.wall_colours = [Color("#ecebe6"),Color("#e6dcc6"),Color("#c9cbcc"),Color("#d8c9a8")]
@@ -455,14 +469,16 @@ const STANDS := [
 	["Turn 1",141.0,232.0,1.0,24.0,21],
 	# Round the outside of Turn 1, facing Turn 2.
 	["Turn 2",248.0,325.0,1.0,22.0,18],
-	# On the inside of Turn 1, behind the pit exit.
-	["Pit Exit",150.0,235.0,-1.0,28.0,14],
+	# On the inside of Turn 1, between the track and the pit exit road. The game's pit lane
+	# rejoins at 200 m, so the stand starts where it ends.
+	["Pit Exit",190.0,245.0,-1.0,20.0,14],
 	# In the infield, on the outside of Turn 2 and beside the run from Turn 3 to Turn 4.
 	["Chicane @ Turn 2",310.0,385.0,-1.0,20.0,16],
 	["Republic",735.0,815.0,1.0,20.0,18],
 	["Raffles",835.0,895.0,-1.0,20.0,14],
-	# On Nicoll Highway, from Turn 7's exit, in front of the Civilian War Memorial.
-	["Stamford",1700.0,1790.0,1.0,20.0,22],
+	# On Nicoll Highway, from Turn 7's exit, with the Civilian War Memorial (at 1726 m, 97 m
+	# out) behind its Turn 8 end. The Esplanade MRT entrance cuts its first few metres.
+	["Stamford",1670.0,1750.0,1.0,20.0,22],
 	# On the Padang side of St Andrew's Road: A after Turn 9, B before Turn 10.
 	["Padang A",2140.0,2220.0,-1.0,20.0,20],
 	["Padang B",2320.0,2405.0,-1.0,20.0,22],
@@ -471,13 +487,16 @@ const STANDS := [
 	# On Esplanade Drive, braking for Turn 14.
 	["Connaught",3300.0,3435.0,-1.0,20.0,18],
 	["Bayfront",4215.0,4285.0,1.0,20.0,14],
-	["Promenade",4295.0,4360.0,1.0,19.5,10],
+	# On the bay side. The map draws it about 1.8 times as long as Skyline and deeper; Bayfront
+	# before it leaves room for about 1.6 times. The bay makes it shallower where it comes near.
+	["Promenade",4290.0,4400.0,1.0,19.5,16],
 	# Between the road and the Singapore Flyer, ending where the pit lane leaves the road.
-	["Skyline",4340.0,4415.0,-1.0,20.0,14],
+	["Skyline",4345.0,4415.0,-1.0,20.0,12],
 	# On the outside of Turn 18.
 	["Marina Bay",4560.0,4625.0,1.0,20.0,14]
 ]
 const Tribune := preload("res://src/tracks/covered_tribune.gd")
+const Dressing := preload("res://src/tracks/dressing.gd")
 const Terraces := preload("res://src/tracks/terrace_batch.gd")
 const ROW_DEPTH := 0.8
 const STAND_RED := Color("#d71f26")
@@ -498,13 +517,151 @@ func build_stands() -> void:
 		crowd_spots.append(forest_floor(road(LINE+(from+to)*0.5,side*(front+8.0)))+Vector3.UP*4.0)
 	if open.bays.is_empty(): return
 	open.finish("Stands")
-	seating.append_array(open.bays)
-	taken_ground.append_array(seating)
-	for bay in seating:
-		for z in range(floori(bay.position.y/SEAT_CELL),floori(bay.end.y/SEAT_CELL)+1):
-			for x in range(floori(bay.position.x/SEAT_CELL),floori(bay.end.x/SEAT_CELL)+1):
-				if not seat_cells.has(Vector2i(x,z)): seat_cells[Vector2i(x,z)] = []
-				seat_cells[Vector2i(x,z)].append(bay)
+	for bay in open.bays: reserve(bay)
+
+# Keeps a piece of spectator ground, in ground metres, free of trees, town blocks and the
+# trackside pieces built after it.
+func reserve(rect: Rect2) -> void:
+	seating.append(rect)
+	taken_ground.append(rect)
+	for z in range(floori(rect.position.y/SEAT_CELL),floori(rect.end.y/SEAT_CELL)+1):
+		for x in range(floori(rect.position.x/SEAT_CELL),floori(rect.end.x/SEAT_CELL)+1):
+			if not seat_cells.has(Vector2i(x,z)): seat_cells[Vector2i(x,z)] = []
+			seat_cells[Vector2i(x,z)].append(rect)
+
+# Hospitality from the Circuit Park Map: low glass-fronted suites and lounges, placed like the
+# stands by lap distance and side, front metres from the centreline and depth metres deep, height
+# metres tall. Sections that would stand on the road, water, buildings or seats are left out.
+# [name, from, to, side, front, depth, height]
+const HOSPITALITY := [
+	# On the right of the straight after Turn 19, before the Super Pit Grandstand.
+	["Twenty3",-240.0,-185.0,1.0,22.0,14.0,7.0],
+	# Behind the Super Pit and Pit grandstands.
+	["Pit Straight Sky Suite",-150.0,85.0,1.0,44.0,10.0,9.0],
+	# Behind the Turn 1 and Turn 2 grandstands.
+	["Turn 1 Sky Suite",150.0,230.0,1.0,44.0,9.0,8.0],
+	["Turn 2 Sky Suite",255.0,320.0,1.0,40.0,9.0,8.0],
+	# The Green Room, Lounge @ Turn 3 and Lounge Plus, outside the run from Turn 2 to Turn 3.
+	["Lounge @ Turn 3",335.0,420.0,1.0,26.0,22.0,8.0],
+	# Outside Turn 3's exit.
+	["Observ@3",445.0,490.0,1.0,24.0,16.0,7.0]
+]
+const SUITE_BLUE := Color("#1f2a5c")
+func build_hospitality() -> void:
+	var glass := night_material(Color("#2c3e66"),Color("#ffe3b0"))
+	var paint := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	for item: Array in HOSPITALITY:
+		var from: float = item[1]
+		var to: float = item[2]
+		var side: float = item[3]
+		var front: float = item[4]
+		var depth: float = item[5]
+		var height: float = item[6]
+		var count := maxi(1,ceili((to-from)/10.0))
+		var last := []
+		for i in count+1:
+			var s := LINE+lerpf(from,to,float(i)/count)
+			var near := road(s,side*front)
+			var far := road(s,side*(front+depth))
+			var fits := stand_ground(near,BARRIER+2.0) and stand_ground(far,BARRIER+4.0) and not on_seats(flat(near)) and not on_seats(flat(far))
+			if not fits:
+				last = []
+				continue
+			if not last.is_empty():
+				var n0: Vector3 = last[0]
+				var f0: Vector3 = last[1]
+				var along := Vector3(near.x-n0.x,0,near.z-n0.z)
+				# A right-handed frame: +X away from the road, +Z along it either way.
+				var ahead := along.normalized()
+				var out := Vector3.UP.cross(ahead).normalized()
+				if out.dot(f0-n0)<0.0:
+					ahead = -ahead
+					out = -out
+				var basis := Basis(out,Vector3.UP,ahead)
+				var foot := minf(minf(forest_floor(n0).y,forest_floor(f0).y),minf(forest_floor(near).y,forest_floor(far).y))
+				var middle := (n0+f0+near+far)*0.25
+				middle.y = foot
+				var length := along.length()+0.3
+				scenery.add_box(Vector3(depth,height+0.5,length),Transform3D(basis,middle+Vector3.UP*(height*0.5-0.25)),paint,shade,true,SUITE_BLUE)
+				# The glazed front facing the track, lit at night, and a pale roof edge.
+				scenery.add_box(Vector3(0.12,height*0.45,length),Transform3D(basis,middle+out*(-depth*0.5-0.06)+Vector3.UP*height*0.6),glass,shade)
+				scenery.add_box(Vector3(depth+0.6,0.4,length),Transform3D(basis,middle+Vector3.UP*(height+0.2)),paint,shade,false,Color("#e4e6e8"))
+				var rect := Rect2(flat(n0),Vector2.ZERO)
+				for point: Vector3 in [f0,near,far]: rect = rect.expand(flat(point))
+				reserve(rect.grow(1.0))
+			last = [near,far]
+
+# Viewing ground from the Circuit Park Map. Low decks just behind the wall, at [name, from, to,
+# side, rail colour]: two wheelchair platforms in front of a grandstand, and a viewing platform
+# where the bay comes too close for a standing crowd. Elsewhere spectators stand behind the wall
+# where the map marks viewing platforms, at [from, to, side].
+const PLATFORMS := [
+	# At the near end of the Turn 1 Grandstand.
+	["Turn 1 Platform",150.0,182.0,1.0,Color("#f28c28")],
+	# In front of the Turn 12 end of the Empress Grandstand.
+	["Empress Platform",2725.0,2762.0,1.0,Color("#f28c28")],
+	# On the bay side after the Promenade Grandstand, toward Turn 18.
+	["Bayside viewing",4405.0,4500.0,1.0,Color("#c5c8cc")]
+]
+const VIEWING := [
+	# War Memorial Park, on the right from Turn 8 toward Turn 9.
+	[1875.0,2030.0,1.0],
+	# Esplanade Park and the river bank, on the left from Turn 11 to Turn 12.
+	[2630.0,2760.0,-1.0],
+	# Beside Raffles Avenue on the left from Turn 14 toward Turn 15, opposite the Esplanade.
+	[3500.0,3650.0,-1.0]
+]
+const PLATFORM_NEAR := 14.0
+const PLATFORM_FAR := 19.0
+const PLATFORM_RISE := 1.0
+func build_spectator_areas() -> void:
+	var dressing := Dressing.new(self)
+	var fans := RandomNumberGenerator.new()
+	fans.seed = 2023
+	var paint := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	for item: Array in PLATFORMS:
+		var side: float = item[3]
+		var s: float = LINE+item[1]
+		while s<LINE+item[2]:
+			var middle := road(s+3.0,side*(PLATFORM_NEAR+PLATFORM_FAR)*0.5)
+			var plan := flat(middle)
+			if clear_of_road(middle,PLATFORM_NEAR) and not in_water(plan) and not in_building(plan,1.0) and not in_pits(middle,2.0):
+				var out := across(s+3.0)*side
+				var along := out.cross(Vector3.UP).normalized()
+				var basis := Basis(out,Vector3.UP,along)
+				var foot := forest_floor(middle)
+				scenery.add_box(Vector3(PLATFORM_FAR-PLATFORM_NEAR,PLATFORM_RISE,6.2),Transform3D(basis,foot+Vector3.UP*PLATFORM_RISE*0.5),paint,shade,true,Color("#9ca2a7"))
+				scenery.add_box(Vector3(0.08,1.0,6.2),Transform3D(basis,foot-out*(PLATFORM_FAR-PLATFORM_NEAR)*0.5+Vector3.UP*(PLATFORM_RISE+0.5)),paint,shade,false,item[4])
+				for lane in [PLATFORM_NEAR+1.2,PLATFORM_NEAR+2.7,PLATFORM_NEAR+4.2]:
+					var at := s
+					while at<s+6.0:
+						if fans.randf()<0.7:
+							var spot := dressing.frame(at+fans.randf_range(-0.2,0.2),side*lane)
+							spot.origin.y = foot.y+PLATFORM_RISE
+							var look := Basis(Vector3.UP,PI*0.5+fans.randf_range(-0.4,0.4))
+							scenery.add(dressing.person,Transform3D(spot.basis*look.scaled(Vector3(1,fans.randf_range(0.9,1.08),1)),spot.origin),dressing.people,
+								GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,Dressing.SHIRTS[fans.randi_range(0,Dressing.SHIRTS.size()-1)],0.0,420.0,true)
+						at += 0.9
+				var rect := Rect2(flat(road(s,side*PLATFORM_NEAR)),Vector2.ZERO)
+				for point: Vector3 in [road(s,side*PLATFORM_FAR),road(s+6.0,side*PLATFORM_NEAR),road(s+6.0,side*PLATFORM_FAR)]:
+					rect = rect.expand(flat(point))
+				reserve(rect.grow(0.5))
+			s += 6.0
+		crowd_spots.append(forest_floor(road((LINE+item[1]+LINE+item[2])*0.5,side*16.5))+Vector3.UP*3.0)
+	dressing.mark_taken()
+	for item: Array in VIEWING:
+		var side: float = item[2]
+		dressing.crowd_line(LINE+item[0],LINE+item[1],side,fans,tree_allowed)
+		var s: float = LINE+item[0]
+		while s<LINE+item[1]:
+			var rect := Rect2(flat(road(s,side*(BARRIER+4.0))),Vector2.ZERO)
+			for point: Vector3 in [road(s,side*(BARRIER+13.0)),road(s+8.0,side*(BARRIER+4.0)),road(s+8.0,side*(BARRIER+13.0))]:
+				rect = rect.expand(flat(point))
+			reserve(rect)
+			s += 8.0
+		crowd_spots.append(forest_floor(road(LINE+(item[0]+item[1])*0.5,side*(BARRIER+8.0)))+Vector3.UP*3.0)
 
 func on_seats(at: Vector2) -> bool:
 	for bay: Rect2 in seat_cells.get(Vector2i((at/SEAT_CELL).floor()),[]):
@@ -721,10 +878,22 @@ func build_landmarks() -> void:
 	var middle := Vector2.ZERO
 	for k in range(0,base.size(),2): middle += Vector2(base[k],base[k+1])
 	middle /= base.size()/2
+	var outline := PackedVector2Array()
 	for k in range(0,base.size(),2):
-		var corner := middle.lerp(Vector2(base[k],base[k+1]),0.6)
+		var at := plan_point(Vector2(base[k],base[k+1]))
+		outline.append(Vector2(at.x,at.z))
+		var corner := middle.lerp(Vector2(base[k],base[k+1]),0.8)
 		var foot := forest_floor(plan_point(corner))
 		scenery.add_box(Vector3(2.4,WAR_MEMORIAL_HEIGHT,2.4),Transform3D(Basis.IDENTITY,foot+Vector3.UP*(WAR_MEMORIAL_HEIGHT*0.5+0.5)),glow_white,shade)
+	# Its plinth, turned with the mapped outline and kept clear of trees and stands.
+	var edge := outline[1]-outline[0]
+	var plinth := forest_floor(plan_point(middle))
+	scenery.add_box(Vector3(edge.length()+2.0,1,(outline[2]-outline[1]).length()+2.0),
+		Transform3D(Basis(Vector3.UP,-edge.angle()),plinth+Vector3.UP*0.5),paint,shade,true,Color("#e8e4da"))
+	var plinth_rect := Rect2(outline[0],Vector2.ZERO)
+	for point in outline: plinth_rect = plinth_rect.expand(point)
+	building_outlines.append(outline)
+	building_rects.append(plinth_rect.grow(2.0))
 	# 2. Anderson Bridge historic white steel arches over the Singapore River mouth (first bridge span).
 	if not bridges.is_empty():
 		var span := bridges[0]
@@ -758,15 +927,22 @@ func build_landmarks() -> void:
 			var zk := (tk-0.5)*span_len
 			var yk := sin(tk*PI)*9.2
 			scenery.add_box(Vector3(arch_x*2.0,0.75,0.75),Transform3D(basis,mid+along*zk+Vector3.UP*yk),glow_white,flat_s)
-	# 3. Overhead night-race sponsor / pedestrian track bridges along Raffles Blvd and Raffles Ave.
+	# 3. The footbridges over the lap that the Circuit Park Map marks as overpasses: on the start
+	# straight before Turn 1, over the run from Turn 4 to Turn 5 by the Paddock Club, on Raffles
+	# Boulevard at Gate 2 (Temasek Avenue) and just after Turn 6, and after Turn 17. Each is
+	# [station, metres out to the left pier, to the right pier, stripe]; the start straight's
+	# spans the pit lane and its garages too.
 	var bridge_sites := [
-		[(bends[4].y+bends[6].x)*0.5,Color("#24313d"),Color("#e10600")],
-		[(bends[14].y+bends[15].x)*0.5,Color("#24313d"),Color("#eef2f5")]
+		[LINE+130.0,PIT_EDGE+PIT_GARAGE_DEPTH+2.0,WALL+2.8,Color("#e10600")],
+		[LINE+665.0,WALL+2.8,WALL+2.8,Color("#eef2f5")],
+		[LINE+1050.0,WALL+2.8,WALL+2.8,Color("#e10600")],
+		[bends[5].y+25.0,WALL+2.8,WALL+2.8,Color("#eef2f5")],
+		[bends[16].y+6.0,WALL+2.8,WALL+2.8,Color("#e10600")]
 	]
 	for site: Array in bridge_sites:
 		var bs: float = site[0]
-		var span_c: Color = site[1]
-		var stripe_c: Color = site[2]
+		var reach := Vector2(site[1],site[2])
+		var stripe_c: Color = site[3]
 		if on_bridge(bs): continue
 		var mid := road(bs)
 		var right := across(bs)
@@ -775,16 +951,16 @@ func build_landmarks() -> void:
 		along = along.normalized()
 		var basis := Basis(right,Vector3.UP,-along)
 		var deck_y := mid.y+6.8
-		var half_span := WALL+2.8
-		if in_water(flat(mid+right*half_span)) or in_water(flat(mid-right*half_span)): continue
+		if in_water(flat(mid+right*reach.y)) or in_water(flat(mid-right*reach.x)): continue
 		for side: float in [-1.0,1.0]:
-			var foot := forest_floor(mid+right*side*half_span)
+			var foot := forest_floor(mid+right*side*(reach.y if side>0.0 else reach.x))
 			var ph := maxf(2.0,deck_y+1.4-foot.y)
 			scenery.add_box(Vector3(1.5,ph,2.2),Transform3D(basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#c5c8cc"))
-		var span_len := half_span*2.0+1.5
-		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
+		var span_len := reach.x+reach.y+1.5
+		var centre := Vector3(mid.x,deck_y,mid.z)+right*(reach.y-reach.x)*0.5
+		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(basis,centre),paint,shade,false,Color("#24313d"))
 		for face: float in [-1.34,1.34]:
-			scenery.add_box(Vector3(span_len-2.0,0.7,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat_s,false,stripe_c)
+			scenery.add_box(Vector3(span_len-2.0,0.7,0.08),Transform3D(basis,centre+along*face),paint,flat_s,false,stripe_c)
 	# 4. ArtScience Museum lotus silhouette on the Marina Bay Sands promontory.
 	var lotus_at := plan_point(ARTSCIENCE_AT)
 	var lotus_foot := forest_floor(lotus_at)

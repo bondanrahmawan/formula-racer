@@ -154,6 +154,8 @@ func build_stands() -> void:
 	var foro := Terraces.new(self,atlas.mat,Color("#405263"))
 	foro.roof_tint = Color("#c98455")
 	foro.roof_reach = 0.8
+	# Their backs face the Peraltada, so they show their floors, concourse glazing and roof edge.
+	foro.back_detail = true
 	# Their high back walls face Turns 16 and 17.
 	foro.back_detail = true
 	foro.bank([[120,180,120,214],[98,180,88,214],[90,180,65,207],[86,178,52,186],[78,126,44,130],

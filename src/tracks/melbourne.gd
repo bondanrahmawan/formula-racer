@@ -138,6 +138,7 @@ const FACADES := [Color("#e4dccb"),Color("#cfd3d6"),Color("#4e6272"),Color("#b56
 
 var lake_outline := PackedVector2Array()
 var island_outlines: Array[PackedVector2Array] = []
+var gravel_outlines: Array[PackedVector2Array] = []
 
 func build_layout() -> void:
 	# True north on the game plane, from fitting the map to its surveyed route.
@@ -171,6 +172,7 @@ func build_layout() -> void:
 	sprint_finish = bends[4].y+50
 	lake_outline = world_outline(LAKE)
 	for outline: Array in ISLANDS: island_outlines.append(world_outline(outline))
+	for outline: Array in Map.GRAVEL: gravel_outlines.append(world_outline(outline))
 
 func _init() -> void:
 	# Mown Albert Park grass and green-and-gold kerbs.
@@ -187,6 +189,8 @@ func _init() -> void:
 	embankment_width = 28.0
 	embankment_most = 34.0
 	upland_rise = 0.0
+	# The park's eight real overpasses are built in build_landmarks() instead.
+	shared_footbridges = false
 
 # The park lies just below the road, following its heights. At the lake the ground slopes through
 # the water's level at the mapped shore, so the waterline follows the outline rather than the grid,
@@ -313,7 +317,17 @@ func on_land(location: Vector3) -> bool:
 
 func tree_allowed(location: Vector3) -> bool:
 	var at := flat(location)
-	return on_land(location) and not in_building(at,4.0) and not on_seats(at) and not Dressing.in_crowd(crowd_ground,at)
+	return on_land(location) and not in_building(at,4.0) and not on_seats(at) and not Dressing.in_crowd(crowd_ground,at) \
+		and not in_gravel(at)
+
+# Whether a ground point lies on the gravel the official map draws (Map.GRAVEL).
+func in_gravel(at: Vector2) -> bool:
+	return gravel_outlines.any(func(outline: PackedVector2Array) -> bool: return Geometry2D.is_point_in_polygon(at,outline))
+
+# trackside.gd puts standing spectators at braking corners. The official map marks no spectator
+# ground at the barriers outside its viewing mounds and platforms (build_dressing()).
+func spectators_allowed(_bend: Vector2, _side: float) -> bool:
+	return false
 
 # Concrete walls stand where the tyre walls would on a permanent circuit.
 func build_barriers() -> void:
@@ -338,7 +352,7 @@ func build_scenery() -> void:
 	# the Melbourne CBD skyline beyond the north end of the lake.
 	build_landmarks()
 	build_cbd_skyline()
-	# Fans on the mapped general admission ground and on the way into the bends.
+	# Fans on the mapped viewing mounds and wheelchair platforms.
 	build_dressing()
 	# Belts of the park's elms, river red gums, cypresses and palms close behind the walls and
 	# farther out, so trees stand over the walls' catch fences all round the lap.
@@ -365,17 +379,13 @@ func build_landmarks() -> void:
 		scenery.add_box(Vector3(10.2,3.4,10.2),Transform3D(tb,tf+Vector3.UP*16.2),paint,shade,false,Color("#314658"))
 		scenery.add_box(Vector3(10.8,0.65,10.8),Transform3D(tb,tf+Vector3.UP*18.2),paint,shade,false,STAND_BLUE)
 		scenery.add_box(Vector3(8.0,0.75,8.0),Transform3D(tb,tf+Vector3.UP*11.0),paint,flat_shade,false,STAND_GOLD)
-	# Lakeside pedestrian overpasses / sponsor bridges (approaching T1, Lakeside Drive, before T13).
-	# The first is the visitor map's OP1, 136 m after the timing line, which also spans the pit exit.
-	var bridge_sites := [
-		[LINE+136.0,STAND_BLUE,STAND_GOLD],
-		[bends[7].y+260.0,Color("#243952"),Color("#e6e4de")],
-		[(bends[11].y+bends[12].x)*0.5,STAND_BLUE,Color("#cc2f28")]
-	]
-	for site: Array in bridge_sites:
-		var bs: float = site[0]
-		var span_c: Color = site[1]
-		var stripe_c: Color = site[2]
+	# The visitor map's pedestrian overpasses OP1 to OP8 (Map.OVERPASSES); OP1 also spans the pit
+	# exit.
+	var schemes := [[STAND_BLUE,STAND_GOLD],[Color("#243952"),Color("#e6e4de")],[STAND_BLUE,Color("#cc2f28")]]
+	for k in Map.OVERPASSES.size():
+		var bs: float = LINE+Map.OVERPASSES[k]
+		var span_c: Color = schemes[k%schemes.size()][0]
+		var stripe_c: Color = schemes[k%schemes.size()][1]
 		var mid := road(bs)
 		var right := across(bs)
 		var along := direction(bs)
@@ -446,9 +456,10 @@ func build_cbd_skyline() -> void:
 		scenery.add_box(Vector3(w,ht,d),Transform3D(basis,pos),paint,flat_shade,false,shades[i%shades.size()])
 
 # The grandstands on the official map (Map.STANDS), each a bank of seats about ROW_DEPTH metres
-# deep for each row, all in two shared surfaces: open stands with blue fascias and the covered
-# Fangio stand with a gold one. A stand is made shallower where another part of the lap or the
-# lake's shore comes close behind it, and leaves a gap where its front would.
+# deep for each row, all in two shared surfaces: stands with blue fascias, some with a roof over
+# their back rows, and the roofed Fangio stand with a gold one. A stand is made shallower where
+# another part of the lap or the lake's shore comes close behind it, and leaves a gap where its
+# front would.
 const Tribune := preload("res://src/tracks/covered_tribune.gd")
 const Terraces := preload("res://src/tracks/terrace_batch.gd")
 const ROW_DEPTH := 0.8
@@ -462,8 +473,11 @@ func build_stands() -> void:
 		var to: float = stand[2]
 		var side: float = stand[3]
 		var front: float = stand[4]
+		var roof: float = stand[6]
+		var batch: Terraces = covered if roof>=1.0 else open
+		batch.roof_reach = roof
 		for run: Array in stand_runs(from,to,side,front,stand[5]*ROW_DEPTH):
-			(covered if stand[6] else open).bank(run,stand[6])
+			batch.bank(run,roof>0.0)
 		crowd_spots.append(forest_floor(road(LINE+(from+to)*0.5,side*(front+8.0)))+Vector3.UP*4.0)
 	if not open.bays.is_empty(): open.finish("Stands")
 	if not covered.bays.is_empty(): covered.finish("Fangio")
@@ -520,38 +534,100 @@ func stand_runs(from: float, to: float, side: float, front: float, depth: float)
 	if run.size()>1: runs.append(run)
 	return runs
 
-# Race-weekend dressing (dressing.gd): fans on the general admission lawns and viewing mounds the
-# official map marks (Map.GENERAL_ADMISSION), and crowds on the way into every bend. The concrete
-# walls and their fences already line the road, so no walls with boards are added. All of it keeps
-# off the stands, the lake and back from its shore.
+# Race-weekend dressing (dressing.gd): fans on the viewing mounds the official map marks
+# (Map.GENERAL_ADMISSION) and on its wheelchair platforms (Map.PLATFORMS). The map marks no other
+# spectator ground at the barriers, so no crowd lines the bends. The concrete walls and their
+# fences already line the road, so no walls with boards are added. All of it keeps off the stands
+# and the lake.
 const Dressing := preload("res://src/tracks/dressing.gd")
 const STAND_BLUE := Color("#1f4e9c")
 const STAND_GOLD := Color("#e0a526")
 var crowd_ground: Array = []
 const SHORE_GAP := 12.0
+# Fans on the lakeside mounds stand this close to the water.
+const CROWD_SHORE_GAP := 2.0
 func build_dressing() -> void:
 	gather_boxes(self)
 	var dressing := Dressing.new(self)
 	dressing.mark_taken()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1996
-	# Each lawn in pieces of up to 160 m, so that its crowd is heard all along it.
+	# Each mound in pieces of up to 160 m, so that its crowd is heard all along it.
 	for area: Array in Map.GENERAL_ADMISSION:
 		var s: float = area[0]
 		while s<area[1]:
 			var to := minf(s+160.0,area[1])
-			var slope := dressing.hillside_crowd(LINE+s,LINE+to,area[2],rng,park_open,area[3])
-			if not slope.is_empty(): crowd_ground.append(slope)
+			var slope := dressing.hillside_crowd(LINE+s,LINE+to,area[2],rng,crowd_open,area[4]-BARRIER,2,Dressing.SHIRTS,area[3]-BARRIER)
+			if not slope.is_empty():
+				crowd_ground.append(slope)
+				# Trackside boards, posts and service roads (trackside.gd) keep off the crowd.
+				for patch: Rect2 in slope[1]: taken_ground.append(patch)
 			s = to
-		keep_clear(area[0],area[1],area[2],WALL+2.0,BARRIER+area[3]+2.0)
+		keep_clear(area[0],area[1],area[2],area[3]-2.0,area[4]+2.0)
 	# The left of the main straight, from Schumacher to Piastri, gangways between the stands too.
-	keep_clear(4650.0,5282.0,-1.0,WALL+2.0,48.0)
-	# Crowds along both sides on the way into every bend.
-	for i in range(bends.size()):
-		var from := bends[i].x-150.0
-		if i>0: from = maxf(bends[i-1].y+20.0,from)
-		for side: float in [-1.0,1.0]:
-			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,park_open)
+	keep_clear(4662.0,5303.0,-1.0,WALL+2.0,48.0)
+	for platform: Array in Map.PLATFORMS: build_platform(dressing,platform,rng)
+
+# A wheelchair viewing platform (Map.PLATFORMS): a deck a metre above the ground, railed at the
+# front, with a ramp down from its back at the far end and a roof where the map says so, and
+# wheelchair users along the rail with companions standing behind.
+const PLATFORM_PIECE := 8.0
+func build_platform(dressing: Dressing, platform: Array, rng: RandomNumberGenerator) -> void:
+	var from: float = platform[0]
+	var to: float = platform[1]
+	var side: float = platform[2]
+	var front: float = platform[3]
+	var depth: float = platform[4]
+	var roofed: bool = platform[5]
+	var count := maxi(1,ceili((to-from)/PLATFORM_PIECE))
+	var deck := -INF
+	for i in count+1:
+		var s := LINE+lerpf(from,to,float(i)/count)
+		for lane: float in [front,front+depth]: deck = maxf(deck,forest_floor(road(s,side*lane)).y)
+	deck += 1.0
+	var concrete := Color("#b9bdc0")
+	var steel := Color("#9aa1a6")
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var bounds := Rect2(flat(road(LINE+from,side*front)),Vector2.ZERO)
+	for i in count:
+		var s := LINE+lerpf(from,to,(i+0.5)/count)
+		var length := (to-from)/count+0.2
+		var outward := across(s)*side
+		var basis := Basis(outward,Vector3.UP,outward.cross(Vector3.UP))
+		var middle := road(s,side*(front+depth*0.5))
+		var low := minf(forest_floor(road(s,side*front)).y,forest_floor(road(s,side*(front+depth))).y)-0.5
+		scenery.add_box(Vector3(depth,deck-low,length),Transform3D(basis,Vector3(middle.x,(deck+low)*0.5,middle.z)),dressing.paint,shade,true,concrete)
+		var top := Transform3D(basis,Vector3(middle.x,deck,middle.z))
+		dressing.put(top,Vector3(-depth*0.5+0.1,0.55,0),Vector3(0.08,1.1,length),steel)
+		if roofed:
+			dressing.put(top,Vector3(0,3.2,0),Vector3(depth+1.0,0.3,length),Color("#d6dce0"))
+			dressing.put(top,Vector3(depth*0.5-0.3,1.6,length*0.5-0.2),Vector3(0.25,3.2,0.25),steel)
+		# Along the rail, wheelchair users; behind them, companions standing.
+		var k := 0.0
+		while k<length-1.0:
+			var along := -length*0.5+0.8+k
+			if rng.randf()<0.75:
+				dressing.put(top,Vector3(-depth*0.5+1.1,0.3,along),Vector3(0.7,0.6,0.65),Color("#2b2f36"))
+				scenery.add(dressing.person,top*Transform3D(Basis(Vector3.UP,PI*0.5).scaled(Vector3(1,0.72,1)),Vector3(-depth*0.5+1.15,0.35,along)),
+					dressing.people,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,Dressing.SHIRTS[rng.randi_range(0,Dressing.SHIRTS.size()-1)],0.0,-1.0,true)
+			if rng.randf()<0.5:
+				scenery.add(dressing.person,top*Transform3D(Basis(Vector3.UP,PI*0.5+rng.randf_range(-0.3,0.3)),Vector3(-depth*0.5+2.4,0.0,along)),
+					dressing.people,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,Dressing.SHIRTS[rng.randi_range(0,Dressing.SHIRTS.size()-1)],0.0,-1.0,true)
+			k += 1.6
+		for lane: float in [front,front+depth]:
+			for end: float in [-0.5,0.5]: bounds = bounds.expand(flat(road(s+length*end,side*lane)))
+	# The ramp: 1.6 m wide, down from the back of the deck at the far end at about 1 in 12.
+	var at := LINE+to-1.2
+	var away := across(at)*side
+	var rise := maxf(deck-forest_floor(road(at,side*(front+depth+6.0))).y,0.3)
+	var run := rise*12.0
+	var ramp_basis := Basis(away.cross(Vector3.UP),Vector3.UP,-away)*Basis(Vector3.RIGHT,-atan2(rise,run))
+	var foot := road(at,side*(front+depth))+away*run*0.5
+	scenery.add_box(Vector3(1.6,0.3,run),Transform3D(ramp_basis,Vector3(foot.x,deck-rise*0.5-0.15,foot.z)),dressing.paint,shade,false,concrete)
+	taken_ground.append(bounds.grow(2.0))
+	keep_clear(from-2.0,to+2.0,side,front-2.0,front+depth+run+2.0)
+	var centre := road(LINE+(from+to)*0.5,side*(front+depth*0.5))
+	crowd_spots.append(Vector3(centre.x,deck+1.5,centre.z))
 
 # Whether a ground point is parkland well back from the lake's shore and its islands' shores, and
 # clear of mapped buildings. The shore's edges are filed once by the SHORE_CELL square of ground
@@ -559,6 +635,13 @@ func build_dressing() -> void:
 const SHORE_CELL := 32.0
 var shore_cells := {}
 func park_open(location: Vector3) -> bool:
+	return open_ground(location,SHORE_GAP)
+
+# The same for the mounds' fans, who stand up to CROWD_SHORE_GAP from the water, off the gravel.
+func crowd_open(location: Vector3) -> bool:
+	return open_ground(location,CROWD_SHORE_GAP) and not in_gravel(flat(location))
+
+func open_ground(location: Vector3, gap: float) -> bool:
 	var at := Vector2(location.x,location.z)
 	if in_lake(at) or in_building(at,6.0): return false
 	if shore_cells.is_empty():
@@ -573,7 +656,7 @@ func park_open(location: Vector3) -> bool:
 						if not shore_cells.has(Vector2i(x,z)): shore_cells[Vector2i(x,z)] = []
 						shore_cells[Vector2i(x,z)].append([a,b])
 	for edge: Array in shore_cells.get(Vector2i((at/SHORE_CELL).floor()),[]):
-		if at.distance_to(Geometry2D.get_closest_point_to_segment(at,edge[0],edge[1]))<SHORE_GAP: return false
+		if at.distance_to(Geometry2D.get_closest_point_to_segment(at,edge[0],edge[1]))<gap: return false
 	return true
 
 # The lake, a little below the park, with its islands left as land. The surface is cut into squares

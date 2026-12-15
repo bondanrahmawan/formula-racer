@@ -65,7 +65,6 @@ var camera_direction := Vector3.FORWARD
 var frozen_result := 0
 var effects := Effects.new()
 var sun := DirectionalLight3D.new()
-var shadow_pads: Array[MeshInstance3D] = []
 # Controller vibration in use: weak (high-frequency) and strong (low-frequency) motor, 0 to 1.
 var rumble := Vector2.ZERO
 var rumble_sent := Vector2.ZERO
@@ -584,14 +583,6 @@ func configure_grid() -> void:
 		car_pool.append(car)
 		if car_pool.size()>1: name_tags.append(new_tag(car))
 		else: own_tag = new_tag(car)
-		var shadow := MeshInstance3D.new()
-		var pad := PlaneMesh.new()
-		pad.size = Vector2(1.95,4.24)
-		pad.material = track.material(Color("#313239"))
-		shadow.mesh = pad
-		car.add_child(shadow)
-		shadow.position.y = 0.09
-		shadow_pads.append(shadow)
 	cars.clear()
 	for i in range(car_pool.size()):
 		var car := car_pool[i]
@@ -606,7 +597,6 @@ func configure_grid() -> void:
 		car.set_team(teams[i])
 		car.engine_gain = float(profile.options.engine)
 		car.effects_gain = float(profile.options.effects)
-		shadow_pads[i].visible = not sun.shadow_enabled
 		if i>0:
 			name_tags[i-1].text = Teams.NAMES[teams[i]].to_upper()
 			car.hide()
@@ -1041,9 +1031,8 @@ func apply_options() -> void:
 	get_viewport().msaa_3d = Viewport.MSAA_4X if detail>=ULTRA else (Viewport.MSAA_2X if detail>=2 else Viewport.MSAA_DISABLED)
 	apply_grade()
 	apply_ultra(detail>=ULTRA)
-	# Standard and High graphics cast real shadows on dry days; Low, night and wet keep a contact pad under each car.
+	# Standard and High graphics cast real shadows on dry days; Low, night and wet cast none.
 	sun.shadow_enabled = sun_shadows()
-	for pad in shadow_pads: pad.visible = not sun.shadow_enabled
 	# Low graphics leaves out the extra scenery: most of the trees, the crowds, the paddock and the
 	# far part of a town.
 	if is_instance_valid(track):
@@ -1348,7 +1337,6 @@ func show_showroom() -> void:
 	sun.show()
 	camera.environment = null
 	camera.near = 0.05
-	shadow_pads[0].visible = not sun.shadow_enabled
 	for i in range(1,cars.size()): cars[i].visible = false
 	for tag in name_tags: tag.visible = false
 	if own_tag!=null: own_tag.visible = false
@@ -1372,7 +1360,6 @@ func showroom_frame() -> void:
 		bay.visible = in_bay
 		sun.visible = not in_bay
 		camera.environment = bay.lighting if in_bay else null
-		shadow_pads[0].visible = not in_bay and not sun.shadow_enabled
 		if in_bay:
 			cars[0].place(bay.position,Vector3.BACK,0,0)
 		else:
@@ -1476,7 +1463,6 @@ func start_session(kind: String) -> void:
 	bay.hide()
 	sun.show()
 	camera.environment = null
-	shadow_pads[0].visible = not sun.shadow_enabled
 	reset_trackside()
 	# The car is chosen before the grid is built: the plans, aero zones and fuel follow it.
 	hybrid_cars = hybrid_forced or bool(online_setup.get("hybrid",profile.options.hybrid))
@@ -2292,8 +2278,6 @@ func apply_sky() -> void:
 		air.set_shader_parameter("city_tint",track.city_tint)
 		air.set_shader_parameter("sea_tint",track.sea_tint)
 	sun.shadow_enabled = sun_shadows()
-	for pad in shadow_pads:
-		if not bay.visible: pad.visible = not sun.shadow_enabled
 
 func apply_weather_light() -> void:
 	var blend := smoothstep(0.0,1.0,sky_wetness)

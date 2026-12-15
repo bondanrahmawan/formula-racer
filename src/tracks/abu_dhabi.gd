@@ -75,6 +75,16 @@ const W_HOTEL := 6
 const FERRARI_FUNNEL := Vector2(-1480.0,-381.0)
 # The ground reaches out to this point, in plan metres, to take in Ferrari World.
 const FAR_CORNER := Vector2(-1900.0,-830.0)
+const Dressing := preload("res://src/tracks/dressing.gd")
+# Mapped buildings standing where the official 2026 spectator map has seats: Yas Central on the run
+# from Turn 4 to Turn 5, the West Pavilion outside Turn 8 and The House between the Marina and
+# South Grandstands. Each is named by the first corner of its outline in Map.FOOTPRINTS; the
+# circuit builds stands in their place (build_scenery()).
+const SEATED_FOOTPRINTS := [Vector2(-651,-210),Vector2(215,349),Vector2(679,-3)]
+# The irrigated lawn of Abu Dhabi Hill, as a factor on the sand's colour (grass_color).
+const LAWN_TINT := Color(0.32,0.72,0.31)
+# Town blocks keep this many metres off the hill.
+const HILL_MARGIN := 20.0
 
 func build_layout() -> void:
 	# True north on the game plane, from the map's own longitude and latitude.
@@ -115,6 +125,37 @@ func build_layout() -> void:
 		for k in range(0,flat_points.size(),2): ring.append(Vector2(flat_points[k],flat_points[k+1])*plan_scale)
 		water_rings.append(ring)
 	index_shore()
+	for k in range(0,Map.HILL.size(),2): hill_ring.append(Vector2(Map.HILL[k],Map.HILL[k+1])*plan_scale)
+	hill_box = Rect2(hill_ring[0],Vector2.ZERO)
+	for point in hill_ring: hill_box = hill_box.expand(point)
+	hill_zone = Geometry2D.offset_polygon(hill_ring,HILL_MARGIN)[0]
+
+# Abu Dhabi Hill (Map.HILL), its bounding box, and its outline widened by HILL_MARGIN.
+var hill_ring := PackedVector2Array()
+var hill_box := Rect2()
+var hill_zone := PackedVector2Array()
+# The ground the hill's spectators stand on (dressing.gd hillside_crowd()), kept free of trees.
+var crowd_ground: Array = []
+
+func on_hill(at: Vector2) -> bool:
+	return hill_box.has_point(at) and Geometry2D.is_point_in_polygon(at,hill_ring)
+
+func near_hill(at: Vector2) -> bool:
+	return hill_box.grow(HILL_MARGIN).has_point(at) and Geometry2D.is_point_in_polygon(at,hill_zone)
+
+func on_hill_ground(location: Vector3) -> bool:
+	return on_hill(flat(location))
+
+# The hill's lawn, green on the sand; every other chunk keeps its plain vertex format.
+func hill_colours(vertices: PackedVector3Array, _normals: PackedVector3Array) -> PackedColorArray:
+	var colours := PackedColorArray()
+	for i in vertices.size():
+		if not on_hill(flat(vertices[i])): continue
+		if colours.is_empty():
+			colours.resize(vertices.size())
+			colours.fill(Color.WHITE)
+		colours[i] = LAWN_TINT
+	return colours
 
 func _init() -> void:
 	# Warm UAE desert sand, paving and landscaped lawns between the circuit's buildings.
@@ -261,7 +302,7 @@ func tree_excluded(s: float,side: float) -> bool:
 
 func tree_allowed(location: Vector3) -> bool:
 	var at := flat(location)
-	return not in_water(at) and shore_distance(at)>4.0 and not in_building(at,4.0)
+	return not in_water(at) and shore_distance(at)>4.0 and not in_building(at,4.0) and not on_hill(at) and not Dressing.in_crowd(crowd_ground,at)
 
 func on_dry_ground(location: Vector3) -> bool:
 	return not in_water(flat(location))
@@ -273,7 +314,7 @@ func town_allowed(location: Vector3) -> bool:
 	var at := flat(location)
 	if at.x<-1100.0*plan_scale or at.x>1050.0*plan_scale or at.y<-500.0*plan_scale or at.y>600.0*plan_scale:
 		return false
-	return not in_water(at) and shore_distance(at)>30.0 and not in_building(at,8.0)
+	return not in_water(at) and shore_distance(at)>30.0 and not in_building(at,8.0) and not near_hill(at)
 
 func build_scenery() -> void:
 	build_start_bridge("A B U   D H A B I")
@@ -281,24 +322,46 @@ func build_scenery() -> void:
 	build_water()
 	build_pontoons()
 	build_yachts()
-	build_buildings(Map.FOOTPRINTS,FACADES)
+	build_buildings(unseated_footprints(),FACADES)
 	build_w_hotel()
 	build_ferrari_world()
 	build_landmarks()
 	taken_ground.append_array(building_rects)
 	# Pit garages on the right of the start straight and the main grandstand on the left.
 	build_pit_garages(Color("#7a5c2e"))
-	stands(LINE-150,LINE+200,-1.0,24.0,6,Color("#e8e4da"))
+	# The Main Grandstand runs from before the line to the braking zone for Turn 1, 147 m before
+	# and 233 m after it on OpenStreetMap.
+	stands(LINE-140,LINE+220,-1.0,24.0,6,Color("#e8e4da"))
 	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
-	# The North Grandstand round the outside of the Turn 5 hairpin, the West Grandstand before
-	# Turn 6, the Marina Grandstand before Turn 9 and the South Grandstand on its far side, where
-	# OpenStreetMap puts them.
-	stands(bends[4].x-100,bends[4].y+20,outside_of(bends[4]),30.0,7,Color("#e8e4da"))
+	# On the right from Turn 4 to the end of the lap, where OpenStreetMap and the official 2026
+	# spectator map put them: Yas Central before the Turn 5 hairpin, the North Grandstand round
+	# its outside, the temporary North Straight stand after its exit, the temporary West Straight
+	# stand before Turn 6, the West Grandstand from Turn 6 to the entry of Turn 8, the West
+	# Pavilion outside Turn 8, the Marina Grandstand before Turn 9, The House, and the South
+	# Grandstand on the approach to Turn 9. The map is a drawing, so the ends of Yas Central, the
+	# two temporary stands, the West Pavilion and The House are estimates, good to about 40 m.
+	stands(LINE+1015,LINE+1135,1.0,28.0,9,Color("#e8e4da"))
+	north_grandstand(Color("#e8e4da"))
 	crowd_spots.append(road((bends[4].x+bends[4].y)*0.5,outside_of(bends[4])*36)+Vector3.UP*3.0)
+	stands(LINE+1519,LINE+1731,1.0,30.0,6,Color("#e8e4da"))
+	stands(LINE+2194,LINE+2316,1.0,24.0,6,Color("#e8e4da"))
 	stands(LINE+2370,LINE+2690,1.0,30.0,5,Color("#e8e4da"))
+	stands(LINE+2715,LINE+2745,1.0,30.0,5,Color("#e8e4da"))
 	stands(LINE+2905,LINE+3165,1.0,36.0,5,Color("#e8e4da"))
-	stands(LINE+3365,LINE+3500,1.0,36.0,5,Color("#e8e4da"))
+	stands(LINE+3285,LINE+3345,1.0,30.0,6,Color("#e8e4da"))
+	stands(LINE+3365,LINE+3545,1.0,36.0,5,Color("#e8e4da"))
 	crowd_spots.append(road(LINE+3000,40)+Vector3.UP*3.0)
+	# Spectators on the grass of Abu Dhabi Hill (Map.HILL), on the outside of Turn 3 and beside
+	# the long straight where the hill comes back to it.
+	var dressing := Dressing.new(self)
+	dressing.mark_taken()
+	var crowd_rng := RandomNumberGenerator.new()
+	crowd_rng.seed = 2021
+	for span: Vector2 in [Vector2(611,825),Vector2(1855,1981)]:
+		var slope := dressing.hillside_crowd(LINE+span.x,LINE+span.y,-1.0,crowd_rng,on_hill_ground,46.0)
+		if slope.is_empty(): continue
+		crowd_ground.append(slope)
+		for patch: Rect2 in slope[1]: taken_ground.append(patch)
 	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
 	# Sparse Yas Island blocks filling gaps between mapped buildings, plus the Al Raha Beach and
 	# Abu Dhabi skyline across the water.
@@ -323,7 +386,8 @@ func build_landmarks() -> void:
 	var glow_warm := night_material(Color("#f4ead4"),Color("#ffd990"))
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var no_shade := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# Shams Tower / Sun Tower rising above its real OSM circular footprint outside Turn 1.
+	# The circuit's tower outside Turn 1, which the official spectator map calls Shams Tower and
+	# OpenStreetMap the Control Tower (way 1473728616), on its circular footprint.
 	var shams_base := forest_floor(plan_point(Vector2(-2.0,-353.0)))
 	var cyl := CylinderMesh.new()
 	cyl.radial_segments = 16
@@ -348,15 +412,6 @@ func build_landmarks() -> void:
 	for ring_y: float in [29.0,49.0,57.5]:
 		var rr := 14.8 if ring_y<35.0 else (11.2 if ring_y<52.0 else 9.8)
 		scenery.add(cyl,Transform3D(Basis.from_scale(Vector3(rr,0.75,rr)),shams_base+Vector3.UP*ring_y),glow_blue,no_shade)
-	# Illuminated Race Control tower beside the start/finish pit exit.
-	var ts := bends[0].x-42.0
-	var tf := forest_floor(road(ts,28.0))
-	if clear_of_road(tf,22.0) and not in_water(flat(tf)):
-		var tb := Basis(Vector3.UP,atan2(-direction(ts).x,-direction(ts).z))
-		scenery.add_box(Vector3(7.4,15.0,7.4),Transform3D(tb,tf+Vector3.UP*7.5),paint,shade,true,Color("#eceae2"))
-		scenery.add_box(Vector3(10.0,3.6,10.0),Transform3D(tb,tf+Vector3.UP*16.2),paint,shade,false,Color("#334a5c"))
-		scenery.add_box(Vector3(10.6,0.7,10.6),Transform3D(tb,tf+Vector3.UP*18.4),glow_blue,no_shade)
-		scenery.add_box(Vector3(7.8,0.6,7.8),Transform3D(tb,tf+Vector3.UP*11.0),glow_warm,no_shade)
 	# Overhead illuminated twilight/night sponsor bridges across the long back straight,
 	# Turn 8-9 approach, and start/finish approach.
 	var bridges := [
@@ -384,6 +439,48 @@ func build_landmarks() -> void:
 		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
 		for face: float in [-1.34,1.34]:
 			scenery.add_box(Vector3(span_len-2.0,0.55,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),strip_mat,no_shade)
+
+# The mapped buildings, less those standing where the circuit builds stands (SEATED_FOOTPRINTS).
+func unseated_footprints() -> Array:
+	var kept := []
+	for item: Array in Map.FOOTPRINTS:
+		var outline: Array = item[3]
+		if Vector2(outline[0],outline[1]) not in SEATED_FOOTPRINTS: kept.append(item)
+	return kept
+
+# trackside.gd puts standing spectators at braking corners, on the inside where the outside has no
+# room. The official map has none at the barriers: everyone sits in a stand, on Abu Dhabi Hill or
+# in hospitality, and the ground inside Turns 2 and 9, where they went, has no public access.
+func spectators_allowed(_bend: Vector2, _side: float) -> bool:
+	return false
+
+# The North Grandstand round the outside of the Turn 5 hairpin, 27 m high on OpenStreetMap: twelve
+# rows of seats every 30 m, each under a high roof held from a back wall of hospitality boxes.
+const NORTH_ROWS := 12
+const NORTH_LANE := 30.0
+const NORTH_HEIGHT := 27.0
+func north_grandstand(accent: Color) -> void:
+	var side := outside_of(bends[4])
+	var paint := material(Color.WHITE)
+	var glass := night_material(Color("#46525c"),Color("#ffd990"))
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var depth := NORTH_ROWS*1.45
+	var s := bends[4].x-100.0
+	while s<=bends[4].y+20.0:
+		var spot := road(s,side*(NORTH_LANE+6.0))
+		var before := taken_ground.size()
+		if not (in_building(flat(spot),6.0) or in_water(flat(spot)) or in_pits(spot,12.0)):
+			grandstand(s,side*NORTH_LANE,27.5,NORTH_ROWS,accent)
+		if taken_ground.size()>before:
+			var outward := across(s)*side
+			var basis := Basis(outward,Vector3.UP,outward.cross(Vector3.UP))
+			var front := road(s,side*NORTH_LANE)
+			scenery.add_box(Vector3(4.0,NORTH_HEIGHT,27.5),Transform3D(basis,front+outward*(depth+2.0)+Vector3.UP*NORTH_HEIGHT*0.5),
+				paint,shade,true,Color("#d9d5cc"))
+			scenery.add_box(Vector3(0.12,10.0,27.0),Transform3D(basis,front+outward*(depth-0.06)+Vector3.UP*18.0),glass,shade)
+			scenery.add_box(Vector3(depth+7.0,1.0,27.5),Transform3D(basis,front+outward*(depth*0.5+1.5)+Vector3.UP*(NORTH_HEIGHT-0.5)),
+				paint,shade,false,Color("#eceae2"))
+		s += 30.0
 
 # Covered grandstands every 30 m from station from to station to, on a side (-1 left, 1 right),
 # lane metres from the centreline, where the road, the pits, the buildings and the water leave
