@@ -25,6 +25,10 @@ var paint: StandardMaterial3D
 var people: ShaderMaterial
 var flags: ShaderMaterial
 var person: ArrayMesh
+# The size in metres of the ground squares that put() and build_tent() draw their pieces with
+# (scenery_batch.gd): a circuit may widen it for pieces spread thin, to need fewer batches.
+const SceneryBatch := preload("res://src/tracks/scenery_batch.gd")
+var cell := SceneryBatch.CELL
 # Footprints already taken, kept in BUCKET-metre squares, each listing the footprints that
 # reach into it.
 const BUCKET := 64.0
@@ -74,7 +78,7 @@ func build() -> void:
 	track.build_catch_fence(fence_runs,3.4)
 	build_paddock()
 	build_car_park()
-	build_footbridges()
+	if track.shared_footbridges: build_footbridges()
 	build_service_roads()
 
 # Footprints of the scenery already built, so nothing new stands on it.
@@ -140,7 +144,7 @@ func claim(place: Transform3D, half: Vector2) -> void:
 	mark(Rect2(place.origin.x-reach,place.origin.z-depth,reach*2.0,depth*2.0))
 
 func put(place: Transform3D, at: Vector3, size: Vector3, tint: Color, grounded := false, extra := false) -> void:
-	track.scenery.add_box(size,place*Transform3D(Basis.IDENTITY,at),paint,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,grounded,tint,extra)
+	track.scenery.add_box(size,place*Transform3D(Basis.IDENTITY,at),paint,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,grounded,tint,extra,cell)
 
 func build_marshal_posts() -> void:
 	var count := floori(track.length_m/MARSHAL_SPACING)
@@ -210,6 +214,7 @@ func build_camera_tower(bend: Vector2, outside: float) -> void:
 # Spectators on the ground behind the tyre wall at a braking corner, with flags on poles and a
 # tent or two behind them. Returns whether there was room on this side.
 func build_spectators(bend: Vector2, side: float) -> bool:
+	if not track.spectators_allowed(bend,side): return false
 	var from := bend.x-70.0
 	var to := bend.x+30.0
 	var near: float = track.BARRIER+5.0
@@ -258,7 +263,7 @@ func build_tent(place: Transform3D, stripe: Color) -> void:
 	for x: float in [-1.0,1.0]:
 		var slope := Basis(Vector3.BACK,-x*0.42)
 		track.scenery.add_box(Vector3(3.2,0.12,7.4),place*Transform3D(slope,Vector3(x*1.42,3.08,0)),track.night_material(Color("#f6f3ea"),Color("#ffd9a0")),
-			GeometryInstance3D.SHADOW_CASTING_SETTING_ON,false,Color.WHITE,true)
+			GeometryInstance3D.SHADOW_CASTING_SETTING_ON,false,Color.WHITE,true,cell)
 
 # Team trucks and motorhomes in rows behind the garages.
 func build_paddock() -> void:

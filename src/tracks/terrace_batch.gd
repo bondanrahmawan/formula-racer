@@ -12,6 +12,9 @@ var bays: Array[Rect2] = []
 # stand's depth.
 var roof_tint := Tribune.LIGHT
 var roof_reach := 1.04
+# A tall stand seen from behind gets floor slabs, concourse openings at ground level, piers
+# between bays, a stair ramp in every other bay and a roof edge, in the same surface.
+var back_detail := false
 
 func _init(course, atlas: Material, trim: Color) -> void:
 	track = course
@@ -27,6 +30,7 @@ func bank(sections: Array, covered := false, rise := 0.50, gallery := false) -> 
 		var front: Vector3 = track.forest_floor(track.plan_point(Vector2(p[0],p[1])))
 		var rear: Vector3 = track.forest_floor(track.plan_point(Vector2(p[2],p[3])))
 		var foot := minf(front.y,rear.y)-4.0
+		var ground := rear.y
 		var span := (rear-front).slide(UP)
 		front.y += 1.7
 		rear.y = maxf(rear.y+1.5,front.y+span.length()*rise)
@@ -54,13 +58,63 @@ func bank(sections: Array, covered := false, rise := 0.50, gallery := false) -> 
 				Tribune.panel(surface,last[0],front,rear,last[1],Color.WHITE,u,v)
 			Tribune.panel(surface,last[2],a,front,last[0],fascia)
 			Tribune.panel(surface,last[1],rear,b,last[3],Tribune.CONCRETE)
+			if back_detail:
+				back_face(last[1],rear,last[6].y,ground,last[7],span.normalized(),i,covered)
 			if covered:
 				Tribune.panel(surface,last[1],rear,roof,last[4],Tribune.GLASS)
 				Tribune.panel(surface,last[4],roof,lip,last[5],roof_tint)
 				Tribune.panel(surface,last[5],lip,lip-UP*0.8,last[5]-UP*0.8,fascia)
 				Tribune.panel(surface,roof,lip,lip-UP*0.8,roof-UP*0.5,Tribune.CONCRETE)
 			u = v
-		last = [front,rear,a,b,roof,lip]
+		last = [front,rear,a,b,roof,lip,Vector3.UP*ground,span.normalized()]
+		if back_detail and i==0:
+			# The pier at the first end of the stand.
+			pier(rear,ground,span.normalized())
+
+const SLAB := Color("#b9bdc0")
+const STAIR := Color("#9ca2a7")
+
+# The back wall of one bay, from the top edge at left to the top edge at right. ground_* are
+# the ground heights and out_* the outward directions at each end.
+func back_face(left: Vector3, right: Vector3, ground_l: float, ground_r: float,
+		out_l: Vector3, out_r: Vector3, index: int, covered: bool) -> void:
+	var at := func(t: float, height: float, off: float) -> Vector3:
+		var p := left.lerp(right,t)
+		p.y = lerpf(ground_l,ground_r,t)+height
+		return p+out_l.lerp(out_r,t).normalized()*off
+	var tall := minf(left.y-ground_l,right.y-ground_r)
+	# Floor slabs every 6 m up the wall.
+	var level := 6.0
+	while level<tall-2.0:
+		Tribune.panel(surface,at.call(0.0,level,0.12),at.call(1.0,level,0.12),
+			at.call(1.0,level+0.6,0.12),at.call(0.0,level+0.6,0.12),SLAB)
+		level += 6.0
+	# Concourse openings at ground level, about 6 m apart.
+	var width := Vector2(right.x-left.x,right.z-left.z).length()
+	var count := maxi(1,roundi(width/6.0))
+	for k in count:
+		var t0 := (k+0.18)/count
+		var t1 := (k+0.82)/count
+		Tribune.panel(surface,at.call(t0,0.0,0.15),at.call(t1,0.0,0.15),
+			at.call(t1,3.2,0.15),at.call(t0,3.2,0.15),Tribune.GLASS)
+	# A stair ramp climbing the bay from the concourse to the second slab.
+	if index%2==1 and tall>14.0:
+		var rise := minf(12.0,tall-4.0)
+		Tribune.panel(surface,at.call(0.08,3.6,0.5),at.call(0.92,3.6+rise,0.5),
+			at.call(0.92,5.0+rise,0.5),at.call(0.08,5.0,0.5),STAIR)
+	pier(right,ground_r,out_r)
+	# The roof edge: a coloured band over the glazed top of a covered stand, a coping otherwise.
+	var lift := UP*(3.2 if covered else 0.0)
+	var l := left+lift+out_l*0.35
+	var r := right+lift+out_r*0.35
+	Tribune.panel(surface,l-UP,r-UP,r+UP*0.3,l+UP*0.3,roof_tint if covered else SLAB)
+
+# A pier 1.2 m wide from the ground to the top of the back wall.
+func pier(top: Vector3, ground: float, out: Vector3) -> void:
+	var side := out.cross(UP).normalized()*0.6
+	var face := top+out*0.25
+	var low := Vector3(face.x,ground,face.z)
+	Tribune.panel(surface,low-side,low+side,face+side,face-side,SLAB)
 
 func finish(label: String) -> void:
 	var node := MeshInstance3D.new()

@@ -79,6 +79,10 @@ const FLYER_AT := Vector2(-139.3,272.1)
 const BAY_FAR_SIDE := Vector2(-540.0,1060.0)
 # The colour in FACADES of the Esplanade's two domes, which are built as domes rather than as walls.
 const ESPLANADE := 10
+# The Civilian War Memorial's base as Map.FOOTPRINTS maps it (1 m high), in plan metres, and the
+# height of its four pillars.
+const WAR_MEMORIAL := [-934,-246,-928,-241,-939,-228,-945,-233]
+const WAR_MEMORIAL_HEIGHT := 67.0
 
 func build_layout() -> void:
 	# True north on the game plane, from the map's own longitude and latitude.
@@ -371,7 +375,7 @@ func tree_excluded(s: float,side: float) -> bool:
 
 func tree_allowed(location: Vector3) -> bool:
 	var at := Vector2(location.x,location.z)
-	return not in_water(at) and shore_distance(at)>4.0 and not in_building(at,4.0)
+	return not in_water(at) and shore_distance(at)>4.0 and not in_building(at,4.0) and not on_seats(at) and not on_padang(at)
 
 func on_dry_ground(location: Vector3) -> bool:
 	return not in_water(flat(location))
@@ -416,22 +420,12 @@ func build_scenery() -> void:
 	build_flyer()
 	build_landmarks()
 	taken_ground.append_array(building_rects)
-	# Pit garages on the left of the start straight and the main grandstand on the right.
+	# Pit garages on the left of the start straight.
 	build_pit_garages(Color("#e10600"))
-	var terraces := preload("res://src/tracks/imola_terraces.gd")
-	var spectators := terraces.crowd_material()
-	terraces.bank(self,spectators,"PitGrandstand",LINE-174,LINE+100,20,22)
-	terraces.bank(self,spectators,"TurnOne",LINE+141,bends[0].x-10,24,17)
-	# Other outside stands where the buildings and the water leave room.
-	for bend_index in [6, 13, 15]:
-		var corner: Vector2 = bends[bend_index]
-		var middle := (corner.x+corner.y)*0.5
-		var outside := outside_of(corner)
-		var spot := road(middle,outside*34)
-		if in_building(flat(spot),20.0) or in_water(flat(spot)) or shore_distance(flat(spot))<20.0 or in_pits(spot,12.0) or not clear_of_road(spot,28.0): continue
-		grandstand(middle,outside*32,30,5,Color("#f5f5f5"))
-		crowd_spots.append(road(middle,outside*36)+Vector3.UP*3.0)
-	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
+	build_stands()
+	build_padang()
+	# The screen on the outside of Turn 1 stands behind the Turn 2 Grandstand.
+	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*64.0)
 	# Low blocks fill the few gaps the map leaves, and the towers of the city stand beyond.
 	var city := Town.new(self,2008)
 	city.wall_colours = [Color("#ecebe6"),Color("#e6dcc6"),Color("#c9cbcc"),Color("#d8c9a8")]
@@ -447,6 +441,127 @@ func build_scenery() -> void:
 	rng.seed = 2008
 	tree_mix = {"broadleaf":0.55,"palm":0.45}
 	build_forest(rng,520)
+
+# Seating from the official Circuit Park Map (singaporegp.sg, for the 2027 race, dated 15 Oct
+# 2026), placed by lap distance (metres after the start line) on the driver's side (-1 left, 1
+# right), with the front of the seats this many metres from the centreline. The map is not drawn
+# to scale: each stand is placed at its corner and side, and its length is read against the
+# corners on either side. Rows follow each stand's size on the map.
+# https://storage.singaporegp.sg/web/2026/circuit-park-map/circuit-park-map.jpg
+# [name, from, to, side, front, rows]
+const STANDS := [
+	["Super Pit",-174.0,-37.0,1.0,20.0,27],
+	["Pit",-37.0,100.0,1.0,20.0,27],
+	["Turn 1",141.0,232.0,1.0,24.0,21],
+	# Round the outside of Turn 1, facing Turn 2.
+	["Turn 2",248.0,325.0,1.0,22.0,18],
+	# On the inside of Turn 1, behind the pit exit.
+	["Pit Exit",150.0,235.0,-1.0,28.0,14],
+	# In the infield, on the outside of Turn 2 and beside the run from Turn 3 to Turn 4.
+	["Chicane @ Turn 2",310.0,385.0,-1.0,20.0,16],
+	["Republic",735.0,815.0,1.0,20.0,18],
+	["Raffles",835.0,895.0,-1.0,20.0,14],
+	# On Nicoll Highway, from Turn 7's exit, in front of the Civilian War Memorial.
+	["Stamford",1700.0,1790.0,1.0,20.0,22],
+	# On the Padang side of St Andrew's Road: A after Turn 9, B before Turn 10.
+	["Padang A",2140.0,2220.0,-1.0,20.0,20],
+	["Padang B",2320.0,2405.0,-1.0,20.0,22],
+	# At Empress Place, from Turn 11 to Turn 12.
+	["Empress",2680.0,2770.0,1.0,20.0,18],
+	# On Esplanade Drive, braking for Turn 14.
+	["Connaught",3300.0,3435.0,-1.0,20.0,18],
+	["Bayfront",4215.0,4285.0,1.0,20.0,14],
+	["Promenade",4295.0,4360.0,1.0,19.5,10],
+	# Between the road and the Singapore Flyer, ending where the pit lane leaves the road.
+	["Skyline",4340.0,4415.0,-1.0,20.0,14],
+	# On the outside of Turn 18.
+	["Marina Bay",4560.0,4625.0,1.0,20.0,14]
+]
+const Tribune := preload("res://src/tracks/covered_tribune.gd")
+const Terraces := preload("res://src/tracks/terrace_batch.gd")
+const ROW_DEPTH := 0.8
+const STAND_RED := Color("#d71f26")
+var seating: Array[Rect2] = []
+# The bays of the stands, filed by SEAT_CELL square, so that no tree stands on them.
+const SEAT_CELL := 64.0
+var seat_cells := {}
+func build_stands() -> void:
+	var atlas := Tribune.new(STAND_RED)
+	var open := Terraces.new(self,atlas.mat,STAND_RED)
+	for stand: Array in STANDS:
+		var from: float = stand[1]
+		var to: float = stand[2]
+		var side: float = stand[3]
+		var front: float = stand[4]
+		for run: Array in stand_runs(from,to,side,front,stand[5]*ROW_DEPTH):
+			open.bank(run)
+		crowd_spots.append(forest_floor(road(LINE+(from+to)*0.5,side*(front+8.0)))+Vector3.UP*4.0)
+	if open.bays.is_empty(): return
+	open.finish("Stands")
+	seating.append_array(open.bays)
+	taken_ground.append_array(seating)
+	for bay in seating:
+		for z in range(floori(bay.position.y/SEAT_CELL),floori(bay.end.y/SEAT_CELL)+1):
+			for x in range(floori(bay.position.x/SEAT_CELL),floori(bay.end.x/SEAT_CELL)+1):
+				if not seat_cells.has(Vector2i(x,z)): seat_cells[Vector2i(x,z)] = []
+				seat_cells[Vector2i(x,z)].append(bay)
+
+func on_seats(at: Vector2) -> bool:
+	for bay: Rect2 in seat_cells.get(Vector2i((at/SEAT_CELL).floor()),[]):
+		if bay.has_point(at): return true
+	return false
+
+# Whether a stand may stand on this ground point: clear of the other parts of the lap by margin,
+# of the water, the buildings and the pits.
+func stand_ground(at: Vector3, margin: float) -> bool:
+	var plan := flat(at)
+	return clear_of_road(at,margin) and not in_water(plan) and shore_distance(plan)>2.0 and not in_building(plan,2.0) and not in_pits(at,2.0)
+
+# Cross sections in plan metres about every 12 m from lap distance from to to, front metres out on
+# one side and depth metres deep, as runs of neighbouring sections. A section is made shallower
+# where the water, a building or another part of the lap lies behind it, and left out where its
+# front would stand on them.
+func stand_runs(from: float, to: float, side: float, front: float, depth: float) -> Array:
+	var runs := []
+	var run := []
+	var count := maxi(1,ceili((to-from)/12.0))
+	for i in count+1:
+		var s := LINE+lerpf(from,to,float(i)/count)
+		var near := road(s,side*front)
+		var reach := depth
+		while reach>6.0 and not stand_ground(road(s,side*(front+reach)),BARRIER+4.0): reach -= 2.0
+		if not stand_ground(near,BARRIER+2.0) or not stand_ground(road(s,side*(front+reach)),BARRIER+4.0):
+			if run.size()>1: runs.append(run)
+			run = []
+			continue
+		var rear := road(s,side*(front+reach))
+		run.append([near.x/plan_scale,near.z/plan_scale,rear.x/plan_scale,rear.z/plan_scale])
+	if run.size()>1: runs.append(run)
+	return runs
+
+# The Padang: an open lawn between St Andrew's Road and Connaught Drive, on the driver's left from
+# Turn 9 to Turn 10, with no trees on it. It reaches back from the road to PADANG_DEPTH metres,
+# and stops PADANG_CLEAR metres short of Esplanade Drive, where Esplanade Park's trees stand.
+const PADANG_FROM := 2095.0
+const PADANG_TO := 2440.0
+const PADANG_DEPTH := 170.0
+const PADANG_CLEAR := 70.0
+var padang := PackedVector2Array()
+func build_padang() -> void:
+	var near := PackedVector2Array()
+	var far := PackedVector2Array()
+	var s := PADANG_FROM
+	while s<=PADANG_TO:
+		var lane := PADANG_DEPTH
+		while lane>30.0 and not clear_of_road(road(LINE+s,-lane),PADANG_CLEAR): lane -= 4.0
+		near.append(flat(road(LINE+s,-14.0)))
+		far.append(flat(road(LINE+s,-lane)))
+		s += 12.0
+	far.reverse()
+	padang = near+far
+
+func on_padang(at: Vector2) -> bool:
+	return padang.size()>2 and Geometry2D.is_point_in_polygon(at,padang)
 
 # Marina Bay and the river, a little below the road, in squares cut to the mapped water's edge
 # so their small waves have vertices to move.
@@ -600,6 +715,16 @@ func build_landmarks() -> void:
 	# roof line above the garages instead of planting a tower through them.
 	var roof := forest_floor(plan_point(Vector2(-18,5)))+Vector3.UP*15.3
 	scenery.add_box(Vector3(4,0.8,166*plan_scale),Transform3D(Basis.IDENTITY,roof),glow_white,flat_s)
+	# 1. The Civilian War Memorial behind the Stamford Grandstand: four white pillars 67 m tall
+	# (National Heritage Board), floodlit at night, at the corners of its mapped base.
+	var base: Array = WAR_MEMORIAL
+	var middle := Vector2.ZERO
+	for k in range(0,base.size(),2): middle += Vector2(base[k],base[k+1])
+	middle /= base.size()/2
+	for k in range(0,base.size(),2):
+		var corner := middle.lerp(Vector2(base[k],base[k+1]),0.6)
+		var foot := forest_floor(plan_point(corner))
+		scenery.add_box(Vector3(2.4,WAR_MEMORIAL_HEIGHT,2.4),Transform3D(Basis.IDENTITY,foot+Vector3.UP*(WAR_MEMORIAL_HEIGHT*0.5+0.5)),glow_white,shade)
 	# 2. Anderson Bridge historic white steel arches over the Singapore River mouth (first bridge span).
 	if not bridges.is_empty():
 		var span := bridges[0]

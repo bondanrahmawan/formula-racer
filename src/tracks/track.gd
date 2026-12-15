@@ -1455,13 +1455,25 @@ func batch_scenery() -> void:
 			_pending_blocks = false
 	if forest_count>0:
 		Woodland.new(self,forest_rng,tree_material).plant(forest_count,tree_mix)
+	plant_ground_cover()
 	scenery.finish()
+
+# A circuit's own low planting, added once everything else stands, so it grows only on free ground.
+func plant_ground_cover() -> void:
+	pass
 
 # Marshal posts, boards, fences, spectators, the paddock and footbridges (trackside.gd); a
 # street circuit lined by its own town leaves them out.
 const Trackside := preload("res://src/tracks/trackside.gd")
 const Town := preload("res://src/tracks/town.gd")
 var trackside_furniture := true
+# Whether trackside.gd adds its own footbridges; a circuit that maps its real ones turns this off.
+var shared_footbridges := true
+
+# Whether trackside.gd may put spectators beside a bend (entry and exit stations) on a side
+# (-1 left, 1 right).
+func spectators_allowed(_bend: Vector2, _side: float) -> bool:
+	return true
 # Extra metres between the garages and the paddock's trucks (trackside.gd), for a circuit whose
 # pit building runs deeper than its garages.
 var paddock_offset := 0.0
@@ -2379,6 +2391,13 @@ func tree_allowed(_location: Vector3) -> bool:
 const NO_TREE_MAP := Vector2(-1.0,-1.0)
 func mapped_tree_chance(_at: Vector2) -> Vector2:
 	return NO_TREE_MAP
+
+# Ground where a circuit without a tree map knows its woods are thicker than the noise clumps
+# give, as [Rect2 in ground metres, chance of a tree at each woodland spot]. woodland.gd plants
+# there too, with the same trees, so no new draw batches are made. The chance fades over the
+# outer THICK_EDGE metres of each area.
+var thick_woods: Array = []
+const THICK_EDGE := 30.0
 
 # Whether a town block (town.gd) may stand at this ground point; a circuit keeps its town to the
 # side where the real town lies.

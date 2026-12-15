@@ -67,8 +67,6 @@ const HEIGHT := 5.0
 const FENCE_HEIGHT := 3.5
 # Concrete walls line the street circuit this far from the centreline.
 const WALL := 11.4
-# The sea begins this far to the right of the return leg's centreline.
-const SHORE := 70.0
 const Map := preload("res://src/tracks/jeddah_map.gd")
 # Wall colours of the mapped buildings: coastal ivory stucco, modern pit/paddock concrete,
 # reflective Red Sea glass hotels/towers, and warm Arabian sandstone of the Ash Shati district.
@@ -120,20 +118,19 @@ func _init() -> void:
 	runoff_paved = true
 
 # The reclaimed shore is level and lies just below the road. Outside the banked Turn 13 a mound
-# of fill rises to the raised edge and eases back to the level within about 80 m; beyond the
-# corniche's promenade the shore shelves under the sea, while inland land cells blend into the
-# regional SRTM 30 m coastal elevation from jeddah_map.gd.
+# of fill rises to the raised edge and eases back to the level within about 80 m; under the sea,
+# the marina and the lagoon (jeddah_map.gd) the ground lies at the seabed, while inland land cells
+# blend into the regional SRTM 30 m coastal elevation from jeddah_map.gd.
 const GROUND_BELOW := 0.35
 const SEABED := -3.0
 func build_rolling_heights() -> void:
 	hill_heights.fill(-GROUND_BELOW)
-	var sea := sea_outline()
 	var is_sea := PackedByteArray()
 	is_sea.resize(hill_heights.size())
 	is_sea.fill(0)
 	for z in range(hill_rows):
 		for x in range(hill_columns):
-			if Geometry2D.is_point_in_polygon(hill_origin+Vector2(x,z)*grid_spacing,sea):
+			if in_water(hill_origin+Vector2(x,z)*grid_spacing):
 				var k := z*hill_columns+x
 				hill_heights[k] = SEABED
 				is_sea[k] = 1
@@ -212,21 +209,46 @@ func apply_dem_hills_on_land(is_sea: PackedByteArray) -> void:
 			var blended := maxf(hill_heights[k],lerpf(hill_heights[k],dem_y,w))
 			hill_heights[k] = minf(blended,ceiling[k])
 
-# The sea's edge along the corniche, SHORE metres right of the return leg, closed far out at sea.
-func sea_outline() -> PackedVector2Array:
-	var shore := PackedVector2Array()
-	var far := PackedVector2Array()
-	var s := bends[23].y+40.0
-	var to_s := bends[26].x-40.0
-	while s<=to_s:
-		var near := road(s,SHORE)
-		var out := road(s,SHORE+900.0)
-		shore.append(Vector2(near.x,near.z))
-		far.append(Vector2(out.x,out.z))
-		s += 20.0
-	far.reverse()
-	shore.append_array(far)
-	return shore
+# The sea, the marina beside Turn 13 and the lagoon inside the last loop (jeddah_map.gd), in game
+# metres, with the box round each.
+var waters: Array[PackedVector2Array] = []
+var water_rects: Array[Rect2] = []
+func load_waters() -> void:
+	if not waters.is_empty(): return
+	for flat_points: Array in Map.WATER:
+		var outline := PackedVector2Array()
+		for k in range(0,flat_points.size(),2): outline.append(Vector2(flat_points[k],flat_points[k+1])*plan_scale)
+		var bounds := Rect2(outline[0],Vector2.ZERO)
+		for point in outline: bounds = bounds.expand(point)
+		waters.append(outline)
+		water_rects.append(bounds)
+
+# Whether a ground point lies in the water, or within about margin metres of it.
+func in_water(at: Vector2, margin := 0.0) -> bool:
+	load_waters()
+	var probes := PackedVector2Array([at])
+	if margin>0.0:
+		probes.append_array(PackedVector2Array([at+Vector2(margin,0),at-Vector2(margin,0),at+Vector2(0,margin),at-Vector2(0,margin)]))
+	for k in range(waters.size()):
+		if not water_rects[k].grow(margin).has_point(at): continue
+		for probe in probes:
+			if Geometry2D.is_point_in_polygon(probe,waters[k]): return true
+	return false
+
+# The water lies this far below the road, which is level all round the lap.
+func water_y() -> float:
+	return road(LINE).y-1.2
+
+func on_dry_ground(location: Vector3) -> bool:
+	return not in_water(flat(location),2.0)
+
+func mast_allowed(base: Vector3) -> bool:
+	return super.mast_allowed(base) and not in_water(flat(base),3.0)
+
+# Spectators stand at the braking zone for Turn 13 (trackside.gd). Turn 27 has the lagoon on its
+# outside and a resort inside it, with no public ground.
+func spectators_allowed(bend: Vector2, _side: float) -> bool:
+	return bend!=bends[26]
 
 # Paved escape roads beyond the heavy braking zones of Turn 1/2, Turn 4, Turn 13, Turn 22 and Turn 27.
 func has_outside_runoff(s: float) -> bool:
@@ -259,28 +281,29 @@ func build_scenery() -> void:
 	build_corner_boards(BENDS,BRAKING)
 	build_concrete_walls(WALL,FENCE_HEIGHT)
 	build_buildings(Map.FOOTPRINTS,FACADES)
+	build_bridged_buildings()
 	taken_ground.append_array(building_rects)
 	build_pit_garages(Color("#1f7a52"))
-	# Main A faces the garages. B continues towards the first braking zone.
+	# Main A faces the garages, from 250 m before the line to just past it, and B runs from beyond
+	# the line towards the first braking zone; both as measured from satellite imagery.
 	var stands := preload("res://src/tracks/covered_tribune.gd").new(Color("#157966"))
-	stands.build(self,"MainA",LINE-162,LINE+8,21,24,8,Color("#dce5ee"))
-	stands.build(self,"MainB",LINE+16,LINE+156,21,19,6,Color("#dce5ee"))
-	# Central seating on the narrow strip between the two legs of the esses.
-	stands.build(self,"CentralA",1070,1155,-22,13,0,Color("#e4e7eb"))
-	stands.build(self,"CentralB",1195,1240,-22,12,0,Color("#e4e7eb"))
-	stands.build(self,"CentralC",1310,1390,-23,13,0,Color("#e4e7eb"))
-	Terraces.bank(self,Terraces.crowd_material(),"CentralD",1400,1480,-24,13)
-	build_sea()
+	stands.build(self,"MainA",LINE-251,LINE+19,15,16,8,Color("#dce5ee"))
+	stands.build(self,"MainB",LINE+65,LINE+185,14,18,6,Color("#dce5ee"))
+	build_central_stands(stands.mat)
+	build_water()
 	build_corniche()
 	build_landmarks()
+	build_mapped_footbridges()
 	build_palm_avenues()
 	build_infield_groves()
 	build_city()
-	# Belts of date palms and coastal shade trees on the sand behind the walls and farther out, off
-	# the corniche, which has its own palms, so trees stand over the catch fences all round the lap.
 	gather_boxes(self)
 	var belts := Dressing.new(self)
 	belts.mark_taken()
+	build_general_admission(belts)
+	# Belts of date palms and coastal shade trees on the sand behind the walls and farther out, off
+	# the corniche, the water and the fans' ground, so trees stand over the catch fences round most
+	# of the lap.
 	belts.tree_belts(2024,[Vector2(22.0,40.0),Vector2(55.0,85.0)],{"palm":0.65,"broadleaf":0.35},func(location: Vector3) -> bool:
 		return build_open(location) and tree_allowed(location),20.0)
 	# Only the planted palms: tree_excluded keeps the rest of the ground bare.
@@ -289,36 +312,213 @@ func build_scenery() -> void:
 	tree_mix = {"palm":1.0}
 	build_forest(rng,1)
 
-# The corniche between the sea and the return leg: a lawn under two rows of palms behind the
-# circuit's wall, a promenade of pale paving along the sea, lit by lamps, and a quay face where it
-# meets the water. The lawn and paving are one mesh each so the palms may stand on them.
-const PROMENADE := Vector2(24.0,SHORE+3.0)
-const LAWN_EDGE := 50.0
-func corniche_span() -> Vector2:
-	return Vector2(bends[23].y+40.0,bends[26].x-40.0)
+# Central A to D stand in the car parks inland of the esses, which the event fills with seating.
+# They are temporary, so their places come from the official seating map, which is drawn to a loose
+# scale: each may lie up to about 40 m from the real one. Each is [name, roofed, the front corner
+# nearer the start and the other, as (lap metres, lane), depth in metres]. The seats face the
+# nearest part of the road.
+const Banks := preload("res://src/tracks/terrace_batch.gd")
+const CENTRAL := [
+	["CentralA",true,Vector2(790.0,70.0),Vector2(845.0,24.0),24.0],
+	["CentralB",true,Vector2(885.0,22.0),Vector2(960.0,22.0),18.0],
+	["CentralC",true,Vector2(1140.0,80.0),Vector2(1215.0,28.0),26.0],
+	["CentralD",false,Vector2(1335.0,30.0),Vector2(1455.0,60.0),22.0],
+]
+func build_central_stands(atlas: Material) -> void:
+	for item: Array in CENTRAL:
+		var first: Vector2 = item[2]
+		var last: Vector2 = item[3]
+		var a := flat(road(LINE+first.x,first.y))
+		var b := flat(road(LINE+last.x,last.y))
+		var middle := (a+b)*0.5
+		var nearest := middle
+		var best := INF
+		for i in range(0,centres.size(),2):
+			var d := flat(centres[i]).distance_squared_to(middle)
+			if d<best:
+				best = d
+				nearest = flat(centres[i])
+		var axis := (b-a).normalized()
+		var toward := nearest-middle
+		var face := (toward-axis*toward.dot(axis)).normalized()
+		var depth: float = item[4]
+		var bank := Banks.new(self,atlas,Color("#e4e7eb"))
+		var bays := maxi(2,roundi(a.distance_to(b)/16.0))
+		var sections := []
+		for k in range(bays+1):
+			var front := a.lerp(b,float(k)/bays)
+			var rear := front-face*depth
+			sections.append([front.x/plan_scale,front.y/plan_scale,rear.x/plan_scale,rear.y/plan_scale])
+		bank.bank(sections,item[1])
+		bank.finish(item[0])
+		var outline := PackedVector2Array([a,b,b-face*depth,a-face*depth])
+		var bounds := Rect2(a,Vector2.ZERO)
+		for point in outline: bounds = bounds.expand(point)
+		building_outlines.append(outline)
+		building_rects.append(bounds)
+		taken_ground.append(bounds.grow(6.0))
+
+# The pit building spans the return leg behind the garages, and the paddock's hospitality building
+# spans both legs beyond Turn 2 (jeddah_map.gd), each on floors held over the road. build_buildings
+# cut them clear of it, so the parts over the road are added here, BRIDGE_CLEARANCE metres up and
+# closed below. The pit building stays cut back from the pit straight, where the garages and their
+# hospitality floors stand.
+# Their places in Map.FOOTPRINTS, counted from 1 as build_buildings numbers them.
+const BRIDGED := [23,24]
+const BRIDGE_CLEARANCE := 7.5
+func build_bridged_buildings() -> void:
+	var surfaces := {}
+	for number: int in BRIDGED:
+		var item: Array = Map.FOOTPRINTS[number-1]
+		var flat_points: Array = item[3]
+		var outline := PackedVector2Array()
+		for k in range(0,flat_points.size(),2): outline.append(Vector2(flat_points[k],flat_points[k+1])*plan_scale)
+		var over: Array[PackedVector2Array] = [outline]
+		for piece in clear_of_road_pieces(outline):
+			var rest: Array[PackedVector2Array] = []
+			for part in over: rest.append_array(Geometry2D.clip_polygons(part,piece))
+			over = rest
+		for part in over:
+			for piece in over_road(part):
+				add_building(surfaces,piece,item[0],BRIDGE_CLEARANCE,FACADES[item[2]],number)
+				add_canopy(surfaces,piece,BRIDGE_CLEARANCE,0.6,FACADES[item[2]])
+	var root := Node3D.new()
+	root.name = "BuildingBridges"
+	add_child(root)
+	surface_roots.append(root)
+	for key: Vector2i in surfaces:
+		var mesh := MeshInstance3D.new()
+		mesh.name = "Bridges%d_%d" % [key.x,key.y]
+		mesh.mesh = (surfaces[key] as SurfaceTool).commit()
+		mesh.material_override = facade_material
+		root.add_child(mesh)
+
+# The parts of a building's piece within BUILDING_GAP of the road away from the pit straight, each
+# road band's part cut clear of the bands before it so none overlap.
+func over_road(part: PackedVector2Array) -> Array[PackedVector2Array]:
+	var bounds := Rect2(part[0],Vector2.ZERO)
+	for point in part: bounds = bounds.expand(point)
+	bounds = bounds.grow(BUILDING_GAP+STEP*2.0)
+	var bands: Array[PackedVector2Array] = []
+	var run := PackedVector2Array()
+	for i in range(0,centres.size()+1,2):
+		var at := flat(centres[mini(i,centres.size()-1)])
+		if i<centres.size() and bounds.has_point(at) and pit_progress(i*STEP)>pit_length():
+			run.append(at)
+			continue
+		if run.size()>1: bands.append_array(Geometry2D.offset_polyline(run,BUILDING_GAP,Geometry2D.JOIN_ROUND,Geometry2D.END_ROUND))
+		run = PackedVector2Array()
+	var found: Array[PackedVector2Array] = []
+	for k in range(bands.size()):
+		var pieces: Array[PackedVector2Array] = []
+		pieces.append_array(Geometry2D.intersect_polygons(part,bands[k]))
+		for j in range(k):
+			var kept: Array[PackedVector2Array] = []
+			for piece in pieces: kept.append_array(Geometry2D.clip_polygons(piece,bands[j]))
+			pieces = kept
+		found.append_array(pieces)
+	return found
+
+# The two real footbridges (jeddah_map.gd), each one deck over both legs and the ground between
+# them, on pillars wherever the ground beneath is clear of the road, with a stair tower at each end.
+# The deck is laid in short pieces so each claims only the ground under it.
+const FOOTBRIDGE_PIECE := 8.0
+func build_mapped_footbridges() -> void:
+	var paint := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var flat_shade := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var top := road(LINE).y+7.2
+	for flat_points: Array in Map.FOOTBRIDGES:
+		var line := PackedVector2Array()
+		for k in range(0,flat_points.size(),2): line.append(Vector2(flat_points[k],flat_points[k+1])*plan_scale)
+		var since_pillar := 0.0
+		for k in range(line.size()-1):
+			var a := line[k]
+			var b := line[k+1]
+			var length := a.distance_to(b)
+			if length<0.5: continue
+			var along := (b-a)/length
+			var turn := Basis(Vector3.UP,atan2(-along.x,-along.y))
+			var pieces := ceili(length/FOOTBRIDGE_PIECE)
+			var size := length/pieces
+			for j in range(pieces):
+				var p := a.lerp(b,(j+0.5)/pieces)
+				var middle := Vector3(p.x,top,p.y)
+				scenery.add_box(Vector3(2.8,1.0,size+0.3),Transform3D(turn,middle),paint,shade,false,Color("#dfe3e6"))
+				scenery.add_box(Vector3(2.9,0.45,size+0.3),Transform3D(turn,middle+Vector3.UP*0.1),paint,flat_shade,false,Color("#1f7a52"))
+				for edge: float in [-1.3,1.3]:
+					scenery.add_box(Vector3(0.08,1.0,size+0.3),Transform3D(turn,middle+turn.x*edge+Vector3.UP*1.0),paint,flat_shade,false,Color("#b8bdc0"))
+				since_pillar += size
+				var foot := forest_floor(Vector3(p.x,0,p.y))
+				if since_pillar>=18.0 and clear_of_road(foot,WALL+2.0):
+					var height := top-0.5-foot.y
+					scenery.add_box(Vector3(1.2,height,1.2),Transform3D(turn,foot+Vector3.UP*height*0.5),paint,shade,true,Color("#b8bdc0"))
+					since_pillar = 0.0
+		for end in [line[0],line[line.size()-1]]:
+			var foot := forest_floor(Vector3(end.x,0,end.y))
+			var height := top+1.6-foot.y
+			scenery.add_box(Vector3(4.0,height,4.0),Transform3D(Basis.IDENTITY,foot+Vector3.UP*height*0.5),paint,shade,true,Color("#cfd6dc"))
+
+# The corniche on the driver's right of the return leg, between the circuit's wall and the sea.
+# From Turn 14 to Turn 21 (GARDENS, in lap metres) it is gardens: lawns under palms, and a
+# promenade of pale paving along the shore. From Turn 25 to the end of Turn 26 (SEA_WALL) a public
+# road and its parking run behind the wall, with a paved sea wall along the water; past that the
+# shore turns away from the road. The shore's line comes from the mapped water, and each surface
+# is one mesh so the palms may stand on it.
+const GARDENS := Vector2(2400.0,3900.0)
+const SEA_WALL := Vector2(4340.0,5045.0)
+const CORNICHE_FROM := 16.0
+const PROMENADE := 6.0
+var corniche_cells := {}
+
+# How far right of the road the water begins at station s, or INF when it lies beyond reach metres.
+func shore_lane(s: float, reach := 200.0) -> float:
+	var lane := WALL+1.0
+	while lane<reach:
+		if in_water(flat(road(s,lane))): return lane
+		lane += 1.5
+	return INF
 
 func build_corniche() -> void:
-	var span := corniche_span()
-	var lawn := SurfaceTool.new()
-	lawn.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var paving := SurfaceTool.new()
-	paving.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var quay := SurfaceTool.new()
-	quay.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var s := span.x
-	while s<span.y:
-		var end := minf(s+10.0,span.y)
-		var deck := road(s).y-GROUND_BELOW+0.06
-		var deck_end := road(end).y-GROUND_BELOW+0.06
-		var green := deck_corners(s,end,PROMENADE.x,LAWN_EDGE,deck,deck_end)
-		add_quad(lawn,green[0],green[1],green[2],green[3])
-		var pale := deck_corners(s,end,LAWN_EDGE,PROMENADE.y,deck,deck_end)
-		add_quad(paving,pale[0],pale[1],pale[2],pale[3])
-		var low_a := pale[2]+Vector3.DOWN*(deck-SEABED+0.2)
-		var low_b := pale[3]+Vector3.DOWN*(deck_end-SEABED+0.2)
-		add_quad(quay,pale[2],pale[3],low_a,low_b)
-		s = end
-	for part: Array in [[lawn,Color("#5f7f3f"),"CornicheLawn"],[paving,Color("#d8ccb4"),"Promenade"],[quay,Color("#b9ab92"),"Quay"]]:
+	var surfaces: Array[SurfaceTool] = []
+	for k in range(4):
+		var surface := SurfaceTool.new()
+		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+		surfaces.append(surface)
+	var lawn := surfaces[0]
+	var asphalt := surfaces[1]
+	var paving := surfaces[2]
+	var quay := surfaces[3]
+	var deck := road(LINE).y-GROUND_BELOW+0.06
+	var drop := Vector3.DOWN*(deck-SEABED+0.2)
+	var canvas := material(Color.WHITE)
+	var flat_shade := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for span: Vector2 in [GARDENS,SEA_WALL]:
+		var s := LINE+span.x
+		var shore := shore_lane(s)
+		while s<LINE+span.y:
+			var end := minf(s+10.0,LINE+span.y)
+			var shore_end := shore_lane(end)
+			if not is_inf(shore) and not is_inf(shore_end) and minf(shore,shore_end)>CORNICHE_FROM+PROMENADE+2.0:
+				var inner := level_strip(s,end,CORNICHE_FROM,CORNICHE_FROM,shore-PROMENADE,shore_end-PROMENADE,deck)
+				add_quad(lawn if span==GARDENS else asphalt,inner[0],inner[1],inner[2],inner[3])
+				var walk := level_strip(s,end,shore-PROMENADE,shore_end-PROMENADE,shore,shore_end,deck)
+				add_quad(paving,walk[0],walk[1],walk[2],walk[3])
+				add_quad(quay,walk[2],walk[3],walk[2]+drop,walk[3]+drop)
+				# A rail along the water's edge.
+				var a := road(s,shore-0.6)
+				var b := road(end,shore_end-0.6)
+				var middle := (a+b)*0.5
+				middle.y = deck+0.95
+				var turn := Basis.looking_at(Vector3(b.x-a.x,0,b.z-a.z).normalized(),Vector3.UP)
+				scenery.add_box(Vector3(0.1,0.1,a.distance_to(b)+0.1),Transform3D(turn,middle),canvas,flat_shade,false,Color("#e9e6de"),true)
+				var bounds := Rect2(flat(inner[0]),Vector2.ZERO)
+				for point: Vector3 in [inner[1],walk[2],walk[3]]: bounds = bounds.expand(flat(point))
+				taken_ground.append(bounds)
+				for k in range(3): mark_cells(corniche_cells,s+k*3.4,CORNICHE_FROM,shore)
+			s = end
+			shore = shore_end
+	for part: Array in [[lawn,Color("#5f7f3f"),"CornicheLawn"],[asphalt,Color("#55585b"),"CornicheRoad"],[paving,Color("#d8ccb4"),"Promenade"],[quay,Color("#b9ab92"),"Quay"]]:
 		var surface: SurfaceTool = part[0]
 		surface.generate_normals()
 		surface.set_material(material(part[1]))
@@ -326,127 +526,165 @@ func build_corniche() -> void:
 		item.name = part[2]
 		item.mesh = surface.commit()
 		add_child(item)
-	# Two staggered rows of palms on the lawn.
-	var count := floori((span.y-span.x)/24.0)
-	planted_rows.append(["palm",span.x+6.0,37.0,count,24.0,10.5])
-	planted_rows.append(["palm",span.x+18.0,46.0,count,24.0,9.0])
-	# The service road behind the wall crosses the lawn on its way, with its own lamps.
-	# Lamps along the promenade, with a rail at the quay's edge.
-	var canvas := material(Color.WHITE)
+	# Lamps along the promenade, and in the gardens staggered rows of palms out to it, every 24 m.
 	var lamp := night_material(Color("#fff2cf"),Color("#ffd98a"))
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	var flat := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	s = span.x+10.0
-	while s<span.y:
-		var foot := road(s,LAWN_EDGE+4.0)
-		foot.y = road(s).y-GROUND_BELOW+0.06
-		var turn := Basis(Vector3.UP,atan2(-direction(s).x,-direction(s).z))
-		scenery.add_box(Vector3(0.22,6.5,0.22),Transform3D(turn,foot+Vector3.UP*3.25),canvas,shade,true,Color("#3f474b"))
-		scenery.add_box(Vector3(0.7,0.35,0.7),Transform3D(turn,foot+Vector3.UP*6.6),lamp,flat,false,Color.WHITE)
-		s += 36.0
-	s = span.x
-	while s<span.y:
-		var end := minf(s+10.0,span.y)
-		var a := road(s,PROMENADE.y-0.6)
-		var b := road(end,PROMENADE.y-0.6)
-		var middle := (a+b)*0.5
-		middle.y = road(s).y-GROUND_BELOW+0.06+0.95
-		var turn := Basis.looking_at(Vector3(b.x-a.x,0,b.z-a.z).normalized(),Vector3.UP)
-		scenery.add_box(Vector3(0.1,0.1,a.distance_to(b)+0.1),Transform3D(turn,middle),canvas,flat,false,Color("#e9e6de"),true)
-		s = end
+	for span: Vector2 in [GARDENS,SEA_WALL]:
+		var s := LINE+span.x+6.0
+		var count := 0
+		while s<LINE+span.y:
+			var shore := shore_lane(s)
+			if not is_inf(shore) and shore>CORNICHE_FROM+PROMENADE+2.0:
+				if count%3==0:
+					var foot := road(s,shore-PROMENADE+1.5)
+					foot.y = deck
+					var turn := Basis(Vector3.UP,atan2(-direction(s).x,-direction(s).z))
+					scenery.add_box(Vector3(0.22,6.5,0.22),Transform3D(turn,foot+Vector3.UP*3.25),canvas,shade,true,Color("#3f474b"))
+					scenery.add_box(Vector3(0.7,0.35,0.7),Transform3D(turn,foot+Vector3.UP*6.6),lamp,flat_shade,false,Color.WHITE)
+				var row := 0
+				while span==GARDENS and 26.0+row*12.0<shore-PROMENADE-4.0:
+					planted_rows.append(["palm",s+(row%2)*12.0,26.0+row*12.0,1,24.0,9.0+1.5*sin(s*0.3+row)])
+					row += 1
+			s += 12.0
+			count += 1
 
-# The corners of a level strip of the corniche from lane a to lane b, between stations s and end.
-func deck_corners(s: float, end: float, a: float, b: float, deck: float, deck_end: float) -> Array[Vector3]:
-	var corners: Array[Vector3] = [road(s,a),road(end,a),road(s,b),road(end,b)]
-	for k in range(4): corners[k].y = deck if k%2==0 else deck_end
+# The corners of a level strip from lanes a0 to b0 at station s, to lanes a1 to b1 at end.
+func level_strip(s: float, end: float, a0: float, a1: float, b0: float, b1: float, deck: float) -> Array[Vector3]:
+	var corners: Array[Vector3] = [road(s,a0),road(end,a1),road(s,b0),road(end,b1)]
+	for k in range(4): corners[k].y = deck
 	return corners
 
-# Groves of palms on round lawns in the infield, between the outward leg and the corniche, where
-# the reclaimed ground is otherwise bare sand. The lawns are one mesh so the palms may stand on them.
+# Marks the GROUND_CELL-metre squares of ground from lane a to lane b beside station s, and those next to
+# them, in cells.
+const GROUND_CELL := 5.0
+func mark_cells(cells: Dictionary, s: float, a: float, b: float) -> void:
+	var lane := a
+	while lane<=b:
+		var cell := Vector2i((flat(road(s,lane))/GROUND_CELL).floor())
+		for dz in range(-1,2):
+			for dx in range(-1,2): cells[cell+Vector2i(dx,dz)] = true
+		lane += GROUND_CELL*0.7
+
+func on_corniche(at: Vector2) -> bool:
+	return corniche_cells.has(Vector2i((at/GROUND_CELL).floor()))
+
+# General admission: fans stand on the inland side of the outward leg (ADMISSION, in lap metres),
+# from beyond the hospitality building at Turn 2 to the approach to Turn 13, where the crowd at
+# that braking zone (trackside.gd) carries on; and the square behind the main stands
+# (jeddah_map.gd) is open to them. From the official spectator map. The strip out to FAN_REACH
+# metres and the square are kept clear of trees and the town.
+const ADMISSION := Vector2(420.0,2015.0)
+const FAN_REACH := 130.0
+var crowd_ground := []
+var fan_cells := {}
+func build_general_admission(dressing) -> void:
+	var fans := RandomNumberGenerator.new()
+	fans.seed = 2122
+	# The square stays open: the shared car park and service roads (trackside.gd) keep off it.
+	var square := Rect2()
+	for k in range(0,Map.FAN_SQUARE.size(),2):
+		var point := Vector2(Map.FAN_SQUARE[k],Map.FAN_SQUARE[k+1])*plan_scale
+		square = square.expand(point) if k>0 else Rect2(point,Vector2.ZERO)
+	taken_ground.append(square)
+	var slope: Array = dressing.hillside_crowd(LINE+ADMISSION.x,LINE+ADMISSION.y,1.0,fans,crowd_open,34.0,1)
+	if slope.is_empty(): return
+	crowd_ground.append(slope)
+	for patch: Rect2 in slope[1]: taken_ground.append(patch)
+
+func on_fan_ground(at: Vector2) -> bool:
+	if fan_cells.is_empty():
+		var square := PackedVector2Array()
+		for k in range(0,Map.FAN_SQUARE.size(),2): square.append(Vector2(Map.FAN_SQUARE[k],Map.FAN_SQUARE[k+1])*plan_scale)
+		var bounds := Rect2(square[0],Vector2.ZERO)
+		for point in square: bounds = bounds.expand(point)
+		for z in range(floori(bounds.position.y/GROUND_CELL),floori(bounds.end.y/GROUND_CELL)+1):
+			for x in range(floori(bounds.position.x/GROUND_CELL),floori(bounds.end.x/GROUND_CELL)+1):
+				if Geometry2D.is_point_in_polygon((Vector2(x,z)+Vector2(0.5,0.5))*GROUND_CELL,square): fan_cells[Vector2i(x,z)] = true
+		var s := LINE+ADMISSION.x
+		while s<LINE+ADMISSION.y:
+			mark_cells(fan_cells,s,VERGE,FAN_REACH)
+			s += 3.0
+	return fan_cells.has(Vector2i((at/GROUND_CELL).floor()))
+
+# Groves of palms on round lawns between the two legs, where the reclaimed ground is otherwise
+# bare sand; the real parks there are smaller patches along the return leg. Each lawn lies midway
+# between the legs and is as wide as the strip allows, at most 28 m across its radius. The lawns
+# are one mesh so the palms may stand on them.
 var grove_centres: Array[Vector2] = []
 func build_infield_groves() -> void:
 	var lawn := SurfaceTool.new()
 	lawn.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var groves := 0
-	for s: float in [1250.0,1600.0,2700.0,950.0,3050.0,1950.0,3400.0]:
-		for lane: float in [-80.0,-110.0,-140.0]:
-			var centre := forest_floor(road(s,lane))
-			if not clear_of_road(centre,52.0) or not tree_allowed(centre): continue
-			centre.y += 0.06
-			var ring: Array[Vector3] = []
-			for k in range(8):
-				var angle := TAU*k/8.0+0.2
-				ring.append(centre+Vector3(cos(angle),0,sin(angle))*(28.0+3.0*sin(k*2.1+s)))
-			for k in range(0,8,2):
-				add_quad(lawn,centre,ring[k],ring[(k+2)%8],ring[k+1])
-			for row in range(-2,3):
-				planted_rows.append(["palm",s-22.0+absi(row)*6.0,lane+row*9.0,5-absi(row),11.0,8.0+row*0.8])
-			grove_centres.append(Vector2(centre.x,centre.z))
-			groves += 1
-			break
-		if groves==5: break
-	if groves==0: return
+	var s := LINE+2500.0
+	while s<LINE+3500.0 and grove_centres.size()<5:
+		var apart := legs_apart(s)
+		var radius := minf(28.0,apart*0.5-WALL-6.0)
+		var centre := forest_floor(road(s,-apart*0.5))
+		s += 125.0
+		if radius<12.0 or not clear_of_road(centre,radius+WALL+4.0) or not tree_allowed(centre) or in_water(flat(centre),radius+4.0): continue
+		centre.y += 0.06
+		var ring: Array[Vector3] = []
+		for k in range(8):
+			var angle := TAU*k/8.0+0.2
+			ring.append(centre+Vector3(cos(angle),0,sin(angle))*radius*(1.0+0.1*sin(k*2.1+s)))
+		for k in range(0,8,2):
+			add_quad(lawn,centre,ring[k],ring[(k+2)%8],ring[k+1])
+		var station := s-125.0
+		var rows := floori((radius-6.0)/9.0)
+		for row in range(-rows,rows+1):
+			var half := sqrt(maxf(0.0,(radius-5.0)*(radius-5.0)-row*row*81.0))
+			var count := maxi(1,floori(half*2.0/11.0)+1)
+			planted_rows.append(["palm",station-(count-1)*5.5,-apart*0.5+row*9.0,count,11.0,8.0+row*0.8])
+		grove_centres.append(Vector2(centre.x,centre.z))
+	if grove_centres.is_empty(): return
 	lawn.set_material(material(Color("#5f7f3f")))
 	var item := MeshInstance3D.new()
 	item.name = "InfieldLawns"
 	item.mesh = lawn.commit()
 	add_child(item)
 
-const Dressing := preload("res://src/tracks/dressing.gd")
-const Terraces := preload("res://src/tracks/imola_terraces.gd")
+# How far apart the centrelines are, left of the return leg at station s: out to the first other
+# part of the road, or INF past 400 m.
+func legs_apart(s: float) -> float:
+	var out := WALL+2.0
+	while out<400.0:
+		if not clear_of_road(road(s,-out),WALL+2.0): return out+WALL+2.0
+		out += 2.0
+	return INF
 
-# Whether fans may stand at this ground point: out of the sea, off mapped buildings, and off the groves' lawns.
+const Dressing := preload("res://src/tracks/dressing.gd")
+
+# Whether fans may stand at this ground point: out of the water, off mapped buildings and stands,
+# and off the groves' lawns.
 func crowd_open(location: Vector3) -> bool:
-	var at := Vector2(location.x,location.z)
-	if Geometry2D.is_point_in_polygon(at,sea_ground()): return false
-	if in_building(at,6.0): return false
+	var at := flat(location)
+	if in_water(at,2.0) or in_building(at,6.0): return false
 	for centre in grove_centres:
 		if at.distance_to(centre)<36.0: return false
 	return true
 
-# Whether a stand, tent, building or car park may stand at this ground point: where fans may,
-# clear of mapped buildings, and off the corniche.
+# Whether a tent, building or tree belt may stand at this ground point: where fans may, clear of
+# mapped buildings, and off the corniche.
 func build_open(location: Vector3) -> bool:
-	return crowd_open(location) and not in_building(flat(location),10.0) and not Geometry2D.is_point_in_polygon(Vector2(location.x,location.z),corniche_ground())
-
-# The sea, as its outline, and the corniche with the sea beyond it, from just behind the return
-# leg's wall.
-var sea_cache := PackedVector2Array()
-func sea_ground() -> PackedVector2Array:
-	if sea_cache.is_empty(): sea_cache = sea_outline()
-	return sea_cache
-
-var corniche_cache := PackedVector2Array()
-func corniche_ground() -> PackedVector2Array:
-	if not corniche_cache.is_empty(): return corniche_cache
-	var span := corniche_span()
-	var far := PackedVector2Array()
-	var s := span.x-20.0
-	while s<=span.y+20.0:
-		var near := road(s,WALL+1.0)
-		var out := road(s,SHORE+900.0)
-		corniche_cache.append(Vector2(near.x,near.z))
-		far.append(Vector2(out.x,out.z))
-		s += 20.0
-	far.reverse()
-	corniche_cache.append_array(far)
-	return corniche_cache
+	return crowd_open(location) and not in_building(flat(location),10.0) and not on_corniche(flat(location))
 
 func tree_allowed(location: Vector3) -> bool:
-	return not in_building(flat(location),4.0)
+	var at := flat(location)
+	return not in_building(at,4.0) and not in_water(at,4.0) and not on_fan_ground(at) and not Dressing.in_crowd(crowd_ground,at)
 
 # Palms line the circuit behind its walls, one every 26 m on each side. They keep off the inside
 # of every bend, so the view through it stays open, off the braking zones of the slow corners, and
-# away from the start and the corniche, which has palms of its own. Buildings and stands keep
-# their ground: no palm is planted where one stands.
+# away from the start, the water, the fans' ground and the corniche, which has palms of its own.
+# Buildings and stands keep their ground: no palm is planted where one stands.
 const PALM_SPACING := 26.0
 func build_palm_avenues() -> void:
-	var corniche := Vector2(bends[23].y-40.0,bends[26].x)
 	var s := LINE+220.0
 	while s<length_m-260.0:
-		if s<corniche.x or s>corniche.y:
-			for side: float in [-1.0,1.0]:
-				if palm_allowed(s,side): planted_rows.append(["palm",s+(side+1.0)*6.0,side*36.0,1,PALM_SPACING,9.0+2.0*sin(s*0.37)])
+		for side: float in [-1.0,1.0]:
+			if not palm_allowed(s,side): continue
+			var at := s+(side+1.0)*6.0
+			var spot := flat(road(at,side*36.0))
+			if in_water(spot,6.0) or on_fan_ground(spot) or on_corniche(spot) or in_building(spot,4.0): continue
+			planted_rows.append(["palm",at,side*36.0,1,PALM_SPACING,9.0+2.0*sin(s*0.37)])
 		s += PALM_SPACING
 
 func palm_allowed(s: float, side: float) -> bool:
@@ -470,7 +708,8 @@ func build_city() -> void:
 	city.skyline(30.0,150.0,180.0,1200.0,36,30.0,150.0)
 
 # East of the whole circuit, measured in 40 m bands from south to north: the city lies inland, and
-# the sea and the lagoon to the west of it. Keeps clear of mapped OSM buildings.
+# the sea and the lagoon to the west of it. Keeps clear of mapped OSM buildings, the water, the
+# fans' ground and the corniche.
 const INLAND_BAND := 40.0
 var inland_edge := {}
 func town_allowed(location: Vector3) -> bool:
@@ -483,31 +722,79 @@ func town_allowed(location: Vector3) -> bool:
 			for k in range(band-1,band+2):
 				inland_edge[k] = maxf(inland_edge.get(k,-INF),at.dot(east))
 	var spot := Vector2(location.x,location.z)
+	if on_fan_ground(spot) or on_corniche(spot) or in_water(spot,8.0): return false
 	var key := floori(spot.dot(north)/INLAND_BAND)
 	return inland_edge.has(key) and spot.dot(east)>inland_edge[key]+110.0
 
-# The Red Sea lies west of the return leg along the corniche, on the driver's right there.
-func build_sea() -> void:
-	var sea := SurfaceTool.new()
-	sea.begin(Mesh.PRIMITIVE_TRIANGLES)
-	sea.set_material(material(Color("#2f6f86")))
-	var s := bends[23].y+40.0
-	var to_s := bends[26].x-40.0
-	while s<to_s:
-		var end := minf(s+20.0,to_s)
-		var corners: Array[Vector3] = []
-		for lane: float in [SHORE,SHORE+900.0]:
-			for station: float in [s,end]:
-				# Heights are measured from the start line's road, so the sea lies just below it.
-				var point := road(station,lane)
-				point.y = road(station).y-1.2
-				corners.append(point)
-		add_quad(sea,corners[0],corners[1],corners[2],corners[3])
-		s = end
+# The sea, the marina and the lagoon at one level, in WATER_CELL squares so the waves' facets stay
+# small, out to the edge of the ground; the open sea runs on SEA_BEYOND metres in squares four
+# times as wide, over the far shore the ground falls to (hill_track.gd build_skirt()). Each shore
+# is grown by a grid cell, so the water meets the land where the ground slopes down between them;
+# under the land it is hidden. Where two outlines meet, along the cuts round the islands, a square
+# goes to the first only.
+const WATER_CELL := 24.0
+const SEA_BEYOND := 200.0
+func build_water() -> void:
+	load_waters()
+	var grid := Rect2(hill_origin,Vector2(hill_columns-1,hill_rows-1)*grid_spacing)
+	var grown: Array[PackedVector2Array] = []
+	var grown_rects: Array[Rect2] = []
+	for outline in waters:
+		# The grown outline turns the same way as the shore; a piece turning the other way is a hole.
+		var turning := Geometry2D.is_polygon_clockwise(outline)
+		for shape in Geometry2D.offset_polygon(outline,grid_spacing):
+			if Geometry2D.is_polygon_clockwise(shape)!=turning: continue
+			var bounds := Rect2(shape[0],Vector2.ZERO)
+			for point in shape: bounds = bounds.expand(point)
+			grown.append(shape)
+			grown_rects.append(bounds)
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	const WIDE := WATER_CELL*4.0
+	for k in range(grown.size()):
+		var area := grown_rects[k].intersection(grid.grow(SEA_BEYOND))
+		if area.size.x<=0.0 or area.size.y<=0.0: continue
+		for z in range(floori(area.position.y/WIDE),ceili(area.end.y/WIDE)):
+			for x in range(floori(area.position.x/WIDE),ceili(area.end.x/WIDE)):
+				var corner := Vector2(x,z)*WIDE
+				if not Rect2(corner,Vector2.ONE*WIDE).intersects(grid):
+					add_water_square(surface,corner,WIDE,k,grown,grown_rects)
+					continue
+				for j in range(16): add_water_square(surface,corner+Vector2(j%4,j/4)*WATER_CELL,WATER_CELL,k,grown,grown_rects)
 	var water := MeshInstance3D.new()
-	water.name = "Sea"
-	water.mesh = sea.commit()
+	water.name = "Water"
+	water.mesh = surface.commit()
+	water.material_override = water_material(Color("#2f6f86"))
+	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(water)
+
+# The part of the square at corner, size metres across, inside grown outline k and none before it.
+func add_water_square(surface: SurfaceTool, corner: Vector2, size: float, k: int, grown: Array[PackedVector2Array], grown_rects: Array[Rect2]) -> void:
+	var square := PackedVector2Array([corner,corner+Vector2(size,0),corner+Vector2(size,size),corner+Vector2(0,size)])
+	var cell := Rect2(corner,Vector2.ONE*size)
+	if not grown_rects[k].intersects(cell): return
+	var pieces := water_pieces(square,grown[k])
+	for j in range(k):
+		if pieces.is_empty(): break
+		if not grown_rects[j].intersects(cell): continue
+		var kept: Array[PackedVector2Array] = []
+		for piece in pieces: kept.append_array(Geometry2D.clip_polygons(piece,grown[j]))
+		pieces = kept
+	var level := water_y()
+	for piece in pieces:
+		for t in Geometry2D.triangulate_polygon(piece):
+			surface.set_normal(Vector3.UP)
+			surface.add_vertex(Vector3(piece[t].x,level,piece[t].y))
+
+# The part of a square inside an outline: the square itself when all its corners are.
+func water_pieces(square: PackedVector2Array, outline: PackedVector2Array) -> Array[PackedVector2Array]:
+	var inside := 0
+	for point in square:
+		if Geometry2D.is_point_in_polygon(point,outline): inside += 1
+	if inside==4: return [square]
+	var pieces: Array[PackedVector2Array] = []
+	pieces.append_array(Geometry2D.intersect_polygons(square,outline))
+	return pieces
 
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)

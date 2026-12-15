@@ -277,8 +277,8 @@ func build_scenery() -> void:
 	var stand := Tribune.new(STAND_BLUE)
 	# It starts just past the mapped Hamilton Straight A.
 	stand.build(self,"HamiltonStraight",LINE-58.0,LINE+41.0,-20.0,17.0,0.0,STAND_BLUE)
-	var built := Stands.build(self,Map.STANDS,STAND_SITES)
-	if built.has("Landostand"): landmark_spots.append(forest_floor(road(LINE+4930.0,-59.0)))
+	build_stands(stand.mat)
+	landmark_spots.append(forest_floor(road(LINE+4930.0,-59.0)))
 	build_landmarks()
 	build_farmland()
 	build_dressing()
@@ -296,18 +296,50 @@ func off_stands(footprint: Array) -> bool:
 		if not Geometry2D.intersect_polygons(outline,plan_outline(stand[2])).is_empty(): return false
 	return true
 
-# Stands newer than the map, placed by hand: [name, from, to, side, lane, depth, rise, covered], the
-# stations in metres from the start line; a rise of 0 follows from the depth. The Landostand
-# replaced the mapped Stowe stands: about 400 m long and 15 m high at the back, outside Stowe. The
-# map does not show on which side of the road The Loop and Boxpark stand, nor that Club C fills the
-# gap between Club B and Hamilton Straight A; those are inferred.
-const Stands := preload("res://src/tracks/silverstone_stands.gd")
+# Stands newer than the map, placed by hand: [name, covered, sections] as in Map.STAND_BANKS. The
+# sections come from lap stations in metres from the start line: the Landostand 4790-5070 on the
+# left, 46 m out and 26 m deep; The Loop 990-1060 on the left, 36 m out and 14 m deep; Boxpark
+# 4600-4680 on the right, 40 m out and 12 m deep; Club C 5668-5725 on the left, 36 m out and 15 m
+# deep. The Landostand replaced the mapped Stowe stands: about 400 m long and 15 m high at the back,
+# outside Stowe. The map does not show on which side of the road The Loop and Boxpark stand, nor
+# that Club C fills the gap between Club B and Hamilton Straight A; those are inferred.
 const STAND_SITES := [
-	["Landostand",4790.0,5070.0,-1.0,46.0,26.0,15.0,false],
-	["The Loop",990.0,1060.0,-1.0,36.0,14.0,0.0,false],
-	["Boxpark",4600.0,4680.0,1.0,40.0,12.0,0.0,false],
-	["Club C",5668.0,5725.0,-1.0,36.0,15.0,0.0,true],
+	["Landostand",false,[[709,154,734,152],[710,175,736,173],[712,196,737,195],[712,218,738,218],
+		[711,243,736,246],[705,269,730,276],[695,296,717,308],[678,320,697,337],
+		[656,340,671,360],[631,354,641,377],[606,362,613,387],[576,367,577,392],
+		[544,362,537,387],[519,353,508,376],[499,343,487,366]]],
+	["The Loop",false,[[365,-660,352,-657],[361,-674,348,-670],[356,-689,343,-684],[350,-703,337,-698],
+		[343,-718,331,-712]]],
+	["Boxpark",false,[[614,54,602,56],[611,35,599,37],[608,15,596,17],[605,-4,593,-2],[602,-24,590,-22]]],
+	["Club C",true,[[-23,237,-37,243],[-32,211,-46,213],[-34,188,-49,189],[-35,167,-50,168]]],
 ]
+const Terraces := preload("res://src/tracks/terrace_batch.gd")
+
+# Every mapped and placed stand in one terrace batch, sharing the Hamilton Straight stand's crowd
+# atlas, so all of them cost a single draw call. Each stand also reserves its ground, keeps
+# buildings and trees off it, and gives the crowd sound a spot between it and the road.
+func build_stands(atlas: Material) -> void:
+	var stands := Terraces.new(self,atlas,STAND_BLUE)
+	for item: Array in Map.STAND_BANKS+STAND_SITES:
+		var sections: Array = item[2]
+		stands.bank(sections,item[1])
+		var outline := PackedVector2Array()
+		for p: Array in sections: outline.append(Vector2(p[0],p[1])*plan_scale)
+		for k in range(sections.size()-1,-1,-1):
+			outline.append(Vector2(sections[k][2],sections[k][3])*plan_scale)
+		var bounds := Rect2(outline[0],Vector2.ZERO)
+		for point in outline: bounds = bounds.expand(point)
+		building_outlines.append(outline)
+		building_rects.append(bounds)
+		taken_ground.append(bounds)
+		var front := (outline[0]+outline[sections.size()-1])*0.5
+		var nearest := centres[0]
+		for centre in centres:
+			if Vector2(centre.x,centre.z).distance_squared_to(front)<Vector2(nearest.x,nearest.z).distance_squared_to(front):
+				nearest = centre
+		var middle := bounds.get_center()
+		crowd_spots.append(nearest.lerp(Vector3(middle.x,nearest.y,middle.y),0.5)+Vector3.UP*4.0)
+	stands.finish("MappedStands")
 
 # Race-weekend dressing: the mapped car parks, walls with boards down the straights, and crowds
 # before the braking zones. Mapped OSM buildings replace generic infield and village clutter.

@@ -100,10 +100,16 @@ func plant(count: int, mix: Dictionary) -> void:
 		edge = sorted[clampi(floori((1.0-cover)*sorted.size()),0,sorted.size()-1)]
 	var weights := 0.0
 	for name: String in mix: weights += mix[name]
+	var thick := thick_chances() if not mapped else PackedFloat32Array()
 	for z in range(rows):
 		for x in range(columns):
 			var kind := ""
-			if mapped:
+			# The random roll is made only on thick ground, so circuits without any plant as before.
+			if not thick.is_empty() and thick[z*columns+x]>0.0 and levels[z*columns+x]<=edge:
+				var roll := rng.randf()
+				if roll<thick[z*columns+x]: kind = pick(mix,weights)
+				elif roll<thick[z*columns+x]*1.2: kind = "bush"
+			elif mapped:
 				var chance: Vector2 = track.mapped_tree_chance(origin+(Vector2(x,z)+Vector2(0.5,0.5))*SPACING)
 				var roll := rng.randf()
 				if roll<chance.x: kind = pick(mix,weights)
@@ -135,6 +141,25 @@ func plant(count: int, mix: Dictionary) -> void:
 			track.scenery.add(models[kind],pose,material,shadows,tint,0.0,NEAR_REACH,extra,CELL)
 			var far: Color = species.foliage*tint
 			track.scenery.add(stand_in,pose,material,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,far,NEAR_REACH,0.0,extra,CELL)
+
+# The chance of a tree at each woodland spot from the circuit's thick_woods, or an empty array
+# when it has none.
+func thick_chances() -> PackedFloat32Array:
+	var chances := PackedFloat32Array()
+	if track.thick_woods.is_empty(): return chances
+	chances.resize(columns*rows)
+	for wood: Array in track.thick_woods:
+		var area: Rect2 = wood[0]
+		var low := Vector2i(((area.position-origin)/SPACING).floor()).max(Vector2i.ZERO)
+		var high := Vector2i(((area.end-origin)/SPACING).ceil()).min(Vector2i(columns,rows))
+		for z in range(low.y,high.y):
+			for x in range(low.x,high.x):
+				var at := origin+(Vector2(x,z)+Vector2(0.5,0.5))*SPACING
+				var inside := minf(minf(at.x-area.position.x,area.end.x-at.x),minf(at.y-area.position.y,area.end.y-at.y))
+				if inside<=0.0: continue
+				var chance: float = wood[1]*clampf(inside/track.THICK_EDGE,0.25,1.0)
+				chances[z*columns+x] = maxf(chances[z*columns+x],chance)
+	return chances
 
 func plant_row(row: Array) -> void:
 	var species: String = row[0]

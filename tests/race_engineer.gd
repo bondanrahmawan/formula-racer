@@ -144,7 +144,7 @@ func step() -> void:
 	Input.flush_buffered_events()
 	if long_run:
 		if wear_forecast<0 and race.clocks[0].lap==2: wear_forecast = race.radio.projected_wear()
-		if race.radio.answer(6).begins_with("Last lap"): reported_pace = true
+		if race.radio.answer(6).begins_with("Previous lap"): reported_pace = true
 		if race.clocks[0].lap>race.race_laps or race.elapsed>900 or race.clocks[0].out_of_race():
 			var actual := float(Array(player.wear).max())
 			print("Finish wear predicted ",snappedf(wear_forecast,0.01)," measured ",snappedf(actual,0.01))

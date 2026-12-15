@@ -108,13 +108,16 @@ func level_enough(s: float, lane: float, depth: float) -> bool:
 # the barrier to about 25 m back, in clumps, with flags among them. Returns the ground they stand
 # on as [the box round it all, the box of each 8 m block], or [] when none found room, for the
 # circuit to keep its trees off (in_crowd()). open, when given, says whether a point may be used.
-func hillside_crowd(from: float, to: float, side: float, random: RandomNumberGenerator, open := Callable()) -> Array:
+# reach is how far behind the barrier the crowd stands, lines how many lines of people fill each
+# ROW metres of depth, and shirts the colours they wear, the flags taking all but the first two.
+func hillside_crowd(from: float, to: float, side: float, random: RandomNumberGenerator, open := Callable(),
+		reach := 28.0, lines := 2, shirts: Array = SHIRTS) -> Array:
 	const BLOCK := 8.0
 	# Room is checked once for each cell of a block, ROW metres deep, and the cell's ground taken
 	# as a plane through three of its corners: checking each spectator is slow.
 	const ROW := 4.0
 	var near: float = track.BARRIER+6.0
-	var deep: float = track.BARRIER+28.0
+	var deep: float = track.BARRIER+reach
 	var blocks: Array[Rect2] = []
 	var bounds := Rect2()
 	var s := from
@@ -131,21 +134,21 @@ func hillside_crowd(from: float, to: float, side: float, random: RandomNumberGen
 			var corner := ground(s,side*(row-ROW))
 			var along := ground(s+BLOCK,side*(row-ROW))-corner
 			var outward := ground(s,side*row)-corner
-			for k in range(10):
+			for k in range(5*lines):
 				if random.randf()>0.6: continue
 				var u := ((k%5)*1.6+random.randf_range(0.2,1.4))/BLOCK
-				var v := ((2.0 if k>=5 else 0.0)+random.randf_range(0.3,1.7))/ROW
+				var v := (floori(k/5.0)+random.randf_range(0.15,0.85))/lines
 				var spot := Transform3D(cell.basis,corner+along*u+outward*v)
 				var look := Basis(Vector3.UP,PI*0.5+random.randf_range(-0.5,0.5))
 				track.scenery.add(person,Transform3D(spot.basis*look.scaled(Vector3(1,random.randf_range(0.9,1.1),1)),spot.origin),people,
-					GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,SHIRTS[random.randi_range(0,SHIRTS.size()-1)],0.0,-1.0,true)
+					GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,shirts[random.randi_range(0,shirts.size()-1)],0.0,-1.0,true)
 				var point := Vector2(spot.origin.x,spot.origin.z)
 				patch = patch.expand(point) if used else Rect2(point,Vector2.ZERO)
 				used = true
 				if random.randf()<0.012:
 					put(spot,Vector3(0,2.0,0),Vector3(0.08,4.0,0.08),Color("#8a9194"),true,true)
 					track.scenery.add_box(Vector3(1.4,0.9,0.03),spot*Transform3D(Basis.IDENTITY,Vector3(0.74,3.5,0)),flags,
-						GeometryInstance3D.SHADOW_CASTING_SETTING_ON,false,SHIRTS[random.randi_range(2,SHIRTS.size()-1)],true)
+						GeometryInstance3D.SHADOW_CASTING_SETTING_ON,false,shirts[random.randi_range(2,shirts.size()-1)],true)
 		if used:
 			patch = patch.grow(1.5)
 			bounds = bounds.merge(patch) if not blocks.is_empty() else patch

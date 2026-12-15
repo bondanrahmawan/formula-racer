@@ -389,6 +389,55 @@ const FOOTPRINTS := [
 	[19.8,0.0,0,[1248.4,-1057.5,1253.4,-1029.9,1271.4,-1033.2,1266.4,-1060.8]]
 ]
 
+# Seating from the official 2026 Australian Grand Prix visitor map (F126_009 Visitor Map A3, V9),
+# fitted to the centreline through its fourteen corner numbers, which it then places within about
+# 27 m. Each stand runs by lap distance (metres after the timing line) on the driver's side (-1
+# left, 1 right), with the front of the seats this many metres from the centreline. The map gives
+# no row counts: the main straight stands get 30 rows, Prost, Schumacher, Jones and Brabham 22,
+# Webber 14 on the narrow lakeside verge, the rest 18. Hill, Engineers Australia, Clark, the
+# Mercedes-AMG Grandstand and Lauda stand back behind general admission ground, as the map draws
+# them. [name, from, to, side, front, rows, covered]
+# https://www.austadiums.com/stadiums/seatingmaps/F126_009_Visitor-Map_A3_V9-Digi-3.jpg
+const STANDS := [
+	["Piastri",5150.0,5282.0,-1.0,21.0,30,false],
+	["Fangio",4950.0,5146.0,-1.0,21.0,30,true],
+	["Senna",4790.0,4920.0,-1.0,21.0,30,false],
+	["Prost",4748.0,4788.0,-1.0,22.0,22,false],
+	["Schumacher",4650.0,4746.0,-1.0,22.0,22,false],
+	["Jones",255.0,355.0,-1.0,24.0,22,false],
+	["Brabham",270.0,440.0,1.0,24.0,22,false],
+	["Ricciardo",1080.0,1176.0,1.0,22.0,18,false],
+	["Hill",1085.0,1125.0,-1.0,36.0,18,false],
+	["American Express",1150.0,1240.0,-1.0,22.0,18,false],
+	["Stewart",1482.0,1582.0,-1.0,22.0,18,false],
+	["Engineers Australia",1890.0,1972.0,-1.0,34.0,18,false],
+	["Button",2100.0,2190.0,-1.0,22.0,18,false],
+	["Clark",2464.0,2530.0,-1.0,45.0,18,false],
+	["Waite",3370.0,3450.0,-1.0,22.0,18,false],
+	["Mercedes-AMG",3460.0,3516.0,-1.0,40.0,18,false],
+	["Vettel",4012.0,4104.0,-1.0,22.0,18,false],
+	["Webber",4115.0,4194.0,1.0,20.0,14,false],
+	["Lauda",4345.0,4405.0,-1.0,40.0,18,false],
+]
+
+# General admission lawns and viewing mounds on the same map, where fans stand: [from, to, side,
+# reach], with the crowd from 6 m behind the barrier line to reach metres behind it, short of any
+# stand the map draws behind the lawn.
+const GENERAL_ADMISSION := [
+	[360.0,440.0,-1.0,13.0],    # outside Turn 1, by the Chicane Pavilion
+	[598.0,712.0,1.0,28.0],     # viewing mound after Turn 2
+	[1045.0,1100.0,-1.0,13.0],  # outside Turn 3, in front of Hill
+	[1862.0,1990.0,-1.0,13.0],  # HSR Corner at Turns 6 and 7, in front of Engineers Australia
+	[2300.0,2650.0,-1.0,24.0],  # Lakeside Drive viewing mound, in front of Clark
+	[3220.0,3310.0,-1.0,28.0],  # viewing mound before Turn 9
+	[3324.0,3400.0,1.0,20.0],   # between Turns 9 and 10, beside Slipstream
+	[3442.0,3576.0,-1.0,19.0],  # after Turn 10, in front of the Mercedes-AMG Grandstand
+	[3450.0,3700.0,1.0,12.0],   # lakeside strip after Turn 10
+	[4115.0,4200.0,-1.0,28.0],  # outside Turn 11
+	[4340.0,4460.0,-1.0,19.0],  # outside Turn 12, in front of Lauda
+	[4320.0,4470.0,1.0,28.0],   # viewing mound after Turn 12
+]
+
 # Regional Melbourne SRTM 30 m heightfield relative to the start line (9.3 m), sampled every
 # 80 m across the circuit's terrain box so the surrounding Albert Park basin and ridges match real life.
 const DEM_ORIGIN := Vector2(-400.0,-1520.0)

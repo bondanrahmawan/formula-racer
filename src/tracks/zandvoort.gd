@@ -89,7 +89,7 @@ func _init() -> void:
 	embankment_most = 42.0
 	service_vehicles = true
 	# Dune grass and sand.
-	grass_color = Color("#989864")
+	grass_color = Color("#8d9560")
 	verge_color = Color("#b4aa80")
 
 # The ground is the surveyed one (Map.HEIGHTS), held down beside the road as hill_track.gd holds
@@ -229,7 +229,10 @@ func build_lakes() -> void:
 			add_quad(water,Vector3(a.x,level,a.y),Vector3(a.x+grid_spacing,level,a.y),
 				Vector3(a.x,level,a.y+grid_spacing),Vector3(a.x+grid_spacing,level,a.y+grid_spacing))
 	if lakes.is_empty(): return
-	water.set_material(water_material(Color("#4d6f6c")))
+	# The water's facets are as wide as the ground squares, so a full glint turns a pond white.
+	var look := water_material(Color("#4d6f6c"))
+	look.set_shader_parameter("glint",0.05)
+	water.set_material(look)
 	var item := MeshInstance3D.new()
 	item.name = "Lakes"
 	item.mesh = water.commit()
@@ -399,14 +402,134 @@ func build_dressing() -> void:
 		var s: float = area[0]
 		while s<area[1]:
 			var to := minf(s+160.0,area[1])
-			var slope := dressing.hillside_crowd(LINE+s,LINE+to,area[2],rng,dry)
+			var slope := dressing.hillside_crowd(LINE+s,LINE+to,area[2],rng,dry,FAN_DEPTH,4,FAN_SHIRTS)
 			if not slope.is_empty(): crowd_ground.append(slope)
 			s = to
 	# The long straights have walls on both sides.
 	for straight: Array in dressing.wall_straights():
 		if straight[1]-straight[0]>600.0: dressing.wall_run(straight[0],straight[1],-straight[2])
-	dressing.villages(rng,service_ground,Color("#f1ece0"),STAND_ORANGE)
-	dressing.fill_infield(1953,service_ground,Color("#f1ece0"),STAND_ORANGE)
+	build_venues(dressing,rng)
+
+# The fans fill the banks from just behind the barrier to FAN_DEPTH metres back, most in orange.
+const FAN_DEPTH := 36.0
+const FAN_SHIRTS := [Color("#e7ded1"),Color("#474f60"),Color("#ef7d22"),Color("#f08a2c"),Color("#e56f1c"),Color("#f39a3d"),
+	Color("#ef7d22"),Color("#b94038"),Color("#447c9c"),Color("#f2efe6")]
+
+# Race-weekend buildings on the ground the map gives them (Map.SERVICE), in rows along the pit
+# straight every VENUE_GRID metres: team and guest units and trucks in the paddocks, tents and
+# food stalls with people among them in the fan zone, and two-storey lounges behind the Pit and
+# Main stands. The rows nearest the garages are left to the paddock trackside.gd builds.
+const VENUE_GRID := Vector2(13.0,17.0)
+const VENUE_WALLS := [Color("#efece3"),Color("#d9dde0"),Color("#2b3340"),Color("#e9e6df"),Color("#c9ced2"),Color("#22405f")]
+var venue_count := 0
+func build_venues(dressing: Dressing, rng: RandomNumberGenerator) -> void:
+	for lap in range(4,290,30):
+		var lounge := dressing.frame(LINE+lap,-70.0)
+		if service_ground(lounge.origin): build_unit(dressing,lounge,Vector3(11.0,7.0,25.0),VENUE_WALLS[0],STAND_ORANGE)
+	var size := Vector2(hill_columns,hill_rows)*grid_spacing
+	for row in range(floori(size.y/VENUE_GRID.y)):
+		for column in range(floori(size.x/VENUE_GRID.x)):
+			var at := hill_origin+(Vector2(column,row)+Vector2(0.5,0.5))*VENUE_GRID
+			var here := Vector3(at.x,0,at.y)
+			var roll := rng.randf()
+			if not service_ground(here) or not clear_of_road(here,44.0) or in_pits(here,26.0): continue
+			var place := Transform3D(Basis(Vector3.UP,rng.randf_range(-0.05,0.05)),here)
+			if locate(at).y<0.0:
+				build_fan_stall(dressing,place,roll,rng)
+				continue
+			var wall: Color = VENUE_WALLS[rng.randi_range(0,VENUE_WALLS.size()-1)]
+			var trim: Color = FAN_SHIRTS[rng.randi_range(2,FAN_SHIRTS.size()-1)]
+			if roll<0.42: build_unit(dressing,place,Vector3(8.0,rng.randf_range(5.5,7.5),13.0),wall,trim)
+			elif roll<0.72: build_unit(dressing,place,Vector3(2.6,3.9,14.0),trim,wall)
+			elif roll<0.86: build_stall(dressing,place,trim)
+
+# A flat-topped unit with a band of windows on each long side and a coloured edge to its roof.
+func build_unit(dressing: Dressing, place: Transform3D, size: Vector3, wall: Color, trim: Color) -> void:
+	if not settle(dressing,place,Vector2(size.x,size.z)): return
+	var base := venue_floor
+	dressing.put(base,Vector3(0,size.y*0.5,0),size,wall,true)
+	dressing.put(base,Vector3(0,size.y+0.15,0),Vector3(size.x+0.4,0.4,size.z+0.4),trim)
+	for face: float in [-1.0,1.0]:
+		for height: float in ([0.3,0.72] if size.y>5.0 else [0.6]):
+			dressing.put(base,Vector3(face*(size.x*0.5+0.03),size.y*height,0),Vector3(0.06,size.y*0.2,size.z*0.86),Color("#36444f"),false,true)
+
+func build_stall(dressing: Dressing, place: Transform3D, stripe: Color) -> void:
+	if settle(dressing,place,Vector2(5.6,7.0)): dressing.build_tent(venue_floor,stripe)
+
+# The fan zone: tents, food trucks, and people standing between them.
+func build_fan_stall(dressing: Dressing, place: Transform3D, roll: float, rng: RandomNumberGenerator) -> void:
+	var stripe: Color = FAN_SHIRTS[rng.randi_range(2,FAN_SHIRTS.size()-1)]
+	if roll<0.5: build_stall(dressing,place,stripe)
+	elif roll<0.7: build_unit(dressing,place,Vector3(2.4,2.9,6.5),stripe,FAN_SHIRTS[0])
+	for k in range(9):
+		var at := forest_floor(place*Vector3(rng.randf_range(3.6,6.0)*(1.0 if k%2==0 else -1.0),0,rng.randf_range(-7.0,7.0)))
+		if not clear_of_road(at,40.0) or in_lake(Vector2(at.x,at.z)): continue
+		scenery.add(dressing.person,Transform3D(Basis(Vector3.UP,rng.randf_range(0,TAU)),at),dressing.people,
+			GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,FAN_SHIRTS[rng.randi_range(0,FAN_SHIRTS.size()-1)],0.0,-1.0,true)
+
+# Finds level footing for a building of this size (across, along) at a place: venue_floor, at the
+# highest of its corners, on a plinth down to the lowest. False where other scenery stands there
+# or the ground falls more than VENUE_FALL metres across it.
+const VENUE_FALL := 3.2
+var venue_floor := Transform3D()
+func settle(dressing: Dressing, place: Transform3D, size: Vector2) -> bool:
+	if in_lake(Vector2(place.origin.x,place.origin.z)) or not dressing.room_for(place.origin,size*0.5+Vector2(1.0,1.0),place.basis): return false
+	var low := INF
+	var high := -INF
+	for x: float in [-0.5,0.5]:
+		for z: float in [-0.5,0.5]:
+			var y := forest_floor(place*Vector3(x*size.x,0,z*size.y)).y
+			low = minf(low,y)
+			high = maxf(high,y)
+	if high-low>VENUE_FALL: return false
+	venue_floor = Transform3D(place.basis,Vector3(place.origin.x,high,place.origin.z))
+	dressing.claim(venue_floor,size*0.5+Vector2(1.0,1.0))
+	var depth := high-low+0.5
+	dressing.put(venue_floor,Vector3(0,0.06-depth*0.5,0),Vector3(size.x+0.6,depth,size.y+0.6),Color("#a9a79d"),true)
+	venue_count += 1
+	return true
+
+# The dunes' scrub and marram (dune_cover.gd), over everything the map leaves open.
+const DuneCover := preload("res://src/tracks/dune_cover.gd")
+var dune_cover: DuneCover
+func plant_ground_cover() -> void:
+	dune_cover = DuneCover.new(self,1948)
+	dune_cover.plant(dune_chance,dune_open)
+
+# How likely scrub and marram are at a plan point, as Vector2(scrub, marram), by the mapped cover.
+func dune_chance(at: Vector2) -> Vector2:
+	match cover_at(at):
+		Map.SCRUB: return Vector2(0.95,0.75)
+		Map.WOOD: return Vector2(0.45,0.2)
+		Map.SAND: return Vector2(0.1,0.6)
+		Map.OPEN: return Vector2(0.4,0.7)
+		Map.LAWN: return Vector2(0.05,0.1)
+		-1: return Vector2(0.8,0.0)
+	return Vector2.ZERO
+
+func dune_open(location: Vector3) -> bool:
+	return tree_allowed(location) and not paddock_ground(location)
+
+# The paved paddocks and the lounges' ground: Map.SERVICE apart from the fan zone.
+func paddock_ground(location: Vector3) -> bool:
+	if not service_ground(location): return false
+	var place := locate(Vector2(location.x,location.z))
+	return place.y>0.0 or place.x<300.0
+
+# The ground under the scrub is greener than the bare sand, and the paddocks are paved.
+func hill_colours(vertices: PackedVector3Array, _normals: PackedVector3Array) -> PackedColorArray:
+	var colours := PackedColorArray()
+	for point in vertices:
+		var at := Vector2(point.x,point.z)
+		var tint := Color.WHITE
+		match cover_at(at):
+			Map.SCRUB,-1: tint = Color("#c2c9a1")
+			Map.WOOD: tint = Color("#9aaa82")
+			Map.LAWN: tint = Color("#d2dfa7")
+			Map.OPEN: tint = Color("#e7e0bf")
+		if paddock_ground(point): tint = Color("#aca7df")
+		colours.append(tint)
+	return colours
 
 func dry(location: Vector3) -> bool:
 	return not in_lake(Vector2(location.x,location.z))
@@ -419,7 +542,7 @@ func service_ground(location: Vector3) -> bool:
 	if cover==Map.WATER or cover==Map.WOOD or in_lake(at): return false
 	var place := locate(at)
 	for zone: Array in Map.SERVICE:
-		if signf(place.y)==zone[2] and absf(place.y)>=zone[3] and fposmod(place.x-zone[0],length_m)<=fposmod(zone[1]-zone[0],length_m):
+		if signf(place.y)==zone[2] and absf(place.y)>=zone[3] and absf(place.y)<=zone[4] and fposmod(place.x-zone[0],length_m)<=fposmod(zone[1]-zone[0],length_m):
 			return true
 	return false
 
@@ -477,17 +600,17 @@ func tree_allowed(location: Vector3) -> bool:
 	return not in_lake(at) and not on_seats(at) and not Dressing.in_crowd(crowd_ground,at)
 
 # How likely a tree and a bush are at a ground point (woodland.gd), by the mapped land cover: low
-# scrub over most of the dunes, woods only where they are mapped, a few bushes in the open dune
-# grass and on the sand.
+# trees and tall bushes scattered over the scrub, woods only where they are mapped, a few bushes
+# in the open dune grass and on the sand. The scrub itself is dune_cover.gd's.
 func mapped_tree_chance(at: Vector2) -> Vector2:
 	match cover_at(at):
 		Map.WATER: return Vector2.ZERO
 		Map.WOOD: return Vector2(0.55,0.15)
-		Map.SCRUB: return Vector2(0.012,0.28)
+		Map.SCRUB: return Vector2(0.012,0.1)
 		Map.HOUSES: return Vector2(0.03,0.03)
 		Map.SAND: return Vector2(0.0,0.02)
 		Map.LAWN: return Vector2(0.004,0.01)
-		-1: return Vector2(0.01,0.2)
+		-1: return Vector2(0.01,0.05)
 	return Vector2(0.006,0.06)
 
 # Zandvoort's apartment blocks and houses, where OpenStreetMap maps houses (Map.HOUSES), kept

@@ -55,7 +55,7 @@ const STANDS := [
 const GENERAL_ADMISSION := [[494.0,750.0,-1.0],[1160.0,2414.0,-1.0],[3540.0,3722.0,1.0]]
 
 # Ground the map gives to the paddock, hospitality and the fan zone, where tents, low buildings
-# and car parks may stand: [from, to, side, nearest lane]. The F1 paddock and Paddock Club on the
+# and car parks may stand: [from, to, side, nearest lane, furthest lane]. The F1 paddock and Paddock Club on the
 # right of the pit straight as far as Hugenholtz, the paddock inside the Arie Luyendyk bend, the
 # fan zone beyond the perimeter road outside it, and the lounges behind the Pit and Main stands.
-const SERVICE := [[4100.0,1000.0,1.0,45.0],[3722.0,4100.0,1.0,45.0],[3777.0,4090.0,-1.0,50.0],[0.0,300.0,-1.0,62.0]]
+const SERVICE := [[4100.0,1000.0,1.0,45.0,130.0],[3722.0,4100.0,1.0,45.0,120.0],[3777.0,4090.0,-1.0,50.0,115.0],[0.0,300.0,-1.0,62.0,95.0]]

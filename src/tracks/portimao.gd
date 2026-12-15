@@ -160,14 +160,28 @@ func hill_colours(vertices: PackedVector3Array, normals: PackedVector3Array) -> 
 		result.append(tint)
 	return result
 
+# Inside the lap the ground is mostly paved run-off, service roads and grass. The pines there
+# stand in the groves the satellite photo and OpenStreetMap (Map.TREES) show, in plan metres:
+# round the Torre VIP and up to Turn 4, along the road inside Turn 9, inside Turns 9 and 10,
+# inside Turns 12 and 13, inside Turn 15, and between Turns 3 and 4.
+const INFIELD := [Rect2(-215,-490,615,890),Rect2(0,390,450,420)]
+const PINE_GROVES := [Rect2(165,-130,75,265),Rect2(185,-290,45,70),Rect2(200,225,55,100),Rect2(250,215,60,55),
+	Rect2(280,425,70,50),Rect2(405,415,50,45),Rect2(150,630,60,50),Rect2(350,-380,85,120)]
+const GROVE_CHANCE := 0.55
+
 func tree_allowed(location: Vector3) -> bool:
-	var p := flat(location)/plan_scale
-	if Rect2(-215,-490,615,890).has_point(p): return false
-	if Rect2(0,390,450,420).has_point(p): return false
-	return not in_building(flat(location),5.0)
+	var at := flat(location)
+	if in_building(at,4.0) or in_pits(location,6.0) or Dressing.in_crowd(crowd_ground,at): return false
+	var p := at/plan_scale
+	for area: Rect2 in INFIELD:
+		if not area.has_point(p): continue
+		for grove: Rect2 in PINE_GROVES:
+			if grove.has_point(p): return true
+		return false
+	return true
 
 const Tribune := preload("res://src/tracks/covered_tribune.gd")
-const Terrace := preload("res://src/tracks/imola_terraces.gd")
+const Terraces := preload("res://src/tracks/terrace_batch.gd")
 const STAND_RED := Color("#b62c29")
 const STAND_BLUE := Color("#284769")
 
@@ -177,20 +191,81 @@ func build_scenery() -> void:
 	build_buildings(Map.FOOTPRINTS,FACADES)
 	taken_ground.append_array(building_rects)
 	build_pit_garages(STAND_RED)
-	# Leave the FIVE restaurant and pit-exit pavilion clear.
+	# The covered Main Grandstand, A. Leave the FIVE restaurant and pit-exit pavilion clear.
 	Tribune.new(STAND_RED).build(self,"Principal",-238,125,-21,31,10,Color("#d7d9d6"),5.0)
-	var crowd := Terrace.crowd_material()
-	Terrace.bank(self,crowd,"Algarve",349,465,-36,15)
-	Terrace.bank(self,crowd,"Lagos",677,752,-38,13)
-	Terrace.bank(self,crowd,"Portimao",2050,2160,-42,14)
-	Terrace.bank(self,crowd,"Sagres",2710,2810,-41,14)
-	Terrace.bank(self,crowd,"South",3840,4000,-40,12)
-	build_big_screen(bends[0].x-115.0,-30.0)
+	build_stands()
+	# The screen faces the First Corner stand from across the road, on the pit-exit side.
+	build_big_screen(bends[0].x-115.0,34.0)
 	build_landmarks()
+	build_dressing()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2008
 	tree_mix = {"stone_pine":0.44,"broadleaf":0.32,"bush":0.24}
+	for grove: Rect2 in PINE_GROVES:
+		thick_woods.append([Rect2(grove.position*plan_scale,grove.size*plan_scale),GROVE_CHANCE])
 	build_forest(rng,620)
+
+# The open stands B to I on their mapped outlines (Map.STANDS), in one draw surface, with the
+# outlines kept free of trees and the bays of other scenery. One crowd sound for each stand.
+func build_stands() -> void:
+	var open := Terraces.new(self,Tribune.new(STAND_RED).mat,Tribune.CONCRETE)
+	for stand: Array in Map.STANDS:
+		var points: Array = stand[1]
+		var sections := []
+		var front := PackedVector2Array()
+		var rear := PackedVector2Array()
+		for i in range(0,points.size(),4):
+			sections.append(points.slice(i,i+4))
+			front.append(Vector2(points[i],points[i+1])*plan_scale)
+			rear.append(Vector2(points[i+2],points[i+3])*plan_scale)
+		open.bank(sections)
+		rear.reverse()
+		var outline := front+rear
+		var bounds := Rect2(outline[0],Vector2.ZERO)
+		for point in outline: bounds = bounds.expand(point)
+		building_outlines.append(outline)
+		building_rects.append(bounds)
+		var middle := front[floori(front.size()*0.5)]
+		crowd_spots.append(forest_floor(Vector3(middle.x,0,middle.y))+Vector3.UP*4.0)
+	open.finish("Stands")
+	taken_ground.append_array(open.bays)
+
+# Race-weekend dressing (dressing.gd): fans standing on the general admission meadows the 2027
+# Formula 1 map shows (Map.GENERAL_ADMISSION), outside Turns 10 to 14 and outside the exit of
+# Turn 15, in pieces of up to 160 m so that each piece's crowd is heard.
+const Dressing := preload("res://src/tracks/dressing.gd")
+const GENERAL_ADMISSION_LAPS := [[2690.0,3500.0],[3935.0,4155.0]]
+const GENERAL_ADMISSION_REACH := 125.0
+var crowd_ground: Array = []
+var admission: Array[PackedVector2Array] = []
+func build_dressing() -> void:
+	for area: Array in Map.GENERAL_ADMISSION:
+		var outline := PackedVector2Array()
+		for i in range(0,area.size(),2): outline.append(Vector2(area[i],area[i+1])*plan_scale)
+		admission.append(outline)
+	gather_boxes(self)
+	var dressing := Dressing.new(self)
+	dressing.mark_taken()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2009
+	for laps: Array in GENERAL_ADMISSION_LAPS:
+		var s: float = laps[0]
+		while s<laps[1]:
+			var to := minf(s+160.0,laps[1])
+			var slope := dressing.hillside_crowd(LINE+s,LINE+to,-1.0,rng,on_admission,GENERAL_ADMISSION_REACH,2)
+			if not slope.is_empty(): crowd_ground.append(slope)
+			s = to
+	# trackside.gd puts spectators at every braking corner where their ground is free; here they
+	# would stand in the gravel of Turns 7 and 10 and on the grass outside Turn 1, where the map
+	# has none. A small patch at the back of that ground is taken.
+	for bend in bends:
+		for side: float in [-1.0,1.0]:
+			taken_ground.append(Rect2(flat(road(bend.x-70.0,side*(BARRIER+20.0))),Vector2.ZERO).grow(0.5))
+
+func on_admission(at: Vector3) -> bool:
+	for outline in admission:
+		if Geometry2D.is_point_in_polygon(flat(at),outline): return true
+	return false
 
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)

@@ -59,6 +59,9 @@ var active_key := ""
 var active_priority := PRIORITY_DIRECT
 var position_seen := 0
 var position_stable := 0
+# The rival a waiting start-of-lap call names, -1 with none, and whether it is ahead.
+var lap_rival := -1
+var lap_rival_ahead := false
 var gap_sample_time := 0.0
 var gap_rivals := Vector2i(-1,-1)
 var gap_values := Vector2.ZERO
@@ -140,6 +143,8 @@ func reset() -> void:
 	next_routine = 0.0
 	position_seen = 0
 	position_stable = 0
+	lap_rival = -1
+	lap_rival_ahead = false
 	reset_gap_trend()
 	line_compound = -1
 	next_line_compound = -1
@@ -321,8 +326,19 @@ func dispatch(brake: float) -> void:
 	using_pad = race.hud.using_pad
 	show_call(call.message,priority,best)
 
+# Whether a waiting call is still true. Calls wait for the braking zone, the cooldown and other
+# calls, and the order can change meanwhile.
 func call_current(key: String) -> bool:
 	match key:
+		"gap_ahead": return is_neighbour(gap_rivals.x,true)
+		"gap_behind": return is_neighbour(gap_rivals.y,false)
+		"position": return race.ordered_grid().find(0)+1==position_stable
+		"lap":
+			if lap_rival<0 or is_neighbour(lap_rival,lap_rival_ahead): return true
+			if race.clocks[0].lap!=race.race_laps: return false
+			# The final lap is still worth calling without the rival.
+			lap_rival = -1
+			pending_calls[key].message = "Final lap. Bring it home."
 		"grid": return race.countdown>0
 		"override": return race.override_offer>=0.0
 		"pit_strategy":
@@ -414,9 +430,12 @@ func sample_tactics() -> void:
 func sample_position(place: int, rivals: Vector2i) -> void:
 	if position_stable==0: position_stable = place
 	if place!=position_seen: pending_calls.erase("position")
-	if place!=position_stable and place==position_seen:
-		var gained := place<position_stable
-		var rival := rivals.y if gained else rivals.x
+	var gained := place<position_stable
+	var rival := rivals.y if gained else rivals.x
+	# A car off the track keeps the progress it had when it left, so the order can swap two cars
+	# that have not passed each other. Wait until the rival is on that side on the road too.
+	var passed := rival<0 or on_side(rival,not gained)
+	if place!=position_stable and place==position_seen and passed:
 		var direction := "Up to" if gained else "Now"
 		var message := "%s P%d." % [direction,place]
 		if rival>=0:
@@ -436,6 +455,16 @@ func nearest_running_neighbour(grid: Array, index: int, step: int) -> int:
 		var rival := running_neighbour(grid,place)
 		if rival>=0: return rival
 	return -1
+
+# Whether the rival is ahead of the player, or behind, on the road.
+func on_side(rival: int, ahead: bool) -> bool:
+	return (race.cars[rival].s>race.cars[0].s)==ahead
+
+# Whether the rival is the nearest running car on that side, in the order and on the road.
+func is_neighbour(rival: int, ahead: bool) -> bool:
+	if rival<0: return false
+	var grid: Array = race.ordered_grid()
+	return nearest_running_neighbour(grid,grid.find(0),-1 if ahead else 1)==rival and on_side(rival,ahead)
 
 func rival_still_pitting(i: int) -> bool:
 	if i<=0 or race.clocks[i].out_of_race(): return false
@@ -721,7 +750,7 @@ func lap_crossed() -> void:
 				for i in range(1,3):
 					if sectors[i]-best[i]>sectors[worst]-best[worst]: worst = i
 				var loss := sectors[worst]-best[worst]
-				pace_reply = "Last lap matched or beat your reference in every sector." if loss<0.05 else "Last lap, sector %d cost you %.1f seconds against your best comparable lap." % [worst+1,loss]
+				pace_reply = "Previous lap matched or beat your reference in every sector." if loss<0.05 else "Previous lap, sector %d cost you %.1f seconds against your best comparable lap." % [worst+1,loss]
 				if loss>=0.05 and best[4+worst]-speeds[worst]>=3.0:
 					pace_reply += " About %d kilometres per hour slower at the sector end." % roundi(best[4+worst]-speeds[worst])
 			if not references.has(lap_conditions) or clock.last_lap<float(references[lap_conditions][3]):
@@ -737,6 +766,7 @@ func lap_objective(clean_lap: bool) -> void:
 	var clock = race.clocks[0]
 	if clock.lap>race.race_laps or race.pit_phase[0]>0: return
 	var final: bool = clock.lap==race.race_laps
+	lap_rival = -1
 	if not lap_ok:
 		if final: queue_call("lap","Final lap. Hold position under caution.",PRIORITY_STRATEGY,12.0)
 		return
@@ -748,13 +778,17 @@ func lap_objective(clean_lap: bool) -> void:
 	var goal := ""
 	if behind>=0 and absf(signed_gap(behind))<1.5:
 		goal = "Keep %s behind you." % race.driver_name(behind)
+		lap_rival = behind
+		lap_rival_ahead = false
 	elif ahead>=0 and absf(signed_gap(ahead))<4.0:
 		goal = "Target %s ahead." % race.driver_name(ahead)
+		lap_rival = ahead
+		lap_rival_ahead = true
 	elif final:
 		goal = "Bring it home."
 	elif clean_lap and clock.lap>2 and frequency()>=2:
 		if absf(clock.last_lap-clock.session_best)<0.001: goal = "Best lap so far. Keep that pace."
-		elif pace_reply.begins_with("Last lap"): goal = pace_reply.get_slice(". ",0).trim_suffix(".")+"."
+		elif pace_reply.begins_with("Previous lap"): goal = pace_reply.get_slice(". ",0).trim_suffix(".")+"."
 	elif projected_wear()>Tyres.CLIFF:
 		goal = "Look after the tyres this lap. Wear is building."
 	elif spot==0 and clock.lap==2:
@@ -884,7 +918,7 @@ func rejoin_message(projection: Dictionary) -> String:
 	if nearest>=0 and absf(margin)<3.0: return "Watch for %s at pit exit." % race.driver_name(nearest)
 	if projection.uncertain: return "Pit exit traffic is uncertain."
 	if nearest<0: return "Clear rejoin expected."
-	return "Clear air expected. %s %.0f seconds %s." % [race.driver_name(nearest),absf(margin),"ahead" if margin>0.0 else "behind"]
+	return "Clear air expected. After the stop, %s %.0f seconds %s." % [race.driver_name(nearest),absf(margin),"ahead" if margin>0.0 else "behind"]
 
 func rejoin() -> String:
 	if race.pit_phase[0]>0: return "Already in the pit lane."

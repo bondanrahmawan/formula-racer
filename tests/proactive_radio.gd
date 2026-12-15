@@ -33,6 +33,9 @@ func run() -> void:
 	reset_calls()
 	tactics()
 	closing_gap()
+	previous_lap()
+	stale_calls()
+	off_track_order()
 	tyre_heat()
 	strategy()
 	caution_strategy()
@@ -145,7 +148,7 @@ func place_for_tactics(i: int, station: float) -> void:
 	race.cars[i].s = station
 	race.cars[i].speed = 50.0
 	race.clocks[i].last_legal = station
-	race.clocks[i].next_gate = 2*Race.Timing.GATES
+	race.clocks[i].next_gate = (floori((station-Track.LINE)/race.track.length_m)+1)*Race.Timing.GATES
 
 func tactics() -> void:
 	start_race()
@@ -177,6 +180,79 @@ func closing_gap() -> void:
 	check(not radio.visible,"a closing gap waits for a comparison over several seconds")
 	advance(3.1)
 	check(radio.visible and radio.active_key=="gap_ahead" and radio.body.text.contains("2.0 seconds ahead"),"a sustained closing gap calls out the car ahead and current gap")
+
+func start_lap(lap: int, rival_gap: float) -> void:
+	start_race(2)
+	go_racing(lap)
+	radio.reset()
+	race.elapsed = 12.0
+	radio.lap_ok = true
+	radio.lap_conditions = radio.conditions()
+	var line := Track.LINE+(lap-1)*race.track.length_m+5.0
+	place_for_tactics(0,line)
+	place_for_tactics(1,line+rival_gap)
+
+func previous_lap() -> void:
+	start_lap(3,-800.0)
+	var clock := race.clocks[0]
+	# Ten seconds a kilometre on the lap just finished, against a faster reference.
+	var start := Track.LINE+race.track.length_m
+	var passes := PackedFloat32Array()
+	for k in range(ceili((start+race.track.length_m+50.0)/Race.GAP_BIN)+2): passes.append(k*Race.GAP_BIN*0.01)
+	race.passes[0] = passes
+	clock.last_lap = race.track.length_m*0.01
+	clock.lap_start = (start+race.track.length_m)*0.01
+	clock.session_best = clock.last_lap-3.0
+	var splits: Vector2 = race.track.sector_splits
+	var sectors := PackedFloat32Array()
+	for share: float in [splits.x,splits.y-splits.x,1.0-splits.y]: sectors.append(share*clock.last_lap-1.0)
+	sectors.append(clock.session_best)
+	sectors.append_array(PackedFloat32Array([360.0,360.0,360.0]))
+	radio.references[radio.lap_conditions] = sectors
+	radio.lap_crossed()
+	radio.dispatch(0.0)
+	check(radio.visible and radio.body.text.begins_with("Previous lap, sector"),"the pace call names the lap just finished as the previous lap")
+	check(not radio.body.text.to_lower().contains("last lap") and not radio.answer(6).to_lower().contains("last lap"),
+		"a pace call before the final lap never says last lap")
+
+func stale_calls() -> void:
+	for lap: int in [3,race.race_laps]:
+		start_lap(lap,40.0)
+		radio.lap_objective(true)
+		check(radio.pending_calls.lap.message.contains("Target"),"a rival just ahead at the line becomes the target")
+		place_for_tactics(0,race.cars[1].s+20.0)
+		radio.dispatch(0.0)
+		if lap<race.race_laps:
+			check(not radio.visible and not radio.pending_calls.has("lap"),"a target already passed is not called")
+		else:
+			check(radio.body.text.begins_with("Final lap") and not radio.body.text.contains("Target"),"the final lap is still called without a target already passed")
+	start_lap(3,40.0)
+	radio.lap_objective(true)
+	radio.dispatch(0.0)
+	check(radio.visible and radio.body.text.contains("Target"),"a target still ahead is called")
+	start_lap(3,40.0)
+	radio.gap_rivals = Vector2i(1,-1)
+	radio.queue_call("gap_ahead","Stale gap",Radio.PRIORITY_ROUTINE,7.0)
+	place_for_tactics(0,race.cars[1].s+20.0)
+	radio.dispatch(0.0)
+	check(not radio.visible,"a gap to a car already passed is not called")
+
+func off_track_order() -> void:
+	start_lap(3,-30.0)
+	for k in range(2): advance(1.1)
+	# The leader runs wide: the car moves on while its counted progress stays.
+	for k in range(4):
+		race.cars[0].s += 50.0
+		place_for_tactics(1,race.cars[1].s+50.0)
+		advance(1.1)
+	check(race.ordered_grid()[0]==1 and race.cars[0].s>race.cars[1].s,"the fixture swaps the order without a pass on the road")
+	check(not radio.visible and not radio.pending_calls.has("position"),"running wide does not report a car behind as ahead")
+	place_for_tactics(0,race.cars[0].s)
+	for k in range(3): advance(1.1)
+	check(radio.active_key!="position","rejoining in the same place is not reported as a place gained")
+	place_for_tactics(1,race.cars[0].s+30.0)
+	for k in range(3): advance(1.1)
+	check(radio.visible and radio.active_key=="position" and radio.body.text.contains("Now P2"),"a real pass is still reported")
 
 func tyre_heat() -> void:
 	start_race()
@@ -370,6 +446,7 @@ func rejoin_traffic() -> void:
 		"a rival one second from the projected pit exit is named as rejoin traffic")
 	place_for_tactics(1,station-50.0*(loss+14.0))
 	check(radio.rejoin().to_lower().contains("clear"),"a large gap at the projected pit exit is reported as clear air")
+	check(radio.rejoin().contains("After the stop, "+race.driver_name(1)),"the gap at the pit exit is named as the one after the stop")
 	race.hand_to_remote(1)
 	check(radio.rejoin().to_lower().contains("uncertain"),"an unknown remote pit state makes the rejoin forecast uncertain")
 	check(not race.pit_called[0],"asking where to rejoin leaves pit orders alone")

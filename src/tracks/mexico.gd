@@ -154,6 +154,8 @@ func build_stands() -> void:
 	var foro := Terraces.new(self,atlas.mat,Color("#405263"))
 	foro.roof_tint = Color("#c98455")
 	foro.roof_reach = 0.8
+	# Their high back walls face Turns 16 and 17.
+	foro.back_detail = true
 	foro.bank([[120,180,120,214],[98,180,88,214],[90,180,65,207],[86,178,52,186],[78,126,44,130],
 		[71,73,36,78]],true,0.61,true)
 	foro.bank([[207,71,243,75],[201,124,236,127],[195,176,230,183],
@@ -226,6 +228,7 @@ func build_sports_park() -> void:
 				[Vector3(w+0.3,2,d+0.3),h-1,Color("#394e61")],
 				[Vector3(w+2,0.6,d+1),h+0.3,trim]]:
 			scenery.add_box(part[0],Transform3D(basis,centre+Vector3.UP*part[1]),paint,off,false,part[2])
+		if not paddock: hall_facade(centre,basis,w,d,h,paint)
 		if paddock:
 			# Recessed service bays and a continuous track-facing balcony.
 			for j in 24:
@@ -250,6 +253,31 @@ func build_sports_park() -> void:
 	for area: Rect2 in [Rect2(8,-1106,278,250),Rect2(28,23,248,222)]:
 		seating.append(Rect2(area.position*plan_scale,area.size*plan_scale))
 	taken_ground.append_array(seating)
+
+# Bands of glazing round a sports hall, split by mullions, a coloured stripe under its fascia, a
+# pale coping round the roof and plant boxes on it. The hall's wall rises to h-2 metres above
+# centre, w wide and d deep. A box through the whole hall shows as a mullion on both faces.
+func hall_facade(centre: Vector3, basis: Basis, w: float, d: float, h: float, paint: Material) -> void:
+	var off := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var glass := Color("#46606f")
+	var frame := Color("#d9d6cc")
+	var bands: Array[float] = [2.2]
+	if h>=10.0: bands.append(h-5.6)
+	for y in bands:
+		scenery.add_box(Vector3(w+0.2,1.5,d+0.2),Transform3D(basis,centre+Vector3.UP*y),paint,off,false,glass,false,SPREAD_CELL)
+		for k in range(1,floori(w/4.5)):
+			var x := -w*0.5+k*w/floorf(w/4.5)
+			scenery.add_box(Vector3(0.35,1.6,d+0.3),Transform3D(basis,centre+basis*Vector3(x,y,0)),paint,off,false,frame,false,SPREAD_CELL)
+		for k in range(1,floori(d/4.5)):
+			var z := -d*0.5+k*d/floorf(d/4.5)
+			scenery.add_box(Vector3(w+0.3,1.6,0.35),Transform3D(basis,centre+basis*Vector3(0,y,z)),paint,off,false,frame,false,SPREAD_CELL)
+	scenery.add_box(Vector3(w+0.36,0.45,d+0.36),Transform3D(basis,centre+Vector3.UP*(h-2.3)),paint,off,false,Color("#2f7fb5"),false,SPREAD_CELL)
+	for side: float in [-1.0,1.0]:
+		scenery.add_box(Vector3(w+2.5,0.5,0.6),Transform3D(basis,centre+basis*Vector3(0,h+0.75,side*(d*0.5+0.5))),paint,off,false,Color("#e8e6df"),false,SPREAD_CELL)
+		scenery.add_box(Vector3(0.6,0.5,d+1.6),Transform3D(basis,centre+basis*Vector3(side*(w*0.5+1.0),h+0.75,0)),paint,off,false,Color("#e8e6df"),false,SPREAD_CELL)
+	for k in range(maxi(1,floori(w*d/1500.0))):
+		var at := Vector3((k%3-1)*w*0.25,h+1.5,(floori(k/3.0)%2-0.5)*d*0.35)
+		scenery.add_box(Vector3(6.2,1.8,3.2),Transform3D(basis,centre+basis*at),paint,off,false,Color("#a7adb1"),false,SPREAD_CELL)
 
 # Estadio Alfredo Harp Helú (OSM 827822088 and its parts), inside Turns 1 to 3. The edge of the
 # field, behind home plate first:
@@ -358,6 +386,7 @@ func build_scenery() -> void:
 	build_sports_park()
 	build_palacio()
 	build_dressing()
+	build_fan_zones()
 	gather_boxes(self); var belts := Dressing.new(self); belts.mark_taken()
 	belts.tree_belts(1986,[Vector2(30.0,50.0),Vector2(70.0,100.0)],{"broadleaf":0.65,"conifer":0.35},tree_allowed,25.0)
 	var rng := RandomNumberGenerator.new()
@@ -367,8 +396,127 @@ func build_scenery() -> void:
 	# The park south of the back straight and beyond Turn 7 is closed to the public on race days,
 	# so trackside.gd keeps its crowds off it.
 	for area: Rect2 in CLOSED_PARK: taken_ground.append(Rect2(area.position*plan_scale,area.size*plan_scale))
+	for area: Rect2 in PARK_WOODS: thick_woods.append([Rect2(area.position*plan_scale,area.size*plan_scale),0.6])
 
 const CLOSED_PARK: Array[Rect2] = [Rect2(298,-260,130,310),Rect2(450,-884,160,324)]
+# The wooded Magdalena Mixhuca park, in plan metres: outside the Esses, outside Turns 10 and 11,
+# and on both sides of the back straight. woodland.gd plants it thick (track.gd thick_woods).
+const PARK_WOODS: Array[Rect2] = [Rect2(455,-880,265,320),Rect2(330,-560,140,230),Rect2(305,-330,125,385),
+	Rect2(150,-330,110,345)]
+
+# Race-weekend fan zones and hospitality on the open grass inside the lap, in plan metres: beside
+# the paddock and round the dry lake on the right of the main straight, between the ballpark and
+# the pitches, and in front of the ballpark inside Turn 1 (FORECOURT). Each area holds a grid of
+# FAN_SPACING metre plots; a plot takes tents, a big screen facing the straight with kiosks, food
+# kiosks, service trucks, or containers, in turn.
+const FAN_ZONES: Array[Rect2] = [Rect2(40,-455,235,215),Rect2(30,-700,255,62),Rect2(20,-852,240,76)]
+# The forecourt lies inside the ballpark's block of seating, so it is checked against its own
+# outline: the straight's verge, the edge of the trident roof and the outfield.
+const FORECOURT: PackedVector2Array = [Vector2(28,-1004),Vector2(48,-1004),Vector2(100,-1050),Vector2(140,-1080),
+	Vector2(140,-1098),Vector2(28,-1098)]
+const FAN_SPACING := 36.0
+const FAN_HALF := 13.0
+# Pieces spread thin over the park, the fan zones and the hall facades, are drawn in SPREAD_CELL
+# metre squares: a handful of batches in all, where 160 m squares took dozens.
+const SPREAD_CELL := 1600.0
+
+# Dressing whose boxes all join one batch: every piece uses the box shaded toward its foot, is
+# drawn at any distance and is left out with Low graphics, in SPREAD_CELL squares.
+class FanDressing extends "res://src/tracks/dressing.gd":
+	func put(place: Transform3D, at: Vector3, size: Vector3, tint: Color, _grounded := false, _extra := false) -> void:
+		track.scenery.add(track.scenery.low_box,place*Transform3D(Basis.from_scale(size),at),paint,
+			GeometryInstance3D.SHADOW_CASTING_SETTING_ON,tint,0.0,0.0,true,cell)
+const CONTAINERS := [Color("#b5472f"),Color("#2f5f8a"),Color("#3f7d52"),Color("#8a9194"),Color("#d08a2e"),Color("#e2ded3")]
+const CANOPIES := [Color("#c8423a"),Color("#f2c230"),Color("#2f5f8a"),Color("#3f7d52"),Color("#e07b39"),Color("#f2efe6")]
+
+func build_fan_zones() -> void:
+	gather_boxes(self)
+	var dressing := FanDressing.new(self)
+	dressing.mark_taken()
+	dressing.cell = SPREAD_CELL
+	var random := RandomNumberGenerator.new()
+	random.seed = 2026
+	var forecourt := Rect2(FORECOURT[0],Vector2.ZERO)
+	for p in FORECOURT: forecourt = forecourt.expand(p)
+	var areas: Array[Rect2] = FAN_ZONES.duplicate()
+	areas.append(forecourt)
+	var built := 0
+	var forecourt_built := 0
+	for area in areas:
+		# The forecourt is narrow, so it takes smaller plots, a big screen first.
+		var inside_ballpark := area==forecourt
+		var spacing := 24.0 if inside_ballpark else FAN_SPACING
+		var size := 10.0 if inside_ballpark else FAN_HALF
+		var half := size/plan_scale
+		var columns := maxi(1,floori(area.size.x/spacing))
+		var rows := maxi(1,floori(area.size.y/spacing))
+		for row in rows:
+			for column in columns:
+				var at := area.position+area.size*Vector2((column+0.5)/columns,(row+0.5)/rows)
+				at += Vector2(random.randf_range(-4,4),random.randf_range(-4,4))
+				if random.randf()<0.15: continue
+				var clear := true
+				for corner: Vector2 in [at,at+Vector2(-half,-half),at+Vector2(half,-half),at+Vector2(-half,half),at+Vector2(half,half)]:
+					if Geometry2D.is_point_in_polygon(corner,LAKE_BED) or (inside_ballpark and not Geometry2D.is_point_in_polygon(corner,FORECOURT)):
+						clear = false
+				var here := plan_point(at)
+				if not clear or not clear_of_road(here,BARRIER+16.0) or in_pits(here,30.0): continue
+				var floor_at := forest_floor(here)
+				if absf(forest_floor(here+Vector3(12,0,0)).y-floor_at.y)>1.6 or absf(forest_floor(here+Vector3(0,0,12)).y-floor_at.y)>1.6: continue
+				var kind: int = [2,0,5,4][forecourt_built%4] if inside_ballpark else built%6
+				# Big screens face the main straight, to the west; the rest lie either way.
+				var yaw := 0.0 if kind==2 else random.randi_range(0,1)*PI*0.5
+				var place := Transform3D(Basis(Vector3.UP,yaw),floor_at)
+				if not inside_ballpark and not dressing.room_for(place.origin,Vector2(size,size),place.basis): continue
+				dressing.claim(place,Vector2(size,size))
+				if inside_ballpark: forecourt_built += 1
+				match kind:
+					0, 3: dressing.hospitality(place)
+					1: containers(dressing,place,random)
+					2: fan_screen(dressing,place,random)
+					4: service_trucks(dressing,place,random)
+					5:
+						for k in 6:
+							kiosk(dressing,place,Vector3((k%2)*9.0-4.5,0,floori(k/2.0)*7.0-7.0),CANOPIES[random.randi_range(0,CANOPIES.size()-1)])
+				built += 1
+
+# A pop-up food or merchandise kiosk under a coloured canopy, at a point in place's frame.
+func kiosk(dressing: Dressing, place: Transform3D, at: Vector3, canopy: Color) -> void:
+	var spot := Transform3D(place.basis,forest_floor(place*at))
+	dressing.put(spot,Vector3(0,1.1,0),Vector3(3.0,2.2,3.0),Color("#efece3"),true,true)
+	dressing.put(spot,Vector3(0,2.45,0),Vector3(3.5,0.3,3.5),canopy,false,true)
+
+# A big video screen on two legs facing the main straight (-X), with kiosks in front of it.
+func fan_screen(dressing: Dressing, place: Transform3D, random: RandomNumberGenerator) -> void:
+	for z: float in [-4.5,4.5]:
+		dressing.put(place,Vector3(0,3.0,z),Vector3(0.6,6.0,0.6),Color("#4b5259"),true,true)
+	dressing.put(place,Vector3(0,8.4,0),Vector3(0.8,8.4,14.0),Color("#2b3036"),false,true)
+	dressing.put(place,Vector3(-0.42,4.75,0),Vector3(0.05,0.8,12.6),Color("#c8102e"),false,true)
+	scenery.add_box(Vector3(0.2,7.0,12.6),place*Transform3D(Basis.IDENTITY,Vector3(-0.45,8.6,0)),
+		night_material(Color("#1d3550"),Color("#3d79b0")),GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,Color.WHITE,true,SPREAD_CELL)
+	for z: float in [-7.0,0.0,7.0]:
+		kiosk(dressing,place,Vector3(-9.0,0,z),CANOPIES[random.randi_range(0,CANOPIES.size()-1)])
+
+# Shipping containers in two rows, some stacked two high, with a generator.
+func containers(dressing: Dressing, place: Transform3D, random: RandomNumberGenerator) -> void:
+	for k in 8:
+		var spot := Transform3D(place.basis,forest_floor(place*Vector3(floori(k/4.0)*8.0-4.0,0,(k%4)*2.9-4.35)))
+		dressing.put(spot,Vector3(0,1.3,0),Vector3(6.06,2.6,2.44),CONTAINERS[random.randi_range(0,CONTAINERS.size()-1)],true,true)
+		if random.randf()<0.3:
+			dressing.put(spot,Vector3(0,3.9,0),Vector3(6.06,2.6,2.44),CONTAINERS[random.randi_range(0,CONTAINERS.size()-1)],false,true)
+	var generator := Transform3D(place.basis,forest_floor(place*Vector3(0,0,9.0)))
+	dressing.put(generator,Vector3(0,1.1,0),Vector3(4.0,2.2,2.2),Color("#e2ded3"),true,true)
+
+# Three service trucks parked side by side.
+func service_trucks(dressing: Dressing, place: Transform3D, random: RandomNumberGenerator) -> void:
+	for k in 3:
+		var spot := Transform3D(place.basis,forest_floor(place*Vector3(k*4.6-4.6,0,0)))
+		dressing.put(spot,Vector3(0,0.75,0),Vector3(2.2,0.5,14.5),Color("#2b2f36"),true,true)
+		for z: float in [-5.6,3.4,5.0]:
+			dressing.put(spot,Vector3(0,0.5,z),Vector3(2.5,1.0,1.1),Color("#1f2226"),true,true)
+		dressing.put(spot,Vector3(0,2.6,1.0),Vector3(2.55,3.0,12.4),[Color("#e9e6df"),Color("#9aa3aa"),Color("#2f4f7a"),Color("#c8423a")][random.randi_range(0,3)],false,true)
+		dressing.put(spot,Vector3(0,1.95,-6.3),Vector3(2.5,2.7,2.3),Color("#e9e6df"),false,true)
+		dressing.put(spot,Vector3(0,2.6,-7.47),Vector3(2.3,0.9,0.05),Color("#2a3a45"),false,true)
 
 # Copper dome west of the stadium (OSM way 1527624820).
 const PALACIO_RADIUS := 76.0
