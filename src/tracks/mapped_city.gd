@@ -235,18 +235,21 @@ func clear_of_road_pieces(outline: PackedVector2Array) -> Array[PackedVector2Arr
 # for a part held up off the ground) to its height above the ground's highest point, and a flat
 # roof.
 func add_building(surfaces: Dictionary, outline: PackedVector2Array, height: float, underside: float, colour: Color, number: int) -> void:
-	var area := 0.0
-	for k in range(outline.size()): area += outline[k].cross(outline[(k+1)%outline.size()])
-	if absf(area)*0.5<40.0: return
-	if area<0.0: outline.reverse()
 	var low := INF
 	var high := -INF
 	for point in outline:
 		var y := forest_floor(Vector3(point.x,0,point.y)).y
 		low = minf(low,y)
 		high = maxf(high,y)
-	var foot := low-0.6 if underside<=0.0 else high+underside
-	var top := high+height
+	add_walls(surfaces,outline,low,low-0.6 if underside<=0.0 else high+underside,high+height,colour,number)
+
+# A building's walls from foot to top, with storeys counted from low, and its roof. One under
+# 40 square metres is left out.
+func add_walls(surfaces: Dictionary, outline: PackedVector2Array, low: float, foot: float, top: float, colour: Color, number: int) -> void:
+	var area := 0.0
+	for k in range(outline.size()): area += outline[k].cross(outline[(k+1)%outline.size()])
+	if absf(area)*0.5<40.0: return
+	if area<0.0: outline.reverse()
 	var centre := outline[0]
 	var key := Vector2i(floori(centre.x/BUILDING_CELL),floori(centre.y/BUILDING_CELL))
 	if not surfaces.has(key):

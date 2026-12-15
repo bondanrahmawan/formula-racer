@@ -1,4 +1,4 @@
-extends "res://src/tracks/hill_track.gd"
+extends "res://src/tracks/mapped_city.gd"
 
 # Bacinger map, rotated into game coordinates from the grid on Boulevard Albert Ier.
 # https://raw.githubusercontent.com/bacinger/f1-circuits/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/mc-1929.geojson
@@ -72,6 +72,23 @@ const HAIRPIN_CLEARANCE := 0.4
 const RAIL_OFFSET := 2.9
 const FENCE_HEIGHT := 3.2
 
+# The town, the shoreline and the ground heights, from OpenStreetMap and EU-DEM.
+const Map := preload("res://src/tracks/monaco_map.gd")
+const Harbour := preload("res://src/tracks/monaco_harbour.gd")
+const Stands := preload("res://src/tracks/monaco_stands.gd")
+const Landmarks := preload("res://src/tracks/monaco_landmarks.gd")
+const Dressing := preload("res://src/tracks/dressing.gd")
+# Wall colours of the mapped buildings: pastel plaster and pale stone, then the Hotel de Paris, the
+# Casino, the Cafe de Paris, the Fairmont and the Yacht Club.
+const FACADES := [Color("#e2d4bd"),Color("#d4ad92"),Color("#ead9b4"),Color("#d7b591"),Color("#efe8da"),Color("#e9c9a4"),
+	Color("#d9d6cd"),Color("#e6c3ae"),Color("#f0e4c8"),Color("#e9d5a8"),Color("#ecdcbc"),Color("#f1efe8"),Color("#dfe4e6")]
+# The road keeps this far clear of every building: the pavement behind the fence.
+const STREET_GAP := 14.0
+# The quay beside the road ends this far from the centreline; the map's shoreline is cut to match.
+const QUAY_LANE := 17.0
+# How far out over the water the Fairmont reaches.
+const SEA_LEGS := 36.0
+
 func build_layout() -> void:
 	# True north on the game plane, from fitting the map to its surveyed route.
 	north = Vector2(0.139,-0.99)
@@ -80,8 +97,6 @@ func build_layout() -> void:
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 22.0
 	set_road_width(HALF)
-	# The town climbs the steep hillside behind the harbour, so the ground keeps rising.
-	hillside_rise = 200.0
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	# Approximate heights, in metres above the sea, at lap distances anchored to the corners: the
 	# climb from Sainte Devote to Casino Square, the descent through Mirabeau to a level terrace
@@ -107,47 +122,189 @@ func build_layout() -> void:
 	sprint_finish = bends[3].y+18
 	grass_color = Color("#756d64")
 	verge_color = Color("#777571")
+	load_shore()
 	tunnel_start = floorf(bends[7].y+16)
 	tunnel_end = tunnel_start+10.0*ceilf((floorf(bends[8].y)-tunnel_start)/10.0)
 
-var basin := Transform3D.IDENTITY
-const BASIN_HALF := Vector2(20,37.5)
+# The sea and the harbour, as outlines on the ground, and their edge as short lines [from, to],
+# listed by SHORE_CELL-metre squares for quick distances.
+var sea: Array[PackedVector2Array] = []
+var sea_rects: Array[Rect2] = []
+var shore: Array = []
+var shore_cells := {}
+const SHORE_CELL := 48.0
+const SHORE_REACH := 64.0
 
-func build_rolling_heights() -> void:
-	super.build_rolling_heights()
-	var harbour := (bends[10].y+bends[12].x)*0.5
-	var heading := direction(harbour)
-	basin = Transform3D(Basis(Vector3.UP,atan2(-heading.x,-heading.z)),road(harbour,-46)-Vector3.UP*0.35)
-	basin.origin -= basin.basis.x*5.0
-	var into := basin.affine_inverse()
-	var inland := north.rotated(-PI*0.25)
+func world_outline(flat_points: Array) -> PackedVector2Array:
+	var points := PackedVector2Array()
+	for k in range(0,flat_points.size(),2): points.append(Vector2(flat_points[k],flat_points[k+1])*plan_scale)
+	return points
+
+func load_shore() -> void:
+	for flat_points: Array in Map.SEA:
+		var outline := world_outline(flat_points)
+		var bounds := Rect2(outline[0],Vector2.ZERO)
+		for point in outline: bounds = bounds.expand(point)
+		sea.append(outline)
+		sea_rects.append(bounds)
+	for flat_points: Array in Map.SHORE:
+		var line := world_outline(flat_points)
+		for k in range(line.size()-1):
+			var edge := [line[k],line[k+1]]
+			shore.append(edge)
+			var low := ((line[k].min(line[k+1])-Vector2.ONE*SHORE_REACH)/SHORE_CELL).floor()
+			var high := ((line[k].max(line[k+1])+Vector2.ONE*SHORE_REACH)/SHORE_CELL).floor()
+			for x in range(int(low.x),int(high.x)+1):
+				for z in range(int(low.y),int(high.y)+1):
+					var key := Vector2i(x,z)
+					if not shore_cells.has(key): shore_cells[key] = []
+					shore_cells[key].append(edge)
+
+# Godot's test answers wrongly for the rare point whose ray runs through a corner of the outline,
+# so a point just beside it must agree, or a third decides.
+func in_sea(at: Vector2) -> bool:
+	var first := within_sea(at)
+	if within_sea(at+Vector2(0.013,0.029))==first: return first
+	return within_sea(at+Vector2(-0.031,0.017))
+
+func within_sea(at: Vector2) -> bool:
+	for k in range(sea.size()):
+		if sea_rects[k].has_point(at) and Geometry2D.is_point_in_polygon(at,sea[k]): return true
+	return false
+
+# Metres from a ground point to the water's edge, at most SHORE_REACH.
+func shore_distance_near(at: Vector2) -> float:
+	var best := SHORE_REACH
+	for edge: Array in shore_cells.get(Vector2i((at/SHORE_CELL).floor()),[]):
+		best = minf(best,at.distance_to(Geometry2D.get_closest_point_to_segment(at,edge[0],edge[1])))
+	return best
+
+var _lowest_road := INF
+func lowest_road() -> float:
+	if is_inf(_lowest_road):
+		for point in centres: _lowest_road = minf(_lowest_road,point.y)
+	return _lowest_road
+
+func water_level() -> float:
+	return lowest_road()-SEA_BELOW_ROAD
+
+func quay_level() -> float:
+	return lowest_road()-0.1
+
+# Metres from each centreline point to the water on the driver's left, where that is nearer than
+# the embankment reaches: the road's level verge runs to a quay wall there. INF elsewhere.
+var sea_limits := PackedFloat32Array()
+func find_sea_limits() -> void:
+	sea_limits.resize(centres.size())
+	sea_limits.fill(INF)
+	for i in range(centres.size()):
+		var lane := QUAY_LANE
+		while lane<embankment_width:
+			if in_sea(flat(road(i*STEP,-lane-0.5))):
+				sea_limits[i] = lane
+				break
+			lane += 1.0
+
+func sea_limit(s: float) -> float:
+	if sea_limits.is_empty(): return INF
+	return sea_limits[clampi(roundi(fposmod(s,length_m)/STEP),0,sea_limits.size()-1)]
+
+func build_ground() -> void:
+	find_sea_limits()
+	super.build_ground()
+
+func embankment_reach_at(s: float, side: float) -> float:
+	var reach := super.embankment_reach_at(s,side)
+	return reach if side>0.0 else minf(reach,sea_limit(s))
+
+func bank_point(s: float, side: float, start: float, width: float, fraction: float) -> Vector3:
+	if side<0.0 and not is_inf(sea_limit(s)): return road(s,side*lerpf(start,width,fraction))
+	return super.bank_point(s,side,start,width,fraction)
+
+# The town climbs from the harbour as surveyed, always below the streets and no steeper near them
+# than terrain_clearance_grade. The quays are level, and the bed lies well below the water.
+func apply_dem_hills() -> void:
+	var count := hill_heights.size()
+	const FAR := 132.0
+	var distance := PackedFloat32Array()
+	distance.resize(count)
+	distance.fill(FAR)
+	var ceiling := PackedFloat32Array()
+	ceiling.resize(count)
+	ceiling.fill(INF)
+	var radius := ceili(FAR/grid_spacing)
+	for i in range(0,centres.size()-1,4):
+		var p := centres[i]
+		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
+		var clearance := (PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE)+terrain_margin
+		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
+			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
+				var d := cell.distance_to(Vector2(x,z))*grid_spacing
+				var k := z*hill_columns+x
+				distance[k] = minf(distance[k],d)
+				ceiling[k] = minf(ceiling[k],p.y+maxf(0.0,d-clearance)*terrain_clearance_grade-0.35)
+	var quay := quay_level()-0.25
+	var pool := Rect2(Harbour.POOL.position*plan_scale,Harbour.POOL.size*plan_scale).grow(10.0)
+	var square := Landmarks.SQUARE*plan_scale
+	var square_level := INF
+	for i in range(0,centres.size()-1,4):
+		if flat(centres[i]).distance_to(square)<60.0: square_level = minf(square_level,centres[i].y-0.5)
 	for z in range(hill_rows):
 		for x in range(hill_columns):
-			var point := hill_vertex(x,z)
-			var local := into*point
-			var edge := (Vector2(local.x,local.z).abs()-BASIN_HALF).max(Vector2.ZERO).length()
-			var index := z*hill_columns+x
-			if edge<grid_spacing*2.5:
-				var bed := basin.origin.y-1.4
-				hill_heights[index] = lerpf(minf(point.y,bed),point.y,smoothstep(grid_spacing*1.5,grid_spacing*2.5,edge))
-			else:
-				# The city rises inland beyond the circuit. Only lift ground clear of all streets.
-				var delta := Vector2(point.x-basin.origin.x,point.z-basin.origin.z)
-				var rise := clampf(delta.dot(inland)*0.17,0.0,110.0)
-				if rise>0.0:
-					var closest := INF
-					for i in range(0,centres.size()-1,24):
-						var p := centres[i]
-						closest = minf(closest,Vector2(point.x-p.x,point.z-p.z).length_squared())
-					hill_heights[index] += rise*smoothstep(72.0,280.0,sqrt(closest))
+			var k := z*hill_columns+x
+			var at := hill_origin+Vector2(x,z)*grid_spacing
+			var edge := shore_distance_near(at)
+			if edge<2.0 or in_sea(at):
+				hill_heights[k] = water_level()-3.0
+				continue
+			var height := lerpf(hill_heights[k],sample_dem(at/plan_scale),smoothstep(18.0,60.0,distance[k]))
+			# The survey includes the buildings' roofs round Casino Square and beside the pool, which are level.
+			if not is_inf(square_level): height = lerpf(square_level,height,smoothstep(45.0,80.0,at.distance_to(square)))
+			height = quay-0.5 if pool.has_point(at) else maxf(height,quay)
+			if edge<SHORE_REACH: height = minf(height,quay+maxf(0.0,edge-12.0)*1.2)
+			hill_heights[k] = minf(height,ceiling[k])
 
-func town_allowed(location: Vector3) -> bool:
-	var local := basin.affine_inverse()*location
-	return absf(local.x)>BASIN_HALF.x+17.0 or absf(local.z)>BASIN_HALF.y+17.0
+# Green gardens and the bare rock of the steepest slopes among the paving.
+func hill_colours(vertices: PackedVector3Array, normals: PackedVector3Array) -> PackedColorArray:
+	var tints := PackedColorArray()
+	for k in range(vertices.size()):
+		var tint := Color.WHITE
+		if in_garden(flat(vertices[k])): tint = Color("#8fbb62")
+		elif normals[k].y<0.86: tint = Color("#eef2dc")
+		tints.append(tint)
+	return tints
 
+var gardens: Array[PackedVector2Array] = []
+var garden_rects: Array[Rect2] = []
+func in_garden(at: Vector2) -> bool:
+	if gardens.is_empty():
+		for flat_points: Array in Map.GREEN:
+			var outline := world_outline(flat_points)
+			var bounds := Rect2(outline[0],Vector2.ZERO)
+			for point in outline: bounds = bounds.expand(point)
+			gardens.append(outline)
+			garden_rects.append(bounds)
+	for k in range(gardens.size()):
+		if garden_rects[k].has_point(at) and Geometry2D.is_point_in_polygon(at,gardens[k]): return true
+	return false
+
+func on_dry_ground(location: Vector3) -> bool:
+	return not in_sea(flat(location)) and shore_distance_near(flat(location))>1.0
+
+func open_ground(location: Vector3) -> bool:
+	return on_dry_ground(location) and not in_building(flat(location),3.5)
+
+var crowd_ground := []
 func tree_allowed(location: Vector3) -> bool:
-	var local := basin.affine_inverse()*location
-	return absf(local.x)>BASIN_HALF.x+4.0 or absf(local.z)>BASIN_HALF.y+4.0
+	var at := flat(location)
+	if shore_distance_near(at)<6.0 or in_sea(at) or in_building(at,2.5) or Dressing.in_crowd(crowd_ground,at): return false
+	for rect in taken_ground:
+		if rect.grow(2.0).has_point(at): return false
+	return true
+
+# The gardens are planted; a few trees stand in the streets.
+func mapped_tree_chance(at: Vector2) -> Vector2:
+	return Vector2(0.42,0.2) if in_garden(at) else Vector2(0.018,0.004)
 
 func adjust_centreline(count: int) -> void:
 	var gap := 2.0*(half_width+1.05)+HAIRPIN_CLEARANCE
@@ -204,7 +361,18 @@ func build_scenery() -> void:
 	build_pit_garages(Color("#a84d43"))
 	build_corner_boards(BENDS,[0,4,5,9,13])
 	build_rails()
+	build_tunnel()
+	Harbour.new(self).build()
+	build_buildings(Map.FOOTPRINTS,FACADES)
+	Stands.build(self)
 	build_street_lamps()
+	build_dressing()
+	tree_mix = {"palm":0.5,"stone_pine":0.25,"broadleaf":0.25}
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1929
+	build_forest(rng,160)
+
+func build_tunnel() -> void:
 	# Follow the road through the tunnel so the portals and roof clear both lanes.
 	var lamp := StandardMaterial3D.new()
 	lamp.emission_enabled = true
@@ -214,11 +382,12 @@ func build_scenery() -> void:
 		var middle := road(s+5)
 		var roof := block(Vector3(2*half_width+6,1.2,11),middle+Vector3.UP*7.2,Color("#625e58"))
 		roof.look_at(road(s+15)+Vector3.UP*7.2)
-		var lining := block(Vector3(0.55,7.4,10.7),road(s+5,-half_width-2.1)+Vector3.UP*3.35,Color("#a39e92"))
+		# The hill side is walled; the other opens on the sea between pillars.
+		var lining := block(Vector3(0.55,7.4,10.7),road(s+5,half_width+2.1)+Vector3.UP*3.35,Color("#a39e92"))
 		lining.basis = roof.basis
-		var stripe := block(Vector3(0.08,0.38,10.7),lining.position+roof.basis.x*0.3-Vector3.UP*1.6,Color("#d2b881"))
+		var stripe := block(Vector3(0.08,0.38,10.7),lining.position-roof.basis.x*0.3-Vector3.UP*1.6,Color("#d2b881"))
 		stripe.basis = lining.basis
-		var pillar := block(Vector3(0.9,7,1.4),road(s+5,half_width+2.2)+Vector3.UP*3.4,Color("#d7c8b4"))
+		var pillar := block(Vector3(0.9,7,1.4),road(s+5,-half_width-2.2)+Vector3.UP*3.4,Color("#d7c8b4"))
 		pillar.rotation.y = roof.rotation.y
 		var strip := block(Vector3(0.45,0.12,6.4),road(s+5,-3.6)+Vector3.UP*6.52,Color("#ffe3af"))
 		strip.basis = roof.basis
@@ -240,112 +409,147 @@ func build_scenery() -> void:
 		for light in tunnel_lights:
 			tunnel_bounds = tunnel_bounds.expand(light.position)
 		tunnel_bounds = tunnel_bounds.grow(180.0)
-	var facades := [Color("#d4ad92"),Color("#e2d4bd"),Color("#d7b591")]
-	var windows := SurfaceTool.new()
-	windows.begin(Mesh.PRIMITIVE_TRIANGLES)
-	windows.set_material(material(Color("#37515b")))
-	for s in range(0,int(length_m),31):
-		var height := 12.0+float(s%19)
-		var side := -1.0 if s<int(bends[7].y) or s>int(bends[13].x) else 1.0
-		var lane := side*(half_width+15.0+s%6)
-		# The harbour road passes the pit straight, so no building stands where it would reach
-		# into the pit lane or its garages (a building is 20 m long).
-		if in_pits(road(s,lane),10.0): continue
-		var building := landmark_block(Vector3(14,height,20),s,lane,0,facades[s%3],half_width+15.0)
-		if building!=null:
-			if s<bends[6].x and s%62==0:
-				# Awnings face the pavement and follow the orientation of each apartment.
-				var cloth := Color("#aa554c") if s%124==0 else Color("#46736c")
-				for bay in [-1,0,1]:
-					var canopy := block(Vector3(2.3,0.2,4.9),building.to_global(Vector3(-side*7.85,3.3-height/2,bay*6.0)),cloth)
-					canopy.basis = building.basis*Basis(Vector3.BACK,side*0.15)
-			if s>=bends[2].y and s<=bends[3].y:
-				build_roof_pavilions(building,height)
-			for floor_index in range(1,int(height/4)):
-				var balcony := block(Vector3(14.8,0.35,20.6),building.position+Vector3.UP*(floor_index*4-height/2),Color("#eae2d6"))
-				balcony.rotation.y = building.rotation.y
-				for bay in range(-2,3):
-					var x := -side*7.03
-					var y := floor_index*4.0-height/2+0.5
-					var z := bay*3.8
-					add_quad(windows,building.to_global(Vector3(x,y,z-1.1)),
-						building.to_global(Vector3(x,y,z+1.1)),building.to_global(Vector3(x,y+2.2,z-1.1)),
-						building.to_global(Vector3(x,y+2.2,z+1.1)))
-	var glazing := MeshInstance3D.new()
-	glazing.mesh = windows.commit()
-	add_child(glazing)
-	# Port Hercule lies inside the harbour-front section, on the driver's left.
-	var harbour := (bends[10].y+bends[12].x)*0.5
-	# The harbour's water moves in small flat-faced waves.
-	var water := MeshInstance3D.new()
-	var surface := PlaneMesh.new()
-	surface.size = BASIN_HALF*2.0
-	surface.subdivide_width = 12
-	surface.subdivide_depth = 24
-	surface.material = water_material(Color("#467f92"))
-	water.mesh = surface
-	water.name = "Harbour"
-	water.transform = basin
-	add_child(water)
-	build_quay()
-	# Yachts moored in two rows, of a few sizes.
-	var sizes := [1.0,0.8,1.25,0.9,1.0,1.4,0.75,1.1,0.85]
-	var hull_mesh := yacht_hull()
-	for i in range(sizes.size()):
-		var size: float = sizes[i]
-		var row := i%2
-		var at := water.to_global(Vector3(-5.0 if row==0 else 9.0,0.35,-27+floori(i/2.0)*13.0+row*5.0))
-		scenery.add(hull_mesh,Transform3D(basin.basis.scaled(Vector3.ONE*size),at),
-			material(Color("#ece6d9")),GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
-		var cabin := block(Vector3(3,1.7,5)*size,at+Vector3.UP*1.1*size,Color("#aebfc2"))
-		cabin.rotation.y = water.rotation.y
-		var mast := block(Vector3(0.16,8*size,0.16),at+Vector3.UP*4.4*size,Color("#52585a"))
-		mast.rotation.y = water.rotation.y
-		var upper := block(Vector3(2.8,0.65,4.4)*size,cabin.position+Vector3.UP*1.10*size,Color("#385f70"))
-		upper.rotation.y = cabin.rotation.y
-		var deck := block(Vector3(3.0,0.14,2.0)*size,at+basin.basis*Vector3(0,0.66,3.7)*size,Color("#b29168"))
-		deck.basis = basin.basis
-		var pennant := block(Vector3(1.15,0.42,0.05),mast.position+Vector3.UP*3.66*size+water.basis.x*0.52,Color("#c04c43"))
-		pennant.rotation.y = mast.rotation.y
-	crowd_spots.append(road(bends[3].x,-23))
-	for offset: float in [-22.0,0.0,22.0]:
-		grandstand(harbour+offset,16,18,3,Color("#a44b45"),false,true)
-	crowd_spots.append(road(harbour,20))
-	# The town fills the hillside beyond the first row of buildings, and palms grow in its gaps.
-	Town.new(self,1929).build()
-	build_dressing()
-	tree_mix = {"palm":0.7,"broadleaf":0.3}
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 1929
-	build_forest(rng,160)
 
-# Race-weekend dressing (dressing.gd), not from the map: spectators packed along the pavements
-# behind the debris fences, two or three deep, and small stands wherever there is room between
-# the road and the buildings. Nothing stands in the tunnel, the pits or the harbour.
-const Dressing := preload("res://src/tracks/dressing.gd")
-const STAND_RED := Color("#a44b45")
-const STAND_WHITE := Color("#e9e4da")
+# The ground the streets and the stands take, cut out of the mapped buildings: STREET_GAP from the
+# road, and past the garages on the pits' side. Buildings may stand over the tunnel, so its stretch
+# is kept in short pieces apart.
+var tunnel_bands: Array[PackedVector2Array] = []
+var tunnel_rects: Array[Rect2] = []
+var tunnel_feet := PackedFloat32Array()
+func _build_road_bands() -> void:
+	_road_bands.clear()
+	_road_band_rects.clear()
+	tunnel_bands.clear()
+	tunnel_rects.clear()
+	tunnel_feet.clear()
+	const PIECE := 40
+	var last := centres.size()-1
+	for from in range(0,last,PIECE):
+		var run := PackedVector2Array()
+		for i in range(from,mini(from+PIECE,last)+1,2):
+			var s := i*STEP
+			if s>tunnel_start and s<tunnel_end:
+				if run.size()>1: _append_road_band(run,STREET_GAP)
+				run = PackedVector2Array()
+			else: run.append(flat(centres[i]))
+		if run.size()>1: _append_road_band(run,STREET_GAP)
+	var s := tunnel_start-20.0
+	while s<tunnel_end:
+		# Where the water lies close beside the road the Fairmont stands over it on legs, so nothing
+		# of the hotel comes down between the road and the sea.
+		var outer := SEA_LEGS if in_sea(flat(road(s+10.0,-SEA_LEGS))) else STREET_GAP
+		if s<tunnel_start and outer<SEA_LEGS:
+			s += 20.0
+			continue
+		var piece := PackedVector2Array()
+		for k in range(6): piece.append(flat(road(minf(s+k*4.0,tunnel_end),-outer)))
+		for k in range(5,-1,-1): piece.append(flat(road(minf(s+k*4.0,tunnel_end),STREET_GAP if s>=tunnel_start else 1.0-STREET_GAP)))
+		tunnel_bands.append(piece)
+		tunnel_rects.append(bounds_of(piece))
+		tunnel_feet.append(road(s+10.0).y+7.2)
+		s += 20.0
+	for from in range(0,int(pit_length()),60):
+		var strip := PackedVector2Array()
+		for k in range(7): strip.append(flat(road(LINE+pit_from+from+k*10.0)))
+		for k in range(6,-1,-1): strip.append(flat(road(LINE+pit_from+from+k*10.0,pit_side*PIT_BUILDING_GAP)))
+		keep_open(strip)
+	for outline in Stands.outlines(self): keep_open(outline)
+
+func keep_open(outline: PackedVector2Array) -> void:
+	_road_bands.append(outline)
+	_road_band_rects.append(bounds_of(outline))
+
+static func bounds_of(outline: PackedVector2Array) -> Rect2:
+	var bounds := Rect2(outline[0],Vector2.ZERO)
+	for point in outline: bounds = bounds.expand(point)
+	return bounds
+
+# The pieces of a building that stand over the tunnel, by the hash of their outline, with the
+# height their walls start from.
+var over_tunnel := {}
+func clear_of_road_pieces(outline: PackedVector2Array) -> Array[PackedVector2Array]:
+	var pieces := super.clear_of_road_pieces(outline)
+	var bounds := bounds_of(outline)
+	for k in range(tunnel_bands.size()):
+		if not tunnel_rects[k].intersects(bounds): continue
+		var kept: Array[PackedVector2Array] = []
+		for piece in pieces:
+			if over_tunnel.has(hash(piece)): kept.append(piece)
+			else: kept.append_array(Geometry2D.clip_polygons(piece,tunnel_bands[k]))
+		for piece in Geometry2D.intersect_polygons(outline,tunnel_bands[k]):
+			over_tunnel[hash(piece)] = tunnel_feet[k]
+			kept.append(piece)
+		pieces = kept
+	pieces = pieces.filter(func(piece: PackedVector2Array) -> bool: return not Geometry2D.is_polygon_clockwise(piece) or pieces.size()==1)
+	return pieces
+
+# Each built outline's lowest ground and its roof, as Vector2, by its place in building_outlines;
+# and each mapped building's roof, so that the pieces over the tunnel meet the rest of it.
+var building_tops := {}
+var mapped_roofs := {}
+func add_building(surfaces: Dictionary, outline: PackedVector2Array, height: float, underside: float, colour: Color, number: int) -> void:
+	var low := INF
+	var high := -INF
+	for point in outline:
+		var y := forest_floor(Vector3(point.x,0,point.y)).y
+		low = minf(low,y)
+		high = maxf(high,y)
+	var before := building_outlines.size()
+	if over_tunnel.has(hash(outline)):
+		var foot: float = over_tunnel[hash(outline)]
+		var roof: float = maxf(mapped_roofs.get(number,foot+height),foot+5.0)
+		add_walls(surfaces,outline,foot,foot,roof,colour,number)
+		if building_outlines.size()>before:
+			building_tops[before] = Vector2(foot,roof)
+			add_underside(outline,foot)
+		return
+	var top := maxf(high+height,mapped_roofs.get(number,-INF))
+	mapped_roofs[number] = top
+	super.add_building(surfaces,outline,top-high,underside,colour,number)
+	if building_outlines.size()>before: building_tops[before] = Vector2(low,top)
+
+# The soffit of a piece over the tunnel, and its legs where it stands over the water.
+func add_underside(outline: PackedVector2Array, y: float) -> void:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	surface.set_normal(Vector3.DOWN)
+	for index in Geometry2D.triangulate_polygon(outline): surface.add_vertex(Vector3(outline[index].x,y,outline[index].y))
+	surface.set_material(material(Color("#8f8b80")))
+	var soffit := MeshInstance3D.new()
+	soffit.mesh = surface.commit()
+	soffit.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	scenery.add_child(soffit)
+	var middle := Vector2.ZERO
+	for point in outline: middle += point/outline.size()
+	for point in outline:
+		var at := point.lerp(middle,0.15)
+		if clear_of_road(Vector3(at.x,0,at.y),STREET_GAP+1.5) and in_sea(at):
+			var foot := water_level()-2.0
+			scenery.add_box(Vector3(1.4,y-foot,1.4),Transform3D(Basis.IDENTITY,Vector3(at.x,(y+foot)*0.5,at.y)),material(Color("#d7c8b4")))
+
+# The centreline point nearest a ground point.
+func nearest_road(at: Vector2) -> Vector2:
+	var best := INF
+	var found := Vector2.ZERO
+	for i in range(0,centres.size()-1,3):
+		var d := at.distance_squared_to(flat(centres[i]))
+		if d<best:
+			best = d
+			found = flat(centres[i])
+	return found
+
+# Race-weekend dressing (dressing.gd): spectators on the hillside of the Rock and in Zone Z, then
+# along the pavements behind the debris fences, two or three deep, and last the hotels' terraces.
+# Nothing stands in the tunnel, the pits or the harbour.
 func build_dressing() -> void:
 	gather_boxes(self)
 	var dressing := Dressing.new(self)
-	dressing.mark_taken()
-	var k := 0
-	for bend: Vector2 in bends:
-		var side := outside_of(bend)
-		var s := bend.x-50.0
-		while s<bend.y+20.0:
-			# Each stand's footprint: rows reaching about 7 m back from 15 m out, 18 m long.
-			var place := dressing.frame(s,side*18.5)
-			if tunnel_cover(s)==0.0 and tree_allowed(place.origin) and dressing.allowed(s,side*18.5,place,Vector2(4.0,10.0)):
-				grandstand(s,side*15.0,18,3,STAND_RED if k%2==0 else STAND_WHITE,false,true)
-				dressing.claim(place,Vector2(4.0,10.0))
-				k += 1
-			s += 22.0
-	gather_boxes(self)
-	dressing = Dressing.new(self)
-	dressing.mark_taken()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1930
+	Stands.build_zone_z(self,dressing,rng)
+	dressing.mark_taken()
+	var slope := dressing.hillside_crowd(LINE+Stands.ROCHER[0],LINE+Stands.ROCHER[1],-1.0,rng,open_ground)
+	if not slope.is_empty(): crowd_ground.append(slope)
 	# The pavement runs from the fence, RAIL_OFFSET beyond the kerb, to the buildings' fronts.
 	var near: float = half_width+RAIL_OFFSET+1.2
 	const BLOCK := 6.0
@@ -354,18 +558,16 @@ func build_dressing() -> void:
 		while s<length_m:
 			var place := dressing.frame(s+BLOCK*0.5,side*(near+1.6))
 			var clear := tunnel_cover(s)==0.0 and tunnel_cover(s+BLOCK)==0.0 and not in_pits(place.origin,6.0) \
-				and tree_allowed(place.origin) and clear_of_road(place.origin,near-0.5) \
+				and clear_of_road(place.origin,near-0.5) \
 				and dressing.room_for(place.origin,Vector2(1.8,BLOCK*0.5),place.basis)
 			var at := s
 			while clear and at<s+BLOCK:
 				for row in range(3):
 					if rng.randf()<0.35: continue
-					var spot := dressing.frame(at+rng.randf_range(-0.3,0.3),side*(near+row*1.1+rng.randf_range(-0.2,0.2)))
-					var look := Basis(Vector3.UP,PI*0.5+rng.randf_range(-0.4,0.4))
-					scenery.add(dressing.person,Transform3D(spot.basis*look.scaled(Vector3(1,rng.randf_range(0.9,1.08),1)),spot.origin),dressing.people,
-						GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,Dressing.SHIRTS[rng.randi_range(0,Dressing.SHIRTS.size()-1)],0.0,-1.0,true)
+					Stands.add_person(self,dressing,dressing.frame(at+rng.randf_range(-0.3,0.3),side*(near+row*1.1+rng.randf_range(-0.2,0.2))),rng)
 				at += 1.0
 			s += BLOCK
+	Landmarks.new(self,dressing).build()
 
 # Lamps follow the pavement up Beau Rivage and around Casino Square. A tight
 # switchback can put a different street or the pit lane behind the first rail.
@@ -375,43 +577,17 @@ func build_street_lamps() -> void:
 	for s in range(int(bends[0].y)+16,int(bends[4].x),29):
 		var lane := -(half_width+5.3)
 		var foot := verge_floor(s,lane)
-		if not clear_of_road(foot,half_width+2.7) or in_pits(foot,2.5): continue
+		if not clear_of_road(foot,half_width+2.7) or in_pits(foot,2.5) or in_stand(flat(foot)): continue
 		block(Vector3(0.34,0.55,0.34),foot+Vector3.UP*0.27,iron)
 		block(Vector3(0.16,5.1,0.16),foot+Vector3.UP*2.55,iron)
 		var head := block(Vector3(0.52,0.64,0.52),foot+Vector3.UP*5.28,Color("#f1e5c9"))
 		head.material_override = glass
 		block(Vector3(0.72,0.12,0.72),foot+Vector3.UP*5.65,iron)
 
-func build_roof_pavilions(building: Node3D, height: float) -> void:
-	for z: float in [-6.5,6.5]:
-		var crown := block(Vector3(6.2,2.6,6.2),building.to_global(Vector3(0,height*0.5+1.2,z)),Color("#e6d1a9"))
-		crown.basis = building.basis
-		var dome := SphereMesh.new()
-		dome.radius = 3.45
-		dome.height = 4.8
-		dome.radial_segments = 12
-		dome.rings = 5
-		dome.material = material(Color("#547b71"))
-		var cap := MeshInstance3D.new()
-		cap.mesh = dome
-		cap.position = crown.position+Vector3.UP*1.55
-		add_child(cap)
-
-# The stone quay masks the water plane's rim. Floating pontoons run between the moorings.
-func quay_piece(size: Vector3, local: Vector3, tint: Color) -> void:
-	var piece := block(size,basin*local,tint)
-	piece.basis = basin.basis
-
-func build_quay() -> void:
-	var stone := Color("#b9aa93")
-	for side: float in [-1.0,1.0]:
-		quay_piece(Vector3(2.8,2.65,77.8),Vector3(side*20,-0.65,0),stone)
-		quay_piece(Vector3(40,2.65,2.8),Vector3(0,-0.65,side*37.5),stone)
-		for z in range(-30,31,10):
-			quay_piece(Vector3(0.38,0.72,0.38),Vector3(side*20,1.0,z),Color("#41494a"))
-	quay_piece(Vector3(1.6,0.5,68),Vector3(1,0.15,-3),Color("#977a5b"))
-	for z in [-21,-8,5,18]:
-		quay_piece(Vector3(5.5,0.36,0.95),Vector3(-1.8,0.12,z),Color("#b49471"))
+func in_stand(at: Vector2) -> bool:
+	for outline in Stands.outlines(self):
+		if Geometry2D.is_point_in_polygon(at,outline): return true
+	return false
 
 # The streets are lined with steel rails instead of tyre walls.
 func build_barriers() -> void:
@@ -457,6 +633,6 @@ func build_rails() -> void:
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:
-	# The Mediterranean to the south and east; to the north and west the town climbs the steep
+	# The Mediterranean to the east and south; to the north and west the town climbs the steep
 	# hillside to the mountains behind it.
-	return [[95,255,"sea",0,0],[250,100,"mountains",11.0,0.85],[255,95,"city",4.0,0.9]]
+	return [[50,212,"sea",0,0],[207,55,"mountains",11.0,0.85],[212,50,"city",4.0,0.9]]

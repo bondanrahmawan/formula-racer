@@ -95,6 +95,8 @@ var pit_order := []
 var driver_name := ""
 # Per circuit: lap time at every 10 m of the personal-best lap, and best driving-school times.
 var best_traces := {}
+# Where Mexico City's start line stands. Change it whenever the line moves.
+const MEXICO_LINE := "between stands 1 and 2"
 # Per circuit: the car data along the personal-best lap (telemetry.gd channels), kept in a
 # file of its own beside the profile.
 const Telemetry := preload("res://src/race/telemetry.gd")
@@ -348,14 +350,18 @@ func load_driver() -> void:
 		var last: Variant = cfg.get_value(course,"last_race","")
 		if last is String:
 			race_results[course] = last.left(90)
+		# A trace counts metres from the start line, so one from before the line moved is dropped.
+		var same_line: bool = course!="mexico" or cfg.get_value(course,"start_line","")==MEXICO_LINE
 		var trace: Variant = cfg.get_value(course,"trace",PackedFloat32Array())
-		if trace is PackedFloat32Array and valid_trace(trace) and (course!="mexico" or cfg.get_value(course,"grid_aligned",false)==true):
+		if trace is PackedFloat32Array and valid_trace(trace) and same_line:
 			best_traces[course] = trace
 		var hybrid_trace: Variant = cfg.get_value(course,"trace_2026",PackedFloat32Array())
-		if hybrid_trace is PackedFloat32Array and valid_trace(hybrid_trace): best_traces[course+HYBRID_RECORDS] = hybrid_trace
+		if hybrid_trace is PackedFloat32Array and valid_trace(hybrid_trace) and same_line: best_traces[course+HYBRID_RECORDS] = hybrid_trace
 		var school: Variant = cfg.get_value(course,"school",[])
 		if school is Array and school.size()==3 and school.all(func(value: Variant) -> bool: return (value is float or value is int) and is_finite(float(value)) and float(value)>=0):
 			school_best[course] = [float(school[0]),float(school[1]),float(school[2])]
+			# The first challenge runs from the grid to Turn 1, a different distance from the old line.
+			if not same_line: school_best[course][0] = 0.0
 		var setup := CarSetup.checked(cfg.get_value(course,"setup",{}),{})
 		if not setup.is_empty(): setups[course] = setup
 	load_telemetry(true)
@@ -374,8 +380,8 @@ func load_telemetry(match_lap := false) -> void:
 		if data==null: return
 	# A recovered profile may be from the generation that the telemetry backup matches.
 	for course: String in CIRCUITS:
-		if course=="mexico" and not best_traces.has(course): continue
 		for record_id: String in [course,course+HYBRID_RECORDS]:
+			if course=="mexico" and not best_traces.has(record_id): continue
 			var lap_id: String = _telemetry_laps.get(record_id,"")
 			if match_lap and lap_id==NO_LAP_TELEMETRY: continue
 			var lap: Variant = data.get(record_id)
@@ -624,7 +630,7 @@ func _build_driver_config() -> ConfigFile:
 	_set_snapshot_value(cfg,"player_races","circuits",player_circuit_totals)
 	_set_snapshot_value(cfg,"player_races","committed_sequence",_committed_player_race_sequence)
 	for course: String in CIRCUITS:
-		if course=="mexico": _set_snapshot_value(cfg,course,"grid_aligned",true)
+		if course=="mexico": _set_snapshot_value(cfg,course,"start_line",MEXICO_LINE)
 		_set_snapshot_value(cfg,course,"best",best_laps.get(course,0.0))
 		_set_snapshot_value(cfg,course,"last_race",race_results.get(course,""))
 		if best_laps.has(course+HYBRID_RECORDS): _set_snapshot_value(cfg,course,"best_2026",best_laps[course+HYBRID_RECORDS])
