@@ -51,15 +51,18 @@ const PROFILE := [
 	Vector2(3596,3.2), Vector2(3696,2), Vector2(3796,4.3), Vector2(3896,4.4), Vector2(3995,5.3), Vector2(4095,5.9),
 	Vector2(4195,5.2), Vector2(4259,5.1)
 ]
-# Entry and exit point indices on the mapped trace, in driving order.
+# Entry and exit point indices on the mapped trace, in driving order. The names follow the
+# official 2026 map, which calls the bend before the Arie Luyendyk Bocht 13.
 const BENDS := [
 	[2,10,"TARZAN"], [15,18,"GERLACH"], [20,27,"HUGENHOLTZ"], [33,38,"HUNSERUG"],
 	[39,42,"SLOTEMAKER"], [44,54,"SCHEIVLAK"], [57,64,"MASTERS"], [65,70,"BOCHT 9"],
-	[73,79,"BOCHT 10"], [88,96,"HANS ERNST"], [98,104,"KUMHO"], [105,116,"ARIE LUYENDYK"]
+	[73,79,"BOCHT 10"], [88,96,"HANS ERNST"], [98,104,"BOCHT 13"], [105,116,"ARIE LUYENDYK"]
 ]
 # The two banked bends and their published angles in degrees.
 const HUGENHOLTZ_BANK := 19.0
 const LUYENDYK_BANK := 18.0
+# The surveyed ground, land cover, stands and spectator areas round the circuit.
+const Map := preload("res://src/tracks/zandvoort_map.gd")
 
 func build_layout() -> void:
 	# True north on the game plane, from fitting the map to its surveyed route.
@@ -80,6 +83,8 @@ func _init() -> void:
 	rolling_terrain = true
 	grid_spacing = 10.0
 	terrain_margin = 7.0
+	# The dune banks beside the lap climb steeply from behind the barrier.
+	terrain_clearance_grade = 0.4
 	embankment_width = 38.0
 	embankment_most = 42.0
 	service_vehicles = true
@@ -87,14 +92,19 @@ func _init() -> void:
 	grass_color = Color("#989864")
 	verge_color = Color("#b4aa80")
 
+# The ground is the surveyed one (Map.HEIGHTS), held down beside the road as hill_track.gd holds
+# its own, with the banked bowls supported and the lakes filled.
 func build_rolling_heights() -> void:
 	super.build_rolling_heights()
 	ground_material(grass_color).set_shader_parameter("dune_sand",true)
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var p := hill_vertex(x,z)
+			var real := mapped_height(Vector2(p.x,p.z))
+			if not is_nan(real): hill_heights[z*hill_columns+x] = real
+	limit_near_road()
 	# Support the high side of each bowl. A nearby lower street still needs
 	# clearance under its road mesh, even when its neighbour is fully banked.
-	var nearest := PackedFloat32Array()
-	nearest.resize(hill_heights.size())
-	nearest.fill(85.0)
 	var ceiling := PackedFloat32Array()
 	ceiling.resize(hill_heights.size())
 	ceiling.fill(INF)
@@ -113,22 +123,127 @@ func build_rolling_heights() -> void:
 				var distance := delta.length()
 				if distance>85.0: continue
 				var k := z*hill_columns+x
-				nearest[k] = minf(nearest[k],distance)
 				var lane := delta.dot(right)
 				var edge := centres[i].y+absf(slope)*bank_reach+clampf(lane,-bank_reach,bank_reach)*slope
 				var clearance := left_clearance if lane<0.0 else right_clearance
-				ceiling[k] = minf(ceiling[k],edge-1.0+maxf(0.0,distance-clearance)*0.34)
+				ceiling[k] = minf(ceiling[k],edge-1.0+maxf(0.0,distance-clearance)*terrain_clearance_grade)
 				if lane*slope>0.0:
 					var support := lerpf(edge-0.9-distance*0.035,hill_heights[k],smoothstep(44.0,82.0,distance))
 					supported[k] = maxf(supported[k],support)
+	for k in range(hill_heights.size()):
+		hill_heights[k] = minf(supported[k],ceiling[k])
+	find_lakes()
+
+# hill_track.gd's limit beside the road, again over the surveyed ground: no higher than the road
+# within the verge's clearance, then climbing at most terrain_clearance_grade.
+func limit_near_road() -> void:
+	var radius := ceili(132.0/grid_spacing)
+	for i in range(0,centres.size()-1,4):
+		var p := centres[i]
+		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
+		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
+		var clearance := verge+terrain_margin
+		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
+			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
+				var distance := cell.distance_to(Vector2(x,z))*grid_spacing
+				var index := z*hill_columns+x
+				hill_heights[index] = minf(hill_heights[index],p.y+maxf(0.0,distance-clearance)*terrain_clearance_grade-0.35)
+
+var map_heights := PackedByteArray()
+var map_cover := PackedByteArray()
+func load_map() -> void:
+	if not map_heights.is_empty(): return
+	map_heights = Marshalls.base64_to_raw(Map.HEIGHTS)
+	map_cover = Marshalls.base64_to_raw(Map.COVER)
+
+# The surveyed ground height at a plan point, NAN beyond the survey.
+func mapped_height(at: Vector2) -> float:
+	load_map()
+	var uv := (at-Map.GRID_ORIGIN)/Map.GRID_SPACING
+	var x := floori(uv.x)
+	var z := floori(uv.y)
+	if x<0 or z<0 or x>=Map.GRID_COLUMNS-1 or z>=Map.GRID_ROWS-1: return NAN
+	var k := z*Map.GRID_COLUMNS+x
+	var a := lerpf(map_heights[k],map_heights[k+1],uv.x-x)
+	var b := lerpf(map_heights[k+Map.GRID_COLUMNS],map_heights[k+Map.GRID_COLUMNS+1],uv.x-x)
+	return lerpf(a,b,uv.y-z)*0.25-10.0
+
+# The mapped land cover at a plan point (Map.OPEN, Map.WATER and so on), -1 beyond the survey.
+func cover_at(at: Vector2) -> int:
+	load_map()
+	var cell := Vector2i(((at-Map.GRID_ORIGIN)/Map.GRID_SPACING).round())
+	if cell.x<0 or cell.y<0 or cell.x>=Map.GRID_COLUMNS or cell.y>=Map.GRID_ROWS: return -1
+	return map_cover[cell.y*Map.GRID_COLUMNS+cell.x]
+
+# The mapped lakes and ponds behind the dunes. Each one's water lies level, 0.3 m below the lowest
+# ground round it, over a bed sunk 1.5 m below that; a pond of fewer than three ground points
+# is left as ground.
+var lake_mask := PackedByteArray()
+var lakes: Array = []
+func find_lakes() -> void:
+	lake_mask.resize(hill_heights.size())
+	lake_mask.fill(0)
 	for z in range(hill_rows):
 		for x in range(hill_columns):
 			var p := hill_vertex(x,z)
-			var k := z*hill_columns+x
-			# Elongated, broken crests leave hollows between the sandy ridges.
-			var wave := sin(p.x/31.0+p.z/53.0+0.65*sin(p.z/46.0))
-			var dune := smoothstep(0.05,0.98,wave)*(4.5+2.0*cos(p.z/67.0))
-			hill_heights[k] = minf(supported[k]+dune*smoothstep(25,68,nearest[k]),ceiling[k])
+			if cover_at(Vector2(p.x,p.z))==Map.WATER and clear_of_road(p,half_width+28.0): lake_mask[z*hill_columns+x] = 1
+	for start in range(lake_mask.size()):
+		if lake_mask[start]!=1: continue
+		var points := PackedInt32Array([start])
+		lake_mask[start] = 2
+		var next := 0
+		var rim := INF
+		while next<points.size():
+			var k := points[next]
+			next += 1
+			var x := k%hill_columns
+			var z := k/hill_columns
+			for dz in range(-1,2):
+				for dx in range(-1,2):
+					if x+dx<0 or z+dz<0 or x+dx>=hill_columns or z+dz>=hill_rows: continue
+					var n := (z+dz)*hill_columns+x+dx
+					if lake_mask[n]==1 and absi(dx)+absi(dz)==1:
+						lake_mask[n] = 2
+						points.append(n)
+					elif lake_mask[n]==0: rim = minf(rim,hill_heights[n])
+		if points.size()<3 or rim==INF:
+			for k in points: lake_mask[k] = 3
+			continue
+		var level := rim-0.3
+		for k in points: hill_heights[k] = minf(hill_heights[k],level-1.5)
+		lakes.append([level,points])
+
+func build_lakes() -> void:
+	var water := SurfaceTool.new()
+	water.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for lake: Array in lakes:
+		var level: float = lake[0]
+		var squares := {}
+		for k: int in lake[1]:
+			var x := k%hill_columns
+			var z := k/hill_columns
+			for corner: Vector2i in [Vector2i(x-1,z-1),Vector2i(x,z-1),Vector2i(x-1,z),Vector2i(x,z)]:
+				if corner.x>=0 and corner.y>=0 and corner.x<hill_columns-1 and corner.y<hill_rows-1: squares[corner] = true
+		for square: Vector2i in squares:
+			var a := hill_origin+Vector2(square)*grid_spacing
+			add_quad(water,Vector3(a.x,level,a.y),Vector3(a.x+grid_spacing,level,a.y),
+				Vector3(a.x,level,a.y+grid_spacing),Vector3(a.x+grid_spacing,level,a.y+grid_spacing))
+	if lakes.is_empty(): return
+	water.set_material(water_material(Color("#4d6f6c")))
+	var item := MeshInstance3D.new()
+	item.name = "Lakes"
+	item.mesh = water.commit()
+	add_child(item)
+
+# Whether a plan point lies on a lake: at its nearest ground point.
+func in_lake(at: Vector2) -> bool:
+	if lake_mask.is_empty(): return false
+	var cell := Vector2i(((at-hill_origin)/grid_spacing).round())
+	if cell.x<0 or cell.y<0 or cell.x>=hill_columns or cell.y>=hill_rows: return false
+	return lake_mask[cell.y*hill_columns+cell.x]==2
+
+func on_dry_ground(location: Vector3) -> bool:
+	return not in_lake(Vector2(location.x,location.z))
 
 func has_outside_runoff(s: float) -> bool:
 	# Gravel and sand on the outside of Tarzan, Hans Ernst and the Masters bends.
@@ -142,53 +257,43 @@ func tree_excluded(s: float,side: float) -> bool:
 func build_scenery() -> void:
 	build_start_bridge("Z A N D V O O R T")
 	build_corner_boards(BENDS,[0, 2, 8, 9])
-	# Pit garages on the right of the start straight and a grandstand on the left.
 	build_pit_garages(Color("#e07a1f"))
-	for section in range(4):
-		grandstand(LINE-60+section*29,-18,27.5,5,Color("#dc782a"),true)
-	crowd_spots.append(road(LINE-15,-26)+Vector3.UP*3.0)
-	# Stands on the dunes outside the two banked bends, rising with the bank.
-	for bend_index in [2, 11]:
-		var corner: Vector2 = bends[bend_index]
-		var middle := (corner.x+corner.y)*0.5
-		# The outside of a banked bend is its high side. Hugenholtz turns nearly half a circle, so
-		# comparing its entry and exit directions would not tell the side.
-		var outside := signf(bank_at(middle))
-		grandstand(middle,outside*30,24,4,Color("#dc782a"),false,true)
-		if bend_index==2:
-			for k in range(5):
-				# Hugenholtz lies behind the pit straight: no pole or banner in the pits.
-				if in_pits(road(middle-16+k*8,outside*40),3.0): continue
-				var pole := landmark_block(Vector3(0.16,8,0.16),middle-16+k*8,outside*40,0,Color("#c0bbb0"))
-				if pole!=null:
-					var banner := block(Vector3(2.8,1.36,0.10),pole.to_global(Vector3(1.35,3.1,0)),Color("#ec812f"))
-					banner.basis = pole.basis
-		crowd_spots.append(verge_floor(middle,outside*34)+Vector3.UP*3.0)
-	for index: int in [0,9]:
-		var side := outside_of(bends[index])
-		for offset: float in [-65.0,-36.0]:
-			var s := bends[index].x+offset
-			var front := verge_floor(s,side*31.0)
-			if in_pits(front,18.0) or not clear_of_road(front,25.0): continue
-			grandstand(s,side*31,24,5,Color("#da762d"),false,true)
-			crowd_spots.append(front+Vector3.UP*3.0)
-	# The town of Zandvoort, south of the circuit behind the dunes, and a ring of tall stands round
-	# the lap: they stand up against the sky where the low dunes leave the view open.
+	build_lakes()
+	build_stands()
+	# Banners on poles round the outside of the banked Hugenholtz, where the paddock lies.
+	var hugenholtz: Vector2 = bends[2]
+	var middle := (hugenholtz.x+hugenholtz.y)*0.5
+	# The outside of a banked bend is its high side. Hugenholtz turns nearly half a circle, so
+	# comparing its entry and exit directions would not tell the side.
+	var outside := signf(bank_at(middle))
+	for k in range(5):
+		# Hugenholtz lies behind the pit straight: no pole or banner in the pits.
+		if in_pits(road(middle-16+k*8,outside*40),3.0): continue
+		var pole := landmark_block(Vector3(0.16,8,0.16),middle-16+k*8,outside*40,0,Color("#c0bbb0"))
+		if pole!=null:
+			var banner := block(Vector3(2.8,1.36,0.10),pole.to_global(Vector3(1.35,3.1,0)),Color("#ec812f"))
+			banner.basis = pole.basis
+	# The town of Zandvoort, south of the circuit behind the dunes, where it is mapped.
 	build_town()
-	build_tall_stands()
 	build_dune_paths()
-	for index: int in [3,5,9]:
-		var side := outside_of(bends[index])
-		var s := bends[index].x-26.0
-		var lane := side*46.0
-		var foot := verge_floor(s,lane)
-		if clear_of_road(foot,37.0) and not in_pits(foot,9.0):
-			build_viewing_shelter(s,lane)
+	# A timber shelter on the dunes behind the general admission bank at Scheivlak.
+	var scheivlak: Vector2 = bends[5]
+	var side := outside_of(scheivlak)
+	var foot := verge_floor(scheivlak.x-26.0,side*46.0)
+	if clear_of_road(foot,37.0) and not in_pits(foot,9.0):
+		build_viewing_shelter(scheivlak.x-26.0,side*46.0)
+	# trackside.gd puts spectators at every braking corner where their ground is free. Zandvoort's
+	# fans stand only in the stands and on the general admission banks, so a small patch at the back
+	# of that ground is taken.
+	for bend in bends:
+		for lane: float in [-BARRIER-20.0,BARRIER+20.0]:
+			var back := road(bend.x-70.0,lane)
+			taken_ground.append(Rect2(Vector2(back.x,back.z),Vector2.ZERO).grow(0.5))
 	build_dressing()
-	build_pine_belts()
+	# Dune scrub, with woods only where they are mapped (mapped_tree_chance()).
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1948
-	tree_mix = {"bush":0.35,"conifer":0.45,"broadleaf":0.2}
+	tree_mix = {"conifer":0.55,"broadleaf":0.45}
 	build_forest(rng,700)
 
 # Open-front timber shelters overlook the inland dune paths. Sink each post
@@ -217,61 +322,176 @@ func build_viewing_shelter(s: float, lane: float) -> void:
 	var bench := block(Vector3(0.9,0.5,7.5),centre+outward+Vector3.UP*0.35,Color("#af9274"))
 	bench.basis = frame
 
-# Timber sand fences and clumps of marram trace short sections of the dunes.
-# Race-weekend dressing (dressing.gd), not from the map: more stands round the outside of the
-# bends, fans standing on the dunes all round the lap, walls with boards down the main straight,
-# crowds on the way into the braking corners, and villages of tents, low buildings and parked cars
-# in the hollows behind the dunes.
-const Dressing := preload("res://src/tracks/dressing.gd")
+# The stands on the official map (Map.STANDS), each a bank of seats about ROW_DEPTH metres deep
+# for each row, rising half a metre for each metre back. The Main Grandstand is covered. A stand
+# is made shallower where another part of the lap passes close behind it, and leaves a gap where
+# its front would come within the barrier's distance of another part of the lap.
+const Tribune := preload("res://src/tracks/covered_tribune.gd")
+const Terraces := preload("res://src/tracks/terrace_batch.gd")
+const ROW_DEPTH := 0.8
 const STAND_ORANGE := Color("#dc782a")
 const STAND_NAVY := Color("#21416b")
+var seating: Array[Rect2] = []
+func build_stands() -> void:
+	var atlas := Tribune.new(STAND_ORANGE)
+	var open := Terraces.new(self,atlas.mat,STAND_ORANGE)
+	var covered := Terraces.new(self,atlas.mat,STAND_NAVY)
+	for stand: Array in Map.STANDS:
+		var from: float = stand[1]
+		var to: float = stand[2]
+		var side: float = stand[3]
+		var front: float = stand[4]
+		for run: Array in stand_runs(from,to,side,front,stand[5]*ROW_DEPTH):
+			(covered if stand[6] else open).bank(run,stand[6])
+		crowd_spots.append(forest_floor(road(LINE+(from+to)*0.5,side*(front+8.0)))+Vector3.UP*4.0)
+	if not open.bays.is_empty(): open.finish("Stands")
+	if not covered.bays.is_empty(): covered.finish("MainStand")
+	seating.append_array(open.bays)
+	seating.append_array(covered.bays)
+	taken_ground.append_array(seating)
+	for bay in seating:
+		for z in range(floori(bay.position.y/SEAT_CELL),floori(bay.end.y/SEAT_CELL)+1):
+			for x in range(floori(bay.position.x/SEAT_CELL),floori(bay.end.x/SEAT_CELL)+1):
+				if not seat_cells.has(Vector2i(x,z)): seat_cells[Vector2i(x,z)] = []
+				seat_cells[Vector2i(x,z)].append(bay)
+
+# Whether a plan point lies on a stand. Each stand's bays are filed by SEAT_CELL square.
+const SEAT_CELL := 64.0
+var seat_cells := {}
+func on_seats(at: Vector2) -> bool:
+	for bay: Rect2 in seat_cells.get(Vector2i((at/SEAT_CELL).floor()),[]):
+		if bay.has_point(at): return true
+	return false
+
+# Cross sections in plan metres about every 12 m from lap distance from to to, front metres out on
+# one side and depth metres deep, as runs of neighbouring sections.
+func stand_runs(from: float, to: float, side: float, front: float, depth: float) -> Array:
+	var runs := []
+	var run := []
+	var count := maxi(1,ceili((to-from)/12.0))
+	for i in count+1:
+		var s := LINE+lerpf(from,to,float(i)/count)
+		var near := road(s,side*front)
+		var reach := depth
+		while reach>6.0 and not clear_of_road(road(s,side*(front+reach)),BARRIER+4.0): reach -= 2.0
+		if not clear_of_road(near,BARRIER+2.0):
+			if run.size()>1: runs.append(run)
+			run = []
+			continue
+		var rear := road(s,side*(front+reach))
+		run.append([near.x/plan_scale,near.z/plan_scale,rear.x/plan_scale,rear.z/plan_scale])
+	if run.size()>1: runs.append(run)
+	return runs
+
+# Race-weekend dressing (dressing.gd): fans standing on the general admission banks, walls with
+# boards down the main straight, and tents, low buildings and parked cars on the paddock,
+# hospitality and fan zone ground the map shows.
+const Dressing := preload("res://src/tracks/dressing.gd")
 var crowd_ground: Array = []
 func build_dressing() -> void:
 	gather_boxes(self)
 	var dressing := Dressing.new(self)
 	dressing.mark_taken()
-	for i: int in [0,1,3,5,6,9]:
-		var bend: Vector2 = bends[i]
-		var side := outside_of(bend)
-		var s := bend.x-60.0
-		var k := 0
-		while s<bend.y+20.0:
-			# Each stand's footprint: rows reaching about 9 m back from 30 m out, 27 m long.
-			var place := dressing.frame(s,side*34.5)
-			if dressing.allowed(s,side*34.5,place,Vector2(5.0,14.0)) and dressing.level_enough(s,side*30.0,12.0):
-				grandstand(s,side*30.0,27,6 if k%3==1 else 5,STAND_ORANGE if k%2==0 else STAND_NAVY,k%3==1,true)
-				dressing.claim(place,Vector2(5.0,14.0))
-			s += 30.0
-			k += 1
-	# Taken again, so nothing lands on the new stands.
-	gather_boxes(self)
-	dressing = Dressing.new(self)
-	dressing.mark_taken()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1952
-	# Fans on the dunes outside most bends, on the first 200 m of each at most.
-	for i: int in [1,3,4,5,6,7,8,10]:
-		var bend: Vector2 = bends[i]
-		var slope := dressing.hillside_crowd(bend.x-60.0,minf(bend.y+20.0,bend.x+140.0),outside_of(bend),rng)
-		if not slope.is_empty(): crowd_ground.append(slope)
+	# Each bank in pieces of up to 160 m, so that its crowd is heard all along it.
+	for area: Array in Map.GENERAL_ADMISSION:
+		var s: float = area[0]
+		while s<area[1]:
+			var to := minf(s+160.0,area[1])
+			var slope := dressing.hillside_crowd(LINE+s,LINE+to,area[2],rng,dry)
+			if not slope.is_empty(): crowd_ground.append(slope)
+			s = to
 	# The long straights have walls on both sides.
 	for straight: Array in dressing.wall_straights():
 		if straight[1]-straight[0]>600.0: dressing.wall_run(straight[0],straight[1],-straight[2])
-	# Crowds along both sides on the way into each braking corner.
-	for i: int in [0,1,2,3,5,6,8,9,11]:
-		var from := bends[i].x-150.0
-		if i>0: from = maxf(bends[i-1].y+20.0,from)
-		for side: float in [-1.0,1.0]:
-			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
-	dressing.villages(rng,tree_allowed,Color("#f1ece0"),STAND_ORANGE)
-	dressing.fill_infield(1953,tree_allowed,Color("#f1ece0"),STAND_ORANGE)
+	dressing.villages(rng,service_ground,Color("#f1ece0"),STAND_ORANGE)
+	dressing.fill_infield(1953,service_ground,Color("#f1ece0"),STAND_ORANGE)
 
+func dry(location: Vector3) -> bool:
+	return not in_lake(Vector2(location.x,location.z))
+
+# Whether a ground point lies on the paddock, hospitality or fan zone ground (Map.SERVICE), clear
+# of water and woods.
+func service_ground(location: Vector3) -> bool:
+	var at := Vector2(location.x,location.z)
+	var cover := cover_at(at)
+	if cover==Map.WATER or cover==Map.WOOD or in_lake(at): return false
+	var place := locate(at)
+	for zone: Array in Map.SERVICE:
+		if signf(place.y)==zone[2] and absf(place.y)>=zone[3] and fposmod(place.x-zone[0],length_m)<=fposmod(zone[1]-zone[0],length_m):
+			return true
+	return false
+
+# The lap distance and lane (negative on the driver's left) of the nearest point of the lap to a
+# plan point. The nearest of every sixth centreline point is kept for each LOCATE_CELL square
+# within LOCATE_REACH of the road, then the answer is refined over the centreline nearby.
+const LOCATE_CELL := 20.0
+const LOCATE_REACH := 200.0
+var locator := PackedInt32Array()
+var locator_origin := Vector2.ZERO
+var locator_columns := 0
+var locator_rows := 0
+func locate(at: Vector2) -> Vector2:
+	if locator.is_empty(): build_locator()
+	var cell := Vector2i(((at-locator_origin)/LOCATE_CELL).floor())
+	if cell.x<0 or cell.y<0 or cell.x>=locator_columns or cell.y>=locator_rows: return Vector2(0.0,INF)
+	var guess := locator[cell.y*locator_columns+cell.x]
+	if guess<0: return Vector2(0.0,INF)
+	var points := centres.size()-1
+	var best := guess
+	var nearest := INF
+	for k in range(guess-14,guess+15):
+		var i := posmod(k,points)
+		var d := at.distance_squared_to(Vector2(centres[i].x,centres[i].z))
+		if d<nearest:
+			nearest = d
+			best = i
+	var lane := (at-Vector2(centres[best].x,centres[best].z)).dot(Vector2(cos(headings[best]),sin(headings[best])))
+	return Vector2(fposmod(best*STEP-LINE,length_m),lane)
+
+func build_locator() -> void:
+	locator_origin = hill_origin-Vector2.ONE*LOCATE_CELL
+	locator_columns = ceili(hill_columns*grid_spacing/LOCATE_CELL)+3
+	locator_rows = ceili(hill_rows*grid_spacing/LOCATE_CELL)+3
+	locator.resize(locator_columns*locator_rows)
+	locator.fill(-1)
+	var nearest := PackedFloat32Array()
+	nearest.resize(locator.size())
+	nearest.fill(INF)
+	var radius := ceili(LOCATE_REACH/LOCATE_CELL)
+	for i in range(0,centres.size()-1,6):
+		var p := Vector2(centres[i].x,centres[i].z)
+		var cell := Vector2i(((p-locator_origin)/LOCATE_CELL).floor())
+		for z in range(maxi(0,cell.y-radius),mini(locator_rows,cell.y+radius+1)):
+			for x in range(maxi(0,cell.x-radius),mini(locator_columns,cell.x+radius+1)):
+				var k := z*locator_columns+x
+				var d := p.distance_squared_to(locator_origin+(Vector2(x,z)+Vector2(0.5,0.5))*LOCATE_CELL)
+				if d<nearest[k]:
+					nearest[k] = d
+					locator[k] = i
+
+# No tree on a general admission bank, in a lake or on a stand.
 func tree_allowed(location: Vector3) -> bool:
-	return not Dressing.in_crowd(crowd_ground,Vector2(location.x,location.z))
+	var at := Vector2(location.x,location.z)
+	return not in_lake(at) and not on_seats(at) and not Dressing.in_crowd(crowd_ground,at)
 
-# Zandvoort's apartment blocks and houses, between bearings TOWN_BEARINGS from the circuit's middle,
-# kept TOWN_GAP metres back from the road so the dunes stay open in front of them.
-const TOWN_BEARINGS := Vector2(140.0,250.0)
+# How likely a tree and a bush are at a ground point (woodland.gd), by the mapped land cover: low
+# scrub over most of the dunes, woods only where they are mapped, a few bushes in the open dune
+# grass and on the sand.
+func mapped_tree_chance(at: Vector2) -> Vector2:
+	match cover_at(at):
+		Map.WATER: return Vector2.ZERO
+		Map.WOOD: return Vector2(0.55,0.15)
+		Map.SCRUB: return Vector2(0.012,0.28)
+		Map.HOUSES: return Vector2(0.03,0.03)
+		Map.SAND: return Vector2(0.0,0.02)
+		Map.LAWN: return Vector2(0.004,0.01)
+		-1: return Vector2(0.01,0.2)
+	return Vector2(0.006,0.06)
+
+# Zandvoort's apartment blocks and houses, where OpenStreetMap maps houses (Map.HOUSES), kept
+# TOWN_GAP metres back from the road so the dunes stay open in front of them.
 const TOWN_GAP := 90.0
 func build_town() -> void:
 	var town := Town.new(self,1949)
@@ -285,29 +505,10 @@ func build_town() -> void:
 	town.build()
 
 func town_allowed(location: Vector3) -> bool:
-	var east := Vector2(-north.y,north.x)
-	var offset := Vector2(location.x-ground_centre.x,location.z-ground_centre.z)
-	var bearing := fposmod(rad_to_deg(atan2(offset.dot(east),offset.dot(north))),360.0)
-	return bearing>TOWN_BEARINGS.x and bearing<TOWN_BEARINGS.y and clear_of_road(location,TOWN_GAP)
+	return cover_at(Vector2(location.x,location.z))==Map.HOUSES and clear_of_road(location,TOWN_GAP)
 
-# Tall covered stands (dressing.gd tall_stands()) on the outside of every bend and down the
-# straights, wherever the dunes leave room and level ground for one. The outside of a banked bend
-# is its high side.
-func build_tall_stands() -> void:
-	gather_boxes(self)
-	var dressing := Dressing.new(self)
-	dressing.mark_taken()
-	dressing.tall_stands(tree_allowed,[STAND_ORANGE,STAND_NAVY],func(i: int) -> float:
-		return signf(bank_at((bends[i].x+bends[i].y)*0.5)) if i==2 or i==11 else outside_of(bends[i]))
-
-# Belts of dune pine and scrub 55 to 120 m out on both sides, broken into clumps, so that the
-# skyline over the low dunes is never bare for long.
-func build_pine_belts() -> void:
-	gather_boxes(self)
-	var dressing := Dressing.new(self)
-	dressing.mark_taken()
-	dressing.tree_belts(1950,[Vector2(55.0,75.0),Vector2(95.0,120.0)],{"conifer":0.7,"bush":0.3},tree_allowed,45.0)
-
+# Timber sand fences and clumps of marram trace short sections of the dunes outside Hunserug,
+# Bocht 10 and Bocht 13, where no fans stand.
 func build_dune_paths() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1949
@@ -323,14 +524,14 @@ func build_dune_paths() -> void:
 			grass.add_vertex(vertex)
 	var tuft := grass.commit()
 	var paint := material(Color.WHITE)
-	for index: int in [3,4,5,7,8,10]:
+	for index: int in [3,8,10]:
 		var side := outside_of(bends[index])
 		var previous := Vector3.ZERO
 		for k in range(22):
 			var s := bends[index].x-48.0+k*3.2
 			var lane := side*(33.0+2.0*sin(k*0.15))
 			var foot := verge_floor(s,lane)
-			if not clear_of_road(foot,27.0) or in_pits(foot,7.0):
+			if not clear_of_road(foot,27.0) or in_pits(foot,7.0) or in_lake(Vector2(foot.x,foot.z)):
 				previous = Vector3.ZERO
 				continue
 			var post := Vector3(0.16,1.35,0.17)

@@ -262,7 +262,7 @@ func build_tent(place: Transform3D, stripe: Color) -> void:
 
 # Team trucks and motorhomes in rows behind the garages.
 func build_paddock() -> void:
-	var back: float = track.pit_side*(track.PIT_EDGE+track.PIT_GARAGE_DEPTH)
+	var back: float = track.pit_side*(track.PIT_EDGE+track.PIT_GARAGE_DEPTH+track.paddock_offset)
 	var start: float = track.LINE+track.pit_box_from
 	var colours := SHIRTS.duplicate()
 	for k in range(12):

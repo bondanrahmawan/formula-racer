@@ -1462,6 +1462,9 @@ func batch_scenery() -> void:
 const Trackside := preload("res://src/tracks/trackside.gd")
 const Town := preload("res://src/tracks/town.gd")
 var trackside_furniture := true
+# Extra metres between the garages and the paddock's trucks (trackside.gd), for a circuit whose
+# pit building runs deeper than its garages.
+var paddock_offset := 0.0
 var service_vehicles := false
 # Ground under a circuit's own large buildings, as bounding boxes on the plan: trackside pieces
 # and town blocks keep off it. The buildings' meshes are too large for them to find it there.
@@ -2449,7 +2452,8 @@ func update_wet_lights(view: Vector3) -> void:
 		var light := OmniLight3D.new()
 		light.light_color = Color("#fff1cf")
 		light.light_energy = 1.25
-		light.omni_range = 43.0
+		# Taller masts reach as far down to the road.
+		light.omni_range = 43.0*mast_height/MAST_HEIGHT
 		light.omni_attenuation = 0.65
 		add_child(light)
 		wet_lights.append(light)
@@ -2460,9 +2464,16 @@ func update_wet_lights(view: Vector3) -> void:
 const MAST_SPACING := 46.0
 const MAST_LANE := 23.0
 const MAST_HEIGHT := 13.0
+# How tall a circuit's floodlight masts stand, in metres.
+var mast_height := MAST_HEIGHT
 # Whether a floodlight mast may stand at base, on ground the circuit has not built on.
 func mast_allowed(_base: Vector3) -> bool:
 	return true
+
+# Where a circuit maps its floodlight masts, as Vector2(station, lane) with lane negative on the
+# driver's left. Empty, the default, puts one every MAST_SPACING metres on alternating sides.
+func mast_sites() -> Array:
+	return []
 
 func build_floodlights() -> void:
 	const CHUNK := 250.0
@@ -2475,14 +2486,21 @@ func build_floodlights() -> void:
 	var lamp_chunks := {}
 	var pit_span := Vector2(LINE+pit_from-30.0,LINE+pit_to+30.0)
 	var masts := 0
-	for k in range(floori(length_m/MAST_SPACING)):
-		var s := 11.0+k*MAST_SPACING
-		# Masts alternate sides and keep clear of the pit straight, its garages and stands.
-		if fposmod(s-pit_span.x,length_m)<pit_span.y-pit_span.x: continue
-		var side := -1.0 if k%2==0 else 1.0
-		var base := forest_floor(road(s,side*MAST_LANE))
+	var sites := mast_sites()
+	var mapped := not sites.is_empty()
+	if not mapped:
+		for k in range(floori(length_m/MAST_SPACING)):
+			var s := 11.0+k*MAST_SPACING
+			# Masts alternate sides and keep clear of the pit straight, its garages and stands.
+			if fposmod(s-pit_span.x,length_m)<pit_span.y-pit_span.x: continue
+			sites.append(Vector2(s,(-1.0 if k%2==0 else 1.0)*MAST_LANE))
+	for site: Vector2 in sites:
+		var s := site.x
+		var side := signf(site.y)
+		var base := forest_floor(road(s,site.y))
 		# Where the road doubles back, a mast must not stand on another stretch of it.
 		if not clear_of_road(base,half_width+7.0) or not mast_allowed(base): continue
+		if mapped and in_pits(base,4.0): continue
 		var key := Vector2i(floori(base.x/CHUNK),floori(base.z/CHUNK))
 		if not steel_chunks.has(key):
 			var st := SurfaceTool.new()
@@ -2496,8 +2514,8 @@ func build_floodlights() -> void:
 		var ahead := direction(s)
 		var facing := Basis.looking_at(Vector3(ahead.x,0,ahead.z).normalized(),Vector3.UP)
 		var toward_road := facing.x*-side
-		var top := base+Vector3.UP*MAST_HEIGHT
-		steel.append_from(box,0,Transform3D(facing*Basis.from_scale(Vector3(0.45,MAST_HEIGHT,0.45)),base+Vector3.UP*MAST_HEIGHT*0.5))
+		var top := base+Vector3.UP*mast_height
+		steel.append_from(box,0,Transform3D(facing*Basis.from_scale(Vector3(0.45,mast_height,0.45)),base+Vector3.UP*mast_height*0.5))
 		steel.append_from(box,0,Transform3D(facing*Basis.from_scale(Vector3(3.2,0.3,0.3)),top+toward_road*1.4))
 		var head := top+toward_road*2.4-Vector3.UP*0.5
 		mast_heads.append(head)

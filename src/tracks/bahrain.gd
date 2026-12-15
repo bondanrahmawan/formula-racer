@@ -68,6 +68,7 @@ const BENDS := [
 ]
 
 const Map := preload("res://src/tracks/bahrain_map.gd")
+const Features := preload("res://src/tracks/bahrain_features.gd")
 # Wall colours of the mapped Sakhir buildings: warm desert limestone/cream, sandstone concrete,
 # dark tinted glass (Sakhir Tower / Media / Welcome Centre), and ochre desert plaster.
 const FACADES := [Color("#dfd3be"), Color("#cfc6b5"), Color("#4b5a66"), Color("#b89566")]
@@ -79,6 +80,11 @@ func build_layout() -> void:
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 25.0
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
+	# Masts stand back from the road, so they are taller than the 13 m default. An estimate inside
+	# the FIA's 10–45 m for the circuit's 495 poles; no height is mapped.
+	mast_height = 26.0
+	# The paddock's trucks park behind the pit building, which runs out to 50 m from the centreline.
+	paddock_offset = 22.0
 	# Real Formula 1 sectors: Sector 1 ends exiting Turn 4, Sector 2 ends exiting Turn 12 approaching Turn 13.
 	sector_splits = Vector2(bends[3].y+40.0-LINE,bends[11].y+30.0-LINE)/length_m
 	pit_from = -220.0
@@ -120,18 +126,17 @@ func _init() -> void:
 func has_outside_runoff(s: float) -> bool:
 	# Wide run-off at the heavy braking zones and fast outer corners (T1, T4, T8, T10, T11, T13, T14–15).
 	for i in [0, 3, 7, 9, 10, 12, 13, 14]:
-		if s>=bends[i].x-14 and s<bends[i].y+10: return true
+		if s>=bends[i].x-14 and s<bends[i].y+(20 if i==3 else 10): return true
 	return false
 
-# The 2025 FIA notes extend the T4 gravel bed. Approximate the exit
-# portion with the last quarter of the bend and its run-out. Both driving
-# and rendering sample the same boundary at the road mesh resolution.
+# The run-off is asphalt, except the gravel bed on the outside of Turn 4, which OpenStreetMap
+# maps from 40 m into the corner to 19 m past its exit (1375–1461 m round the lap). Turns 11
+# and 13 have no gravel beside the road. Both driving and rendering sample the same boundary at
+# the road mesh resolution.
 func runoff_paved_at(s: float) -> bool:
 	var at := floorf(fposmod(s,length_m)/STEP)*STEP
-	if at>=lerpf(bends[3].x,bends[3].y,0.75) and at<bends[3].y+10: return false
-	for i in [0,3,7,9,13,14]:
-		if at>=bends[i].x-14 and at<bends[i].y+10: return true
-	return false
+	if at>=bends[3].x+40.0 and at<bends[3].y+19.0: return false
+	return has_outside_runoff(at)
 
 func runoff_color_at(s: float) -> Color:
 	if not runoff_paved_at(s): return GRAVEL
@@ -154,9 +159,13 @@ func blue_line(start: float, end: float, side: float) -> void:
 		ribbon(s,s+STEP,side*edge,side*(edge+0.32),0.024,Color("#2269a7"),Pavement.KERB)
 		s += STEP
 
-# No scrub on the pit garages, the main grandstand or the Sakhir VIP Tower beside the line.
+# No scrub on the pit building, the main grandstand or the Sakhir VIP Tower beside the line.
 func tree_excluded(s: float,side: float) -> bool:
-	return (s>LINE-150 and s<LINE+140) or in_landmark_zone(s,side)
+	return (s>LINE-200 and s<LINE+270) or in_landmark_zone(s,side)
+
+# The floodlight masts where OpenStreetMap maps them.
+func mast_sites() -> Array:
+	return Features.MASTS
 
 const Tribune := preload("res://src/tracks/covered_tribune.gd")
 const CANVAS := Color("#f1ede0")
@@ -204,16 +213,58 @@ func finish_structure(st: SurfaceTool, label: String) -> void:
 
 # The taut fabric rises to one peak per bay. Keep the panels opaque
 # and use the blank part of the spectator atlas for the canopy.
+# A stand that follows the road, from station start to end, its front lane metres from the
+# centreline (negative on the driver's left) and depth metres deep.
 func sail_stand(mat: Material, label: String, start: float, end: float, lane: float, depth: float, bays: int) -> void:
+	var fronts: Array[Vector3] = []
+	var backs: Array[Vector3] = []
+	for i in range(bays+1):
+		var s := lerpf(start,end,float(i)/bays)
+		fronts.append(verge_floor(s,lane))
+		backs.append(verge_floor(s,lane+signf(lane)*depth))
+	build_sail(mat,label,fronts,backs)
+
+# A stand whose front runs straight from plan point a to plan point b, as mapped, depth metres
+# deep on side (-1 the driver's left, 1 the right), for one that does not follow the road.
+func straight_stand(mat: Material, label: String, a: Vector2, b: Vector2, side: float, depth: float, bays: int) -> void:
+	var from := plan_point(a)
+	var to := plan_point(b)
+	var along := (to-from).normalized()
+	var outward := Vector3(-along.z,0,along.x)*side
+	var fronts: Array[Vector3] = []
+	var backs: Array[Vector3] = []
+	for i in range(bays+1):
+		var at := from.lerp(to,float(i)/bays)
+		fronts.append(ground_at(at))
+		backs.append(ground_at(at+outward*depth))
+	build_sail(mat,label,fronts,backs)
+
+# The visible ground at a plan point: the embankment where it reaches that far, else the desert.
+func ground_at(location: Vector3) -> Vector3:
+	var best := 0
+	var nearest := INF
+	for i in range(centres.size()):
+		var d := Vector2(centres[i].x-location.x,centres[i].z-location.z).length_squared()
+		if d<nearest:
+			nearest = d
+			best = i
+	var s := best*STEP
+	var lane := (location-centres[best]).dot(across(s))
+	var ground := forest_floor(location)
+	ground.y = maxf(ground.y,verge_floor(s,lane).y)
+	return ground
+
+func build_sail(mat: Material, label: String, fronts: Array[Vector3], backs: Array[Vector3]) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_material(mat)
 	var outline := PackedVector2Array()
 	var last: Array[Vector3] = []
+	var bays := fronts.size()-1
 	for i in range(bays+1):
-		var s := lerpf(start,end,float(i)/bays)
-		var front := verge_floor(s,lane)
-		var back := verge_floor(s,lane+signf(lane)*depth)
+		var front := fronts[i]
+		var back := backs[i]
+		var depth := flat(back).distance_to(flat(front))
 		outline.append(flat(front))
 		outline.insert(0,flat(back))
 		var a := front+Vector3.UP*2.0
@@ -232,7 +283,8 @@ func sail_stand(mat: Material, label: String, start: float, end: float, lane: fl
 			# Fixed lamp banks along the main stand light up with the pit fascia.
 			if label=="Main":
 				var mid := (last[4]+d)*0.5
-				var frame := Basis(across(s),Vector3.UP,-direction(s).slide(Vector3.UP).normalized())
+				var ahead := (front-fronts[i-1]).slide(Vector3.UP).normalized()
+				var frame := Basis(Vector3(-ahead.z,0,ahead.x),Vector3.UP,-ahead)
 				var strip := night_material(Color("#4f5f66"),Color("#ffd996"))
 				scenery.add_box(Vector3(0.7,0.65,6.0),Transform3D(frame,mid+frame.x*0.28),strip,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,Color.WHITE)
 			var edge := [last[3],c,d,last[4]]
@@ -252,7 +304,7 @@ func sail_stand(mat: Material, label: String, start: float, end: float, lane: fl
 	building_rects.append(bounds)
 	building_outlines.append(outline)
 	taken_ground.append(bounds)
-	crowd_spots.append(verge_floor((start+end)*0.5,lane)+Vector3.UP*4.0)
+	crowd_spots.append((fronts[0]+fronts[bays])*0.5+Vector3.UP*4.0)
 
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
@@ -261,15 +313,38 @@ func build_landmarks() -> void:
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var flat_sh := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	# Garage suites and roofline lamps fill the gap in the perimeter
-	# mast run at the pit lane. The strips share the bridge night material.
-	for k in 11:
-		var s := LINE+pit_from+pit_box_at(k)
+	# The pit building runs 404 m, from 191 m before the line to 207 m after it (OpenStreetMap):
+	# closed garages beside the eleven team boxes, garage suites under canvas with roofline lamps
+	# along its whole length, and the block behind the garages out to 50 m from the centreline.
+	# The strips share the bridge night material.
+	const PIT_START := -191.0
+	const PIT_END := 207.0
+	const PIT_BACK := 50.0
+	var pieces := 40
+	var piece := (PIT_END-PIT_START)/pieces
+	var boxes := Vector2(pit_box_from-5.0,pit_box_from+pit_box_at(10)-pit_box_at(0)+5.0)
+	var front := PIT_EDGE+0.65
+	for k in pieces:
+		var lap := PIT_START+(k+0.5)*piece
+		var s := LINE+lap
 		var frame := Basis(across(s),Vector3.UP,-direction(s).slide(Vector3.UP).normalized())
+		if lap<boxes.x or lap>boxes.y:
+			var door := road(s,front+3.8)
+			scenery.add_box(Vector3(7.6,5.6,piece),Transform3D(frame,door+Vector3.UP*2.8),paint,shade,false,Color("#ccd0cb"))
+			scenery.add_box(Vector3(0.2,3.7,piece-0.8),Transform3D(frame,road(s,front)+Vector3.UP*1.95),paint,flat_sh,false,Color("#8f989a"))
 		var base := road(s,22.0)
-		scenery.add_box(Vector3(9.0,3.65,9.96),Transform3D(frame,base+Vector3.UP*7.25),paint,flat_sh,false,Color("#405563"))
-		scenery.add_box(Vector3(10.8,0.62,10.0),Transform3D(frame,base+Vector3.UP*9.35),paint,flat_sh,false,CANVAS)
-		scenery.add_box(Vector3(0.32,0.42,8.5),Transform3D(frame,base+Vector3.UP*9.32-frame.x*5.45),glow_warm,flat_sh,false,Color.WHITE)
+		scenery.add_box(Vector3(9.0,3.65,piece),Transform3D(frame,base+Vector3.UP*7.25),paint,flat_sh,false,Color("#405563"))
+		scenery.add_box(Vector3(10.8,0.62,piece+0.04),Transform3D(frame,base+Vector3.UP*9.35),paint,flat_sh,false,CANVAS)
+		scenery.add_box(Vector3(0.32,0.42,piece-1.5),Transform3D(frame,base+Vector3.UP*9.32-frame.x*5.45),glow_warm,flat_sh,false,Color.WHITE)
+		var block := road(s,(26.5+PIT_BACK)*0.5)
+		scenery.add_box(Vector3(PIT_BACK-26.5,12.7,piece),Transform3D(frame,block+Vector3.UP*3.35),paint,shade,false,Color("#dfd3be"))
+	var outline := PackedVector2Array([flat(road(LINE+PIT_START,front)),flat(road(LINE+PIT_END,front)),
+		flat(road(LINE+PIT_END,PIT_BACK)),flat(road(LINE+PIT_START,PIT_BACK))])
+	var bounds := Rect2(outline[0],Vector2.ZERO)
+	for p in outline: bounds = bounds.expand(p)
+	building_rects.append(bounds)
+	building_outlines.append(outline)
+	taken_ground.append(bounds)
 
 	# Overhead illuminated sponsor bridges approaching Turn 4 and Turn 14.
 	for site: Array in [[bends[3].x-160.0,Color("#2c343d"),glow_red],[bends[13].x-180.0,Color("#2c343d"),glow_warm]]:
@@ -298,23 +373,63 @@ func build_scenery() -> void:
 	build_corner_boards(BENDS,[0, 3, 7, 9, 10, 13])
 	build_buildings(Map.FOOTPRINTS,FACADES)
 	taken_ground.append_array(building_rects)
-	# Pit garages on the right of the start straight and the covered Main Grandstand on the left.
+	# Pit garages on the right of the start straight. The grandstands are the five the circuit
+	# sells, at their OpenStreetMap outlines: Main on the left of the pit straight, Turn 1 on the
+	# left of the run to Turn 1, the three University stands on the left from Turn 2 to past Turn 3,
+	# Beyon (formerly Batelco) on the right of the Turn 10–11 straight, and the two Victory stands
+	# on the left before and into Turn 14, either side of the drag strip's tunnels.
 	build_pit_garages(Color("#b8945a"))
 	var stand := Tribune.new(Color("#bd4135"))
-	sail_stand(stand.mat,"Main",-90.0,190.0,-24.0,26.0,12)
-	sail_stand(stand.mat,"TurnOne",422.0,596.0,-32.0,20.0,8)
-	sail_stand(stand.mat,"University",1262.0,1390.0,-23.0,13.0,6)
-	sail_stand(stand.mat,"Batelco",2268.0,2390.0,-26.0,15.0,5)
-	sail_stand(stand.mat,"Victory",4640.0,4775.0,-32.0,18.0,6)
+	sail_stand(stand.mat,"Main",-80.0,268.0,-23.0,30.0,14)
+	sail_stand(stand.mat,"TurnOne",432.0,622.0,-32.0,18.0,9)
+	straight_stand(stand.mat,"UniversityOne",Vector2(98.3,-596.1),Vector2(167.7,-587.7),-1.0,18.0,3)
+	straight_stand(stand.mat,"UniversityTwo",Vector2(180.8,-594.2),Vector2(250.1,-586.3),-1.0,18.0,3)
+	straight_stand(stand.mat,"UniversityThree",Vector2(262.0,-593.0),Vector2(331.1,-584.9),-1.0,18.0,3)
+	sail_stand(stand.mat,"Beyon",2838.0,3080.0,50.0,28.0,10)
+	sail_stand(stand.mat,"VictoryOne",4606.0,4674.0,-38.5,17.0,3)
+	straight_stand(stand.mat,"VictoryTwo",Vector2(107.8,634.4),Vector2(47.5,669.6),-1.0,17.0,3)
 	build_landmarks()
-	build_outcrops()
-	build_pumpjacks()
+	build_carports()
+	# trackside.gd puts spectators at every braking corner where their ground is free. Bahrain
+	# sells no ground outside its stands, so a small patch at the back of that ground is taken.
+	for bend in bends:
+		for side: float in [-1.0,1.0]:
+			taken_ground.append(Rect2(flat(road(bend.x-70.0,side*(BARRIER+20.0))),Vector2.ZERO).grow(0.5))
 	build_dressing()
-	# Scrub predominates beyond the landscaped visitor areas.
+	# Low scrub on the open desert; the palms stand where they are mapped (build_dressing()).
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2004
-	tree_mix = {"palm":0.22,"bush":0.78}
+	tree_mix = {"bush":1.0}
 	build_forest(rng,90)
+
+# The shaded car park behind the Turn 1 grandstand: a canvas roof on two rows of posts over
+# each mapped carport.
+func build_carports() -> void:
+	var paint := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	for corners: Array in Features.CARPORTS:
+		var p: Array[Vector3] = []
+		for c: Vector2 in corners: p.append(plan_point(c))
+		var long := p[1]-p[0]
+		var short := p[2]-p[1]
+		if long.length()<short.length():
+			p = [p[1],p[2],p[3],p[0]]
+			long = p[1]-p[0]
+			short = p[2]-p[1]
+		var middle := (p[0]+p[1]+p[2]+p[3])*0.25
+		var basis := Basis(short.normalized(),Vector3.UP,long.normalized())
+		var top := forest_floor(middle).y+3.2
+		scenery.add_box(Vector3(short.length()+0.4,0.22,long.length()+0.4),Transform3D(basis,Vector3(middle.x,top,middle.z)),paint,shade,false,CANVAS)
+		var posts := maxi(1,roundi(long.length()/9.0))
+		for k in range(posts+1):
+			for edge: float in [0.0,1.0]:
+				var at := p[0].lerp(p[1],float(k)/posts)+short*lerpf(0.06,0.94,edge)
+				var foot := forest_floor(at)
+				var tall := top-foot.y
+				scenery.add_box(Vector3(0.22,tall,0.22),Transform3D(basis,foot+Vector3.UP*tall*0.5),paint,shade,false,Color("#8a9194"))
+		var bounds := Rect2(flat(p[0]),Vector2.ZERO)
+		for q in p: bounds = bounds.expand(flat(q))
+		taken_ground.append(bounds)
 
 const Dressing := preload("res://src/tracks/dressing.gd")
 func build_dressing() -> void:
@@ -326,95 +441,14 @@ func build_dressing() -> void:
 	# Walls with boards down the straights; the long ones on both sides.
 	for straight: Array in dressing.wall_straights():
 		if straight[1]-straight[0]>600.0: dressing.wall_run(straight[0],straight[1],-straight[2])
-	# Date palms in the landscaped paddock and entrance areas only.
-	for s in range(-135,500,45):
-		for lane: float in [-72.0,58.0]:
-			var at := road(s,lane)
-			if tree_allowed(at) and clear_of_road(at,36.0):
-				dressing.palm_grove(at,9.0,rng.randi_range(3,6),rng)
+	# Date palms where OpenStreetMap maps trees: the landscaped grounds, car parks and roadsides.
+	var palms: Array = Features.PALMS
+	for k in range(0,palms.size(),2):
+		var at := forest_floor(plan_point(Vector2(palms[k],palms[k+1])))
+		if tree_allowed(at): dressing.palm_grove(at,0.0,1,rng)
 
 func tree_allowed(location: Vector3) -> bool:
-	if in_building(flat(location),6.0): return false
-	var at := flat(location)
-	for rock: Vector3 in outcrops:
-		if at.distance_squared_to(flat(rock))<2500.0: return false
-	for well: Vector3 in pumpjacks:
-		if at.distance_squared_to(flat(well))<144.0: return false
-	return true
-
-# Outcrops of banded sandstone stand out of the desert well back from the road: a few blocks of
-# rock each, sunk into the sand, with darker bands of strata. The smallest go with Low graphics.
-var outcrops: Array[Vector3] = []
-var pumpjacks: Array[Vector3] = []
-func build_outcrops() -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 2005
-	var rock := material(Color.WHITE)
-	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	var placed := 0
-	for k in range(40):
-		if placed==10: break
-		var s := rng.randf_range(LINE+300.0,length_m-200.0)
-		var side := -1.0 if rng.randf()<0.5 else 1.0
-		var centre := forest_floor(road(s,side*rng.randf_range(130.0,300.0)))
-		if not clear_of_road(centre,90.0) or in_building(flat(centre),35.0): continue
-		placed += 1
-		outcrops.append(centre)
-		for piece in range(rng.randi_range(2,4)):
-			# A butte: a broad base and one or two narrower tiers set back on top of it.
-			var at := centre+Vector3(rng.randf_range(-20.0,20.0),0,rng.randf_range(-20.0,20.0))
-			var turn := Basis(Vector3.UP,rng.randf_range(0.0,TAU))
-			var colour := Color("#b09372").lerp(Color("#97795c"),rng.randf())
-			var foot := forest_floor(at).y-1.5
-			var size := Vector3(rng.randf_range(14.0,28.0),rng.randf_range(3.0,6.0),rng.randf_range(12.0,24.0))
-			for tier in range(rng.randi_range(1,3)):
-				var shift := turn*Vector3(rng.randf_range(-0.15,0.15)*size.x,0,rng.randf_range(-0.15,0.15)*size.z)
-				var middle := Vector3(at.x,foot+size.y*0.5,at.z)+shift
-				scenery.add_box(size,Transform3D(turn,middle),rock,shade,tier==0,colour,size.x<8.0)
-				# Bands of darker strata across the faces.
-				for band in range(int(size.y/3.0)):
-					scenery.add_box(Vector3(size.x+0.2,0.45,size.z+0.2),Transform3D(turn,Vector3(middle.x,foot+2.2+band*3.0,middle.z)),rock,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,colour.darkened(0.22),true)
-				foot += size.y
-				size = Vector3(size.x*rng.randf_range(0.5,0.75),rng.randf_range(2.0,4.0),size.z*rng.randf_range(0.5,0.75))
-				colour = colour.lightened(0.05)
-
-# Pumpjacks of the oil field beside Sakhir, nodding in the desert beyond the back of the circuit: a
-# skid, an A-frame, a walking beam with its horse head over the well and a crank at the other end,
-# and a red lamp on the frame that glows at night.
-func build_pumpjacks() -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 2006
-	var steel := material(Color.WHITE)
-	var lamp := night_material(Color("#b3261e"),Color("#ff3b2f"))
-	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	var flat_sh := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var placed := 0
-	for k in range(60):
-		if placed==4: break
-		var s := rng.randf_range(LINE+400.0,length_m-300.0)
-		var side := -1.0 if rng.randf()<0.5 else 1.0
-		var foot := forest_floor(road(s,side*rng.randf_range(90.0,260.0)))
-		if foot.x<740 or not clear_of_road(foot,100.0) or in_building(flat(foot),16.0): continue
-		var crowded := false
-		for rock: Vector3 in outcrops: crowded = crowded or Vector2(rock.x-foot.x,rock.z-foot.z).length()<60.0
-		if crowded: continue
-		placed += 1
-		pumpjacks.append(foot)
-		var turn := Basis(Vector3.UP,rng.randf_range(0.0,TAU))
-		var grey := Color("#5b6064")
-		var yellow := Color("#d6a331")
-		scenery.add_box(Vector3(2.2,0.6,9.0),Transform3D(turn,foot+Vector3.UP*0.3),steel,shade,true,grey)
-		for leg: float in [-1.0,1.0]:
-			var post := Transform3D(turn*Basis(Vector3.BACK,leg*0.18),foot+Vector3.UP*2.9+turn*Vector3(leg*0.55,0,0))
-			scenery.add_box(Vector3(0.35,5.4,0.35),post,steel,shade,false,grey)
-		var nod := rng.randf_range(-0.15,0.15)
-		var pivot := foot+Vector3.UP*5.6
-		scenery.add_box(Vector3(0.55,0.7,9.5),Transform3D(turn*Basis(Vector3.RIGHT,nod),pivot),steel,shade,false,yellow)
-		var head := pivot+turn*Basis(Vector3.RIGHT,nod)*Vector3(0,0,-4.9)
-		scenery.add_box(Vector3(0.7,2.6,1.1),Transform3D(turn*Basis(Vector3.RIGHT,nod),head+Vector3.DOWN*0.6),steel,shade,false,yellow)
-		var crank := foot+Vector3.UP*1.6+turn*Vector3(0,0,3.6)
-		scenery.add_box(Vector3(1.6,2.4,1.6),Transform3D(turn,crank),steel,shade,false,grey,true)
-		scenery.add_box(Vector3(0.5,0.5,0.5),Transform3D(turn,foot+Vector3.UP*6.3),lamp,flat_sh,false,Color.WHITE)
+	return not in_building(flat(location),6.0)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:
