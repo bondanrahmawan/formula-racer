@@ -461,7 +461,7 @@ func tree_allowed(location: Vector3) -> bool:
 	var at := Vector2(location.x,location.z)
 	var plan := at/plan_scale
 	if Rect2(-173,-65,173,148).has_point(plan) or Rect2(-266,1405,166,134).has_point(plan): return false
-	return on_land(location) and not in_old_city(at) and not in_taken_ground(at) and not in_building(at,4.0) and not Dressing.in_crowd(crowd_ground,at)
+	return on_land(location) and not in_old_city(at) and not in_taken_ground(at) and not in_building(at,4.0)
 
 # Which part of the city a town block may stand in: the Old City inside its walls, or the rest of
 # the city, kept back from the shore, where the boulevard's park runs along the bay.
@@ -576,20 +576,13 @@ func build_scenery() -> void:
 	build_buildings(blocks,FACADES)
 	taken_ground.append_array(building_rects)
 	build_landmarks()
-	# Pit garages on the left of the start straight and the main grandstand on the right.
+	# Pit garages on the left of the start straight, the stands opposite them and round the lap.
 	build_pit_garages(Color("#00a3e0"))
-	var absheron := preload("res://src/tracks/covered_tribune.gd").new(STAND_BLUE)
-	absheron.build(self,"Absheron",LINE-132,LINE+60,19.5,17,5,Color("#26668c"),3.0)
-	# Stands outside Turns 1, 3, 15 and 16 where there is room.
-	for bend_index in [0, 2, 14, 15]:
-		var corner: Vector2 = bends[bend_index]
-		var middle := (corner.x+corner.y)*0.5
-		var outside := outside_of(corner)
-		var spot := road(middle,outside*32)
-		if not on_land(spot) or in_pits(spot,12.0) or not clear_of_road(spot,26.0) or in_building(flat(spot),8.0): continue
-		grandstand(middle,outside*30,28,5,Color("#e4002b"))
-		crowd_spots.append(road(middle,outside*34)+Vector3.UP*3.0)
+	build_stands()
 	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*40.0)
+	# The screen opposite the Icheri Sheher stand, across the climb from the castle.
+	var screen := LINE+ICHERI_SCREEN.x
+	if not in_building(flat(road(screen,ICHERI_SCREEN.y)),9.0): build_big_screen(screen,ICHERI_SCREEN.y)
 	# Distant skyline silhouettes beyond the mapped OSM city blocks.
 	var skyline_city := Town.new(self,2016)
 	skyline_city.wall_colours = [Color("#e0d3b5"),Color("#d6c6a2"),Color("#cdbb93"),Color("#e7dfcb")]
@@ -684,56 +677,101 @@ func build_landmarks() -> void:
 			# Gondola cabin hanging on the rim.
 			scenery.add_box(Vector3(1.6,2.0,1.6),Transform3D(wb,p0-Vector3.UP*1.1),paint,flat_shade,false,APRON_BLUE if k%2==0 else Color("#e8e4dc"))
 
-# The race weekend behind the walls, where the streets would otherwise stand empty: stands
-# outside the bends and in pairs down the straights, fans on the open ground outside the slower
-# bends and along the walls into every bend, and tents, team buildings and car parks along the
-# boulevard's park and on the open ground inside the lap. None of it goes into the Old City or
-# the sea.
-const Dressing := preload("res://src/tracks/dressing.gd")
+# Seating from the official ticket page (bakucitycircuit.com/buy-now, read 16 Dec 2026), which names
+# every stand but shows no map. Each is placed at the corner and side the circuit guides give:
+# Grand Prix Grand Tours (2024), F1 Experiences and formula1.com. Lap metres after the start
+# line, on the driver's side (-1 left, 1 right; the sea is on the right of the main straight),
+# with the front of the seats this many metres from the centreline. No source gives lengths or
+# rows: those are estimates. Baku sells seats only, so there are no general admission banks.
+# Filarmoniya, inside Turn 16 in 2024, is not on the current list.
+# [name, from, to, side, front, rows]
+const STANDS := [
+	# Absheron, opposite the pits from the podium to Turn 1: A for the podium, B at the chequered
+	# flag (the timing line is 111 m before the start line), C across the start line, the only
+	# covered seats (build_stands), D for the pit stops and E outside Turn 1.
+	["Absheron A",-190.0,-135.0,1.0,20.0,8],
+	["Absheron B",-130.0,-75.0,1.0,20.0,8],
+	["Absheron D",45.0,105.0,1.0,20.0,8],
+	["Absheron E",110.0,190.0,1.0,20.0,8],
+	# New for 2026, 678 seats, in front of the Musical Theatre (Wikipedia: 40.3689 N, 49.8400 E,
+	# 309 m north and 236 m east of the Maiden Tower; the 13.6 m block at line 23 of
+	# baku_map.gd). It watches the leg to Turn 7 and the return straight running beside it.
+	["City",2130.0,2190.0,1.0,10.5,4],
+	# At the exit of the castle section, facing a big screen across the climb.
+	["Icheri Sheher",2790.0,2880.0,-1.0,20.0,6],
+	# Outside Turn 16 on Azneft Square, looking across the corner to the boulevard. The mapped
+	# blocks 20 m out on the approach leave room from the apex on.
+	["Azneft A",3995.0,4030.0,1.0,22.0,6],
+	["Azneft B",4035.0,4070.0,1.0,22.0,6],
+	# On the boulevard where the main straight starts, with the Maiden Tower across the road.
+	["Giz Galasi",4300.0,4375.0,1.0,20.0,6],
+	# At Turn 18's exit.
+	["Mugham",4445.0,4530.0,1.0,20.0,6],
+	# On the promenade beside the dual carriageway, where the leg from Turn 6 runs beside the
+	# straight.
+	["Sahil",4640.0,4760.0,1.0,20.0,5],
+	# At Turn 20 by the fan zone, with Khazar opposite on the inside and Turn 6 behind it.
+	["Bulvar",4930.0,5050.0,1.0,20.0,5],
+	["Khazar",4930.0,4990.0,-1.0,20.0,5],
+	# Opposite the pit entry, 472 m before the line: the pit side has no room between the pit
+	# lane and the buildings.
+	["Champions",5480.0,5540.0,1.0,20.0,5]
+]
+# The big screen opposite the Icheri Sheher stand: [lap metres, lane].
+const ICHERI_SCREEN := Vector2(2820.0,34.0)
+const ROW_DEPTH := 1.45
 const STAND_BLUE := Color("#00a3e0")
 const STAND_GREEN := Color("#3f9c35")
-var crowd_ground: Array = []
+var stand_rects: Array[Rect2] = []
+func build_stands() -> void:
+	var tribune := preload("res://src/tracks/covered_tribune.gd").new(STAND_BLUE)
+	tribune.build(self,"Absheron C",LINE-70.0,LINE+40.0,19.5,17,5,Color("#26668c"),3.0)
+	stand_rects.append(taken_ground[-1])
+	var k := 0
+	for stand: Array in STANDS:
+		var from: float = LINE+stand[1]
+		var to: float = LINE+stand[2]
+		var side: float = stand[3]
+		var front: float = stand[4]
+		var rows: int = stand[5]
+		var count := maxi(1,roundi((to-from)/30.0))
+		var length := (to-from)/count
+		var built := 0
+		for i in count:
+			var s := from+length*(i+0.5)
+			if not stand_ground(s,side,front,rows*ROW_DEPTH+1.5,length): continue
+			var before := taken_ground.size()
+			grandstand(s,side*front,length-1.0,rows,STAND_BLUE if k%2==0 else STAND_GREEN,false,true)
+			if taken_ground.size()==before: continue
+			stand_rects.append(taken_ground[-1])
+			built += 1
+		if built>0: crowd_spots.append(forest_floor(road((from+to)*0.5,side*(front+6.0)))+Vector3.UP*3.0)
+		k += 1
+
+# Whether a section of a stand at station s, its front front metres out on a side, depth metres
+# deep and length metres long, stands on dry, level ground clear of the Old City, the buildings,
+# the pits and the other stands.
+func stand_ground(s: float, side: float, front: float, depth: float, length: float) -> bool:
+	for d: float in [-1.2,depth*0.5,depth]:
+		for a: float in [-length*0.5,0.0,length*0.5]:
+			var point := road(s+a,side*(front+d))
+			var at := flat(point)
+			if not on_land(point) or in_old_city(at) or in_building(at,1.0) or in_pits(point,2.0): return false
+			for rect in stand_rects:
+				if rect.has_point(at): return false
+	var near := verge_floor(s,side*front)
+	var far := forest_floor(road(s,side*(front+depth)))
+	return absf(far.y-near.y)<2.5
+
+# Spectators behind the walls on the way into the bends, where the streets leave room. None go
+# into the castle section, the Old City or the sea.
+const Dressing := preload("res://src/tracks/dressing.gd")
 func build_dressing() -> void:
 	gather_boxes(self)
 	var dressing := Dressing.new(self)
 	dressing.mark_taken()
-	var k := 0
-	for i in [0,1,2,3,4,6,14,15,16,17,18,19]:
-		var bend: Vector2 = bends[i]
-		var side := outside_of(bend)
-		var s := bend.x-60.0
-		while s<bend.y+20.0:
-			if stand_fits(dressing,s,side):
-				grandstand(s,side*30.0,27,5 if k%3!=1 else 6,STAND_BLUE if k%2==0 else STAND_GREEN,k%3==1,true)
-				dressing.claim(dressing.frame(s,side*34.5),Vector2(5.0,14.0))
-				k += 1
-			s += 30.0
-	# Keep temporary seating on the public boulevards, off the castle climb.
-	for i in [1,5,18,19]:
-		var from: float = bends[i].y+80.0
-		var to: float = bends[i+1].x-120.0 if i+1<bends.size() else length_m-400.0
-		var s := from
-		while s<to:
-			for side: float in [-1.0,1.0]:
-				if stand_fits(dressing,s,side) and stand_fits(dressing,s+30.0,side):
-					for step in range(2):
-						grandstand(s+step*30.0,side*30.0,27,5,STAND_BLUE if k%2==0 else STAND_GREEN,step==0,true)
-						dressing.claim(dressing.frame(s+step*30.0,side*34.5),Vector2(5.0,14.0))
-						k += 1
-					break
-			s += 400.0
-	gather_boxes(self)
-	dressing = Dressing.new(self)
-	dressing.mark_taken()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2017
-	# Fans on the open ground outside the slower bends, on the first 200 m of each at most.
-	for i in range(bends.size()):
-		if BRAKING.has(i) or i in [7,8,9,10,11]: continue
-		var bend: Vector2 = bends[i]
-		var slope := dressing.hillside_crowd(bend.x-60.0,minf(bend.y+20.0,bend.x+140.0),outside_of(bend),rng,tree_allowed)
-		if not slope.is_empty(): crowd_ground.append(slope)
-	# Crowds along both walls on the way into every bend.
 	for i in range(bends.size()):
 		if i in [7,8,9,10,11]: continue
 		var from := bends[i].x-150.0
@@ -741,11 +779,6 @@ func build_dressing() -> void:
 		if bends[i].x-from<=50.0: continue
 		for side: float in [-1.0,1.0]:
 			dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
-
-# Whether a stand with its front lane 30 m out at station s on a side has room and level ground.
-func stand_fits(dressing: Dressing, s: float, side: float) -> bool:
-	var place := dressing.frame(s,side*34.5)
-	return tree_allowed(place.origin) and dressing.allowed(s,side*34.5,place,Vector2(5.0,14.0)) and dressing.level_enough(s,side*30.0,12.0)
 
 # A wall 1.1 m high, with its catch fence, midway between the two legs that run side by side,
 # where the walls along each leg would stand on the other.

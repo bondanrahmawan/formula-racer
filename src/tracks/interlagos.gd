@@ -182,24 +182,8 @@ func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var flat_sh := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var lago := bends[2]
-	var side := outside_of(lago)
-	var towers := [[-70.0,85.0,44.0,"#d9c7a3"],[-40.0,120.0,58.0,"#a9b8b4"],[-10.0,95.0,36.0,"#c98f6b"],[25.0,135.0,52.0,"#e3ddd0"],[55.0,105.0,40.0,"#8fa3ad"]]
-	for spec: Array in towers:
-		var at: float = lago.x+float(spec[0])
-		var h: float = float(spec[2])
-		var foot := forest_floor(road(at,side*float(spec[1])))
-		if not clear_of_road(foot,22.0) or in_building(flat(foot),10.0): continue
-		var tb := Basis(Vector3.UP,atan2(-direction(at).x,-direction(at).z))
-		var centre := foot+Vector3.UP*(h*0.5-1.5)
-		scenery.add_box(Vector3(16.0,h+3.0,16.0),Transform3D(tb,centre),paint,shade,true,Color(spec[3]))
-		scenery.add_box(Vector3(16.4,3.0,16.4),Transform3D(tb,centre+Vector3.UP*(h*0.5-5.0)),paint,flat_sh,false,Color("#3b4a52"))
-		for floor_row in range(3):
-			scenery.add_box(Vector3(16.2,1.2,16.2),Transform3D(tb,centre+Vector3.UP*(floor_row*4.0)),paint,flat_sh,false,Color("#82969a"))
-		landmark_spots.append(foot)
-	landmark_zones.append(Vector3(lago.x-110.0,lago.x+90.0,side))
 	# Overhead sponsor bridges across the Reta Oposta and Subida dos Boxes.
-	for site: Array in [[bends[1].y+240.0,Color("#245e3b"),BRAZIL_YELLOW],[bends[8].y+320.0,Color("#2c3f4d"),BRAZIL_GREEN]]:
+	for site: Array in [[bends[1].y+240.0,Color("#245e3b"),BRAZIL_YELLOW],[LINE+3795.0,Color("#2c3f4d"),BRAZIL_GREEN]]:
 		var bs: float = site[0]
 		var span_c: Color = site[1]
 		var stripe_c: Color = site[2]
@@ -244,247 +228,299 @@ func build_scenery() -> void:
 	taken_ground.append_array(building_rects)
 	# Pit garages on the left of the start straight and a grandstand on the right.
 	build_pit_garages(Color("#2f7a5a"))
-	var stand := preload("res://src/tracks/covered_tribune.gd").new(BRAZIL_YELLOW)
-	stand.build(self,"SectorB",-88.0,48.0,21.0,22.0,6.0,Color("#285e56"))
-	stand.build(self,"SectorM",55.0,209.0,21.0,21.0,0.0,Color("#285e56"))
-	stand.build(self,"SectorD",217.0,303.0,23.0,19.0,0.0,Color("#285e56"))
-	stand.build(self,"SectorR",830.0,977.0,25.0,16.0,0.0,Color("#285e56"))
-	const Terrace := preload("res://src/tracks/imola_terraces.gd")
-	Terrace.bank(self,Terrace.crowd_material(),"SectorG",1050.0,1330.0,24.0,19.0)
-	# The open stand on the outside of the Senna S.
-	var corner := bends[0]
-	var middle := (corner.x+corner.y)*0.5
-	var outside := 1.0 if Vector2(direction(corner.x).x,direction(corner.x).z).cross(Vector2(direction(corner.y).x,direction(corner.y).z))<0 else -1.0
-	if not in_building(flat(verge_floor(middle,outside*30)),6.0):
-		grandstand(middle,outside*30,24,4,Color("#488369"),false,true)
-	crowd_spots.append(verge_floor(middle,outside*34)+Vector3.UP*3.0)
-	# Stands along the climb to the line, on the slope outside the pits.
-	for s: float in [length_m-470.0,length_m-440.0,length_m-410.0,length_m-380.0]:
-		if not in_building(flat(verge_floor(s,30)),6.0):
-			grandstand(s,30,28,6,Color("#e0b23a"),false,true)
-	crowd_spots.append(verge_floor(length_m-425.0,34)+Vector3.UP*3.0)
+	build_tribunes()
+	build_stands()
 	build_landmarks()
 	build_lake()
 	# Dressing that reuses the trackside pieces (trackside.gd), placed on ground still free.
 	gather_boxes(self)
 	var dressing := Dressing.new(self)
 	dressing.mark_taken()
-	build_climb(dressing)
-	build_corner_stands()
-	# Keep the infield sightlines open between the spectator banks.
-	keep_banks_clear()
-	gather_boxes(self)
-	dressing = Dressing.new(self)
-	dressing.mark_taken()
-	build_bank_crowds(dressing)
-	# Belts of subtropical trees behind the stands and infield, last, so they find the ground left.
-	gather_boxes(self)
-	var belts := Dressing.new(self)
-	belts.mark_taken()
-	belts.tree_belts(1940,[Vector2(30.0,50.0),Vector2(70.0,100.0)],{"broadleaf":0.84,"palm":0.06,"conifer":0.10},dressing_open,25.0)
+	# A concrete wall with a catch fence and boards along the climb from Junção to the pits.
+	dressing.wall_run(LINE+CLIMB.x,LINE+CLIMB.y,-pit_side)
+	build_lawn(dressing)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1940
 	tree_mix = {"broadleaf":0.84,"palm":0.06,"conifer":0.10}
+	map_woods()
+	# The woods follow the map (mapped_tree_chance()), not the count.
 	build_forest(rng,520)
 
-# A lake in the infield inside Descida do Lago, which the corner is named for: the ground is
-# carved into a shallow basin under a level sheet of water, with a gentle shore round it.
-const LAKE := Vector2(70.0,42.0)
-var lake_centre := Vector3.INF
-var lake_heading := 0.0
+const Tribune := preload("res://src/tracks/covered_tribune.gd")
+const Terraces := preload("res://src/tracks/terrace_batch.gd")
+const Dressing := preload("res://src/tracks/dressing.gd")
+const STAND_GREEN := Color("#285e56")
+
+# The long roofed stands, as [name, lap distance from, to, metres from the centreline to the front,
+# depth, depth of the open lower terrace], all on the driver's right, negative before the line. B, the Pit Stop Club and M
+# are mapped in OpenStreetMap along the pit straight; R, at the start of the Reta Oposta, is read
+# off the organiser's map.
+const TRIBUNES := [
+	["SectorB",-100.0,0.0,21.0,15.0,5.0],
+	["PitStopClub",21.0,80.0,21.0,21.0,0.0],
+	["SectorM",92.0,255.0,22.0,23.0,0.0],
+	["SectorR",767.0,914.0,25.0,16.0,0.0],
+]
+func build_tribunes() -> void:
+	var stand := Tribune.new(BRAZIL_YELLOW)
+	for site: Array in TRIBUNES:
+		stand.build(self,site[0],LINE+site[1],LINE+site[2],site[3],site[4],site[5],STAND_GREEN)
+		keep_clear(site[1],site[2],1.0,BARRIER,site[3]+site[4]+3.0)
+
+# The other stands on the organiser's 2026 map (f1saopaulo.com.br), which also sells 2027, as
+# [name, lap distance from, to, side (1 right, -1 left), metres from the centreline to the front,
+# depth, roofed]. A is mapped in OpenStreetMap and Gabriel Bortoleto (once H) shows on aerial
+# photographs. The map is a drawing, so the ends of the others are estimates. T is drawn at the
+# start of the climb; it stands on the open ground between the wooded slope after Junção and A.
+const STANDS := [
+	["D",273.0,346.0,1.0,48.0,16.0,true],
+	["Gabriel Bortoleto",470.0,625.0,1.0,29.0,14.0,true],
+	["G",930.0,1325.0,1.0,24.0,19.0,false],
+	["Orange Tree Club",2085.0,2205.0,-1.0,24.0,12.0,true],
+	["T",3574.0,3656.0,1.0,21.5,12.0,false],
+	["A",3670.0,4207.0,1.0,21.5,13.0,false],
+]
+# The front of the L-shaped Porto Bank, in plan metres: beside the far end of the gravel outside
+# Descida do Lago, then across the end of it, facing back up the Reta Oposta.
+const PORTO := [Vector2(-736,316),Vector2(-749,343),Vector2(-761,369),Vector2(-738,380),Vector2(-715,392),Vector2(-691,403)]
+const PORTO_DEPTH := 12.0
+# The point on the corner the bank looks at.
+const PORTO_VIEW := Vector2(-690,330)
+
+# Each stand a bank of seats rising half a metre for each metre back: the open ones in one surface
+# and the roofed ones in another.
+func build_stands() -> void:
+	var atlas := Tribune.new(BRAZIL_YELLOW)
+	var open := Terraces.new(self,atlas.mat,BRAZIL_YELLOW)
+	var covered := Terraces.new(self,atlas.mat,STAND_GREEN)
+	for batch: Terraces in [open,covered]: batch.front_height = 2.8
+	for stand: Array in STANDS:
+		var from: float = stand[1]
+		var to: float = stand[2]
+		var side: float = stand[3]
+		var front: float = stand[4]
+		for run: Array in stand_runs(from,to,side,front,stand[5]):
+			(covered if stand[6] else open).bank(run,stand[6])
+		keep_clear(from,to,side,BARRIER,front+float(stand[5])+3.0)
+		var middle := forest_floor(road(LINE+(from+to)*0.5,side*(front+8.0)))
+		crowd_spots.append(middle+Vector3.UP*4.0)
+		# The stands a driver sees across the braking zones mark them.
+		if stand[0]=="D": landmark_spots.append(middle)
+	var porto := porto_sections()
+	covered.bank(porto,true)
+	# The seats, and the open run-off between them and the corner.
+	for section: Array in porto:
+		clear_spot(Vector2(section[2],section[3])*plan_scale,PORTO_DEPTH+6.0)
+		for share: float in [0.2,0.4,0.6,0.8]:
+			clear_spot(Vector2(section[0],section[1]).lerp(PORTO_VIEW,share)*plan_scale,10.0)
+	var corner := PORTO[2]*plan_scale
+	landmark_spots.append(forest_floor(Vector3(corner.x,0,corner.y)))
+	crowd_spots.append(landmark_spots[-1]+Vector3.UP*4.0)
+	open.finish("Stands")
+	covered.finish("CoveredStands")
+	taken_ground.append_array(open.bays)
+	taken_ground.append_array(covered.bays)
+
+# Cross sections in plan metres about every 12 m along a stand's front, as runs of neighbouring
+# sections. The stand is made shallower where another part of the lap passes close behind it, and
+# leaves a gap where a mapped building stands.
+func stand_runs(from: float, to: float, side: float, front: float, depth: float) -> Array:
+	var laps := [from]
+	var last := road(LINE+from,side*front)
+	var at := from
+	while at<to:
+		at = minf(at+1.0,to)
+		var here := road(LINE+at,side*front)
+		if here.distance_to(last)>=12.0 or at>=to:
+			laps.append(at)
+			last = here
+	var runs := []
+	var run := []
+	for lap: float in laps:
+		var s := LINE+lap
+		var near := road(s,side*front)
+		var reach := depth
+		while reach>6.0 and not clear_of_road(road(s,side*(front+reach)),BARRIER+4.0): reach -= 2.0
+		var rear := road(s,side*(front+reach))
+		if not clear_of_road(near,BARRIER+2.0) or in_building(flat(near),2.0) or in_building(flat(rear),2.0):
+			if run.size()>1: runs.append(run)
+			run = []
+			continue
+		run.append([near.x/plan_scale,near.z/plan_scale,rear.x/plan_scale,rear.z/plan_scale])
+	if run.size()>1: runs.append(run)
+	return runs
+
+# The Porto Bank's cross sections, square to its front and mitred where its two arms meet.
+func porto_sections() -> Array:
+	var sections := []
+	for i in range(PORTO.size()):
+		var before: Vector2 = (PORTO[i]-PORTO[maxi(i-1,0)]).normalized()
+		var after: Vector2 = (PORTO[mini(i+1,PORTO.size()-1)]-PORTO[i]).normalized()
+		var along := (before+after).normalized()
+		var outward := along.orthogonal()
+		if outward.dot(PORTO[i]-PORTO_VIEW)<0.0: outward = -outward
+		var bend := maxf(along.dot(after if i==0 else before),0.6)
+		var rear: Vector2 = PORTO[i]+outward*PORTO_DEPTH/bend
+		sections.append([PORTO[i].x,PORTO[i].y,rear.x,rear.y])
+	return sections
+
+# Ground kept clear of trees: the stands and the view from them to the barrier. Each piece is
+# filed by CLEAR_CELL square.
+const CLEAR_CELL := 64.0
+var clear_cells := {}
+func on_clear_ground(at: Vector2) -> bool:
+	for piece: Rect2 in clear_cells.get(Vector2i((at/CLEAR_CELL).floor()),[]):
+		if piece.has_point(at): return true
+	return false
+
+func file_clear(piece: Rect2) -> void:
+	for z in range(floori(piece.position.y/CLEAR_CELL),floori(piece.end.y/CLEAR_CELL)+1):
+		for x in range(floori(piece.position.x/CLEAR_CELL),floori(piece.end.x/CLEAR_CELL)+1):
+			var key := Vector2i(x,z)
+			if not clear_cells.has(key): clear_cells[key] = []
+			clear_cells[key].append(piece)
+
+func clear_spot(at: Vector2, reach: float) -> void:
+	file_clear(Rect2(at,Vector2.ZERO).grow(reach))
+
+# Clears the ground from lap distance from to to, near to far metres out on one side, in pieces
+# 8 m long.
+func keep_clear(from: float, to: float, side: float, near: float, far: float) -> void:
+	var s := from
+	while s<to:
+		var end := minf(s+8.0,to)
+		var piece := Rect2(flat(road(LINE+s,side*near)),Vector2.ZERO)
+		for corner: Vector3 in [road(LINE+s,side*far),road(LINE+end,side*near),road(LINE+end,side*far)]:
+			piece = piece.expand(flat(corner))
+		file_clear(piece)
+		s += 8.0
+
+# The Heineken Village: the open lawn inside Mergulho, Junção and the climb, the only spectator
+# ground in the infield besides the clubs. Spectators stand behind the barrier in the stretches
+# of LAWN_CROWDS (lap distance from, to), with hospitality tents behind them.
+const LAWN := Vector2(2900.0,3560.0)
+const LAWN_CROWDS := [[3040.0,3200.0],[3320.0,3540.0]]
+var lawn_outline := PackedVector2Array()
+func build_lawn(dressing: Dressing) -> void:
+	var lap := LAWN.x
+	while lap<=LAWN.y:
+		lawn_outline.append(flat(road(LINE+lap,pit_side*(BARRIER+3.0))))
+		lap += 20.0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1943
+	for stretch: Array in LAWN_CROWDS:
+		dressing.hillside_crowd(LINE+stretch[0],LINE+stretch[1],pit_side,rng)
+	for at: float in [3070.0,3120.0,3170.0,3400.0,3450.0]:
+		var s := LINE+at
+		var place := dressing.frame(s,pit_side*64.0)
+		if not dressing.allowed(s,pit_side*64.0,place,Vector2(13,13)): continue
+		dressing.claim(place,Vector2(13,13))
+		dressing.hospitality(place)
+
+# trackside.gd puts standing spectators at braking corners. The organiser sells no general
+# admission, so there are none outside the stands and the lawn.
+func spectators_allowed(_bend: Vector2, _side: float) -> bool:
+	return false
+
+func world_outline(flat_points: Array) -> PackedVector2Array:
+	var outline := PackedVector2Array()
+	for i in range(0,flat_points.size(),2): outline.append(Vector2(flat_points[i],flat_points[i+1])*plan_scale)
+	return outline
+
+static func box_round(outline: PackedVector2Array) -> Rect2:
+	var bounds := Rect2(outline[0],Vector2.ZERO)
+	for point in outline: bounds = bounds.expand(point)
+	return bounds
+
+# The woods and scrub mapped round the circuit (Map.WOODS, Map.SCRUB), as [outline, its box, the
+# chance of a tree and of a bush], and the outline of the lap, inside which the rest is open grass.
+var woods: Array = []
+var lap_outline := PackedVector2Array()
+var street_trees := FastNoiseLite.new()
+func map_woods() -> void:
+	for flat_points: Array in Map.WOODS:
+		var outline := world_outline(flat_points)
+		woods.append([outline,box_round(outline),Vector2(0.72,0.08)])
+	for flat_points: Array in Map.SCRUB:
+		var outline := world_outline(flat_points)
+		woods.append([outline,box_round(outline),Vector2(0.30,0.35)])
+	for i in range(0,centres.size()-1,12): lap_outline.append(flat(centres[i]))
+	street_trees.seed = 1940
+	street_trees.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	street_trees.frequency = 0.012
+
+# How likely a tree and a bush are at a ground point, for woodland.gd: thick in the mapped woods,
+# a few on the infield grass, and clumps among the houses outside.
+func mapped_tree_chance(at: Vector2) -> Vector2:
+	if Geometry2D.is_point_in_polygon(at,lawn_outline): return Vector2.ZERO
+	for wood: Array in woods:
+		if (wood[1] as Rect2).has_point(at) and Geometry2D.is_point_in_polygon(at,wood[0]): return wood[2]
+	if Geometry2D.is_point_in_polygon(at,lap_outline): return Vector2(0.015,0.02)
+	return Vector2(0.05+0.4*smoothstep(0.1,0.6,street_trees.get_noise_2dv(at)),0.02)
+
+# The lake outside Descida do Lago, which the corner is named for, reaching along toward Junção:
+# its mapped outline (Map.LAKE) is carved into a shallow basin under a level sheet of water, with
+# a gentle shore round it. The ground near the road keeps its height for the embankment.
+const SHORE := 24.0
+const LAKE_ROAD_GAP := 46.0
+var lake_outline := PackedVector2Array()
+var lake_box := Rect2()
 var lake_level := 0.0
 func build_rolling_heights() -> void:
 	super.build_rolling_heights()
-	var lago: Vector2 = bends[2]
-	var inside := -outside_of(lago)
-	for offset: float in [0.0,-60.0,60.0,-120.0,120.0]:
-		for lane: float in [120.0,150.0,180.0]:
-			var s := (lago.x+lago.y)*0.5+offset
-			var at := road(s,inside*lane)
-			if not clear_of_road(at,LAKE.x+45.0): continue
-			lake_centre = at
-			var ahead := direction(s)
-			lake_heading = atan2(ahead.x,ahead.z)
-			carve_lake()
-			return
+	lake_outline = world_outline(Map.LAKE)
+	lake_box = box_round(lake_outline)
+	carve_lake()
 
-# Where a ground point lies in the lake's ellipse: 1 on its shore, less inside it.
-func lake_reach(at: Vector2) -> float:
-	if lake_centre==Vector3.INF: return INF
-	var local := (at-Vector2(lake_centre.x,lake_centre.z)).rotated(lake_heading)
-	return Vector2(local.y/LAKE.x,local.x/LAKE.y).length()
+# Metres from a ground point to the lake's shore, negative on the water; INF far from it.
+func shore_distance(at: Vector2) -> float:
+	if not lake_box.grow(SHORE+1.0).has_point(at): return INF
+	var nearest := INF
+	for k in range(lake_outline.size()):
+		nearest = minf(nearest,at.distance_to(Geometry2D.get_closest_point_to_segment(at,lake_outline[k],lake_outline[(k+1)%lake_outline.size()])))
+	return -nearest if Geometry2D.is_point_in_polygon(at,lake_outline) else nearest
 
 func carve_lake() -> void:
+	var shore := {}
 	var rim := INF
 	for z in range(hill_rows):
 		for x in range(hill_columns):
-			var r := lake_reach(hill_origin+Vector2(x,z)*grid_spacing)
-			if r>=1.0 and r<1.3: rim = minf(rim,hill_heights[z*hill_columns+x])
-	if rim==INF:
-		lake_centre = Vector3.INF
-		return
-	lake_level = rim-0.4
-	for z in range(hill_rows):
-		for x in range(hill_columns):
-			var r := lake_reach(hill_origin+Vector2(x,z)*grid_spacing)
+			var at := hill_origin+Vector2(x,z)*grid_spacing
+			var d := shore_distance(at)
+			if d>=SHORE or not clear_of_road(Vector3(at.x,0,at.y),LAKE_ROAD_GAP): continue
 			var k := z*hill_columns+x
-			if r<1.0: hill_heights[k] = minf(hill_heights[k],lake_level-0.3-2.5*(1.0-r*r))
-			elif r<1.6: hill_heights[k] = minf(hill_heights[k],lerpf(lake_level+0.2,hill_heights[k],smoothstep(1.0,1.6,r)))
+			shore[k] = d
+			if d>=0.0 and d<grid_spacing: rim = minf(rim,hill_heights[k])
+	lake_level = rim-0.4
+	for k: int in shore:
+		var d: float = shore[k]
+		if d<0.0: hill_heights[k] = minf(hill_heights[k],lake_level-0.3-2.5*smoothstep(0.0,30.0,-d))
+		else: hill_heights[k] = minf(hill_heights[k],lerpf(lake_level+0.2,hill_heights[k],smoothstep(0.0,SHORE,d)))
 
 func build_lake() -> void:
-	if lake_centre==Vector3.INF: return
 	var water := SurfaceTool.new()
 	water.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var middle := Vector3(lake_centre.x,lake_level,lake_centre.z)
-	var ring: Array[Vector3] = []
-	for k in range(33):
-		var angle := TAU*k/32.0
-		var local := Vector2(cos(angle)*LAKE.y,sin(angle)*LAKE.x).rotated(-lake_heading)
-		ring.append(middle+Vector3(local.x,0,local.y))
-	for k in range(0,32,2):
-		add_quad(water,middle,ring[k],ring[k+2],ring[k+1])
-	water.set_material(water_material(Color("#466f70")))
+	water.set_normal(Vector3.UP)
+	var corners := Geometry2D.triangulate_polygon(lake_outline)
+	for t in range(0,corners.size(),3):
+		var p: Array[Vector2] = [lake_outline[corners[t]],lake_outline[corners[t+1]],lake_outline[corners[t+2]]]
+		if (p[1]-p[0]).cross(p[2]-p[0])<0.0: p = [p[0],p[2],p[1]]
+		for point in p: water.add_vertex(Vector3(point.x,lake_level,point.y))
+	water.set_material(water_material(Color("#3d5546")))
 	var item := MeshInstance3D.new()
 	item.name = "Lake"
 	item.mesh = water.commit()
 	add_child(item)
 
 func tree_allowed(location: Vector3) -> bool:
-	return lake_reach(Vector2(location.x,location.z))>1.25 and not in_building(flat(location),4.0)
+	var at := flat(location)
+	return not on_clear_ground(at) and shore_distance(at)>3.0 and not in_building(at,4.0)
 
-# The crowds on the grass banks are instanced people the dressing cannot see, so the ground they
-# stand on is noted here, filed by KEEP_CELL square, and the tree belts keep off it.
-const BANK_PATCHES := [[2170.0,2290.0],[2340.0,2450.0],[2520.0,2610.0],[2650.0,2760.0]]
-const KEEP_CELL := 32.0
-const KEEP_GAP := 10.0
-var kept := {}
-func keep_banks_clear() -> void:
-	for patch: Array in BANK_PATCHES:
-		var s: float = patch[0]
-		while s<=patch[1]:
-			var depth := 20.0
-			while depth<=66.0:
-				var at := road(s,-depth)
-				var key := Vector2i(floori(at.x/KEEP_CELL),floori(at.z/KEEP_CELL))
-				if not kept.has(key): kept[key] = []
-				kept[key].append(Vector2(at.x,at.z))
-				depth += 6.0
-			s += 6.0
+# Whether trackside pieces may stand at a ground point: off the lake.
+func on_dry_ground(location: Vector3) -> bool:
+	return shore_distance(flat(location))>6.0
 
-func dressing_open(location: Vector3) -> bool:
-	if not tree_allowed(location): return false
-	var at := Vector2(location.x,location.z)
-	var cell := Vector2i(floori(at.x/KEEP_CELL),floori(at.y/KEEP_CELL))
-	for dz in range(-1,2):
-		for dx in range(-1,2):
-			for spot: Vector2 in kept.get(cell+Vector2i(dx,dz),[]):
-				if at.distance_to(spot)<KEEP_GAP: return false
-	return true
-
-# The climb from Junção to the pits: a concrete wall with a catch fence and boards on the
-# outside, and a run of stands behind it with the mapped Cidade Dutra neighbourhood beyond.
-const Dressing := preload("res://src/tracks/dressing.gd")
-const CLIMB := Vector2(3420.0,3820.0)
-func build_climb(dressing: Dressing) -> void:
-	var side := -pit_side
-	dressing.wall_run(CLIMB.x,CLIMB.y,side)
-	for k in range(11):
-		var gs := CLIMB.x+22.0+k*35.0
-		if not in_building(flat(verge_floor(gs,side*28.0)),6.0):
-			grandstand(gs,side*28.0,31,8 if k%3==0 else 6,Color("#e0b23a") if k%2==0 else Color("#488369"),k%4==1,true)
-	crowd_spots.append(verge_floor(CLIMB.x+200.0,side*32.0)+Vector3.UP*3.0)
-
-# Open seats round the outside of Curva do Sol.
-func build_corner_stands() -> void:
-	var sol: Vector2 = bends[1]
-	var side := outside_of(sol)
-	var s := sol.x+20.0
-	var k := 0
-	while s<sol.y-10.0:
-		if not in_building(flat(verge_floor(s,side*28.0)),6.0):
-			grandstand(s,side*28.0,26,5,Color("#e0b23a") if k%2==0 else Color("#3d6fa5"),false,true)
-		s += 36.0
-		k += 1
-	crowd_spots.append(verge_floor((sol.x+sol.y)*0.5,side*32.0)+Vector3.UP*3.0)
-
-# A bank spot only has to be behind every barrier: the road along the top of the bank is nearer
-# than trackside.gd allows for its own pieces.
-func bank_free(dressing: Dressing, place: Transform3D, half: Vector2) -> bool:
-	return clear_of_road(place.origin,BARRIER+1.5) and not in_pits(place.origin,1.0) and not in_building(flat(place.origin),2.0) and dressing.room_for(place.origin,half,place.basis)
-
-# The height of the ground that shows at a point beside station s. Where another part of the lap
-# runs above, its embankment covers the ground trackside.gd would stand pieces on.
-func bank_surface(at: Vector3, s: float) -> Vector3:
-	var nearest := -1
-	var best := INF
-	# Every fourth point, 8 m apart, is near enough to find the embankment.
-	for i in range(0,centres.size()-1,4):
-		if absf(wrapf(i*STEP-s,-length_m*0.5,length_m*0.5))<150.0: continue
-		var gap := Vector2(centres[i].x-at.x,centres[i].z-at.z).length_squared()
-		if gap<best:
-			best = gap
-			nearest = i
-	# Refined along the road from that point.
-	var other := nearest*STEP
-	other += clampf((at-road(other)).dot(direction(other)),-4.0,4.0)
-	var lane := (at-road(other)).dot(across(other))
-	if absf(lane)<embankment_reach_at(other,signf(lane)): at.y = maxf(at.y,verge_floor(other,lane).y)
-	return at
-
-# Crowds on the high grass banks left of the infield loops, with flags and a few tents.
-func build_bank_crowds(dressing: Dressing) -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 1943
-	for patch: Array in BANK_PATCHES:
-		var s: float = patch[0]
-		while s<patch[1]:
-			var depth := 22.0
-			while depth<64.0:
-				var at := s+rng.randf_range(-0.6,0.6)
-				var lane := -(depth+rng.randf_range(-0.7,0.7))
-				var spot := dressing.frame(at,lane)
-				spot.origin = bank_surface(spot.origin,at)
-				if rng.randf()<0.6 and bank_free(dressing,spot,Vector2(0.4,0.4)):
-					var look := Basis(Vector3.UP,PI*0.5+rng.randf_range(-0.5,0.5))
-					scenery.add(dressing.person,Transform3D(spot.basis*look.scaled(Vector3(1,rng.randf_range(0.9,1.1),1)),spot.origin),dressing.people,
-						GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,Trackside.SHIRTS[rng.randi_range(0,Trackside.SHIRTS.size()-1)],0.0,-1.0,true)
-				depth += 2.2
-			s += 1.6
-		for i in range(12):
-			var at := rng.randf_range(patch[0],patch[1])
-			var lane := -rng.randf_range(23.0,62.0)
-			var pole := dressing.frame(at,lane)
-			pole.origin = bank_surface(pole.origin,at)
-			if not bank_free(dressing,pole,Vector2(0.3,0.3)): continue
-			dressing.put(pole,Vector3(0,2.0,0),Vector3(0.08,4.0,0.08),Color("#8a9194"),true)
-			scenery.add_box(Vector3(1.6,1.0,0.03),pole*Transform3D(Basis.IDENTITY,Vector3(0.84,3.5,0)),dressing.flags,
-				GeometryInstance3D.SHADOW_CASTING_SETTING_ON,false,Trackside.SHIRTS[rng.randi_range(2,Trackside.SHIRTS.size()-1)])
-		# Keeps the woodland off the crowd; the slopes are planted below.
-		landmark_zones.append(Vector3(patch[0],patch[1],-1.0))
-	crowd_spots.append(dressing.ground(2400.0,-34.0)+Vector3.UP*2.0)
-	plant_banks(dressing,rng)
-
-# Bushes and small trees on the upper slopes, above most of the crowd and in the gaps in it.
-func plant_banks(dressing: Dressing, rng: RandomNumberGenerator) -> void:
-	var wood := Woodland.new(self,rng,tree_material)
-	var s := 2160.0
-	while s<2770.0:
-		var depth := 28.0
-		while depth<80.0:
-			var at := s+rng.randf_range(-1.8,1.8)
-			var spot := dressing.frame(at,-(depth+rng.randf_range(-1.8,1.8)))
-			spot.origin = bank_surface(spot.origin,at)
-			depth += 4.5
-			# Only where the ground has risen well above the road.
-			var roll := rng.randf()
-			if roll>0.42 or spot.origin.y-road(at).y<2.5 or not bank_free(dressing,spot,Vector2(0.8,0.8)): continue
-			var kind := "bush" if roll<0.3 else ("palm" if roll<0.33 else "broadleaf")
-			var height := rng.randf_range(1.2,2.4) if kind=="bush" else rng.randf_range(4.5,7.5)
-			var width: float = height*Woodland.SPECIES[kind].width
-			var light := rng.randf_range(0.8,1.0)
-			scenery.add(wood.models[kind],Transform3D(Basis(Vector3.UP,rng.randf_range(0,TAU)).scaled(Vector3(width,height,width)),spot.origin+Vector3.DOWN*0.3),
-				tree_material,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,Color(light,light,light*0.94),0.0,400.0,kind=="bush")
-		s += 5.0
+const CLIMB := Vector2(3357.0,4200.0)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:

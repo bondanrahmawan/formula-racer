@@ -15,6 +15,9 @@ var roof_reach := 1.04
 # A tall stand seen from behind gets floor slabs, concourse openings at ground level, piers
 # between bays, a stair ramp in every other bay and a roof edge, in the same surface.
 var back_detail := false
+# How far the front row stands above the hillside under it, in metres. A circuit with stands on
+# the road's embankment, which covers the hillside there, gives more.
+var front_height := 1.7
 
 func _init(course, atlas: Material, trim: Color) -> void:
 	track = course
@@ -32,7 +35,7 @@ func bank(sections: Array, covered := false, rise := 0.50, gallery := false) -> 
 		var foot := minf(front.y,rear.y)-4.0
 		var ground := rear.y
 		var span := (rear-front).slide(UP)
-		front.y += 1.7
+		front.y += front_height
 		rear.y = maxf(rear.y+1.5,front.y+span.length()*rise)
 		var a := Vector3(front.x,foot,front.z)
 		var b := Vector3(rear.x,foot,rear.z)

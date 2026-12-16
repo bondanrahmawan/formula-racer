@@ -396,9 +396,10 @@ func mast_allowed(base: Vector3) -> bool:
 
 func town_allowed(location: Vector3) -> bool:
 	var at := Vector2(location.x,location.z)
-	# Keep the pit precinct, Flyer and Padang clear of procedural city blocks.
+	# Keep the pit precinct, Flyer, Padang and the parks of the Circuit Park Map clear of
+	# procedural city blocks.
 	var plan := at/plan_scale
-	if plan.x > -340 or Rect2(-1430,-175,355,326).has_point(plan): return false
+	if plan.x > -340 or Rect2(-1430,-175,355,326).has_point(plan) or in_park(at): return false
 	return not in_water(at) and shore_distance(at)>30.0 and not in_building(at,8.0)
 
 # Concrete walls stand where the tyre walls would on a permanent circuit.
@@ -436,6 +437,7 @@ func build_scenery() -> void:
 	build_stands()
 	build_hospitality()
 	build_padang()
+	build_parks()
 	# A screen on the inside of Turn 1, behind the Pit Exit Grandstand, faces back down the start
 	# straight to the Pit and Super Pit grandstands.
 	build_big_screen(bends[0].x-42.0,-outside_of(bends[0])*40.0)
@@ -605,12 +607,22 @@ const PLATFORMS := [
 	["Bayside viewing",4405.0,4500.0,1.0,Color("#c5c8cc")]
 ]
 const VIEWING := [
+	# Zone 1, on the right of the run from Turn 4 to Turn 5, before the Republic Grandstand.
+	[620.0,730.0,1.0],
+	# War Memorial Park beside Nicoll Highway, on the right from the Stamford Grandstand to Turn 8.
+	[1755.0,1840.0,1.0],
 	# War Memorial Park, on the right from Turn 8 toward Turn 9.
 	[1875.0,2030.0,1.0],
 	# Esplanade Park and the river bank, on the left from Turn 11 to Turn 12.
 	[2630.0,2760.0,-1.0],
+	# The Esplanade's waterfront, on the right of Esplanade Drive from the end of the Esplanade
+	# Bridge to Turn 14, opposite the Connaught Grandstand.
+	[3205.0,3425.0,1.0],
 	# Beside Raffles Avenue on the left from Turn 14 toward Turn 15, opposite the Esplanade.
-	[3500.0,3650.0,-1.0]
+	[3500.0,3650.0,-1.0],
+	# Zone 2 round the Singapore Flyer, on the left before Turn 16, and from Turn 17 past its exit.
+	[4100.0,4160.0,-1.0],
+	[4235.0,4330.0,-1.0]
 ]
 const PLATFORM_NEAR := 14.0
 const PLATFORM_FAR := 19.0
@@ -650,6 +662,7 @@ func build_spectator_areas() -> void:
 				reserve(rect.grow(0.5))
 			s += 6.0
 		crowd_spots.append(forest_floor(road((LINE+item[1]+LINE+item[2])*0.5,side*16.5))+Vector3.UP*3.0)
+	build_jubilee(dressing,fans)
 	dressing.mark_taken()
 	for item: Array in VIEWING:
 		var side: float = item[2]
@@ -662,6 +675,62 @@ func build_spectator_areas() -> void:
 			reserve(rect)
 			s += 8.0
 		crowd_spots.append(forest_floor(road(LINE+(item[0]+item[1])*0.5,side*(BARRIER+8.0)))+Vector3.UP*3.0)
+
+# Jubilee Bridge: the footbridge beside the Esplanade Bridge on the bay side, from One Fullerton
+# to the Esplanade, which the Circuit Park Map marks as a viewing platform. Its deck runs
+# JUBILEE_NEAR to JUBILEE_FAR metres to the right of the centreline, JUBILEE_RISE metres above
+# the road, from JUBILEE_FROM to JUBILEE_TO metres after the start line, over the water and a few
+# metres onto the banks, on piers PIER_SPACING metres apart, with spectators at its road-side rail.
+const JUBILEE_NEAR := 30.0
+const JUBILEE_FAR := 36.0
+const JUBILEE_RISE := 0.6
+const JUBILEE_FROM := 2930.0
+const JUBILEE_TO := 3225.0
+const JUBILEE_PIECE := 6.0
+func build_jubilee(dressing, fans: RandomNumberGenerator) -> void:
+	var paint := material(Color.WHITE)
+	var glow := night_material(Color("#eef2f5"),Color("#d8eeff"))
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var width := JUBILEE_FAR-JUBILEE_NEAR
+	var since_pier := PIER_SPACING
+	var s := LINE+JUBILEE_FROM
+	while s<LINE+JUBILEE_TO:
+		var middle := road(s+JUBILEE_PIECE*0.5,(JUBILEE_NEAR+JUBILEE_FAR)*0.5)
+		var plan := flat(middle)
+		if (in_water(plan) or shore_distance(plan)<JUBILEE_PIECE) and not in_building(plan,1.0):
+			var out := across(s+JUBILEE_PIECE*0.5)
+			var along := out.cross(Vector3.UP).normalized()
+			var basis := Basis(out,Vector3.UP,along)
+			var deck := middle.y+JUBILEE_RISE
+			var centre := Vector3(middle.x,deck-0.3,middle.z)
+			scenery.add_box(Vector3(width,0.6,JUBILEE_PIECE+0.2),Transform3D(basis,centre),paint,shade,true,Color("#c9ccc8"))
+			# Rails along both edges, the road-side one lit at night.
+			scenery.add_box(Vector3(0.1,1.1,JUBILEE_PIECE+0.2),Transform3D(basis,centre-out*(width*0.5-0.05)+Vector3.UP*0.85),glow,shade)
+			scenery.add_box(Vector3(0.1,1.1,JUBILEE_PIECE+0.2),Transform3D(basis,centre+out*(width*0.5-0.05)+Vector3.UP*0.85),paint,shade,false,Color("#e8e4da"))
+			since_pier += JUBILEE_PIECE
+			if since_pier>=PIER_SPACING and in_water(plan):
+				since_pier = 0.0
+				var foot := forest_floor(middle)
+				var height := deck-0.6-foot.y
+				if height>0.5:
+					scenery.add_box(Vector3(1.4,height,1.4),Transform3D(basis,Vector3(middle.x,foot.y+height*0.5,middle.z)),paint,shade,true,Color("#c6c2b8"))
+			# Two loose rows of spectators at the road-side rail, facing the track.
+			for lane: float in [JUBILEE_NEAR+0.8,JUBILEE_NEAR+2.0]:
+				var at := s
+				while at<s+JUBILEE_PIECE:
+					if fans.randf()<0.6:
+						var spot: Transform3D = dressing.frame(at+fans.randf_range(-0.2,0.2),lane)
+						spot.origin.y = deck
+						var look := Basis(Vector3.UP,PI*0.5+fans.randf_range(-0.4,0.4))
+						scenery.add(dressing.person,Transform3D(spot.basis*look.scaled(Vector3(1,fans.randf_range(0.9,1.08),1)),spot.origin),dressing.people,
+							GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,Dressing.SHIRTS[fans.randi_range(0,Dressing.SHIRTS.size()-1)],0.0,420.0,true)
+					at += 0.9
+			var rect := Rect2(flat(road(s,JUBILEE_NEAR)),Vector2.ZERO)
+			for point: Vector3 in [road(s,JUBILEE_FAR),road(s+JUBILEE_PIECE,JUBILEE_NEAR),road(s+JUBILEE_PIECE,JUBILEE_FAR)]:
+				rect = rect.expand(flat(point))
+			reserve(rect.grow(0.5))
+		s += JUBILEE_PIECE
+	crowd_spots.append(road(LINE+(JUBILEE_FROM+JUBILEE_TO)*0.5,JUBILEE_NEAR+1.5)+Vector3.UP*(JUBILEE_RISE+2.0))
 
 func on_seats(at: Vector2) -> bool:
 	for bay: Rect2 in seat_cells.get(Vector2i((at/SEAT_CELL).floor()),[]):
@@ -705,20 +774,47 @@ const PADANG_DEPTH := 170.0
 const PADANG_CLEAR := 70.0
 var padang := PackedVector2Array()
 func build_padang() -> void:
-	var near := PackedVector2Array()
-	var far := PackedVector2Array()
-	var s := PADANG_FROM
-	while s<=PADANG_TO:
-		var lane := PADANG_DEPTH
-		while lane>30.0 and not clear_of_road(road(LINE+s,-lane),PADANG_CLEAR): lane -= 4.0
-		near.append(flat(road(LINE+s,-14.0)))
-		far.append(flat(road(LINE+s,-lane)))
-		s += 12.0
-	far.reverse()
-	padang = near+far
+	padang = ground_strip(PADANG_FROM,PADANG_TO,-1.0,PADANG_DEPTH,PADANG_CLEAR)
 
 func on_padang(at: Vector2) -> bool:
 	return padang.size()>2 and Geometry2D.is_point_in_polygon(at,padang)
+
+# The ground on one side from lap distance from to to, from 14 m out to depth metres, or less where
+# it would come within clear metres of another part of the lap, as an outline in ground metres.
+func ground_strip(from: float, to: float, side: float, depth: float, clear: float) -> PackedVector2Array:
+	var near := PackedVector2Array()
+	var far := PackedVector2Array()
+	var s := from
+	while s<=to:
+		var lane := depth
+		while lane>30.0 and not clear_of_road(road(LINE+s,side*lane),clear): lane -= 4.0
+		near.append(flat(road(LINE+s,side*14.0)))
+		far.append(flat(road(LINE+s,side*lane)))
+		s += 12.0
+	far.reverse()
+	return near+far
+
+# Open spectator ground on the Circuit Park Map where the town's filler blocks must not stand, at
+# [from, to, side, depth]: War Memorial Park on the inside of Turn 8, along Nicoll Highway and
+# Stamford Road; Empress Place behind the Empress Grandstand; and the open land on the bay side of
+# Raffles Avenue from Turn 15 to Turn 16. Trees may still grow there.
+const PARKS := [
+	[1665.0,1845.0,1.0,140.0],
+	[1866.0,2040.0,1.0,140.0],
+	[2672.0,2780.0,1.0,110.0],
+	[3730.0,4160.0,1.0,150.0]
+]
+const PARK_CLEAR := 12.0
+var parks: Array[PackedVector2Array] = []
+func build_parks() -> void:
+	parks.clear()
+	for park: Array in PARKS:
+		parks.append(ground_strip(park[0],park[1],park[2],park[3],PARK_CLEAR))
+
+func in_park(at: Vector2) -> bool:
+	for outline in parks:
+		if outline.size()>2 and Geometry2D.is_point_in_polygon(at,outline): return true
+	return false
 
 # Marina Bay and the river, a little below the road, in squares cut to the mapped water's edge
 # so their small waves have vertices to move.

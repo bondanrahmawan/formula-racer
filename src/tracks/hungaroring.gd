@@ -130,6 +130,8 @@ func _init() -> void:
 	verge_color = Color("#878e51")
 	curb_light = Color("#f0ece2")
 	curb_dark = Color("#c4332b")
+	# The circuit's two footbridges are mapped (build_landmarks()).
+	shared_footbridges = false
 
 # Keep the valley bottom green and let the exposed higher ground dry out.
 # The paddock and the spectator plaza are on opposite sides of the straight.
@@ -159,10 +161,8 @@ func runoff_paved_at(s: float) -> bool:
 		if at>=bends[i].x-14 and at<=bends[i].y+12: return true
 	return false
 
-# Replace the mapped Super Gold halls, Silver 5 and final corner blocks with spectator
-# decks below. The five pit sections step down the slope towards Turn 1.
+# The first five footprints are the pit building, whose sections step down the slope towards Turn 1.
 func add_building(surfaces: Dictionary, outline: PackedVector2Array, height: float, underside: float, colour: Color, number: int) -> void:
-	if (number>=7 and number<=13) or number in [51,52]: return
 	if number>5:
 		super.add_building(surfaces,outline,height,underside,colour,number)
 		return
@@ -195,8 +195,19 @@ func add_building(surfaces: Dictionary, outline: PackedVector2Array, height: flo
 			surface.set_uv(Vector2(0,-10))
 			surface.add_vertex(Vector3(x+uv.x*2.6,roof_high+roof+0.54,lerpf(bounds.position.y+2,bounds.end.y-2,uv.y)))
 
+# Lap distances where the seats on the left look over the road: Pit Exit and T1, the Chicane stands,
+# Fan, and Apex to Grid. No tree stands near the road there.
+const SEAT_VIEWS := [[280.0,570.0],[2160.0,2360.0],[3235.0,3350.0],[4050.0,4382.0]]
 func tree_excluded(s: float,side: float) -> bool:
+	if side<0.0:
+		for view: Array in SEAT_VIEWS:
+			if s-LINE>=view[0] and s-LINE<=view[1]: return true
 	return s<LINE+260 or s>length_m-300 or in_landmark_zone(s,side)
+
+# trackside.gd puts fans at the braking corners. Here the ticket map has none outside the stands and
+# the general admission hillside: woods, farmland and the infield lie beside those corners.
+func spectators_allowed(_bend: Vector2, _side: float) -> bool:
+	return false
 
 func build_scenery() -> void:
 	build_start_bridge("H U N G A R O R I N G")
@@ -208,34 +219,60 @@ func build_scenery() -> void:
 	var main := preload("res://src/tracks/covered_tribune.gd").new(STAND_RED)
 	# Raised sightline and a deep cantilever above the new single seating rake.
 	main.build(self,"Hungaroring",25.0,295.0,-20.5,28.5,0.0,Color("#303a42"),3.0,0.0,3.4)
-	const Terrace := preload("res://src/tracks/imola_terraces.gd")
-	var fans := Terrace.crowd_material()
-	# The Silver 5 survey lies 40 m to the left on the run to Turn 12.
-	Terrace.bank(self,fans,"Silver5",3359.0,3407.0,-40.0,9.0)
-	Terrace.bank(self,fans,"Grid",-140.0,16.0,-26.0,17.0)
-	Terrace.bank(self,fans,"T1",491.0,611.0,-28.0,18.0)
-	Terrace.bank(self,fans,"Chicane",2320.0,2400.0,-28.0,13.0)
-	Terrace.bank(self,fans,"Apex",4035.0,4200.0,-33.0,17.0)
+	build_stands(main.mat)
 	build_landmarks()
 	build_fields()
 	build_village()
 	build_dressing()
-	# Oak and acacia woods on the hills around the valley.
+	# Oak and acacia woods, where mapped_tree_chance() has them.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1986
 	tree_mix = {"broadleaf":0.94,"conifer":0.06}
 	build_forest(rng,520)
+
+# The open stands on their mapped outlines (Map.STANDS), in one draw surface. Each long stand is cut
+# into bays of up to 14 m so that it follows the slope. The outlines keep trees and other scenery off.
+const Terraces := preload("res://src/tracks/terrace_batch.gd")
+const BAY := 14.0
+func build_stands(atlas: Material) -> void:
+	var open := Terraces.new(self,atlas,STAND_RED)
+	for stand: Array in Map.STANDS:
+		var points: Array = stand[1]
+		var sections := []
+		for i in range(0,points.size()-4,4):
+			var length := Vector2(points[i],points[i+1]).distance_to(Vector2(points[i+4],points[i+5]))
+			var count := maxi(1,ceili(length/BAY))
+			for k in range(0 if i==0 else 1,count+1):
+				var section := []
+				for axis in 4: section.append(lerpf(points[i+axis],points[i+4+axis],float(k)/count))
+				sections.append(section)
+		open.bank(sections)
+		var front := PackedVector2Array()
+		var rear := PackedVector2Array()
+		for section: Array in sections:
+			front.append(Vector2(section[0],section[1])*plan_scale)
+			rear.append(Vector2(section[2],section[3])*plan_scale)
+		rear.reverse()
+		var outline := front+rear
+		var bounds := Rect2(outline[0],Vector2.ZERO)
+		for point in outline: bounds = bounds.expand(point)
+		building_outlines.append(outline)
+		building_rects.append(bounds)
+		var middle := front[floori(front.size()*0.5)]
+		crowd_spots.append(forest_floor(Vector3(middle.x,0,middle.y))+Vector3.UP*4.0)
+	open.finish("Stands")
+	taken_ground.append_array(open.bays)
 
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var flat_sh := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var white := Color("#f0ece2")
-	# Overhead pedestrian / sponsor bridges across the start straight, approach to Turn 4, and Turn 11->12.
+	# The footbridges OpenStreetMap maps: over the start straight at the end of the main stand, and over
+	# the run from Turn 1 to Turn 2.
 	for site: Array in [
-		[bends[0].x-165.0,Color("#3e4d59"),STAND_RED],
-		[bends[3].x-135.0,Color("#3e4d59"),STAND_GREEN],
-		[bends[11].x-115.0,Color("#3e4d59"),STAND_RED]
+		[LINE+236.0,Color("#3e4d59"),STAND_RED],
+		[LINE+928.0,Color("#3e4d59"),STAND_GREEN]
 	]:
 		var bs: float = site[0]
 		var span_c: Color = site[1]
@@ -260,8 +297,9 @@ func build_landmarks() -> void:
 
 # Sunflower fields and vineyards on the valley sides, away from the corners: a field is a sheet of
 # yellow rows between strips of green leaves laid over the ground, and a vineyard rows of low
-# vines. Woods keep off both.
-const FIELDS := [[0.18,-1.0,175.0],[0.4,-1.0,170.0],[0.62,-1.0,170.0],[0.84,-1.0,150.0]]
+# vines. Woods keep off both. Each is [share of the lap, side, metres from the centreline]; the last
+# is the mapped farmland outside Turn 5.
+const FIELDS := [[0.18,-1.0,175.0],[0.4,-1.0,170.0],[0.4717,-1.0,153.0]]
 const FIELD_SIZE := Vector2(130.0,80.0)
 var field_spots: Array[Transform3D] = []
 func build_fields() -> void:
@@ -316,73 +354,91 @@ func build_fields() -> void:
 		item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(item)
 
-# Race-weekend dressing (dressing.gd), not from the map: more stands round the outside of the
-# braking corners, fans on the valley's grass slopes, walls with boards down the main straight,
-# crowds on the way into the braking corners, and villages of tents, low buildings and parked cars
-# on the valley sides, off the fields.
+# Race-weekend dressing (dressing.gd): fans on the general admission hillside of the ticket map
+# (Map.GENERAL_ADMISSION) and walls with boards down the main straight. The fans stand from the near
+# edge of that ground to ADMISSION_REACH metres from the centreline, one row to each 4 m, in pieces of
+# up to 160 m so that each piece's crowd is heard.
 const Dressing := preload("res://src/tracks/dressing.gd")
 const STAND_RED := Color("#b8463c")
 const STAND_GREEN := Color("#3c7a4a")
-var crowd_ground: Array = []
+const ADMISSION_LAPS := Vector2(2405.0,3445.0)
+const ADMISSION_REACH := 110.0
+var admission := PackedVector2Array()
 func build_dressing() -> void:
+	for i in range(0,Map.GENERAL_ADMISSION.size(),2):
+		admission.append(Vector2(Map.GENERAL_ADMISSION[i],Map.GENERAL_ADMISSION[i+1])*plan_scale)
 	gather_boxes(self)
 	var dressing := Dressing.new(self)
 	dressing.mark_taken()
-	for i: int in [0,1,11,12]:
-		var bend: Vector2 = bends[i]
-		var side := outside_of(bend)
-		var s := bend.x+60.0 if i==0 else bend.x-60.0
-		var k := 0
-		while s<bend.y+20.0:
-			# Each stand's footprint: rows reaching about 9 m back from 30 m out, 27 m long.
-			var place := dressing.frame(s,side*34.5)
-			if tree_allowed(place.origin) and dressing.allowed(s,side*34.5,place,Vector2(5.0,14.0)) and dressing.level_enough(s,side*30.0,12.0):
-				grandstand(s,side*30.0,27,6 if k%3==1 else 5,STAND_RED if k%2==0 else STAND_GREEN,k%3==1,true)
-				dressing.claim(place,Vector2(5.0,14.0))
-			s += 30.0
-			k += 1
-	# Taken again, so nothing lands on the new stands.
-	gather_boxes(self)
-	dressing = Dressing.new(self)
-	dressing.mark_taken()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1988
-	# The valley sides outside Turns 3, 4, 6, 12 and 13, on the first 200 m of each bend at most.
-	for i: int in [2,3,5,11,12]:
-		var bend: Vector2 = bends[i]
-		# Keep an access aisle through the bank and break up the continuous
-		# strip of people on the steep approach to the blind left.
-		var start := bend.x-(28.0 if i in [2,3] else 60.0)
-		var end := minf(bend.y+20.0,bend.x+140.0)
-		var aisle := start+floorf((end-start)/16.0)*8.0
-		for span: Vector2 in [Vector2(start,aisle),Vector2(aisle+8.0,end)]:
-			var slope := dressing.hillside_crowd(span.x,span.y,outside_of(bend),rng)
-			if not slope.is_empty(): crowd_ground.append(slope)
+	var s := ADMISSION_LAPS.x
+	while s<ADMISSION_LAPS.y:
+		var to := minf(s+160.0,ADMISSION_LAPS.y)
+		dressing.hillside_crowd(LINE+s,LINE+to,-1.0,rng,fans_allowed,ADMISSION_REACH-BARRIER,1)
+		s = to
 	# The long straights have walls on both sides.
 	for straight: Array in dressing.wall_straights():
 		if straight[1]-straight[0]>600.0: dressing.wall_run(straight[0],straight[1],-straight[2])
-	# Crowds on the outside on the way into each braking corner.
-	for i: int in BRAKING:
-		var from := bends[i].x-150.0
-		if i>0: from = maxf(bends[i-1].y+20.0,from)
-		if bends[i].x-from>50.0:
-			dressing.crowd_line(from,bends[i].x-10.0,outside_of(bends[i]),rng,tree_allowed)
 
-# Whether a tree, or a piece of the dressing, may stand at this ground point: off mapped buildings,
-# off the fields and vineyards, and off the slopes the fans stand on.
+func on_admission(at: Vector2) -> bool:
+	return Geometry2D.is_point_in_polygon(at,admission)
+
+func fans_allowed(location: Vector3) -> bool:
+	var at := flat(location)
+	return on_admission(at) and forest_at(at)!="f" and not in_building(at,4.0)
+
+# Whether a tree may stand at this ground point: off mapped buildings and stands, off the fields and
+# vineyards, and off the general admission hillside except in its one mapped wood.
 func tree_allowed(location: Vector3) -> bool:
-	# Open sightline across the spectator bank between the straight and T2.
-	if Rect2(38,-470,59,325).has_point(flat(location)/plan_scale): return false
-	if Rect2(-100,-235,60,280).has_point(flat(location)/plan_scale): return false
-	if in_building(flat(location),4.0): return false
-	if Dressing.in_crowd(crowd_ground,flat(location)): return false
+	var at := flat(location)
+	# Open grass between the straight and Turn 2, and the plaza behind the main stand.
+	if Rect2(38,-470,59,325).has_point(at/plan_scale): return false
+	if Rect2(-100,-235,60,280).has_point(at/plan_scale): return false
+	if in_building(at,4.0) or on_field(location): return false
+	return not on_admission(at) or forest_at(at)=="f"
+
+func on_field(location: Vector3) -> bool:
 	for spot: Transform3D in field_spots:
 		var local := spot.affine_inverse()*location
-		if absf(local.x)<FIELD_SIZE.y*0.5+6.0 and absf(local.z)<FIELD_SIZE.x*0.5+6.0: return false
-	return true
+		if absf(local.x)<FIELD_SIZE.y*0.5+6.0 and absf(local.z)<FIELD_SIZE.x*0.5+6.0: return true
+	return false
 
-# Mogyoród's houses on the valley side beyond Turn 4: white and ochre walls under steep
-# terracotta roofs.
+# The woods: hungaroring_forest.gd's squares of mapped wood (f), scrub (s) and tree rows (t), each row
+# of squares written out in full once.
+const Forest := preload("res://src/tracks/hungaroring_forest.gd")
+var forest := PackedStringArray()
+func forest_at(at: Vector2) -> String:
+	if forest.is_empty(): read_forest()
+	var cell := ((at-Forest.ORIGIN)/Forest.CELL).floor()
+	if cell.x<0 or cell.y<0 or cell.y>=forest.size() or cell.x>=forest[int(cell.y)].length(): return "."
+	return forest[int(cell.y)][int(cell.x)]
+
+func read_forest() -> void:
+	for row: String in Forest.ROWS:
+		var line := ""
+		var count := 0
+		for c in row:
+			if c>="0" and c<="9":
+				count = count*10+int(c)
+				continue
+			line += c.repeat(count)
+			count = 0
+		forest.append(line)
+
+# How likely a tree and a bush are at a ground point (woodland.gd): woods, scrub and tree rows where
+# they are mapped, and a lone tree or bush now and then on the grass.
+func mapped_tree_chance(at: Vector2) -> Vector2:
+	match forest_at(at):
+		"f": return Vector2(0.65,0.12)
+		"t": return Vector2(0.55,0.2)
+		"s": return Vector2(0.08,0.45)
+	return Vector2(0.006,0.012)
+
+# Houses of Mogyoród: white and ochre walls under steep terracotta roofs. The village lies outside the
+# lap, and its nearest mapped houses are about 150 m beyond the edge of the game's terrain outside
+# Turn 4, so a few rows stand at that edge. The rectangle is in plan metres.
+const VILLAGE := Rect2(430,-835,205,75)
 func build_village() -> void:
 	var village := Town.new(self,1987)
 	village.wall_colours = [Color("#f2ede2"),Color("#e7d4a6"),Color("#efe2c4"),Color("#dcc796")]
@@ -391,17 +447,15 @@ func build_village() -> void:
 	village.tall_share = 0.0
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1988
-	var side := outside_of(bends[3])
-	var s: float = bends[3].x-120.0
-	while s<bends[4].y+80.0:
-		var lane := 110.0
-		while lane<230.0:
-			var p := road(s,side*(lane+rng.randf_range(-3.0,3.0)))
-			if not in_building(flat(p),10.0):
-				village.plot(Vector2(p.x,p.z),rng.randf_range(9.0,12.0),rng.randf_range(12.0,16.0),atan2(-direction(s).x,-direction(s).z)+rng.randf_range(-0.2,0.2))
-			lane += rng.randf_range(18.0,24.0)
-		s += rng.randf_range(18.0,24.0)
-	landmark_zones.append(Vector3(bends[3].x-140.0,bends[4].y+100.0,side))
+	var z := VILLAGE.position.y
+	while z<VILLAGE.end.y:
+		var x := VILLAGE.position.x
+		while x<VILLAGE.end.x:
+			var at := Vector2(x,z+rng.randf_range(-3.0,3.0))*plan_scale
+			if not in_building(at,10.0) and not on_field(Vector3(at.x,0,at.y)):
+				village.plot(at,rng.randf_range(9.0,12.0),rng.randf_range(12.0,16.0),rng.randf_range(-0.2,0.2))
+			x += rng.randf_range(20.0,26.0)
+		z += rng.randf_range(22.0,26.0)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:

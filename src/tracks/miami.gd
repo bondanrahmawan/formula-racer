@@ -251,7 +251,7 @@ func tree_excluded(s: float,side: float) -> bool:
 
 func tree_allowed(location: Vector3) -> bool:
 	var at := flat(location)
-	return not in_building(at,4.0) and not under_ramp(at,4.0) and not in_marina(at,6.0) and not Dressing.in_crowd(crowd_ground,at)
+	return not in_building(at,4.0) and not under_ramp(at,4.0) and not in_marina(at,6.0) and not on_seats(at)
 
 # The suburbs stand between SUBURB_GAP and SUBURB_REACH metres from the road, past the stadium's
 # lots, and clear of every mapped building and ramp.
@@ -275,24 +275,15 @@ func build_scenery() -> void:
 	build_ramps()
 	build_landmarks()
 	# Pit garages on the right of the start straight, in front of the paddock building, and the
-	# start and finish grandstand on the left.
+	# Start/Finish Grandstand on the left, with its top rows covered. It runs from the T19 exit to
+	# the footbridge before the Turn 1 North Grandstand.
 	build_pit_garages(Color("#ff5a8a"))
 	var tribune := preload("res://src/tracks/covered_tribune.gd").new(STAND_TEAL)
-	tribune.build(self,"StartFinish",LINE-193,LINE+37,-20,20,6,STAND_TEAL)
+	tribune.build(self,"StartFinish",LINE-193,LINE+75,-20,20,6,STAND_TEAL)
 	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
-	# Continuous open lower seats around the outside of the marina.
-	var terraces := preload("res://src/tracks/imola_terraces.gd")
-	terraces.bank(self,terraces.crowd_material(),"Marina",bends[5].x+18,bends[6].y,-28,15)
-	gather_boxes(self)
-	var stands := Dressing.new(self)
-	stands.mark_taken()
-	# Keep the Turnpike and long service-road straights free of invented bleachers.
-	for i in STAND_BENDS:
-		var bend: Vector2 = bends[i]
-		var s := bend.x-90.0
-		while s<bend.y+30.0:
-			stands.tall_stand(s,outside_of(bend),lot_open,STAND_PINK if i in [10,11] else STAND_TEAL)
-			s += 30.0
+	build_stands()
+	build_beach_club()
+	build_podium()
 	build_dressing()
 	# Belts of South Florida royal palms and tropical shade trees along the campus edges, standing
 	# over the catch fences around the lap.
@@ -524,61 +515,214 @@ func build_landmarks() -> void:
 			scenery.add_box(Vector3(span_len-2.0,0.48,0.08),Transform3D(basis,Vector3(mid.x,deck_y+0.42,mid.z)+along*face),paint,flat_sh,false,top_stripe)
 			scenery.add_box(Vector3(span_len-2.0,0.48,0.08),Transform3D(basis,Vector3(mid.x,deck_y-0.42,mid.z)+along*face),paint,flat_sh,false,bot_stripe)
 
-# The race weekend on the stadium's car parks: grandstands concentrated at Miami's real spectator
-# hubs (Turn 1, Turn 4, Marina Turns 6-8, Turns 11-12, Turn 17 hairpin, Turns 18-19), fans along
-# the key viewing corners, and paddock/hospitality villages. None of it stands on a building,
-# under a ramp, or inside the Marina.
-const Dressing := preload("res://src/tracks/dressing.gd")
 const STAND_TEAL := Color("#1fb5ad")
 const STAND_PINK := Color("#ff5a8a")
-const STAND_BENDS := [0, 3, 7, 10, 11, 16, 17, 18]
-const CROWD_SLOPE_BENDS := [3, 5, 6, 7, 11, 17]
-const CROWD_LINE_BENDS := [0, 3, 5, 7, 10, 13, 16, 18]
-var crowd_ground: Array = []
+# Seating from the official Miami Grand Prix campus map (f1miamigp.com, on the grandstand page for
+# the 2027 race; the drawing was uploaded in October 2025), placed by lap distance (metres after
+# the start line) on the driver's side (-1 left, 1 right), with the front of the seats this many
+# metres from the centreline. The map is an unlabelled drawing, not to scale: each stand is placed
+# at its corner and side, matched to the turns the official grandstand page lists for it, and its
+# ends are good to about 50 m. The Start/Finish Grandstand is the covered tribune built in
+# build_scenery(). The map has no seats at Turns 4 and 5, on the run from the Marina to the Beach,
+# under the Turnpike ramps, beside the back straight, or between Turn 19 and the back straight.
+# https://s40320.pcdn.co/wp-content/uploads/2025/10/F1_-Interactive-Map_Updated_Discovery_2-scaled-e1779901726996.jpg
+# [name, from, to, side, front, rows, trim]
+const STANDS := [
+	# On the outside of Turn 1, from the footbridge after the Start/Finish Grandstand through the
+	# apex. The official page gives it Turns 1, 2 and 3.
+	["Turn 1 North",90.0,300.0,-1.0,22.0,16,STAND_TEAL],
+	# Three blocks round the outside of the Marina loop, from Turn 6's exit to Turn 8's entry,
+	# facing the marina and the MSC Yacht Club inside it.
+	["Marina",1290.0,1500.0,1.0,22.0,16,STAND_TEAL],
+	# The two Beach stands face each other at Turns 11 and 12: a straight one on the outside of
+	# Turn 11 on its approach, and a curved one from Turn 11's apex round the outside of Turn 12,
+	# across the road from the Beach Club. The official page names them North Beach and Verizon
+	# South Beach without saying which is which; a 2024 seating guide puts Beach South outside
+	# Turn 11.
+	["Verizon South Beach",2840.0,2975.0,1.0,22.0,16,STAND_PINK],
+	["North Beach",2985.0,3185.0,-1.0,22.0,18,STAND_PINK],
+	# From just after the Turn 17 hairpin round the outside of Turn 18.
+	["Turn 18",4775.0,4930.0,1.0,22.0,18,STAND_TEAL]
+]
+const Tribune := preload("res://src/tracks/covered_tribune.gd")
+const Terraces := preload("res://src/tracks/terrace_batch.gd")
+const ROW_DEPTH := 0.8
+var seating: Array[Rect2] = []
+# The bays of the stands and the Beach Club's deck, filed by SEAT_CELL square, so that no tree
+# stands on them.
+const SEAT_CELL := 64.0
+var seat_cells := {}
+func build_stands() -> void:
+	var atlas := Tribune.new(STAND_TEAL)
+	for stand: Array in STANDS:
+		var from: float = stand[1]
+		var to: float = stand[2]
+		var side: float = stand[3]
+		var front: float = stand[4]
+		var seats := Terraces.new(self,atlas.mat,stand[6])
+		for run: Array in stand_runs(from,to,side,front,stand[5]*ROW_DEPTH):
+			seats.bank(run)
+		if seats.bays.is_empty(): continue
+		seats.finish(stand[0])
+		for bay in seats.bays: reserve(bay)
+		crowd_spots.append(forest_floor(road(LINE+(from+to)*0.5,side*(front+8.0)))+Vector3.UP*4.0)
+
+# Keeps a piece of spectator ground, in ground metres, free of trees, town blocks and the
+# trackside pieces built after it.
+func reserve(rect: Rect2) -> void:
+	seating.append(rect)
+	taken_ground.append(rect)
+	for z in range(floori(rect.position.y/SEAT_CELL),floori(rect.end.y/SEAT_CELL)+1):
+		for x in range(floori(rect.position.x/SEAT_CELL),floori(rect.end.x/SEAT_CELL)+1):
+			if not seat_cells.has(Vector2i(x,z)): seat_cells[Vector2i(x,z)] = []
+			seat_cells[Vector2i(x,z)].append(rect)
+
+func on_seats(at: Vector2) -> bool:
+	for bay: Rect2 in seat_cells.get(Vector2i((at/SEAT_CELL).floor()),[]):
+		if bay.has_point(at): return true
+	return false
+
+# Whether seats may stand on this ground point: clear of the other parts of the lap by margin, of
+# the buildings, the ramps, the Marina, the pits and other seats.
+func stand_ground(at: Vector3, margin: float) -> bool:
+	var plan := flat(at)
+	return clear_of_road(at,margin) and not in_building(plan,2.0) and not under_ramp(plan,2.0) and not in_marina(plan,2.0) \
+		and not in_pits(at,2.0) and not on_seats(plan)
+
+# Cross sections in plan metres about every 12 m from lap distance from to to, front metres out on
+# one side and depth metres deep, as runs of neighbouring sections. A section is made shallower
+# where a building or another part of the lap lies behind it, and left out where its front would
+# stand on them.
+func stand_runs(from: float, to: float, side: float, front: float, depth: float) -> Array:
+	var runs := []
+	var run := []
+	var count := maxi(1,ceili((to-from)/12.0))
+	for i in count+1:
+		var s := LINE+lerpf(from,to,float(i)/count)
+		var near := road(s,side*front)
+		var reach := depth
+		while reach>6.0 and not stand_ground(road(s,side*(front+reach)),BARRIER+4.0): reach -= 2.0
+		if not stand_ground(near,BARRIER+2.0) or not stand_ground(road(s,side*(front+reach)),BARRIER+4.0):
+			if run.size()>1: runs.append(run)
+			run = []
+			continue
+		var rear := road(s,side*(front+reach))
+		run.append([near.x/plan_scale,near.z/plan_scale,rear.x/plan_scale,rear.z/plan_scale])
+	if run.size()>1: runs.append(run)
+	return runs
+
+# The Beach Club inside Turn 12, across the road from the North Beach stand, as the official map
+# draws it: a sand deck under beach umbrellas from BEACH_CLUB.x to BEACH_CLUB.y lap metres on the
+# right, BEACH_FRONT metres out and up to BEACH_DEPTH deep, a stage at its back and the low
+# pavilion behind the stage.
+const BEACH_CLUB := Vector2(3035.0,3145.0)
+const BEACH_FRONT := 22.0
+const BEACH_DEPTH := 34.0
+const BEACH_STEP := 10.0
+const SAND := Color("#e3c89a")
+const PAVILION := Color("#c3c6c8")
+func build_beach_club() -> void:
+	var paint := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var flat_sh := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var canopies := [STAND_PINK,STAND_TEAL,Color("#f4f3ef")]
+	var stage_s := 0.0
+	var stage_reach := 0.0
+	var k := 0
+	var s := BEACH_CLUB.x
+	while s<=BEACH_CLUB.y:
+		var station := LINE+s
+		var reach := BEACH_DEPTH
+		while reach>8.0 and not stand_ground(road(station,BEACH_FRONT+reach),BARRIER+4.0): reach -= 2.0
+		if reach>8.0 and stand_ground(road(station,BEACH_FRONT),BARRIER+2.0):
+			var out := across(station).slide(Vector3.UP).normalized()
+			var basis := Basis(out,Vector3.UP,out.cross(Vector3.UP))
+			var middle := forest_floor(road(station,BEACH_FRONT+reach*0.5))
+			scenery.add_box(Vector3(reach,0.3,BEACH_STEP+0.4),Transform3D(basis,middle+Vector3.UP*0.15),paint,flat_sh,false,SAND)
+			# Umbrellas in rows across the deck, clear of the stage at its back.
+			var lane := BEACH_FRONT+4.0
+			while lane<BEACH_FRONT+reach-8.0:
+				var foot := forest_floor(road(station,lane))
+				scenery.add_box(Vector3(0.12,2.4,0.12),Transform3D(basis,foot+Vector3.UP*1.5),paint,flat_sh,false,Color("#f4f3ef"))
+				scenery.add_box(Vector3(2.6,0.25,2.6),Transform3D(basis,foot+Vector3.UP*2.75),paint,shade,false,canopies[k%canopies.size()])
+				k += 1
+				lane += 7.0
+			var corners: Array[Vector3] = [road(station-BEACH_STEP*0.5,BEACH_FRONT),road(station+BEACH_STEP*0.5,BEACH_FRONT),
+				road(station-BEACH_STEP*0.5,BEACH_FRONT+reach),road(station+BEACH_STEP*0.5,BEACH_FRONT+reach)]
+			var rect := Rect2(flat(corners[0]),Vector2.ZERO)
+			for point in corners: rect = rect.expand(flat(point))
+			reserve(rect)
+			if reach>stage_reach:
+				stage_reach = reach
+				stage_s = station
+		s += BEACH_STEP
+	if stage_reach<=0.0: return
+	# The stage at the back of the deck where it is deepest, facing the track, with its screen.
+	var out := across(stage_s).slide(Vector3.UP).normalized()
+	var basis := Basis(out,Vector3.UP,out.cross(Vector3.UP))
+	var back := forest_floor(road(stage_s,BEACH_FRONT+stage_reach-4.0))
+	scenery.add_box(Vector3(7.0,1.2,16.0),Transform3D(basis,back+Vector3.UP*0.6),paint,shade,true,Color("#24323d"))
+	scenery.add_box(Vector3(0.5,5.0,14.0),Transform3D(basis,back+out*3.2+Vector3.UP*3.7),paint,shade,false,STAND_TEAL)
+	scenery.add_box(Vector3(0.1,3.6,12.4),Transform3D(basis,back+out*2.9+Vector3.UP*3.7),paint,flat_sh,false,Color("#1d3550"))
+	crowd_spots.append(forest_floor(road(stage_s,BEACH_FRONT+stage_reach*0.5))+Vector3.UP*2.0)
+	# The pavilion behind the stage, where there is room.
+	var pavilion := forest_floor(road(stage_s,BEACH_FRONT+stage_reach+9.0))
+	var fits := true
+	for along: float in [-15.0,0.0,15.0]:
+		for lane: float in [4.0,14.0]:
+			if not stand_ground(road(stage_s+along,BEACH_FRONT+stage_reach+lane),BARRIER+4.0): fits = false
+	if fits:
+		scenery.add_box(Vector3(10.0,7.0,30.0),Transform3D(basis,pavilion+Vector3.UP*3.5),paint,shade,true,PAVILION)
+		var rect := Rect2(flat(pavilion)-Vector2(16.0,16.0),Vector2(32.0,32.0))
+		reserve(rect)
+
+# The podium on the stadium's south face, on the right of the run from Turn 3 to Turn 4, where the
+# official map draws it: a teal-clad base with the three steps on top, at the first place from
+# PODIUM_FROM to PODIUM_TO lap metres with room between the road and the stadium.
+const PODIUM_FROM := 640.0
+const PODIUM_TO := 880.0
+const PODIUM_LANE := 22.0
+const PODIUM_GOLD := Color("#d9a93a")
+func build_podium() -> void:
+	var s := PODIUM_FROM
+	while s<=PODIUM_TO:
+		var station := LINE+s
+		var fits := true
+		for along: float in [-12.0,0.0,12.0]:
+			for lane: float in [0.0,10.0]:
+				if not stand_ground(road(station+along,PODIUM_LANE+lane),BARRIER+2.0): fits = false
+		if fits:
+			var paint := material(Color.WHITE)
+			var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			var out := across(station).slide(Vector3.UP).normalized()
+			var basis := Basis(out,Vector3.UP,out.cross(Vector3.UP))
+			var along := out.cross(Vector3.UP)
+			var centre := forest_floor(road(station,PODIUM_LANE+5.0))
+			scenery.add_box(Vector3(10.0,3.5,24.0),Transform3D(basis,centre+Vector3.UP*1.75),paint,shade,true,STAND_TEAL)
+			# First in the middle, second and third either side.
+			for step: Array in [[0.0,2.2],[-4.2,1.6],[4.2,1.0]]:
+				var height: float = step[1]
+				scenery.add_box(Vector3(3.6,height,4.0),Transform3D(basis,centre+along*step[0]+Vector3.UP*(3.5+height*0.5)),paint,shade,false,PODIUM_GOLD)
+			reserve(Rect2(flat(centre)-Vector2(13.0,13.0),Vector2(26.0,26.0)))
+			return
+		s += 10.0
+
+# Hospitality tents, low buildings and car parks on the stadium's lots. Spectators sit in the
+# stands and at the Beach Club: the official map has no standing areas at the barriers.
+const Dressing := preload("res://src/tracks/dressing.gd")
 func build_dressing() -> void:
 	gather_boxes(self)
 	var dressing := Dressing.new(self)
 	dressing.mark_taken()
-	var k := 0
-	for i in STAND_BENDS:
-		var bend: Vector2 = bends[i]
-		var side := outside_of(bend)
-		var s := bend.x-48.0
-		while s<bend.y+12.0:
-			if stand_fits(dressing,s,side):
-				grandstand(s,side*30.0,27,5 if k%3!=1 else 6,STAND_TEAL if k%2==0 else STAND_PINK,k%3==1,true)
-				dressing.claim(dressing.frame(s,side*34.5),Vector2(5.0,14.0))
-				k += 1
-			s += 32.0
-	gather_boxes(self)
-	dressing = Dressing.new(self)
-	dressing.mark_taken()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2023
-	# Fans on the open lots outside the main non-braking viewing bends.
-	for i in CROWD_SLOPE_BENDS:
-		var bend: Vector2 = bends[i]
-		var slope := dressing.hillside_crowd(bend.x-50.0,minf(bend.y+15.0,bend.x+130.0),outside_of(bend),rng,lot_open)
-		if not slope.is_empty(): crowd_ground.append(slope)
-	# Crowds along both walls approaching the main braking and viewing bends.
-	for i in CROWD_LINE_BENDS:
-		var from := bends[i].x-140.0
-		if i>0: from = maxf(bends[i-1].y+20.0,from)
-		if bends[i].x-from<=50.0: continue
-		for side: float in [-1.0,1.0]:
-			dressing.crowd_line(from,bends[i].x-10.0,side,rng,lot_open)
 	dressing.villages(rng,lot_open,Color("#f1ede4"),STAND_TEAL)
 
-# Whether a stand with its front lane 30 m out at station s on a side has room and level ground.
-func stand_fits(dressing: Dressing, s: float, side: float) -> bool:
-	var place := dressing.frame(s,side*34.5)
-	return lot_open(place.origin) and dressing.allowed(s,side*34.5,place,Vector2(5.0,14.0)) and dressing.level_enough(s,side*30.0,12.0)
-
 # Whether a piece of the dressing may stand at this ground point: clear of every building, ramp,
-# and the MIA Marina.
+# the MIA Marina and the seats.
 func lot_open(location: Vector3) -> bool:
 	var at := flat(location)
-	return not in_building(at,6.0) and not under_ramp(at,6.0) and not in_marina(at,8.0)
+	return not in_building(at,6.0) and not under_ramp(at,6.0) and not in_marina(at,8.0) and not on_seats(at)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:
