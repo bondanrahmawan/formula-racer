@@ -5,7 +5,10 @@ extends RefCounted
 # colour, outline]. Includes the Pit Building / Voestalpine Wing, Start/Ziel Tribüne,
 # Red Bull Tribüne, Steiermark Tribüne, paddock/VIP buildings, Landhotel Schönberghof,
 # and nearby Spielberg/Schönberg Styrian farmhouses and barns. Long buildings (>45 m) are
-# split into stepped sections so they sit cleanly on the Styrian hillside.
+# split into stepped sections so they sit cleanly on the Styrian hillside. The T8 and Schönberg
+# stands are not in OpenStreetMap: they are named on the official 2026 Austrian Grand Prix map, and
+# their outlines were traced from the basemap.at orthophoto (© basemap.at, CC BY 4.0),
+# with the depth of Schönberg from Esri World Imagery.
 const FOOTPRINTS := [
 	[11.5,0.0,1,[24.2,155.8,17.8,155.8,18.5,144.1,44.9,144.3,45.1,181.9,24.3,182]], # Pit Building / Voestalpine Wing section 1
 	[11.5,0.0,1,[20.7,110.1,24,110.1,24,106,44.7,106.1,44.9,143.8,18.6,143.6]], # Pit Building / Voestalpine Wing section 2
@@ -127,7 +130,13 @@ const FOOTPRINTS := [
 	[8.5,0.0,2,[476.5,-266.8,493.9,-227,466,-214.8,450.3,-255.4]], # Tribüne Mitte section 4
 	[8.5,0.0,2,[958.3,-561.2,953.7,-532.3,1004.8,-524.2,1009.4,-553.1]], # Tribüne 13 section 1
 	[8.5,0.0,2,[962.9,-590.4,958.4,-561.7,1009.4,-553.6,1014,-582.3]], # Tribüne 13 section 2
-	[8.5,0.0,2,[963,-590.9,1014,-582.8,1018.6,-611.7,967.6,-619.8]] # Tribüne 13 section 3
+	[8.5,0.0,2,[963,-590.9,1014,-582.8,1018.6,-611.7,967.6,-619.8]], # Tribüne 13 section 3
+	[8.5,0.0,2,[457.1,-53.7,453.7,-30.9,438.3,-33.4,441.8,-55.7]], # Tribüne T8 section 1
+	[8.5,0.0,2,[453.7,-30.9,450.6,-8.3,434.6,-10.9,438.3,-33.4]], # Tribüne T8 section 2
+	[8.5,0.0,2,[453.9,-7.4,450.5,14.7,433.5,13.5,435.4,-10.7]], # Tribüne T8 section 3
+	[8.5,0.0,2,[457.6,16.6,455.2,31.3,435.9,29.3,437,14.4]], # Tribüne T8 section 4
+	[8.5,0.0,2,[762.7,-51.3,783.1,-45.8,777.5,-24.7,757.1,-30.1]], # Tribüne Schönberg section A
+	[8.5,0.0,2,[757.1,-30.1,777.5,-24.7,771.9,-3.5,751.5,-8.9]] # Tribüne Schönberg section B
 ]
 
 # Regional Styrian EU-DEM 25 m heightfield relative to the start line (677.2 m), sampled every

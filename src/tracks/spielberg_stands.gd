@@ -47,14 +47,21 @@ const AXES := {
 	"StartZiel": Vector2.UP, "Steiermark": Vector2.UP,
 	"RedBull": Vector2(1,-0.315), "Nord": Vector2.LEFT,
 	"Ost": Vector2(-1,-0.17), "T10": Vector2(-1,-0.16),
-	"Mitte": Vector2(-1,0.435), "T3": Vector2(-0.16,1)
+	"Mitte": Vector2(-1,0.435), "T3": Vector2(-0.16,1),
+	"T8": Vector2(-0.16,1), "Schonberg": Vector2(-0.264,1)
 }
+# The two stands with a roof.
+const COVERED := ["StartZiel","Nord"]
+# A bank is heard from its middle, and a long one every this many metres.
+const SOUND_SPACING := 140.0
 
 static func bank_at(centre: Vector2) -> String:
-	if centre.x<0: return "Steiermark" if centre.y < -245 else "StartZiel"
+	if centre.x<0 and centre.y<400: return "Steiermark" if centre.y < -245 else "StartZiel"
 	if centre.x>900: return "T3"
+	if centre.x>700: return "Schonberg"
 	if centre.y < -350: return "RedBull"
-	if centre.y < 0: return "Mitte"
+	if centre.y < -120: return "Mitte"
+	if centre.y < 100: return "T8"
 	if centre.x>500: return "Nord"
 	return "Ost" if centre.x>125 else "T10"
 
@@ -64,6 +71,7 @@ static func build(track, footprints: Array) -> void:
 	mat.vertex_color_use_as_albedo = true
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var sections := {}
+	var heard := {}
 	for item: Array in footprints:
 		if item[2] not in [2,3]: continue
 		var coords: Array = item[3]
@@ -75,7 +83,7 @@ static func build(track, footprints: Array) -> void:
 		track.building_outlines.append(outline)
 		track.building_rects.append(bounds)
 		var group := bank_at(bounds.get_center()/track.plan_scale)
-		var covered := group=="StartZiel"
+		var covered := COVERED.has(group)
 		if not sections.has(group):
 			var fresh := SurfaceTool.new()
 			fresh.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -87,7 +95,7 @@ static func build(track, footprints: Array) -> void:
 		var rect := Rect2(Vector2(outline[0].dot(along),outline[0].dot(back)),Vector2.ZERO)
 		for point in outline:
 			rect = rect.expand(Vector2(point.dot(along),point.dot(back)))
-		var depth := minf(rect.size.y,16.0 if covered else 27.0)
+		var depth := minf(rect.size.y,16.0 if group=="StartZiel" else 27.0)
 		var front := along*rect.position.x+back*rect.position.y
 		var a := Vector3(front.x,0,front.y)
 		var b := a+Vector3(along.x,0,along.y)*rect.size.x
@@ -99,6 +107,11 @@ static func build(track, footprints: Array) -> void:
 		var c := b+rear+rise
 		var d := a+rear+rise
 		var down := Vector3.DOWN*7.0
+		var middle := (a+c)*0.5
+		if not heard.has(group): heard[group] = []
+		if heard[group].all(func(spot: Vector3): return spot.distance_to(middle)>SOUND_SPACING):
+			heard[group].append(middle)
+			track.crowd_spots.append(middle)
 		quad(st,a,b,c,d,Color("#d3d6db") if covered else Color("#efebe3"),true)
 		quad(st,a+down,b+down,b,a,FASCIA)
 		quad(st,c,d,a+rear+down,b+rear+down,WALL)

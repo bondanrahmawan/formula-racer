@@ -160,14 +160,49 @@ func ribbon(s: float, end: float, left: float, right: float, height: float, colo
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+220 or s>length_m-260 or in_landmark_zone(s,side)
 
+# The open slopes in front of the Nord and T8 stands, in plan metres.
+const SIGHT_LINES := [Rect2(525,145,140,140),Rect2(365,-65,80,105)]
+# No tree on a mapped building, a stand or the general admission bank, nor in front of those seats.
 func tree_allowed(location: Vector3) -> bool:
-	# Keep the open bowl between the uphill grandstand and the infield bends.
-	var p := flat(location)/plan_scale
-	if p.x>45.0 and p.x<590.0 and p.y>-390.0 and p.y<120.0: return false
-	# Leave sight lines from the T10, Ost and Nord stands clear.
-	if p.y>430.0 and p.y<555.0 and p.x<205.0 and p.x> -25.0: return false
-	if p.y>145.0 and p.y<285.0 and p.x>490.0 and p.x<680.0: return false
+	for slope: Rect2 in SIGHT_LINES:
+		if slope.has_point(flat(location)/plan_scale): return false
 	return not in_building(flat(location),4.0) and not Dressing.in_crowd(crowd_ground,flat(location))
+
+# The woods: spielberg_forest.gd's squares of OpenStreetMap forest, scrub and tree rows, one letter
+# each, read once. They keep the meadows inside the lap and the bank between Turns 3 and 4 open.
+const Forest := preload("res://src/tracks/spielberg_forest.gd")
+var forest := PackedStringArray()
+func forest_at(at: Vector2) -> String:
+	if forest.is_empty(): read_forest()
+	var cell := ((at-Forest.ORIGIN)/Forest.CELL).floor()
+	if cell.x<0 or cell.y<0 or cell.y>=forest.size() or cell.x>=forest[int(cell.y)].length(): return "."
+	return forest[int(cell.y)][int(cell.x)]
+
+func read_forest() -> void:
+	for row: String in Forest.ROWS:
+		var line := ""
+		var count := 0
+		for c in row:
+			if c>="0" and c<="9":
+				count = count*10+int(c)
+				continue
+			line += c.repeat(count)
+			count = 0
+		forest.append(line)
+
+# How likely a tree and a bush are at a ground point (woodland.gd): dense spruce in the mapped
+# woods, bushes and a few trees in the scrub, and a lone tree now and then in the meadows.
+func mapped_tree_chance(at: Vector2) -> Vector2:
+	match forest_at(at):
+		"f": return Vector2(0.6,0.1)
+		"t": return Vector2(0.55,0.2)
+		"s": return Vector2(0.1,0.45)
+	return Vector2(0.004,0.008)
+
+# trackside.gd puts fans at the braking corners. The official 2026 map has none at the barriers
+# outside the stands and the bank between Turns 3 and 4: gravel, woods and meadow lie there.
+func spectators_allowed(_bend: Vector2, _side: float) -> bool:
+	return false
 
 func build_scenery() -> void:
 	build_start_bridge("S P I E L B E R G")
@@ -176,24 +211,14 @@ func build_scenery() -> void:
 	build_buildings(Map.FOOTPRINTS.filter(func(item): return item[2] not in [2,3]),FACADES)
 	preload("res://src/tracks/spielberg_stands.gd").build(self,Map.FOOTPRINTS)
 	taken_ground.append_array(building_rects)
-	# Pit garages on the right of the start straight and spectator areas beside the mapped stands.
+	# Pit garages on the right of the start straight.
 	build_pit_garages(Color("#c23a2e"))
 	# A large screen beyond the outside of Turn 1 marks the end of the main straight.
 	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
-	crowd_spots.append(road(LINE-10,-26)+Vector3.UP*3.0)
-	# Hillside spectator spots outside Turn 1, Turn 3 and Turn 4; add procedural stands only where
-	# no mapped OSM grandstand already covers the slope.
-	for bend_index in [0, 2, 3]:
-		var corner: Vector2 = bends[bend_index]
-		var middle := (corner.x+corner.y)*0.5
-		var outside := outside_of(corner)
-		var front := verge_floor(middle,outside*32)
-		if not in_building(flat(front),8.0):
-			grandstand(middle,outside*32,30,5,STAND_RED,false,true)
-		crowd_spots.append(verge_floor(middle,outside*36)+Vector3.UP*3.0)
 	build_landmarks()
 	build_dressing()
-	# Dense Styrian spruce woods on the slopes around the circuit, with alpine beech and larch.
+	# Dense Styrian spruce woods with alpine beech and larch, where mapped_tree_chance() has them;
+	# the count no longer sets the cover.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1969
 	tree_mix = {"conifer":0.72,"broadleaf":0.23,"poplar":0.05}
@@ -204,8 +229,8 @@ func build_landmarks() -> void:
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var flat := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# 1. Red Bull bronze/metallic bull sculpture on a stepped stone plinth perched on the
-	#    infield hillside overlooking Turns 6–7.
-	var bull_pos := Vector3(478.0,0.0,-196.0)*plan_scale
+	#    infield hillside behind the Mitte stand, where OpenStreetMap has it.
+	var bull_pos := Vector3(424.1,0.0,-180.1)*plan_scale
 	if clear_of_road(bull_pos,38.0) and not in_building(flat(bull_pos),8.0):
 		var bf := forest_floor(bull_pos)
 		var bb := Basis(Vector3.UP,-0.55)
@@ -295,47 +320,32 @@ func build_landmarks() -> void:
 		for face: float in [-1.34,1.34]:
 			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat,false,stripe_c)
 
-# Race-weekend dressing (dressing.gd), not from the map: stands round the outside of Turns 6, 7,
-# 9 and 10 (where not already occupied by mapped OSM grandstands), fans on the grass slopes
-# outside Turns 1, 3, 4 and 6, walls with boards down the straights, and crowds on the way into
-# the braking corners. The Styrian meadows and infield stay open rather than filled with generic
-# village/infield lots.
+# The general admission bank outside the run from Turn 3 down to Turn 4, the circuit's only standing
+# ground. The official 2026 map marks it from about 1480 to 1830 m; the seating guides have fans all
+# the way from the T3 stand to the Nord stand. BANK_REACH is how far behind the barrier they stand.
 const Dressing := preload("res://src/tracks/dressing.gd")
-const STAND_RED := Color("#b0423a")
 const STAND_NAVY := Color("#24406e")
+const BANK_REACH := 40.0
 var crowd_ground: Array = []
 func build_dressing() -> void:
 	var dressing := Dressing.new(self)
-	for i: int in [5,6,8,9]:
-		var bend: Vector2 = bends[i]
-		var side := outside_of(bend)
-		var s := bend.x-50.0
-		var k := 0
-		while s<bend.y+10.0:
-			var front := verge_floor(s,side*30.0)
-			if not in_landmark_zone(s,side) and not in_pits(front,12.0) and clear_of_road(front,26.0) and not in_building(flat(front),8.0) and dressing.level_enough(s,side*30.0,12.0):
-				grandstand(s,side*30.0,27,6 if k%3==1 else 5,STAND_RED if k%2==0 else STAND_NAVY,k%3==1,true)
-			s += 33.0
-			k += 1
-		crowd_spots.append(verge_floor((bend.x+bend.y)*0.5,side*34.0)+Vector3.UP*3.0)
-	# Taken again, so nothing lands on the new stands.
-	gather_boxes(self)
-	dressing = Dressing.new(self)
 	dressing.mark_taken()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1973
-	for i: int in [0,2,3,5]:
-		var slope := dressing.hillside_crowd(bends[i].x-90.0,bends[i].y+30.0,outside_of(bends[i]),rng)
-		if not slope.is_empty(): crowd_ground.append(slope)
+	var from := bends[2].y+55.0
+	var to := bends[3].x-10.0
+	var side := outside_of(bends[2])
+	var bank := dressing.hillside_crowd(from,to,side,rng,Callable(),BANK_REACH)
+	if not bank.is_empty():
+		crowd_ground.append(bank)
+		# Keeps the service road and marshal posts (trackside.gd) off the crowd.
+		for patch: Rect2 in bank[1]: taken_ground.append(patch)
+		# The crowd is heard from its middle, and from near each end of the long bank.
+		for share: float in [0.17,0.83]:
+			crowd_spots.append(verge_floor(lerpf(from,to,share),side*35.0)+Vector3.UP*2.0)
 	# The long climb to Turn 3 and the run down to Turn 4 have walls on both sides.
 	for straight: Array in dressing.wall_straights():
 		if straight[1]-straight[0]>600.0: dressing.wall_run(straight[0],straight[1],-straight[2])
-	# Crowds along both sides on the way into each braking corner.
-	for i: int in BRAKING:
-		var from := bends[i].x-150.0
-		if i>0: from = maxf(bends[i-1].y+20.0,from)
-		for side: float in [-1.0,1.0]:
-			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:
