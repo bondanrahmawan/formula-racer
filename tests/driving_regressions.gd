@@ -107,10 +107,31 @@ func controls() -> void:
 		axis(JOY_AXIS_LEFT_X,0.85)
 		check(race.driver(DT).x>0 and race.driver(DT).x<1,"partial stick retains steering travel")
 	axis(JOY_AXIS_LEFT_X,0.12)
-	axis(JOY_AXIS_TRIGGER_LEFT,0.12)
-	axis(JOY_AXIS_TRIGGER_RIGHT,0.12)
+	axis(JOY_AXIS_TRIGGER_LEFT,0.25)
+	axis(JOY_AXIS_TRIGGER_RIGHT,0.25)
 	var command := race.driver(DT)
 	check(command.x==0 and command.y>0 and command.y<0.3 and command.z>0 and command.z<0.3,"stick dead zone suppresses drift and preserves light throttle and brake")
+	# Worn triggers that rest at 10% leave both pedals fully released.
+	axis(JOY_AXIS_TRIGGER_LEFT,0.10)
+	axis(JOY_AXIS_TRIGGER_RIGHT,0.10)
+	command = race.driver(DT)
+	check(command.y==0 and command.z==0,"triggers resting at 10% leave the pedals released")
+	axis(JOY_AXIS_TRIGGER_LEFT,1.0)
+	axis(JOY_AXIS_TRIGGER_RIGHT,1.0)
+	command = race.driver(DT)
+	check(command.y==1 and command.z==1,"full trigger travel gives full throttle and brake")
+	axis(JOY_AXIS_TRIGGER_LEFT,0.0)
+	axis(JOY_AXIS_TRIGGER_RIGHT,0.0)
+	# A worn trigger that rests at 30% is measured from there: released it gives no brake, and
+	# fully pressed it gives full brake.
+	race.pedal_rest.brake = 0.3
+	axis(JOY_AXIS_TRIGGER_LEFT,0.3)
+	var worn_rest := race.pad_pedal("brake")
+	axis(JOY_AXIS_TRIGGER_LEFT,1.0)
+	var worn_full := race.pad_pedal("brake")
+	axis(JOY_AXIS_TRIGGER_LEFT,0.0)
+	race.pedal_rest.brake = -1.0
+	check(worn_rest==0.0 and worn_full==1.0,"a trigger worn to rest at 30% gives no brake released and full brake pressed")
 	race.profile.pads.left = JOY_BUTTON_A
 	race.profile.pads.right = JOY_BUTTON_B
 	race.profile.bind_controls()

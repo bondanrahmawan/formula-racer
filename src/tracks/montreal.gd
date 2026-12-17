@@ -334,26 +334,96 @@ func tree_allowed(location: Vector3) -> bool:
 	var plan := flat(location)/plan_scale
 	if plan.y>1500 and plan.y<1640 and plan.x>96 and plan.x<134: return false
 	if in_building(flat(location),4.0): return false
+	if open_cells.has(open_cell(flat(location))): return false
 	var at := Vector2(location.x,location.z)
 	return not casino_outlines.any(func(outline: PackedVector2Array) -> bool: return Geometry2D.is_point_in_polygon(at,outline))
 
 const Terraces := preload("res://src/tracks/imola_terraces.gd")
+const Tribune := preload("res://src/tracks/covered_tribune.gd")
 const Dressing := preload("res://src/tracks/dressing.gd")
 const STAND_RED := Color("#c8322b")
+# The open-air grandstands of the organiser's ticket map (gpcanada.ca, 2027 edition), as
+# [name, from, to (metres past the timing line), lane of the front row (- left, + right), depth].
+# The map's pins place each stand to about 30-50 m along the lap; the ground decides the rest:
+# 31 starts where the river bank widens after Turn 8, 41A and 47 stop at the lagoon, and 46
+# stops short of the Pirelli tower.
+const STANDS := [
+	["Grandstand16",-358,-289,18,10],
+	["Grandstand1",-280,13,18,11],
+	["Grandstand12",267,322,-27,16],
+	["Grandstand11",329,395,-27,16],
+	["Grandstand10",399,483,-21,13],
+	["Grandstand32",1132,1222,22,14],
+	["Grandstand33",1265,1345,22,14],
+	["Grandstand31",2020,2110,-22,14],
+	["Grandstand41A",2010,2048,20,8],
+	["Grandstand21",2497,2647,-22,15],
+	["Grandstand15",2657,2696,-24,15],
+	["Grandstand24LanceStroll",2732,2797,-19,15],
+	["Grandstand34",2935,2998,20,12],
+	["Grandstand46",2965,3055,-20,14],
+	["Grandstand47",3003,3038,20,10]
+]
+# The covered Platine stand, inside the circuit beside the run from the grid to Turn 1, starting
+# past the low building 31 m out at 125-140 m.
+const PLATINE := [145,222,19,13]
+# Ground the ticket map gives to spectators off the seats, as [from, to, side, nearest lane,
+# furthest lane]: the general admission areas outside the hairpin approach, outside the start of
+# the Casino straight and inside Turns 6-7, and the Platine, Podium and Club de l'Ile hospitality
+# behind the Platine stand.
+const GENERAL_ADMISSION := [
+	[2400,2490,-1,22,45],
+	[2830,2960,-1,20,45],
+	[1226,1262,1,20,45]
+]
+const HOSPITALITY := [20,250,1,20,78]
+
 # Keep the seating in discrete banks, clear of the basin and the park channels.
 func build_tribunes() -> void:
 	var seats := Terraces.crowd_material()
-	Terraces.bank(self,seats,"Grandstand16",-295,-226,18,10)
-	Terraces.bank(self,seats,"Grandstand1",-217,76,18,11)
-	Terraces.bank(self,seats,"Senna11",330,385,-27,16)
-	Terraces.bank(self,seats,"Senna12",392,458,-27,16)
-	Terraces.bank(self,seats,"Grandstand10",470,554,-21,13)
-	Terraces.bank(self,seats,"Grandstand33",820,918,22,14)
-	Terraces.bank(self,seats,"Grandstand32",1195,1285,22,14)
-	Terraces.bank(self,seats,"Grandstand31",1930,2020,22,14)
-	Terraces.bank(self,seats,"Hairpin21",2560,2710,-22,15)
-	Terraces.bank(self,seats,"Hairpin15",2720,2759,-24,15)
-	Terraces.bank(self,seats,"LanceStroll24",2795,2860,-19,15)
+	for stand: Array in STANDS:
+		Terraces.bank(self,seats,stand[0],LINE+stand[1],LINE+stand[2],stand[3],stand[4])
+	var platine := Tribune.new(STAND_RED)
+	platine.build(self,"Platine",LINE+PLATINE[0],LINE+PLATINE[1],PLATINE[2],PLATINE[3],5,Color("#30434b"),2.5)
+
+# The ground from the barrier to the back of every general admission area and the hospitality, in
+# OPEN_CELL squares, kept free of trees.
+const OPEN_CELL := 6.0
+var open_cells := {}
+func open_cell(at: Vector2) -> Vector2i:
+	return Vector2i((at/OPEN_CELL).floor())
+
+func mark_open_ground() -> void:
+	for area: Array in GENERAL_ADMISSION+[HOSPITALITY]:
+		var s: float = area[0]
+		while s<=area[1]:
+			var lane := BARRIER
+			while lane<=area[4]+3.0:
+				open_cells[open_cell(flat(road(LINE+s,area[2]*lane)))] = true
+				lane += 2.0
+			# Steps of 2 m along the centreline leave no gap between the cells on the outside of a bend.
+			s += 2.0
+
+# trackside.gd puts fans at the braking corners. Here every spectator is in a mapped stand, on a
+# general admission area or in the hospitality: the ticket map has no fans at Turn 3 or before
+# the last chicane, where those would go.
+func spectators_allowed(_bend: Vector2, _side: float) -> bool:
+	return false
+
+# Fans on the general admission grass, clear of the mapped buildings and the water, and two
+# groups of hospitality tents behind the Platine stand and the low building beside it.
+func build_spectator_ground(dressing: Dressing) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1982
+	var dry := func(location: Vector3) -> bool: return on_land(location) and not in_building(flat(location),3.0)
+	for area: Array in GENERAL_ADMISSION:
+		dressing.hillside_crowd(LINE+area[0],LINE+area[1],area[2],rng,dry,area[4]-BARRIER,2,
+			Dressing.SHIRTS,area[3]-BARRIER)
+	for s: float in [LINE+125.0,LINE+175.0]:
+		var place := dressing.frame(s,HOSPITALITY[2]*65.0)
+		if not dressing.allowed(s,HOSPITALITY[2]*65.0,place,Vector2(13,13)) or not dry.call(place.origin): continue
+		dressing.claim(place,Vector2(13,13))
+		dressing.hospitality(place)
 
 # Concrete walls stand where the tyre walls would on a permanent circuit.
 func build_barriers() -> void:
@@ -381,8 +451,10 @@ func build_scenery() -> void:
 	# Belts of the island park's Quebec maples, birches and pines close behind the walls and
 	# farther out, so trees stand over the walls' catch fences all round the lap.
 	gather_boxes(self)
+	mark_open_ground()
 	var belts := Dressing.new(self)
 	belts.mark_taken()
+	build_spectator_ground(belts)
 	belts.tree_belts(1980,[Vector2(18.0,30.0),Vector2(45.0,70.0),Vector2(90.0,110.0)],{"broadleaf":0.82,"conifer":0.18},func(location: Vector3) -> bool:
 		# Keep the paddock and basin service strip clear of roadside planting.
 		var p := flat(location)/plan_scale

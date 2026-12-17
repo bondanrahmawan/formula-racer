@@ -232,22 +232,25 @@ func build_tower() -> void:
 			var axis := Basis.looking_at(next-previous,Vector3.FORWARD)
 			scenery.add_box(Vector3(0.68,0.68,previous.distance_to(next)+0.24),Transform3D(axis,(previous+next)*0.5),paint,flat_sh,false,APRON_RED)
 			previous = next
-	landmark_zones.append(Vector3(middle-120.0,middle+120.0,inside))
 
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var flat_sh := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# 2026 hospitality on the outside of Big Red. Step the suites up
-	# the bank behind the terrace, leaving the general admission lawn open.
-	for bay in 3:
-		var site := Vector3(60-bay*3,0,-276-bay*21)*plan_scale
-		var base := forest_floor(site)
-		var frame := Basis(Vector3.UP,0.14)
-		for part: Vector3 in [Vector3(12,10,1),Vector3(13,3,7.5),Vector3(15,0.55,9.3)]:
-			var tint := Color("#334957") if part.x==13 else Color("#ebe8dd")
-			scenery.add_box(Vector3(part.x,part.y,20),Transform3D(frame,base+Vector3.UP*part.z),paint,flat_sh,true,tint)
-		taken_ground.append(Rect2(flat(base)-Vector2(9,11),Vector2(18,22)))
+	# The 2026 clubhouse across the service road from Turn 1, on the site OpenStreetMap maps. Its
+	# size and shape are estimates: three bays of three glazed storeys with terraces.
+	var front: Vector2 = Map.CLUBHOUSE[0]
+	var along_front: Vector2 = (Map.CLUBHOUSE[1]-front).normalized()
+	var centre: Vector2 = (front+Map.CLUBHOUSE[1])*0.5+along_front.orthogonal()*14.0
+	var frame := Basis(Vector3.UP,atan2(along_front.x,along_front.y))
+	for bay: int in [-1,0,1]:
+		var base := venue_floor(centre+along_front*bay*26.0)
+		scenery.add_box(Vector3(14,16,25),Transform3D(frame,base+Vector3.UP*5.0),paint,shade,true,Color("#ebe8dd"))
+		for storey in 3:
+			var level := 2.4+storey*4.2
+			scenery.add_box(Vector3(15,2.8,24),Transform3D(frame,base+Vector3.UP*level),paint,flat_sh,false,Color("#334957"))
+			scenery.add_box(Vector3(19,0.45,25.6),Transform3D(frame,base+Vector3.UP*(level+1.9)),paint,flat_sh,false,Color("#ebe8dd"))
+		taken_ground.append(Rect2(flat(base)-Vector2(15,15),Vector2(30,30)))
 	# Pit Control Tower on the pit side (left / inside of the start straight near pit exit).
 	var ts := LINE+165.0
 	var tf := forest_floor(road(ts,pit_side*34.0))
@@ -314,14 +317,8 @@ func build_scenery() -> void:
 	build_pit_garages(Color("#2c4f8f"))
 	# Leave the mapped Plaza buildings behind the upper deck.
 	var covered := Tribune.new(STAND_RED)
-	covered.build(self,"Main",LINE-330,LINE+35,20,21,9,Color("#e1ded6"),5.5,1.85)
-	covered.build(self,"TurnFour",949,1035,42,19,8,STAND_RED)
-	covered.build(self,"TurnNineteen",4640,4740,34,19,7,STAND_RED)
-	var seats := Terraces.crowd_material()
-	Terraces.bank(self,seats,"BigRed",268,366,35,17)
-	Terraces.bank(self,seats,"TurnNine",1730,1830,36,15)
-	Terraces.bank(self,seats,"TurnTwelve",3310,3470,38,21)
-	Terraces.bank(self,seats,"TurnFifteen",3880,4010,37,22)
+	covered.build(self,"Main",LINE-344,LINE-33,20,21,9,Color("#e1ded6"),5.5,1.85)
+	build_stands(covered.mat)
 	build_tower()
 	build_landmarks()
 	build_hillside_crowd()
@@ -335,10 +332,49 @@ func build_scenery() -> void:
 	# Fewer, broader clumps leave the intervening pasture visible.
 	build_forest(rng,210)
 
-const Terraces := preload("res://src/tracks/imola_terraces.gd")
+const Terraces := preload("res://src/tracks/terrace_batch.gd")
 const Dressing := preload("res://src/tracks/dressing.gd")
 const STAND_RED := Color("#a33b32")
 const STAND_BLUE := Color("#2c4f8f")
+
+# The stands at the corners (Map.STANDS), in one draw surface, in bays of up to 14 m that follow the
+# slope. A covered stand's roof shelters its upper deck.
+const BAY := 14.0
+func build_stands(atlas: Material) -> void:
+	var seats := Terraces.new(self,atlas,STAND_RED)
+	seats.roof_reach = 0.6
+	for stand: Array in Map.STANDS:
+		var front: Array = stand[2]
+		var rear: Array = stand[3]
+		var count := ceili(Vector2(front[0],front[1]).distance_to(Vector2(front[2],front[3]))/BAY)
+		var sections := []
+		for k in count+1:
+			var share := float(k)/count
+			sections.append([lerpf(front[0],front[2],share),lerpf(front[1],front[3],share),
+				lerpf(rear[0],rear[2],share),lerpf(rear[1],rear[3],share)])
+		seats.bank(sections,stand[1],0.5,stand[1])
+		var outline := PackedVector2Array([Vector2(front[0],front[1])*plan_scale,Vector2(front[2],front[3])*plan_scale,
+			Vector2(rear[2],rear[3])*plan_scale,Vector2(rear[0],rear[1])*plan_scale])
+		var bounds := Rect2(outline[0],Vector2.ZERO)
+		for point in outline: bounds = bounds.expand(point)
+		building_outlines.append(outline)
+		building_rects.append(bounds)
+		crowd_spots.append(venue_floor(Vector2(front[0]+front[2],front[1]+front[3])*0.5)+Vector3.UP*4.0)
+	seats.finish("Stands")
+	taken_ground.append_array(seats.bays)
+
+# The crowds stand only where COTA's map has lawns or stands, so the corners get none of their own.
+func spectators_allowed(_bend: Vector2, _side: float) -> bool:
+	return false
+
+# Open to the crowd: clear of buildings and stands and, inside the lap, on the infield hill.
+var infield_hill := PackedVector2Array()
+func lawn_open(location: Vector3) -> bool:
+	return not in_building(flat(location),3.0)
+
+func hill_open(location: Vector3) -> bool:
+	return lawn_open(location) and Geometry2D.is_point_in_polygon(flat(location)/plan_scale,infield_hill)
+
 var crowd_ground: Array = []
 func build_dressing() -> void:
 	gather_boxes(self)
@@ -346,11 +382,24 @@ func build_dressing() -> void:
 	dressing.mark_taken()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2013
-	# On the first 200 m of each bend at most.
-	for i: int in [2,4,6,17]:
-		var bend: Vector2 = bends[i]
-		var slope := dressing.hillside_crowd(bend.x-60.0,minf(bend.y+20.0,bend.x+140.0),outside_of(bend),rng)
-		if not slope.is_empty(): crowd_ground.append(slope)
+	# Each lawn in pieces of up to 160 m, so that its crowd is heard all along it.
+	infield_hill = PackedVector2Array(Map.INFIELD_HILL)
+	for area: Array in Map.GENERAL_ADMISSION:
+		var s: float = area[0]
+		while s<area[1]:
+			var to := minf(s+160.0,area[1])
+			var slope := dressing.hillside_crowd(LINE+s,LINE+to,area[2],rng,hill_open if area[2]<0 else lawn_open,
+				area[4]-BARRIER,area[5],Dressing.SHIRTS,area[3]-BARRIER)
+			if not slope.is_empty():
+				crowd_ground.append(slope)
+				# Trackside posts and service roads (trackside.gd) keep off the crowd.
+				for patch: Rect2 in slope[1]: taken_ground.append(patch)
+			s = to
+	# Trackside pieces keep off the Turn 1 lawn and the foot of the tower.
+	var sweep: Vector2 = bends[16]
+	var tower_station := (sweep.x+sweep.y)*0.5
+	landmark_zones.append(Vector3(LINE+130.0,LINE+320.0,1.0))
+	landmark_zones.append(Vector3(tower_station-120.0,tower_station+120.0,-outside_of(sweep)))
 	# The long straights have walls on both sides.
 	for straight: Array in dressing.wall_straights():
 		if straight[1]-straight[0]>600.0: dressing.wall_run(straight[0],straight[1],-straight[2])
@@ -358,9 +407,23 @@ func build_dressing() -> void:
 func tree_allowed(location: Vector3) -> bool:
 	var p := flat(location)/plan_scale
 	if path_cells.has(Vector2i((p/6.0).floor())): return false
-	if paved_site(p)>=0 or Rect2(64,-25,155,290).has_point(p): return false
+	if paved_site(p)>=0 or on_open_ground(p) or Rect2(64,-25,155,290).has_point(p): return false
 	if Rect2(35,396,195,209).has_point(p) or Rect2(-470,445,96,165).has_point(p): return false
 	return flat(location).distance_to(flat(tower_at))>74 and not in_building(flat(location),4.0) and not Dressing.in_crowd(crowd_ground,flat(location))
+
+# Whether a point in plan metres lies on the lawns and pasture that have no trees.
+var open_polygons: Array[PackedVector2Array] = []
+var open_bounds: Array[Rect2] = []
+func on_open_ground(p: Vector2) -> bool:
+	if open_polygons.is_empty():
+		for points: Array in Map.OPEN_GROUND:
+			var bounds := Rect2(points[0],Vector2.ZERO)
+			for v: Vector2 in points: bounds = bounds.expand(v)
+			open_bounds.append(bounds)
+			open_polygons.append(PackedVector2Array(points))
+	for i in open_bounds.size():
+		if open_bounds[i].has_point(p) and Geometry2D.is_point_in_polygon(p,open_polygons[i]): return true
+	return false
 
 # Only the developed part of the venue receives a pavement mask. In particular,
 # the event parking fields north of the esses are still pasture.
@@ -633,8 +696,8 @@ const SHIRTS := [Color("#d24a3a"),Color("#f0eee6"),Color("#2f5d9c"),Color("#f2a3
 	Color("#5aa06a"),Color("#e7d36b"),Color("#9c4f8e")]
 const BLANKETS := [Color("#c43c33"),Color("#2e6aa8"),Color("#e8b23c"),Color("#f1ece1"),Color("#3d8a5a")]
 
-# General admission on the hill beyond Turn 1: fans on blankets in groups across the slope, under
-# a few pop-up shades, looking down on the hairpin. People and blankets are left out with Low
+# General admission on the climb to Turn 1: behind the crowd at the fence, fans on blankets in groups
+# across the slope up to the Turn 1 stand, under a few pop-up shades. People and blankets are left out with Low
 # graphics, the shades stay.
 func build_hillside_crowd() -> void:
 	var rng := RandomNumberGenerator.new()
@@ -644,16 +707,12 @@ func build_hillside_crowd() -> void:
 	var canvas := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var flat_sh := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var hairpin: Vector2 = bends[0]
-	var middle := (hairpin.x+hairpin.y)*0.5
-	var outside := outside_of(hairpin)
-	for row in range(11):
-		for k in range(30):
-			var s := middle-120.0+k*5.6+rng.randf_range(-1.8,1.8)
-			var lane := outside*(54.0+row*5.6+rng.randf_range(-1.8,1.8))
+	for row in range(9):
+		for k in range(27):
+			var s := LINE+137.0+k*5.6+rng.randf_range(-1.8,1.8)
+			var lane := 55.0+row*5.6+rng.randf_range(-1.8,1.8)
 			var foot := forest_floor(road(s,lane))
 			if not clear_of_road(foot,46.0) or in_building(flat(foot),4.0) or rng.randf()<0.2: continue
-			if Rect2(40,-335,32,77).has_point(flat(foot)/plan_scale): continue
 			var turn := Basis(Vector3.UP,atan2(-direction(s).x,-direction(s).z)+rng.randf_range(-0.4,0.4))
 			var blanket: Color = BLANKETS[rng.randi_range(0,BLANKETS.size()-1)]
 			# The cloth lies on the bank. Match its slope with a single quad.
@@ -674,7 +733,6 @@ func build_hillside_crowd() -> void:
 				for corner: Vector2 in [Vector2(-1.5,-1.5),Vector2(1.5,-1.5),Vector2(-1.5,1.5),Vector2(1.5,1.5)]:
 					var leg := foot+turn*Vector3(corner.x,0,corner.y-2.4)
 					scenery.add_box(Vector3(0.07,2.7,0.07),Transform3D(Basis.IDENTITY,leg+Vector3.UP*1.35),canvas,flat_sh,false,Color("#bfc3c4"))
-	landmark_zones.append(Vector3(middle-130.0,middle+60.0,outside))
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:

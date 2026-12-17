@@ -3,7 +3,8 @@ extends SceneTree
 # The hybrid power unit in the car (Phase 2 of docs/HYBRID_POWER_UNIT_PLAN.md): one car on flat
 # ground, flat out from a standstill, engine-only and then with the hybrid on a full and an empty
 # store. Checks the engine and MGU-K power limits, traction control with the extra torque, the
-# shift fill and that an empty store leaves a slower but drivable car.
+# shift fill, that the gearbox does not change straight back down after an upshift, and that an
+# empty store leaves a slower but drivable car.
 const Car := preload("res://src/car/car.gd")
 const Sound := preload("res://src/car/motor_sound.gd")
 const PowerUnit := preload("res://src/car/power_unit.gd")
@@ -42,13 +43,18 @@ func reset() -> void:
 # tick, to see the car with deployment that never runs out. Returns what the run measured.
 func flat_out(seconds: float, keep_full := false, throttle := 1.0) -> Dictionary:
 	await reset()
-	var result := {"to_100":-1.0,"to_200":-1.0,"empty_at":-1.0,"launch_slip":0.0,"ice_kw":0.0,"ers_kw":0.0,"shift_fill_kw":0.0,"lowest_store":INF,"above_taper_kw":0.0}
+	var result := {"to_100":-1.0,"to_200":-1.0,"empty_at":-1.0,"launch_slip":0.0,"ice_kw":0.0,"ers_kw":0.0,"shift_fill_kw":0.0,"lowest_store":INF,"above_taper_kw":0.0,"shifts_back":0}
 	var t := 0.0
+	var gear := car.gear
+	var upshift_at := -INF
 	while t<seconds:
 		if keep_full and car.power_unit: car.power_unit.stored = PowerUnit.STORE_WINDOW
 		car.drive(0,throttle,0,DT)
 		await physics_frame
 		t += DT
+		if car.gear>gear: upshift_at = t
+		elif car.gear<gear and t-upshift_at<0.5: result.shifts_back += 1
+		gear = car.gear
 		if t<2.0: result.launch_slip = maxf(result.launch_slip,maxf(car.slip_ratios[2],car.slip_ratios[3]))
 		if result.to_100<0 and car.speed>=100/3.6: result.to_100 = t
 		if result.to_200<0 and car.speed>=200/3.6: result.to_200 = t
@@ -91,6 +97,7 @@ func run() -> void:
 	check(full.lowest_store>=0.0 and full.empty_at>0.0,"flat out, the store runs down to empty and no further")
 	check(endless.above_taper_kw==0.0,"the MGU-K gives nothing above the taper's end")
 	check(full.launch_slip<0.35,"traction control limits launch wheelspin with the MGU-K's torque")
+	check(engine_only.shifts_back==0 and full.shifts_back==0 and empty.shifts_back==0 and endless.shifts_back==0,"flat out, no upshift is followed by a change back down within half a second")
 	check(full.shift_fill_kw>0.0,"the MGU-K keeps driving through a gear change")
 	check(full.to_200>0.0 and full.to_200<=engine_only.to_200*1.05,"on a full store the hybrid reaches 200 km/h about as fast as the engine-only car")
 	check(empty.to_200<0.0 or empty.to_200>full.to_200*1.15,"on an empty store the hybrid is clearly slower")

@@ -49,6 +49,10 @@ const TORQUE_CURVE: Array[Vector2] = [Vector2(3000,270),Vector2(5000,350),Vector
 const DRIVELINE_EFFICIENCY := 0.92
 const DIFF_LOCKING := 45.0
 const SHIFT_TIME := 0.06
+# The upshift's torque cut lets the rear wheels lose their slip and slow down, which looks like the
+# car slowing. The hybrid's flat-out downshift waits this long after an upshift, so it does not
+# change straight back down.
+const KICKDOWN_WAIT := 0.4
 # Hybrid power unit (power_unit.gd), while it is being built: off by default, so the race, the
 # rivals and their speed plans still use the engine-only car. With it on, TORQUE_CURVE is scaled
 # down to the hybrid's engine power and the MGU-K adds its torque at the crankshaft. Until the
@@ -300,6 +304,8 @@ var wishbones: Array[MeshInstance3D] = []
 var wheel_nodes: Array[Node3D] = []
 var spin_nodes: Array[Node3D] = []
 var shift_timer := 0.0
+# Seconds since the last upshift.
+var since_upshift := KICKDOWN_WAIT
 var traction_cut := 1.0
 # The hybrid power unit, or null for the engine-only car; the engine's share of its own torque
 # curve; and this tick's average engine and MGU-K power at the crankshaft in watts (MGU-K
@@ -1043,6 +1049,7 @@ func place(at: Vector3, ahead: Vector3, station: float, offset: float, up := Vec
 	front_scrub = 0.0
 	body_slip = 0
 	shift_timer = 0
+	since_upshift = KICKDOWN_WAIT
 	traction_cut = 1.0
 	impact = 0
 	tow = 0.0
@@ -1787,16 +1794,18 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 
 func shift(dt: float) -> void:
 	shift_timer = maxf(0,shift_timer-dt)
+	since_upshift += dt
 	var wheel_rpm := (spin[2]+spin[3])*0.5*60.0/TAU
 	# The hybrid's smaller engine cannot pull top gear at low revs, so flat out its gearbox picks
 	# the gear with the most engine drive at the wheels: it holds a gear past UPSHIFT_RPM while
 	# the next gives less, and changes down whenever the one below gives more and would run at least
-# 500 rpm below where it is held to (so a car slowing in a high gear, as when the store runs out,
-# drops back to the gear it would have held on the way up).
+	# 500 rpm below where it is held to (so a car slowing in a high gear, as when the store runs out,
+	# drops back to the gear it would have held on the way up), but not within KICKDOWN_WAIT of
+	# an upshift.
 	if power_unit and gas>DEPLOY_THROTTLE and shift_timer<=0:
 		if gear<GEAR_RATIOS.size() and wheel_rpm*gear_ratio(gear)>UPSHIFT_RPM and wheel_drive(gear+1,wheel_rpm)<wheel_drive(gear,wheel_rpm) and wheel_rpm*gear_ratio(gear)<LIMITER_RPM-100:
 			return
-		if gear>1 and wheel_rpm*gear_ratio(gear-1)<LIMITER_RPM-600 and wheel_drive(gear-1,wheel_rpm)>wheel_drive(gear,wheel_rpm)*1.03:
+		if gear>1 and since_upshift>=KICKDOWN_WAIT and wheel_rpm*gear_ratio(gear-1)<LIMITER_RPM-600 and wheel_drive(gear-1,wheel_rpm)>wheel_drive(gear,wheel_rpm)*1.03:
 			gear -= 1
 			shift_timer = SHIFT_TIME*0.5
 			shifts += 1
@@ -1805,6 +1814,7 @@ func shift(dt: float) -> void:
 	if gear<GEAR_RATIOS.size() and wheel_rpm*gear_ratio(gear)>UPSHIFT_RPM:
 		gear += 1
 		shift_timer = SHIFT_TIME
+		since_upshift = 0.0
 		shifts += 1
 		last_shift_up = true
 	elif gear>1 and wheel_rpm*gear_ratio(gear)<DOWNSHIFT_RPM and wheel_rpm*gear_ratio(gear-1)<UPSHIFT_RPM-400:

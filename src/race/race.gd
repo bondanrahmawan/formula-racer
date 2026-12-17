@@ -61,6 +61,19 @@ var _classification_group := PackedInt32Array()
 var _classification_value := PackedFloat64Array()
 var player_race_start := {}
 var input_steer := 0.0
+# A worn controller trigger can rest well above zero (one here read 9%, then 25 to 34% an hour
+# later), which held the brake on, kept the active aero shut and stopped the hybrid's MGU-K from
+# deploying. Each pedal's controller binding is measured from where it rests: pedal_rest is the
+# lowest reading, smoothed over PEDAL_SMOOTH seconds, since a controller was connected. A rest that
+# rises (the wear grows) is taken up when the pedal holds steady for PEDAL_LEARN seconds while the
+# other pedal is pressed past half and the car is moving, which a driver does not do on purpose.
+# Above its rest a pedal still ignores Profile.PEDAL_DEAD_ZONE of the remaining travel.
+const PEDAL_SMOOTH := 0.25
+const PEDAL_LEARN := 1.0
+const PEDAL_REST_MOST := 0.6
+var pedal_rest := {"gas":-1.0,"brake":-1.0}
+var pedal_smooth := {"gas":0.0,"brake":0.0}
+var pedal_steady := {"gas":0.0,"brake":0.0}
 var camera_direction := Vector3.FORWARD
 var frozen_result := 0
 var effects := Effects.new()
@@ -2708,8 +2721,37 @@ func driver(dt: float) -> Vector3:
 	input_steer = move_toward(input_steer,digital,3.7*dt*sensitivity)
 	var stick := Input.get_axis("pad_left","pad_right")
 	var turn := input_steer if is_zero_approx(stick) else signf(stick)*pow(absf(stick),1.0/sensitivity)
-	return Vector3(turn,maxf(Input.get_action_strength("key_gas"),Input.get_action_strength("pad_gas")),
-		maxf(Input.get_action_strength("key_brake"),Input.get_action_strength("pad_brake")))
+	return Vector3(turn,maxf(Input.get_action_strength("key_gas"),pad_pedal("gas")),
+		maxf(Input.get_action_strength("key_brake"),pad_pedal("brake")))
+
+# A pedal's controller reading from its rest (pedal_rest) to full travel, 0 to 1.
+func pad_pedal(action: String) -> float:
+	var rest := maxf(float(pedal_rest[action]),0.0)
+	var start := rest+(1.0-rest)*Profile.PEDAL_DEAD_ZONE
+	return clampf((Input.get_action_raw_strength("pad_"+action)-start)/maxf(1.0-start,0.01),0.0,1.0)
+
+# Follows where each pedal's controller binding rests (see pedal_rest). Runs every frame, menus
+# included, so a trigger is measured before the driver first uses it.
+func watch_pedals(dt: float) -> void:
+	if Input.get_connected_joypads().is_empty():
+		for action in pedal_rest: pedal_rest[action] = -1.0
+		return
+	var moving := session_active and countdown<=0 and not cars.is_empty() and cars[0].speed>15.0
+	for action in pedal_rest:
+		var raw := Input.get_action_raw_strength("pad_"+action)
+		var other := "brake" if action=="gas" else "gas"
+		var other_pressed := maxf(Input.get_action_strength("key_"+other),pad_pedal(other))
+		if pedal_rest[action]<0.0:
+			pedal_smooth[action] = raw
+			pedal_rest[action] = raw
+			pedal_steady[action] = 0.0
+			continue
+		var smooth := lerpf(pedal_smooth[action],raw,minf(1.0,dt/PEDAL_SMOOTH))
+		pedal_smooth[action] = smooth
+		pedal_rest[action] = minf(pedal_rest[action],smooth)
+		if moving and other_pressed>0.5 and absf(raw-smooth)<0.03 and smooth<PEDAL_REST_MOST: pedal_steady[action] += dt
+		else: pedal_steady[action] = 0.0
+		if pedal_steady[action]>=PEDAL_LEARN: pedal_rest[action] = smooth
 
 func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 	# Rivals follow their own line and speed plan. They pass on the inside of the next bend,
@@ -4241,6 +4283,7 @@ func update_cursor(dt: float) -> void:
 
 func _process(dt: float) -> void:
 	update_cursor(dt)
+	watch_pedals(dt)
 	if session_active:
 		if finished and radio.visible: radio.dismiss()
 		update_camera(dt,false)

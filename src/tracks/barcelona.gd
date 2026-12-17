@@ -237,6 +237,9 @@ func build_tribunes() -> void:
 	straight.bank([[287,-706,311,-706],[288,-767,312,-767]],true)
 	straight.finish("Recta")
 	var stadium := Terraces.new(self,principal.mat,STAND_RED)
+	# S, covered, in two parts up to the entry of Turn 9, and N beyond it.
+	stadium.bank([[326.5,-291,338.5,-302.3],[355,-261.1,366.9,-272.4]],true)
+	stadium.bank([[360,-260.4,369.1,-270.4],[383.3,-239.3,392.3,-249.3]],true)
 	stadium.bank([[389,-237,397,-245],[420,-207,429,-211],[428,-185,435,-184],[413,-124,430,-120]])
 	stadium.bank([[100,294,90,288],[85,318,76,312],[71,341,62,336]])
 	stadium.bank([[269,169,269,146],[298,168,298,146],[350,179,354,157]])
@@ -248,7 +251,7 @@ func build_tribunes() -> void:
 	stadium.bank([[318,499,333,511],[333,482,350,496]])
 	stadium.bank([[67,510,65,520],[162,526,161,536]])
 	stadium.finish("Estadi")
-	for index: int in [0,3,8,9,11,13]:
+	for index: int in [0,8,9,11,13]:
 		var bend := bends[index]
 		crowd_spots.append(verge_floor((bend.x+bend.y)*0.5,outside_of(bend)*36)+Vector3.UP*3)
 
@@ -292,52 +295,90 @@ func build_landmarks() -> void:
 			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat_shade,false,stripe_c)
 
 func build_hillsides() -> void:
-	for index: int in [2,5,8]:
-		var bend := bends[index]
-		var side := outside_of(bend)
+	# Pines outside Turn 3, behind the fans as in the orthophoto, and outside Turn 6: [bend, lane].
+	for row: Array in [[2,54.0],[5,42.0]]:
+		var bend := bends[row[0]]
+		var lane: float = outside_of(bend)*row[1]
 		var s := lerpf(bend.x,bend.y,0.45)
-		planted_rows.append(["stone_pine",s,side*42,8,8.5,9.0])
-		for k in range(8): keep_clear(road(s+k*8.5,side*42))
-		planted_rows.append(["bush",s+8,side*27,21,1.55,1.35])
-		for k in range(0,21,3): keep_clear(road(s+8+k*1.55,side*27))
+		planted_rows.append(["stone_pine",s,lane,8,8.5,9.0])
+		for k in range(8): keep_clear(road(s+k*8.5,lane))
+	var sixth := bends[5]
+	var hedge := lerpf(sixth.x,sixth.y,0.45)+8
+	planted_rows.append(["bush",hedge,outside_of(sixth)*27,21,1.55,1.35])
+	for k in range(0,21,3): keep_clear(road(hedge+k*1.55,outside_of(sixth)*27))
 	build_outcrops()
 
-# Race-weekend dressing (dressing.gd), not from the map: fans on the grass banks, walls with boards down the main straight, and crowds
-# on the way into the braking corners. Generic infield lots and villages are omitted now that real
+# Race-weekend dressing (dressing.gd): fans on the general admission banks and walls with boards
+# down the main straight. Generic infield lots and villages are omitted now that real
 # OSM paddock, grandstand and Montmeló buildings populate the terrain.
 const Dressing := preload("res://src/tracks/dressing.gd")
 const STAND_GOLD := Color("#c9a13a")
 const STAND_RED := Color("#b3302c")
-var crowd_ground: Array = []
+# The general admission banks, as [from, to, side, nearest lane, furthest lane] in metres from the
+# start line, side -1 left and 1 right. The places come from the published ticket plans and their
+# edges from the PNOA orthophoto: between the service road behind the gravel and the trees. The
+# terraces inside Turn 2 are on no plan, but the photo shows them and the footbridge that leads there.
+const BANKS := [
+	[758,806,1,28,46],
+	[940,1404,-1,38,50],
+	[940,1500,1,23,45],
+	[1502,1902,1,23,42],
+	[2046,2230,-1,23,46],
+	[2232,2272,-1,26,48],
+	[2274,2418,-1,37,55],
+	[2420,2628,-1,26,50],
+	[3015,3095,-1,26,48],
+	[3097,3185,-1,21,35]
+]
+# In front of S and N, where nothing may grow between the seats and the road.
+const STAND_VIEW := [2636,2836,-1,0,46]
+
+# The ground from the barrier to the back of every bank, in BANK_CELL squares, kept free of trees.
+const BANK_CELL := 6.0
+var bank_cells := {}
+func bank_cell(at: Vector2) -> Vector2i:
+	return Vector2i((at/BANK_CELL).floor())
+
+func mark_banks() -> void:
+	for area: Array in BANKS+[STAND_VIEW]:
+		var s: float = area[0]
+		while s<=area[1]:
+			var lane := BARRIER
+			while lane<=area[4]+3.0:
+				bank_cells[bank_cell(flat(road(LINE+s,area[2]*lane)))] = true
+				lane += 3.0
+			s += 3.0
+
 func build_dressing() -> void:
 	gather_boxes(self)
+	mark_banks()
 	var dressing := Dressing.new(self)
 	dressing.mark_taken()
 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1993
-	# On the first 200 m of each bend at most.
-	for i: int in [1,2,4,6,8,10,13]:
-		var bend: Vector2 = bends[i]
-		var slope := dressing.hillside_crowd(bend.x-60.0,minf(bend.y+20.0,bend.x+140.0),outside_of(bend),rng)
-		if not slope.is_empty(): crowd_ground.append(slope)
+	for area: Array in BANKS:
+		dressing.hillside_crowd(LINE+area[0],LINE+area[1],area[2],rng,off_buildings,area[4]-BARRIER,2,
+			Dressing.SHIRTS,area[3]-BARRIER)
 	# The long straights have walls on both sides.
 	for straight: Array in dressing.wall_straights():
 		if straight[1]-straight[0]>600.0: dressing.wall_run(straight[0],straight[1],-straight[2])
-	# Crowds along both sides on the way into each braking corner and the last corner approach.
-	for i: int in BRAKING+[12]:
-		var from := bends[i].x-150.0
-		if i>0: from = maxf(bends[i-1].y+20.0,from)
-		for side: float in [-1.0,1.0]:
-			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,spectator_allowed)
+
+# trackside.gd puts fans at the braking corners. Here everyone is in a stand or on the banks above:
+# gravel, car parks and service roads lie beside those corners.
+func spectators_allowed(_bend: Vector2, _side: float) -> bool:
+	return false
 
 func tree_allowed(location: Vector3) -> bool:
 	var code := parcel(location)
 	if code!=97 and code!=101: return false
-	return spectator_allowed(location)
+	return open_ground(location)
 
-func spectator_allowed(location: Vector3) -> bool:
-	return not in_building(flat(location),4.0) and not Dressing.in_crowd(crowd_ground,flat(location))
+func off_buildings(location: Vector3) -> bool:
+	return not in_building(flat(location),4.0)
+
+func open_ground(location: Vector3) -> bool:
+	return off_buildings(location) and not bank_cells.has(bank_cell(flat(location)))
 
 # Ground the hedges, the stone pines planted with them and the limestone outcrops keep: the
 # outcrops are drawn as instances and the planted rows are planted last, so the dressing cannot
@@ -362,27 +403,26 @@ func dressing_open(location: Vector3) -> bool:
 				if at.distance_to(spot)<KEEP_GAP: return false
 	return true
 
-# Low limestone shelves on the exposed banks, beyond the runoff and access roads.
+# Low limestone shelves outside Turn 13, beyond the runoff and access roads.
 func build_outcrops() -> void:
 	var stone := SphereMesh.new()
 	stone.radial_segments = 6
 	stone.rings = 2
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 923
-	for index: int in [2,8,12]:
-		var bend := bends[index]
-		var side := outside_of(bend)
-		for k in range(18):
-			var s := bend.x+floorf(k/6.0)*24.0+rng.randf_range(0.0,13.0)
-			var lane := side*rng.randf_range(35.0,39.0)
-			var p := verge_floor(s,lane)
-			if parcel(p)<97 or not clear_of_road(p,33.0) or in_pits(p,10.0) or in_building(flat(p),6.0): continue
-			var size := Vector3(rng.randf_range(3,6),rng.randf_range(1,3),rng.randf_range(2,4))
-			var turn := Basis(Vector3.UP,rng.randf_range(0,PI))*Basis(Vector3.RIGHT,rng.randf_range(-0.25,0.25))
-			var tint := Color("#ae906b").lerp(Color("#dac49d"),rng.randf())
-			keep_clear(p)
-			scenery.add(stone,Transform3D(turn*Basis.from_scale(size),p),material(Color.WHITE),
-				GeometryInstance3D.SHADOW_CASTING_SETTING_ON,tint,0.0,340.0,true)
+	var bend := bends[12]
+	var side := outside_of(bend)
+	for k in range(18):
+		var s := bend.x+floorf(k/6.0)*24.0+rng.randf_range(0.0,13.0)
+		var lane := side*rng.randf_range(35.0,39.0)
+		var p := verge_floor(s,lane)
+		if parcel(p)<97 or not clear_of_road(p,33.0) or in_pits(p,10.0) or in_building(flat(p),6.0): continue
+		var size := Vector3(rng.randf_range(3,6),rng.randf_range(1,3),rng.randf_range(2,4))
+		var turn := Basis(Vector3.UP,rng.randf_range(0,PI))*Basis(Vector3.RIGHT,rng.randf_range(-0.25,0.25))
+		var tint := Color("#ae906b").lerp(Color("#dac49d"),rng.randf())
+		keep_clear(p)
+		scenery.add(stone,Transform3D(turn*Basis.from_scale(size),p),material(Color.WHITE),
+			GeometryInstance3D.SHADOW_CASTING_SETTING_ON,tint,0.0,340.0,true)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:
@@ -595,7 +635,7 @@ func plant_groves() -> void:
 			at.x += rng.randf_range(-2.7,2.7)
 			at.z += rng.randf_range(-2.7,2.7)
 			at = forest_floor(at)
-			if not clear_of_road(at,32) or not spectator_allowed(at): continue
+			if not clear_of_road(at,32) or not open_ground(at): continue
 			var height := rng.randf_range(6.2,11.5)
 			var pose := Transform3D(Basis(Vector3.UP,rng.randf_range(0,TAU)).scaled(
 				Vector3(height*0.82,height,height*0.82)),at-Vector3.UP*0.3)

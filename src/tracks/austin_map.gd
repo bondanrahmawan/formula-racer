@@ -79,6 +79,55 @@ const ACCESS := [
 	Vector2(-113,404), Vector2(-98,411), Vector2(-99,330), Vector2(-232,332)
 ]
 
+# The stands beside the lap, each as [name, covered upper deck, the ends of its front row, the ends
+# of its back row]. Turns 1 and 15 are OpenStreetMap outlines. Turns 9 and 12 are measured from
+# aerial photographs. Turns 4 and 19 go up for the race: their places come from COTA's 2026
+# grandstand map, set behind the fences the photographs show.
+# https://circuitoftheamericas.com/wp-content/uploads/2026-COTA-Map_Grandstand.jpg
+const STANDS := [
+	["Turn1",false,[63,-305,34,-375],[87,-315,57,-385]],
+	["Turn4",true,[-476,-252,-637,-254],[-476,-273,-637,-275]],
+	["Turn9",false,[-1000,-528,-1134,-628],[-984,-551,-1113,-648]],
+	["Turn12",false,[-698,194,-814,77],[-714,210,-830,93]],
+	["Turn15Apex",false,[-491,229,-538,269],[-473,250,-520,290]],
+	["Turn15",false,[-435,59,-484,226],[-406,68,-455,235]],
+	["Turn19",true,[-289,292,-312,385],[-310,287,-333,380]]
+]
+
+# The general admission lawns of COTA's 2026 map, as [from, to (metres past the start line), side,
+# nearest and furthest metres from the road, lines of people in each row].
+const GENERAL_ADMISSION := [
+	[135,285,1,23,51,2],   # the climb to Turn 1
+	[333,488,1,23,55,2],   # between Turns 1 and 2
+	[602,710,1,23,53,2],   # after Turn 2
+	[1040,1369,1,26,58,1], # Turns 6 and 7
+	[1370,1640,-1,31,75,1], # the infield hill inside Turns 7 and 8
+	[1918,2300,1,26,62,1], # from Turn 10 round the outside of Turn 11
+	[4186,4298,1,23,63,2], # inside Turns 16 and 17, below the tower
+	[4477,4659,1,23,47,2]  # from Turn 18 to the Turn 19 stand
+]
+const INFIELD_HILL := [
+	Vector2(-1136,-298), Vector2(-1144,-311), Vector2(-1093,-354), Vector2(-1076,-364), Vector2(-940,-340), Vector2(-924,-333),
+	Vector2(-914,-317), Vector2(-892,-206), Vector2(-904,-163), Vector2(-927,-136), Vector2(-938,-131), Vector2(-952,-133)
+]
+# Grass with no trees on it: the lawns above, the pasture between Turn 7, Turn 11 and the back
+# straight, and the ground in front of the Turn 4 and Turn 9 stands.
+const OPEN_GROUND := [
+	[Vector2(18,-125), Vector2(108,-125), Vector2(108,-305), Vector2(18,-305)],
+	[Vector2(-166,-206), Vector2(-138,-267), Vector2(-108,-318), Vector2(-67,-357), Vector2(-51,-350), Vector2(-115,-223), Vector2(-137,-198)],
+	[Vector2(-316,-186), Vector2(-298,-196), Vector2(-248,-193), Vector2(-219,-175), Vector2(-213,-162), Vector2(-222,-149), Vector2(-264,-158)],
+	[Vector2(-824,-336), Vector2(-819,-354), Vector2(-651,-260), Vector2(-646,-250), Vector2(-701,-218), Vector2(-735,-212), Vector2(-784,-221)],
+	[Vector2(-1225,-655), Vector2(-1569,-520), Vector2(-1612,-537), Vector2(-1653,-565), Vector2(-1675,-596), Vector2(-1677,-623), Vector2(-1652,-654), Vector2(-1271,-671)],
+	[Vector2(-421,34), Vector2(-397,12), Vector2(-353,0), Vector2(-349,20), Vector2(-361,63), Vector2(-416,40)],
+	[Vector2(-255,114), Vector2(-238,144), Vector2(-274,280), Vector2(-297,291), Vector2(-301,277), Vector2(-266,121)],
+	[Vector2(-870,-345), Vector2(-960,-365), Vector2(-1020,-400), Vector2(-1022,-470), Vector2(-1165,-590), Vector2(-1560,-600),
+		Vector2(-1400,-470), Vector2(-1180,-300), Vector2(-970,-120), Vector2(-900,-60), Vector2(-840,-130), Vector2(-800,-185)],
+	[Vector2(-440,-195), Vector2(-640,-205), Vector2(-642,-282), Vector2(-468,-282)],
+	[Vector2(-1030,-490), Vector2(-1165,-597), Vector2(-1134,-655), Vector2(-978,-552)]
+]
+# The front edge of the clubhouse site that OpenStreetMap maps beyond Turn 1.
+const CLUBHOUSE := [Vector2(38,-416), Vector2(-66,-399)]
+
 const FOOTPRINTS := [
 	[15,0.0,1,[-56.9,315.3,-51.4,315.3,-51.9,268.2,-26.3,268.6,-25.6,340.2,-56.6,340.3]], # Pit Garages (1/5)
 	[15,0.0,1,[-51.9,267.4,-52.5,195.5,-27,195.9,-26.3,267.8]], # Pit Garages (2/5)
