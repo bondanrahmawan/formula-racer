@@ -173,10 +173,49 @@ func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+220 or s>length_m-300 or in_landmark_zone(s,side)
 
 func tree_allowed(location: Vector3) -> bool:
-	return not in_building(flat(location),4.0) and not Dressing.in_crowd(crowd_ground,flat(location))
+	return not in_building(flat(location),4.0) and not Dressing.in_crowd(crowd_ground,flat(location)) and not in_view(flat(location))
 
 func town_allowed(location: Vector3) -> bool:
-	return not in_building(flat(location),8.0) and not Dressing.in_crowd(crowd_ground,flat(location))
+	return not in_building(flat(location),8.0) and not Dressing.in_crowd(crowd_ground,flat(location)) and not in_view(flat(location))
+
+# The ground between the barrier and the front of a stand set back from the road, which trees
+# keep off so the seats see the track.
+var view_ground: Array[PackedVector2Array] = []
+func keep_view(from: float, to: float, side: float, lane: float) -> void:
+	var near := PackedVector2Array()
+	var far := PackedVector2Array()
+	var s := from
+	while s<=to:
+		near.append(flat(road(s,side*BARRIER)))
+		far.append(flat(road(s,side*lane)))
+		s += 10.0
+	far.reverse()
+	near.append_array(far)
+	view_ground.append(near)
+
+func in_view(at: Vector2) -> bool:
+	for ground in view_ground:
+		if Geometry2D.is_point_in_polygon(at,ground): return true
+	return false
+
+# outside_of() compares the road's heading at a bend's two ends, which reads a hairpin of more than
+# 180 degrees the wrong way round: Turn 1 turns right through more than that. Here the turn is
+# summed along the bend instead.
+func outside_of(bend: Vector2) -> float:
+	var turn := 0.0
+	var s := bend.x
+	while s<bend.y:
+		var a := direction(s)
+		var b := direction(minf(s+STEP,bend.y))
+		turn += Vector2(a.x,a.z).angle_to(Vector2(b.x,b.z))
+		s += STEP
+	return -1.0 if turn>0.0 else 1.0
+
+# trackside.gd puts fans at the braking corners. Here the spectator map has them only in the stands,
+# on the hillstands and behind the barrier where build_dressing() lines them up: woods, the paddock
+# and run-off lie beside the other corners.
+func spectators_allowed(_bend: Vector2, _side: float) -> bool:
+	return false
 
 func build_scenery() -> void:
 	build_start_bridge("S E P A N G")
@@ -191,18 +230,20 @@ func build_scenery() -> void:
 	stands(LINE-1050,LINE-520,-1.0,18.0,8,STAND_BLUE,false)
 	crowd_spots.append(road(LINE+40,-26)+Vector3.UP*5.0)
 	crowd_spots.append(road(LINE-800,-26)+Vector3.UP*5.0)
-	# The covered K1 grandstand outside Turns 1 and 2, and F outside Turn 7, where OpenStreetMap
-	# puts them.
-	stands(bends[0].x+40.0,bends[2].x+60.0,-1.0,70.0,10,STAND_YELLOW)
-	stands(bends[6].x-130.0,bends[6].x,-1.0,42.0,10,STAND_BLUE)
+	# The seats down the back straight run on to the hairpin, and the four seating sections of the
+	# tower stand round its apex, inside it under the round roof: short, so that they do not meet on
+	# the tight inside of the curve.
+	for k in range(2): grandstand(bends[14].x-90.0+k*28.0,-18.0,27.5,8,STAND_BLUE,false,true)
+	for k in range(4): grandstand(bends[14].x+24.0+k*24.0,-18.0,14.0,8,STAND_YELLOW,false,true)
+	# The covered K1 grandstand outside Turns 1 and 2, and F outside Turns 7 and 8 across from the
+	# tower, where the circuit's spectator map puts them. Trees keep off the ground in front of both.
+	stands(bends[0].x+40.0,bends[1].y,-1.0,45.0,10,STAND_YELLOW)
+	keep_view(bends[0].x+26.0,bends[1].y+14.0,-1.0,45.0)
+	stands(bends[6].x-10.0,bends[7].x+10.0,-1.0,42.0,10,STAND_BLUE)
+	keep_view(bends[6].x-24.0,bends[7].x+24.0,-1.0,42.0)
 	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
 	build_landmarks()
 	build_dressing()
-	# Tall covered stands round the rest of the lap, after the hillstands have taken their slopes.
-	gather_boxes(self)
-	var more := Dressing.new(self)
-	more.mark_taken()
-	more.tall_stands(tree_allowed,[STAND_YELLOW,STAND_BLUE])
 	# Belts of rainforest trees and oil palms behind the tyre walls and farther out, and the edge
 	# of the plantations beyond, so trees stand against the sky all round the lap.
 	gather_boxes(self)
@@ -312,7 +353,7 @@ func build_main_grandstand() -> void:
 
 # Race-weekend dressing (dressing.gd), not from the map: fans on the grass hillstands where
 # OpenStreetMap puts them, walls with boards down the straights, and crowds on the way into the
-# braking corners. The infield stays wooded with tropical broadleaf trees and oil palms rather
+# braking corners that have spectator ground beside them. The infield stays wooded with tropical broadleaf trees and oil palms rather
 # than filled with generic lots.
 const Dressing := preload("res://src/tracks/dressing.gd")
 const STAND_YELLOW := Color("#f2c12e")
@@ -324,18 +365,21 @@ func build_dressing() -> void:
 	dressing.mark_taken()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2000
-	# The hillstands, all outside the lap: K2 at Turn 3, G at Turns 4 to 6, E, D and C3 at Turns 7
-	# and 8, C at Turns 9 to 11 and B at Turns 12 and 13.
-	for span: Vector2 in [Vector2(921,1108),Vector2(1609,2186),Vector2(2612,2956),Vector2(2955,3617),Vector2(3798,4233)]:
+	# The hillstands, all outside the lap: K2 at Turns 2 and 3, G at Turns 4 to 6, E, D and C3 from
+	# Turn 8 down to Turn 9, C at Turns 9 to 11 and B at Turns 12 and 13. F stands outside Turns 7
+	# and 8 before them.
+	for span: Vector2 in [Vector2(921,1108),Vector2(1609,2186),Vector2(2720,2956),Vector2(2955,3617),Vector2(3798,4233)]:
 		var slope := dressing.hillside_crowd(LINE+span.x,LINE+span.y,-1.0,rng)
 		if not slope.is_empty(): crowd_ground.append(slope)
 	for straight: Array in dressing.wall_straights():
 		if straight[1]-straight[0]>450.0: dressing.wall_run(straight[0],straight[1],-straight[2])
-	for i: int in BRAKING:
+	# Fans behind the barrier only where the circuit has spectator ground beside a braking zone: on
+	# the left into Turn 1, below the grandstand end and K1, and on the left into Turn 9, below the
+	# C hillside. The right of those runs is pit exit, paddock and run-off.
+	for i: int in [0,8]:
 		var from := bends[i].x-150.0
 		if i>0: from = maxf(bends[i-1].y+20.0,from)
-		for side: float in [-1.0,1.0]:
-			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
+		if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,-1.0,rng,tree_allowed)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:

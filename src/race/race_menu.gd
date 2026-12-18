@@ -40,7 +40,7 @@ const CONFIRMATIONS := {
 }
 # Breaks a report's table cell into lines, as a line break would end the table row.
 const CELL_BREAK := " "
-const TITLES := {"home":"Race weekend","history":"Championship history","standings":"Championship standings","pause":"Paused","settings":"Settings","remap":"Remap driving controls","restore_controls":"Restore default controls","results":"Results","season_final":"Championship","credits":"Credits","school":"Driving school","driver":"Driver & records","circuits":"Circuit","circuit_stats":"Circuit stats","recent_performance":"Recent performance","lap_details":"Lap details","teams":"Team car","pit_tyres":"Choose pit tyres","setup":"Car setup","round_setup":"Round setup","race_options":"Race options","new_season":"Championship","championship_details":"Championship details","season_calendar":"Season calendar","more":"More ways to drive","garage":"Garage"}
+const TITLES := {"home":"Race weekend","history":"Championship history","standings":"Championship standings","pause":"Paused","settings":"Settings","remap":"Remap driving controls","calibrate":"Calibrate pedals","restore_controls":"Restore default controls","results":"Results","season_final":"Championship","credits":"Credits","school":"Driving school","driver":"Driver & records","circuits":"Circuit","circuit_stats":"Circuit stats","recent_performance":"Recent performance","lap_details":"Lap details","teams":"Team car","pit_tyres":"Choose pit tyres","setup":"Car setup","round_setup":"Round setup","race_options":"Race options","new_season":"Championship","championship_details":"Championship details","season_calendar":"Season calendar","more":"More ways to drive","garage":"Garage"}
 # Each saved option's row title and the help shown while it has focus.
 const OPTIONS := {
 	"grid_size":["Cars including you","Cars in a Quick Race, sprint or new championship, yours included. Each team enters once. A championship in progress keeps the field and team it started with; continuing it after a change offers a new one."],
@@ -101,7 +101,7 @@ const SETTINGS_CATEGORIES := {
 	},
 }
 # The row on the parent page that a page is reached from, for Back when no page opened it.
-const PARENT_ROW := {"settings":"settings","remap":"remap","restore_controls":"restore","circuits":"circuit","teams":"team","setup":"setup","round_setup":"round_setup","driver":"driver","race_options":"race_options","credits":"credits","school":"school","history":"history","standings":"standings","new_season":"championship","championship_details":"championship_details","season_calendar":"season_calendar","more":"more","garage":"garage"}
+const PARENT_ROW := {"settings":"settings","remap":"remap","calibrate":"calibrate","restore_controls":"restore","circuits":"circuit","teams":"team","setup":"setup","round_setup":"round_setup","driver":"driver","race_options":"race_options","credits":"credits","school":"school","history":"history","standings":"standings","new_season":"championship","championship_details":"championship_details","season_calendar":"season_calendar","more":"more","garage":"garage"}
 const CREDITS := "Car models, scenery and audio created for Formula Racer. Monza, Spa, Suzuka, Imola, Interlagos, Silverstone, Monaco, Zandvoort, Mexico City, Bahrain, Jeddah, Red Bull Ring, Circuit of the Americas, Hungaroring, Barcelona-Catalunya, Montreal, Albert Park, Las Vegas, Baku, Singapore, Abu Dhabi, Shanghai, Portimão, Sepang and Miami layouts adapted from Tomislav Bacinger’s f1-circuits maps. Spa elevations follow the circuit operator’s published altitude markers. Imola and Portimão elevations and the altitudes of Monza and Silverstone come from EU-DEM, produced using Copernicus data and information funded by the European Union. Zandvoort elevations come from AHN, the Dutch national height model (Rijkswaterstaat and the water boards, CC0), read through PDOK. Interlagos, Mexico City, Bahrain, Albert Park, Baku and Sepang elevations and Suzuka's altitude come from NASA SRTM data. Red Bull Ring elevations come from the Austrian digital terrain model, © offene Daten Österreichs – Digitales Geländemodell (DGM) Österreich, CC BY 4.0, read through the Mapzen terrain tiles. Circuit of the Americas, Las Vegas and Miami elevations come from USGS 3DEP. Hungaroring elevations come from EU-DEM. Barcelona-Catalunya elevations come from the Spanish national terrain model MDT05, © Instituto Geográfico Nacional, CC BY 4.0. Montreal's height comes from the Canadian Digital Elevation Model (Natural Resources Canada, Open Government Licence – Canada), and its shoreline, lakes and buildings from OpenStreetMap, © OpenStreetMap contributors, ODbL. The outline of Albert Park Lake, the buildings of Las Vegas, Baku's coastline and the outlines of its Old City, Maiden Tower and Government House, the buildings and water of Singapore, the buildings, water and pontoons around Yas Marina, the buildings and lakes around the Shanghai International Circuit, the buildings of the Algarve circuit, the buildings, grandstand and start line at Sepang, and the buildings, stadium outlines and motorway ramps around Miami also come from OpenStreetMap. EU-DEM, SRTM and 3DEP were sampled through OpenTopoData."
 var profile: Profile
 var save_notice := HBoxContainer.new()
@@ -127,6 +127,22 @@ var session_exit_row: Button
 var capture := ""
 var capture_notice := ""
 var device_group := "keys"
+# The Calibrate pedals page: the controller's pedals (the race's, which the car drives with), and the
+# step it has reached: "" not started, "rest" both triggers released, "gas" and "brake" each pressed
+# fully and let go, "done" readings ready to save.
+const Pedals := preload("res://src/race/pedals.gd")
+const CALIBRATION_STILL := 0.05
+const CALIBRATION_REST_TIME := 1.0
+var pedals := Pedals.new()
+var calibration_step := ""
+var calibration_time := 0.0
+var calibration_low := {}
+var calibration_high := {}
+var calibration_peak := {}
+var calibration_readings := {}
+var calibration_saved := false
+var calibration_status: Label
+var pedal_meters: Array[Control] = []
 # The results: the summary line, and the report drawn below it, where lines holding tabs
 # form aligned tables.
 var details: VBoxContainer
@@ -460,8 +476,9 @@ func _ready() -> void:
 	get_viewport().gui_focus_changed.connect(show_help)
 	add_pad_menu_buttons()
 
-func _process(_dt: float) -> void:
+func _process(dt: float) -> void:
 	if profile==null: return
+	if page=="calibrate" and visible: update_calibration(dt)
 	profile.poll_io()
 	var pending: bool = profile.driver_save_pending or profile.telemetry_save_pending
 	var state := (1 if profile.save_error else 0)+(2 if pending else 0)
@@ -719,7 +736,7 @@ func parent_page() -> String:
 	match page:
 		"online_join": return "online"
 		"licenses": return "credits"
-		"remap": return "controls"
+		"remap","calibrate": return "controls"
 		"restore_controls": return "remap"
 		"circuit_stats","circuit_jump": return "circuits"
 		"recent_performance": return "driver" if performance_circuit.is_empty() else "circuit_stats"
@@ -751,6 +768,9 @@ func build(which: String, restore_scroll := -1) -> void:
 	# Focus moves while building do not scroll the list; settle_scroll() places it after.
 	scroll.follow_focus = false
 	if new_page: scroll.scroll_vertical = 0
+	if which!="calibrate":
+		calibration_step = ""
+		calibration_saved = false
 	page = which
 	capture = ""
 	capture_notice = ""
@@ -826,6 +846,7 @@ func build(which: String, restore_scroll := -1) -> void:
 			button("Restore defaults   ›",open.bind("restore_controls","restore"),"restore","Review resetting the keyboard and controller bindings.")
 			button("Back",back,"back")
 			text_row("Arrow keys also drive. Escape or controller Start opens pause during a circuit session. In menus, controller A chooses and B goes back.",15,CREAM)
+		"calibrate": build_calibration()
 		"restore_controls":
 			text_row("Restore the default keyboard and controller bindings? This replaces all custom bindings on both devices.",17,CREAM)
 			default_focus = "keep_controls"
@@ -1197,6 +1218,9 @@ func build_settings_category() -> void:
 	for key: String in SETTINGS_CATEGORIES[page].options: option(key)
 	if page=="controls":
 		link("Remap driving controls   ›","remap","remap","Change the keys and controller buttons for driving.")
+		link("Calibrate pedals   ›","calibrate","calibrate","Measure where the controller's throttle and brake triggers rest and how far they press.")
+		for action: String in Pedals.ACTIONS:
+			if pedals.worn(action): text_row("The %s trigger rests at %d%% pressed. The car measures it from there; Calibrate pedals also records how far it presses. If it gets worse, check the controller." % [pedal_name(action),roundi(pedals.rest[action]*100.0)],15,GOLD)
 	button("Back",back,"back")
 
 func build_setup() -> void:
@@ -1860,6 +1884,139 @@ func control_line(title: String, columns: Array) -> void:
 		item.add_theme_stylebox_override("normal",inset)
 		strip.add_child(item)
 	if not columns.is_empty(): strip = null
+
+func pedal_name(action: String) -> String:
+	return "throttle" if action=="gas" else "brake"
+
+func build_calibration() -> void:
+	if pedals.profile==null: pedals.profile = profile
+	if pedals.controller()!=pedals.guid: pedals.use_controller(pedals.controller())
+	pedal_meters.clear()
+	if pedals.guid=="":
+		calibration_step = ""
+		text_row("Connect a controller to calibrate its throttle and brake triggers.",17,CREAM)
+		button("Back",back,"back")
+		return
+	for action: String in Pedals.ACTIONS:
+		var meter := PedalMeter.new()
+		meter.pedals = pedals
+		meter.action = action
+		meter.custom_minimum_size.y = 46
+		column.add_child(meter)
+		pedal_meters.append(meter)
+	calibration_status = text_row(calibration_text(),17,CREAM)
+	var start_hint := "Release both triggers, then press the throttle fully and let go, then the brake."
+	if calibration_step=="done":
+		button("Save calibration",save_calibration,"calibration_save","Use these readings for this controller from now on.")
+		button("Measure again",start_calibration,"calibration_start",start_hint)
+	else:
+		button("Start calibration" if calibration_step=="" else "Start again",start_calibration,"calibration_start",start_hint)
+	if pedals.calibrated: button("Clear saved calibration",clear_calibration,"calibration_clear","Forget this controller's readings. The car then measures its triggers afresh.")
+	button("Back",back,"back")
+
+func start_calibration() -> void:
+	calibration_step = "rest"
+	calibration_time = 0.0
+	calibration_readings = {}
+	calibration_saved = false
+	for action: String in Pedals.ACTIONS:
+		calibration_low[action] = pedals.raw(action)
+		calibration_high[action] = pedals.raw(action)
+	focus_key = "calibration_start"
+	build(page)
+
+# One frame of the calibration: wait for both triggers to rest still, then for each to be
+# pressed at least Profile.MIN_PEDAL_TRAVEL past its rest and let go.
+func update_calibration(dt: float) -> void:
+	for meter in pedal_meters: meter.queue_redraw()
+	if pedals.guid=="" or pedals.controller()!=pedals.guid:
+		if calibration_step!="" or pedals.guid!=pedals.controller(): build(page)
+		return
+	match calibration_step:
+		"rest":
+			var still := true
+			for action: String in Pedals.ACTIONS:
+				var reading := pedals.raw(action)
+				calibration_low[action] = minf(calibration_low[action],reading)
+				calibration_high[action] = maxf(calibration_high[action],reading)
+				if calibration_high[action]-calibration_low[action]>CALIBRATION_STILL: still = false
+			if still: calibration_time += dt
+			else:
+				calibration_time = 0.0
+				for action: String in Pedals.ACTIONS:
+					calibration_low[action] = pedals.raw(action)
+					calibration_high[action] = pedals.raw(action)
+			if calibration_time>=CALIBRATION_REST_TIME:
+				for action: String in Pedals.ACTIONS:
+					calibration_readings[action+"_rest"] = (calibration_low[action]+calibration_high[action])*0.5
+					calibration_peak[action] = calibration_readings[action+"_rest"]
+				calibration_step = "gas"
+		"gas","brake":
+			var action := calibration_step
+			var reading := pedals.raw(action)
+			var base: float = calibration_readings[action+"_rest"]
+			calibration_peak[action] = maxf(calibration_peak[action],reading)
+			if calibration_peak[action]-base>=Profile.MIN_PEDAL_TRAVEL and reading<=base+(calibration_peak[action]-base)*0.3:
+				calibration_readings[action+"_full"] = calibration_peak[action]
+				calibration_step = "brake" if action=="gas" else "done"
+				if calibration_step=="done":
+					focus_key = "calibration_save"
+					build(page)
+					return
+	if is_instance_valid(calibration_status): calibration_status.text = calibration_text()
+
+func calibration_text() -> String:
+	match calibration_step:
+		"rest": return "Keep both triggers released…"
+		"gas","brake": return "Press the %s trigger all the way, then let go.   Pressed %d%% so far." % [pedal_name(calibration_step),roundi(calibration_peak[calibration_step]*100.0)]
+		"done":
+			var lines := []
+			var notes := []
+			for action: String in Pedals.ACTIONS:
+				var low: float = calibration_readings[action+"_rest"]
+				var high: float = calibration_readings[action+"_full"]
+				lines.append("%s rests at %d%% and presses to %d%%." % [pedal_name(action).capitalize(),roundi(low*100.0),roundi(high*100.0)])
+				if low>Pedals.WORN_REST: notes.append("The %s trigger does not return fully." % pedal_name(action))
+				if high<0.9: notes.append("The %s trigger does not press fully." % pedal_name(action))
+			if not notes.is_empty(): notes.append("The car measures from these readings; if they get worse, check the controller.")
+			return "\n".join(lines+notes)
+	if calibration_saved: return "Saved for this controller. The car measures its triggers from these readings."
+	if pedals.calibrated: return "This controller is calibrated. The gold bar is the pedal as the car takes it."
+	return "Release both triggers, then choose Start calibration. The grey bar is the trigger, the gold bar the pedal as the car takes it."
+
+func save_calibration() -> void:
+	pedals.save_calibration(calibration_readings)
+	calibration_step = ""
+	calibration_saved = true
+	focus_key = "back"
+	build(page)
+
+func clear_calibration() -> void:
+	pedals.clear_calibration()
+	calibration_step = ""
+	calibration_saved = false
+	focus_key = "calibration_start"
+	build(page)
+
+# A pedal's live reading on the Calibrate pedals page: the trigger (grey), the pedal as the car
+# takes it (gold), and where the trigger rests and reaches pressed fully (orange marks).
+class PedalMeter extends Control:
+	var pedals
+	var action := "gas"
+
+	func _draw() -> void:
+		var font := get_theme_default_font()
+		var trigger: float = pedals.raw(action)
+		var car: float = pedals.value(action)
+		draw_string(font,Vector2(0,14),"THROTTLE" if action=="gas" else "BRAKE",HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("#9aa5b1"))
+		draw_string(font,Vector2(0,14),"trigger %d%%   ·   car %d%%" % [roundi(trigger*100.0),roundi(car*100.0)],HORIZONTAL_ALIGNMENT_RIGHT,size.x,13,Color("#fff2d2"))
+		draw_rect(Rect2(0,20,size.x,12),Color("#05070ad0"))
+		draw_rect(Rect2(0,20,size.x*trigger,12),Color("#9aa5b1"))
+		draw_rect(Rect2(0,34,size.x,6),Color("#05070ad0"))
+		draw_rect(Rect2(0,34,size.x*car,6),Color("#ffcb64"))
+		if pedals.guid!="":
+			for mark: float in [pedals.rest[action],pedals.full[action]]:
+				draw_line(Vector2(size.x*mark,18),Vector2(size.x*mark,42),Color("#ff7a3c"),2.0)
 
 func restore_controls() -> void:
 	profile.keys = Profile.KEYS.duplicate()

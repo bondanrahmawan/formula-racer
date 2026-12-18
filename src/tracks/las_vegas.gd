@@ -304,16 +304,20 @@ func build_scenery() -> void:
 	const Bank := preload("res://src/tracks/imola_terraces.gd")
 	var crowd := Bank.crowd_material()
 	crowd.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	Bank.bank(self,crowd,"EastHarmon",LINE-140,LINE+92,21,16)
-	Bank.bank(self,crowd,"TMobile",1620,1740,32,13)
-	# Stands outside Turns 1, 5, 7 and 14 where the buildings leave room.
-	for bend_index in [0, 4, 6, 13]:
-		var corner: Vector2 = bends[bend_index]
-		var middle := (corner.x+corner.y)*0.5
-		var outside := outside_of(corner)
-		var spot := road(middle,outside*34)
-		if in_building(flat(spot),20.0) or in_pits(spot,12.0) or not clear_of_road(spot,28.0): continue
-		grandstand(middle,outside*32,30,5,Color("#d4a017"))
+	# The Heineken Silver Main Grandstand, opposite the pit building in the East Harmon Zone, runs
+	# the whole start straight from the Turn 17 end to the Turn 1 braking zone (2025 official media
+	# kit; a 2024 seating guide).
+	Bank.bank(self,crowd,"Heineken Silver Main Grandstand",LINE-140,LINE+148,21,16)
+	# The T-Mobile Grandstands on the outside of the run from Turn 5 to Turn 6, facing the Sphere
+	# across the road.
+	Bank.bank(self,crowd,"T-Mobile Grandstands",LINE+1557,LINE+1677,32,13)
+	# The Turn 1 end of the Main Grandstand, outside the corner, where the buildings leave room.
+	var corner: Vector2 = bends[0]
+	var middle := (corner.x+corner.y)*0.5
+	var outside := outside_of(corner)
+	var spot := road(middle,outside*34)
+	if not in_building(flat(spot),20.0) and not in_pits(spot,12.0) and clear_of_road(spot,28.0):
+		named_grandstand("Heineken Silver Main Grandstand",middle,outside*32,30,5,Color("#d4a017"))
 		crowd_spots.append(road(middle,outside*36)+Vector3.UP*3.0)
 	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
 	# Keep real open lots between OSM podiums, with the distant valley skyline.
@@ -327,55 +331,179 @@ func build_scenery() -> void:
 	tree_mix = {"palm":0.85,"broadleaf":0.15}
 	build_forest(rng,140)
 
-# Temporary spectator areas in the race zones.
+# Spectator areas from the 2025 official media kit, placed on the 2024 zone and grandstand maps.
+# There are no public stands on the Strip, on Sands Avenue, or at Turns 12 and 14: the resorts'
+# walled frontage lines them, and the Strip has only the hospitality decks in DECKS.
 const Dressing := preload("res://src/tracks/dressing.gd")
 const STAND_RED := Color("#c8102e")
 const STAND_GOLD := Color("#d4a017")
+# Grandstands as [name, from, to, side, length] in lap metres: pieces length metres long, 30 m
+# out, one every length+STAND_GAP metres from from to to, where the ground allows. Where Koval
+# Lane and Harmon Avenue run across the ground grid, a piece's footprint box reaches the next
+# one's, so the stands there are built as fewer, longer pieces.
+const STAND_GAP := 9.0
+# Room for a stand is checked and claimed in parts this long, so that the square box round a
+# long stand set across the ground grid does not reach buildings well behind it.
+const STAND_PART := 27.0
+const STANDS := [
+	# The Turn 3 Grandstand (the Hello Kitty Grandstands in 2025), on the outside of Turn 3 as the
+	# 2026 seating chart draws it.
+	["Turn 3 Grandstand",347.0,491.0,-1.0,27.0],
+	# The Heineken Grandstands of the Koval Zone, two bleachers on the west side of Koval Lane just
+	# after the exit of Turn 4.
+	["Heineken Grandstands",650.0,650.0,-1.0,54.0],
+	["Heineken Grandstands",722.0,722.0,-1.0,54.0],
+	# The small T-Mobile stand inside the run from Turn 5 to Turn 6, its back to the Sphere.
+	["T-Mobile Grandstand SG8",1510.0,1510.0,-1.0,27.0],
+	# The T-Mobile Grandstands outside the Turn 7-8 chicane and outside Turn 9.
+	["T-Mobile Grandstands",1870.0,1942.0,1.0,27.0],
+	["T-Mobile Grandstands",2073.0,2217.0,1.0,27.0],
+	# The West Harmon Grandstand (the Lewis Hamilton Grandstand in 2024), on the north side of
+	# Harmon Avenue on the approach to Turn 17, inside the corner along the pit entry.
+	["West Harmon Grandstand",5745.0,5745.0,-1.0,120.0],
+	# The Turn 17 end of the Main Grandstand, outside the corner inside Grand Prix Plaza.
+	["Heineken Silver Main Grandstand",5867.0,5939.0,1.0,27.0]
+]
+# Standing viewing as [from, to, side] in lap metres: the Flamingo Zone by Caesars Rewards on the
+# west side of the Koval Straightaway toward Turn 5, and T-Mobile general admission round the run
+# from Turn 6 to Turn 7 and on the inside before Turn 9.
+const VIEWING := [
+	[1120.0,1449.0,-1.0],
+	[1785.0,1915.0,-1.0],
+	[1785.0,1915.0,1.0],
+	[2057.0,2111.0,-1.0]
+]
+# Hospitality decks as [from, to, side, front, depth, height] in lap metres: a block behind the
+# wall, front metres out and depth deep, with a lit glass front and guests on its roof terrace.
+const DECKS := [
+	# The Heineken Turn 4 Club, an elevated club in the Koval Zone outside Turn 4.
+	[560.0,615.0,-1.0,16.0,12.0,8.0],
+	# Velocity Club at The Venetian, on the east side of the Strip after Turn 12.
+	[3260.0,3400.0,-1.0,16.0,10.0,7.0],
+	# The Caesars Palace Viewing Experience, on the west side of the Strip.
+	[4060.0,4300.0,1.0,16.0,10.0,6.0],
+	# Bellagio Fountain Club, between the Strip and the fountains, with its rooftop deck.
+	[4540.0,4700.0,1.0,15.0,14.0,9.0],
+	# Club Paris, the trackside terrace of Paris Las Vegas opposite Bellagio.
+	[4590.0,4760.0,-1.0,16.0,10.0,7.0],
+	# The HGV Clubhouse, trackside on the north side of Harmon Avenue by the Turn 15-16 chicane.
+	[5280.0,5560.0,-1.0,16.0,12.0,8.0]
+]
+
+# A grandstand that keeps a name, for a stand the official map names.
+func named_grandstand(label: String, s: float, lane: float, length: float, rows: int, accent: Color, covered := false, follow_ground := false) -> bool:
+	var before := get_child_count()
+	grandstand(s,lane,length,rows,accent,covered,follow_ground)
+	if get_child_count()==before: return false
+	get_child(before).name = label
+	return true
 
 func build_dressing() -> void:
 	gather_boxes(self)
 	var dressing := Dressing.new(self)
 	dressing.mark_taken()
 	var k := 0
-	for i in [0, 2, 4, 6, 8, 13, 16]:
-		var bend: Vector2 = bends[i]
-		var side := outside_of(bend)
-		var s := bend.x-48.0
-		while s<bend.y+15.0:
-			if stand_fits(dressing,s,side):
-				grandstand(s,side*30.0,27,5 if k%3!=1 else 6,STAND_RED if k%2==0 else STAND_GOLD,k%3==1,true)
-				dressing.claim(dressing.frame(s,side*34.5),Vector2(5.0,14.0))
+	for stand: Array in STANDS:
+		var side: float = stand[3]
+		var length: float = stand[4]
+		var built := false
+		var s: float = LINE+stand[1]
+		while s<=LINE+stand[2]+0.1:
+			if stand_fits(dressing,s,side,length):
+				if named_grandstand(stand[0],s,side*30.0,length,5 if k%3!=1 else 6,STAND_RED if k%2==0 else STAND_GOLD,k%3==1,true):
+					built = true
+				for part in stand_parts(s,length):
+					dressing.claim(dressing.frame(part,side*34.5),Vector2(5.0,STAND_PART*0.5+0.5))
 				k += 1
-			s += 36.0
-	# Occasional stands down the long straights where open lots allow.
-	for i in [15]:
-		var to: float = bends[i+1].x-140.0 if i+1<bends.size() else length_m-400.0
-		var s: float = bends[i].y+120.0
-		while s<to:
-			for side: float in [-1.0,1.0]:
-				if stand_fits(dressing,s,side):
-					grandstand(s,side*30.0,27,5,STAND_RED if k%2==0 else STAND_GOLD,k%2==0,true)
-					dressing.claim(dressing.frame(s,side*34.5),Vector2(5.0,14.0))
-					k += 1
-					break
-			s += 550.0
+			s += length+STAND_GAP
+		if built: crowd_spots.append(road(LINE+(stand[1]+stand[2])*0.5,side*36.0)+Vector3.UP*3.0)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2024
+	build_decks(dressing,rng)
 	gather_boxes(self)
 	dressing = Dressing.new(self)
 	dressing.mark_taken()
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 2024
-	# Ticketed viewing at Koval and the Sphere, not on open service lots.
-	for i in [0,4,6,8]:
-		var from := bends[i].x-140.0
-		if i>0: from = maxf(bends[i-1].y+20.0,from)
-		if bends[i].x-from<=50.0: continue
-		for side: float in [-1.0,1.0]:
-			dressing.crowd_line(from,bends[i].x-10.0,side,rng,lot_open)
+	for item: Array in VIEWING:
+		dressing.crowd_line(LINE+item[0],LINE+item[1],item[2],rng,lot_open)
+
+# Whether a hospitality deck's cross section, from its front point near to its back point far,
+# has room: behind the wall, clear of the other roads, the resorts and the pits.
+func deck_fits(near: Vector3, far: Vector3) -> bool:
+	return clear_of_road(near,WALL+2.0) and clear_of_road(far,WALL+4.0) and not in_building(flat(near),2.0) \
+		and not in_building(flat(far),2.0) and not in_pits(near,4.0) and not in_pits(far,4.0)
+
+const DECK_PIECE := 10.0
+func build_decks(dressing: Dressing, fans: RandomNumberGenerator) -> void:
+	var glass := night_material(Color("#2c3440"),Color("#ffd9a0"))
+	var paint := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	for item: Array in DECKS:
+		var side: float = item[2]
+		var front: float = item[3]
+		var depth: float = item[4]
+		var height: float = item[5]
+		var count := maxi(1,ceili((item[1]-item[0])/DECK_PIECE))
+		var last := []
+		for i in count+1:
+			var s: float = LINE+lerpf(item[0],item[1],float(i)/count)
+			var near := road(s,side*front)
+			var far := road(s,side*(front+depth))
+			if not deck_fits(near,far):
+				last = []
+				continue
+			if not last.is_empty():
+				var n0: Vector3 = last[0]
+				var f0: Vector3 = last[1]
+				var along := Vector3(near.x-n0.x,0,near.z-n0.z)
+				# A right-handed frame: +X away from the road, +Z along it either way.
+				var ahead := along.normalized()
+				var out := Vector3.UP.cross(ahead).normalized()
+				if out.dot(f0-n0)<0.0:
+					ahead = -ahead
+					out = -out
+				var basis := Basis(out,Vector3.UP,ahead)
+				var foot := minf(minf(forest_floor(n0).y,forest_floor(f0).y),minf(forest_floor(near).y,forest_floor(far).y))
+				var centre := (n0+f0+near+far)*0.25
+				centre.y = foot
+				var length := along.length()+0.3
+				scenery.add_box(Vector3(depth,height+0.5,length),Transform3D(basis,centre+Vector3.UP*(height*0.5-0.25)),paint,shade,true,Color("#3a3f4a"))
+				# The glazed front, lit at night, and the terrace rail along the roof's road edge.
+				scenery.add_box(Vector3(0.12,height*0.45,length),Transform3D(basis,centre+out*(-depth*0.5-0.06)+Vector3.UP*height*0.55),glass,shade)
+				scenery.add_box(Vector3(0.08,1.0,length),Transform3D(basis,centre+out*(-depth*0.5+0.1)+Vector3.UP*(height+0.5)),paint,shade,false,Color("#d4a017"))
+				# Guests along the terrace's front.
+				for row: float in [1.0,2.3]:
+					var at := 0.4
+					while at<length-0.4:
+						if fans.randf()<0.6:
+							var origin := centre+out*(-depth*0.5+row)+ahead*(at-length*0.5)
+							origin.y = foot+height
+							var look := Basis(Vector3.UP,PI*0.5+fans.randf_range(-0.4,0.4))
+							scenery.add(dressing.person,Transform3D(basis*look.scaled(Vector3(1,fans.randf_range(0.9,1.08),1)),origin),dressing.people,
+								GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,Dressing.SHIRTS[fans.randi_range(0,Dressing.SHIRTS.size()-1)],0.0,420.0,true)
+						at += 1.1
+				# Keep trees and the dressing off the deck.
+				var outline := PackedVector2Array([flat(n0),flat(near),flat(far),flat(f0)])
+				var rect := Rect2(outline[0],Vector2.ZERO)
+				for point in outline: rect = rect.expand(point)
+				building_outlines.append(outline)
+				building_rects.append(rect)
+				taken_ground.append(rect)
+			last = [near,far]
 
 # Whether a stand with its front lane 30 m out at station s on a side has room and level ground.
-func stand_fits(dressing: Dressing, s: float, side: float) -> bool:
-	var place := dressing.frame(s,side*34.5)
-	return lot_open(place.origin) and dressing.allowed(s,side*34.5,place,Vector2(5.0,14.0)) and dressing.level_enough(s,side*30.0,12.0)
+func stand_fits(dressing: Dressing, s: float, side: float, length: float) -> bool:
+	for part in stand_parts(s,length):
+		var place := dressing.frame(part,side*34.5)
+		if not lot_open(place.origin) or not dressing.allowed(part,side*34.5,place,Vector2(5.0,STAND_PART*0.5+0.5)) \
+			or not dressing.level_enough(part,side*30.0,12.0): return false
+	return true
+
+# The stations of the middles of a stand's parts, for a stand length metres long centred on s.
+func stand_parts(s: float, length: float) -> Array[float]:
+	var count := maxi(1,ceili(length/STAND_PART-0.01))
+	var parts: Array[float] = []
+	for i in count: parts.append(s+(float(i)+0.5)*length/count-length*0.5)
+	return parts
 
 # Whether a piece of the dressing may stand at this ground point: clear of every resort.
 func lot_open(location: Vector3) -> bool:

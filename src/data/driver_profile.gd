@@ -8,7 +8,7 @@ const Tyres := preload("res://src/car/tyres.gd")
 const CarSetup := preload("res://src/car/car_setup.gd")
 const DEFAULTS := {"sensitivity":1.0,"dead_zone":0.12,"engine":0.8,"radio_volume":0.8,"radio_frequency":1,"effects":0.8,"detail":1,"fullscreen":false,"steering_aid":true,"traction_aid":true,"abs":true,"stability_aid":true,"rival_skill":1,"laps":3,"start_tyre":Tyres.SOFT,"qualifying":false,"vibration":true,"camera":0,"weather":0,"time_of_day":0,"racing_line":2,"camera_shake":true,"name_tags":true,"ghost":true,"music":0.4,"team":0,"grid_size":6,"fps_counter":false,"frame_limit":0,"aero_aid":true,"hybrid":false}
 const KEYS := {"gas":KEY_W,"brake":KEY_S,"left":KEY_A,"right":KEY_D,"restart":KEY_R,"recover":KEY_F,"camera":KEY_C,"pit":KEY_P,"radio":KEY_T,"ers_mode":KEY_M,"boost":KEY_SPACE,"override":KEY_E,"aero":KEY_Q}
-# Throttle and brake ignore this much of their travel above where they rest (race.gd pad_pedal).
+# Throttle and brake ignore this much of their travel above where they rest (pedals.gd).
 const PEDAL_DEAD_ZONE := 0.15
 # Axes are encoded above the controller button range, with direction in the low binary digit.
 const PADS := {"gas":111,"brake":109,"left":100,"right":101,"restart":JOY_BUTTON_X,"recover":JOY_BUTTON_Y,"camera":JOY_BUTTON_RIGHT_SHOULDER,"pit":JOY_BUTTON_LEFT_SHOULDER,"radio":JOY_BUTTON_RIGHT_STICK,"ers_mode":JOY_BUTTON_DPAD_RIGHT,"boost":JOY_BUTTON_A,"override":JOY_BUTTON_B,"aero":JOY_BUTTON_LEFT_STICK}
@@ -107,6 +107,9 @@ var _telemetry_laps := {}
 const TELEMETRY_LAP_ID := "_lap_id"
 const NO_LAP_TELEMETRY := "-"
 var school_best := {}
+# Per controller model (Godot's joypad id): where its throttle and brake triggers rest and reach
+# pressed fully, from the Calibrate pedals page: {"gas_rest", "gas_full", "brake_rest", "brake_full"}.
+var pedal_calibration := {}
 # Per circuit: the driver's car setup (car_setup.gd); a circuit not here uses its usual setup.
 var setups := {}
 # Where the profile is kept; tests that check saving point it at a file of their own.
@@ -214,6 +217,7 @@ func load_driver() -> void:
 	flush_io()
 	_failed_saves.clear()
 	_binding_cache.clear()
+	pedal_calibration.clear()
 	player_race_history.clear()
 	player_race_totals = empty_player_race_totals()
 	player_circuit_totals.clear()
@@ -226,6 +230,7 @@ func load_driver() -> void:
 		if cfg==null:
 			return
 	_load_player_races(cfg)
+	pedal_calibration = checked_calibration(cfg.get_value("calibration","pedals",{}))
 	for key in DEFAULTS:
 		var value: Variant = cfg.get_value("settings",key,DEFAULTS[key])
 		if typeof(value)!=typeof(DEFAULTS[key]) or (value is float and not is_finite(value)):
@@ -603,6 +608,23 @@ static func _set_snapshot_value(cfg: ConfigFile, section: String, key: String, v
 		value = value.duplicate()
 	cfg.set_value(section,key,value)
 
+# Saved pedal calibrations that make sense: each reading 0 to 1 and each full reading at least
+# MIN_PEDAL_TRAVEL past its rest. Others are dropped, and the trigger is then measured afresh.
+const MIN_PEDAL_TRAVEL := 0.3
+static func checked_calibration(value: Variant) -> Dictionary:
+	var kept := {}
+	if not value is Dictionary: return kept
+	for id: Variant in value:
+		var readings: Variant = value[id]
+		if not id is String or id=="" or not readings is Dictionary: continue
+		var good := true
+		for action in ["gas","brake"]:
+			var low: Variant = readings.get(action+"_rest")
+			var high: Variant = readings.get(action+"_full")
+			if not (low is float and high is float and low>=0.0 and high<=1.0 and high-low>=MIN_PEDAL_TRAVEL): good = false
+		if good: kept[id] = {"gas_rest":readings.gas_rest,"gas_full":readings.gas_full,"brake_rest":readings.brake_rest,"brake_full":readings.brake_full}
+	return kept
+
 func _build_driver_config() -> ConfigFile:
 	var cfg := ConfigFile.new()
 	for group in ["settings","keys","pads"]:
@@ -612,6 +634,7 @@ func _build_driver_config() -> ConfigFile:
 		for key in values:
 			_set_snapshot_value(cfg,group,key,values[key])
 	_set_snapshot_value(cfg,"settings","circuit",circuit)
+	_set_snapshot_value(cfg,"calibration","pedals",pedal_calibration)
 	_set_snapshot_value(cfg,"championship","history",championship_history)
 	_set_snapshot_value(cfg,"championship","running_details",running_details)
 	_set_snapshot_value(cfg,"championship","round",season_round)

@@ -262,7 +262,7 @@ Open **Settings** from Home or the pause menu and select a category. Changes sav
 | Category | Available settings |
 |---|---|
 | Driving aids | Steering, traction control, anti-lock brakes, stability, active aero assist and the racing line |
-| Controls | Steering response, stick dead zone, controller vibration and **Remap driving controls** |
+| Controls | Steering response, stick dead zone, controller vibration, **Remap driving controls** and **Calibrate pedals** (where each controller trigger rests and how far it presses, saved per controller) |
 | Audio | Engine volume, engineer voice, radio frequency, effects and menu music |
 | Graphics | Quality, fullscreen, frame limit and camera shake |
 | HUD | Frame counter, rival name tags and Time Trial ghost |

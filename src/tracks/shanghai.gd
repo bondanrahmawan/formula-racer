@@ -213,7 +213,7 @@ func tree_excluded(s: float,side: float) -> bool:
 
 func tree_allowed(location: Vector3) -> bool:
 	var at := flat(location)
-	return not in_water(at) and shore_distance(at)>3.0 and not in_building(at,4.0)
+	return not in_water(at) and shore_distance(at)>3.0 and not in_building(at,4.0) and not on_spectator_ground(at)
 
 func on_dry_ground(location: Vector3) -> bool:
 	return not in_water(flat(location))
@@ -223,7 +223,7 @@ func mast_allowed(base: Vector3) -> bool:
 
 func town_allowed(location: Vector3) -> bool:
 	var at := flat(location)
-	return not in_water(at) and shore_distance(at)>20.0 and not in_building(at,8.0)
+	return not in_water(at) and shore_distance(at)>20.0 and not in_building(at,8.0) and not on_spectator_ground(at)
 
 func build_scenery() -> void:
 	build_start_bridge("S H A N G H A I")
@@ -233,21 +233,13 @@ func build_scenery() -> void:
 	# Pit garages on the right of the start straight, in front of the pit building, and the seats
 	# of Grandstand A on the left, under its roof and between its bridges.
 	build_pit_garages(Color("#3c5f8c"))
-	stands(LINE-210,LINE+160,-1.0,22.0,24,Color("#d8dde3"),false)
+	stands(LINE-175,LINE+125,-1.0,22.0,24,Color("#d8dde3"),false)
 	crowd_spots.append(road(LINE-20,-30)+Vector3.UP*6.0)
 	build_grandstand_a()
 	taken_ground.append_array(building_rects)
-	# Stands where OpenStreetMap puts them: along the end of the start straight and round the
-	# outside of Turn 1, outside Turns 12 and 13, and on the outside of both legs of the Turn 14
-	# hairpin.
-	stands(LINE+200,LINE+370,-1.0,26.0,10,Color("#d8dde3"))
-	stands(bends[0].y,bends[1].y,-1.0,60.0,12,Color("#d8dde3"))
-	crowd_spots.append(road(LINE+330,-32)+Vector3.UP*3.0)
-	stands(LINE+3050,LINE+3290,-1.0,52.0,8,Color("#d8dde3"))
-	stands(LINE+4310,LINE+4600,-1.0,30.0,10,Color("#eef0f2"))
-	stands(LINE+4690,LINE+4940,-1.0,32.0,10,Color("#eef0f2"))
-	crowd_spots.append(road(LINE+4510,-36)+Vector3.UP*3.0)
-	build_big_screen(bends[13].x-40.0,outside_of(bends[13])*44.0)
+	build_mapped_stands()
+	# A big screen behind Grandstand H, facing the way into the hairpin.
+	build_big_screen(bends[13].x-40.0,outside_of(bends[13])*62.0)
 	build_landmarks()
 	# Race-weekend dressing goes on the ground near the road first, so the town keeps behind it.
 	build_dressing()
@@ -282,8 +274,8 @@ func build_landmarks() -> void:
 		scenery.add_box(Vector3(10.6,0.7,10.6),Transform3D(tb,tf+Vector3.UP*20.1),paint,shade,false,Color("#cc2929"))
 		scenery.add_box(Vector3(7.2,0.8,7.2),Transform3D(tb,tf+Vector3.UP*11.4),paint,flat,false,Color("#cc2929"))
 	# Lotus-style overhanging pavilion canopies across the central paddock islands (plan metres).
-	for pad: Vector2 in [Vector2(105,-161),Vector2(105,-123),Vector2(146,-178),Vector2(146,-121),
-			Vector2(143,-247),Vector2(166,-221),Vector2(168,-147),Vector2(154,-90)]:
+	for pad: Vector2 in [Vector2(105,29),Vector2(105,67),Vector2(146,12),Vector2(146,69),
+			Vector2(143,-57),Vector2(166,-31),Vector2(168,43),Vector2(154,100)]:
 		var wp := Vector3(pad.x*plan_scale,0.0,pad.y*plan_scale)
 		var pf := forest_floor(wp)
 		if in_water(flat(pf)): continue
@@ -316,25 +308,18 @@ func build_landmarks() -> void:
 		for face: float in [-1.34,1.34]:
 			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat,false,stripe_c)
 
-# Race-weekend dressing (dressing.gd), not from the map: stands outside the Turn 6 and Turn 11
-# braking zones, walls with boards down the straights, crowds on the way into the heavy braking
-# corners, and villages of tents, low buildings and parked cars on the open lawns inside and
-# round the lap. All of it keeps off the water, the lake shores and the mapped buildings.
+# Race-weekend dressing (dressing.gd): walls with boards down the straights, and fans on the four
+# lawns the organiser sells as general admission. Spectators stand nowhere else: outside the
+# grandstands and these lawns the ground round the road is run-off, lake, car park or paddock.
+# All of it keeps off the water, the lake shores and the mapped buildings.
 const Dressing := preload("res://src/tracks/dressing.gd")
-const STAND_BLUE := Color("#3c5f8c")
+# Lawn C, on the short straight from Turn 5 to Turn 6, is the one OpenStreetMap does not map. The
+# seating guides put it along that straight with a view of Turns 3 to 8, which lie on its right,
+# so it is placed there: [from, to] in metres from the start line, beside the right of the road.
+# Its place is an estimate.
+const LAWN_C := Vector2(1200.0,1340.0)
+var crowd_ground: Array = []
 func build_dressing() -> void:
-	for i: int in [5,10]:
-		var bend: Vector2 = bends[i]
-		var side := outside_of(bend)
-		var s := bend.x-70.0
-		var k := 0
-		while s<bend.y+10.0:
-			var spot := flat(road(s,side*38.0))
-			if not (in_building(spot,8.0) or in_water(spot) or shore_distance(spot)<10.0 or in_landmark_zone(s,side)):
-				grandstand(s,side*30.0,27,7 if k%3==1 else 5,STAND_BLUE if k%2==0 else Color("#d8dde3"),k%3==1,true)
-			s += 33.0
-			k += 1
-		crowd_spots.append(verge_floor((bend.x+bend.y)*0.5,side*34.0)+Vector3.UP*3.0)
 	gather_boxes(self)
 	var dressing := Dressing.new(self)
 	dressing.mark_taken()
@@ -343,14 +328,166 @@ func build_dressing() -> void:
 	# The kilometre-long back straight has walls on both sides.
 	for straight: Array in dressing.wall_straights():
 		if straight[1]-straight[0]>600.0: dressing.wall_run(straight[0],straight[1],-straight[2])
-	# Crowds along both sides on the way into each heavy braking corner.
-	for i: int in BRAKING:
-		var from := bends[i].x-160.0
-		if i>0: from = maxf(bends[i-1].y+20.0,from)
-		for side: float in [-1.0,1.0]:
-			if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,side,rng,tree_allowed)
-	# Keep the Jiangnan parkland infield and lake shores open around the mapped OSM buildings
-	# and lotus paddock pavilions rather than filling lawns with generic lots/villages.
+	for lawn: Array in Map.LAWNS:
+		var outline := world_outline(lawn[1])
+		spectator_outlines.append(outline)
+		lawn_crowd(dressing,outline,rng)
+	var slope := dressing.hillside_crowd(LINE+LAWN_C.x,LINE+LAWN_C.y,1.0,rng,crowd_open)
+	if not slope.is_empty(): crowd_ground.append(slope)
+
+# Fans standing over a mapped lawn, in LAWN_CELL squares each facing the nearest part of the lap,
+# with a chance LAWN_FILL of a fan on each LAWN_SPACING square of open ground. Lawn J wraps round
+# the hairpin far from the road, where fans set out along the road would land in the lake behind it.
+const LAWN_CELL := 8.0
+const LAWN_SPACING := 1.8
+const LAWN_FILL := 0.45
+func lawn_crowd(dressing: Dressing, outline: PackedVector2Array, rng: RandomNumberGenerator) -> void:
+	var bounds := Rect2(outline[0],Vector2.ZERO)
+	for point in outline: bounds = bounds.expand(point)
+	var fans := 0
+	for row in range(ceili(bounds.size.y/LAWN_CELL)):
+		for column in range(ceili(bounds.size.x/LAWN_CELL)):
+			var cell := Rect2(bounds.position+Vector2(column,row)*LAWN_CELL,Vector2.ONE*LAWN_CELL)
+			var middle := cell.get_center()
+			if not [middle,cell.position,cell.end,Vector2(cell.position.x,cell.end.y),Vector2(cell.end.x,cell.position.y)].any(
+					func(corner: Vector2) -> bool: return Geometry2D.is_point_in_polygon(corner,outline)): continue
+			var outward := middle-flat(road(station_near(middle).x))
+			if outward.length()<BARRIER+3.0: continue
+			outward = outward.normalized()
+			var facing := Basis(Vector3(outward.x,0,outward.y),Vector3.UP,Vector3(outward.x,0,outward.y).cross(Vector3.UP))
+			var used := false
+			var steps := roundi(LAWN_CELL/LAWN_SPACING)
+			for k in range(steps*steps):
+				if rng.randf()>LAWN_FILL: continue
+				var at := cell.position+(Vector2(k%steps,floori(float(k)/steps))+Vector2(rng.randf_range(0.15,0.85),rng.randf_range(0.15,0.85)))*LAWN_SPACING
+				var floor := forest_floor(Vector3(at.x,0,at.y))
+				if not Geometry2D.is_point_in_polygon(at,outline) or not crowd_open(floor): continue
+				if not dressing.room_for(floor,Vector2(0.4,0.4),facing): continue
+				var look := Basis(Vector3.UP,PI*0.5+rng.randf_range(-0.5,0.5))
+				scenery.add(dressing.person,Transform3D(facing*look.scaled(Vector3(1,rng.randf_range(0.9,1.1),1)),floor),dressing.people,
+					GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,Dressing.SHIRTS[rng.randi_range(0,Dressing.SHIRTS.size()-1)],0.0,-1.0,true)
+				used = true
+				fans += 1
+			if used:
+				dressing.mark(cell)
+				taken_ground.append(cell)
+	if fans>0: crowd_spots.append(forest_floor(Vector3(bounds.get_center().x,0,bounds.get_center().y))+Vector3.UP*2.0)
+
+# Whether fans may stand at a ground point: off the water, its shore, the buildings and the stands.
+func crowd_open(location: Vector3) -> bool:
+	var at := flat(location)
+	return not in_water(at) and shore_distance(at)>2.0 and not in_building(at,4.0)
+
+# trackside.gd puts standing spectators at braking corners. The official seating map sells no
+# ground at the barriers outside the grandstands and the four lawns (build_dressing()).
+func spectators_allowed(_bend: Vector2, _side: float) -> bool:
+	return false
+
+func world_outline(flat_points: Array) -> PackedVector2Array:
+	var outline := PackedVector2Array()
+	for k in range(0,flat_points.size(),2): outline.append(Vector2(flat_points[k],flat_points[k+1])*plan_scale)
+	return outline
+
+# Where an outline lies beside the lap: Vector4(first station, last station, side, the farthest
+# metres from the centreline), the stations counted from the corner nearest the first point, since
+# an outline may lie across the start of the lap.
+func outline_span(outline: PackedVector2Array) -> Vector4:
+	var first := station_near(outline[0])
+	var span := Vector4(first.x,first.x,0.0,0.0)
+	for point in outline:
+		var at := station_near(point)
+		var s := first.x+wrapf(at.x-first.x,-length_m*0.5,length_m*0.5)
+		span.x = minf(span.x,s)
+		span.y = maxf(span.y,s)
+		span.z += signf(at.y)
+		span.w = maxf(span.w,absf(at.y))
+	span.z = signf(span.z)
+	return span
+
+# The station nearest a ground point and the point's lane there, as Stands.station_of() gives
+# them, looking only at the centreline within NEAR_REACH metres: searching the whole lap for every
+# point slows the circuit's loading.
+const NEAR_REACH := 200.0
+var station_buckets := {}
+func station_near(at: Vector2) -> Vector2:
+	if station_buckets.is_empty():
+		for i in range(centres.size()-1):
+			var key := Vector2i(floori(centres[i].x/ROAD_BUCKET),floori(centres[i].z/ROAD_BUCKET))
+			if not station_buckets.has(key): station_buckets[key] = []
+			station_buckets[key].append(i)
+	var best := INF
+	var found := Vector2.ZERO
+	var reach := ceili(NEAR_REACH/ROAD_BUCKET)
+	var home := Vector2i((at/ROAD_BUCKET).floor())
+	for z in range(home.y-reach,home.y+reach+1):
+		for x in range(home.x-reach,home.x+reach+1):
+			for i: int in station_buckets.get(Vector2i(x,z),[]):
+				var a := Vector2(centres[i].x,centres[i].z)
+				var along := Vector2(centres[i+1].x,centres[i+1].z)-a
+				var share := clampf((at-a).dot(along)/along.length_squared(),0.0,1.0)
+				var offset := at-a-along*share
+				if offset.length_squared()>=best: continue
+				best = offset.length_squared()
+				found = Vector2((i+share)*STEP,offset.length()*signf(along.cross(offset)))
+	return found if best<INF else Stands.station_of(self,at)
+
+# The grandstands OpenStreetMap maps (Map.STANDS), each on its own outline: sections of seats
+# about STAND_SECTION metres long down the road beside it, each as near and as deep as the outline
+# is straight out from the road at its middle, never nearer the centreline than LEAST_LANE.
+const Stands := preload("res://src/tracks/imola_stands.gd")
+const STAND_SECTION := 30.0
+const ROW := 1.45
+const LEAST_LANE := 20.0
+const MOST_ROWS := 24
+# Grandstand B stands beyond the Turn 1 run-off, so the outlines are looked for this far out.
+const STAND_REACH := 160.0
+# The ground of every mapped stand and lawn, kept clear of trees and town.
+var spectator_outlines: Array[PackedVector2Array] = []
+func build_mapped_stands() -> void:
+	var heard := {}
+	for stand: Array in Map.STANDS:
+		var outline := world_outline(stand[2])
+		spectator_outlines.append(outline)
+		var name: String = stand[0]
+		var span := outline_span(outline)
+		var count := maxi(1,roundi((span.y-span.x)/STAND_SECTION))
+		var length := (span.y-span.x)/count
+		for k in range(count):
+			var s := span.x+(k+0.5)*length
+			var reach := crossing(outline,s,span.z)
+			if reach.is_empty(): continue
+			var front := maxf(reach[0],LEAST_LANE)
+			var rows := clampi(floori((reach[1]-front)/ROW),3,MOST_ROWS)
+			grandstand(s,span.z*front,length-0.6,rows,Color("#eef0f2") if name in ["H","K"] else Color("#d8dde3"),stand[1])
+		# One crowd sound for each stand, from the middle of its first part.
+		if not heard.has(name): heard[name] = Stands.middle(outline)
+	for at: Vector2 in heard.values():
+		crowd_spots.append(Vector3(at.x,road(LINE).y+3.0,at.y))
+
+# The nearest stretch of an outline straight out from station s, as [near, far] metres from the
+# centreline, or [] where it is not beside that station or another part of the lap is nearer.
+func crossing(outline: PackedVector2Array, s: float, side: float) -> Array:
+	var origin := flat(road(s))
+	var found := []
+	for part in Geometry2D.intersect_polyline_with_polygon(PackedVector2Array([origin,flat(road(s,side*STAND_REACH))]),outline):
+		var a := origin.distance_to(part[0])
+		var b := origin.distance_to(part[-1])
+		if found.is_empty() or minf(a,b)<found[0]: found = [minf(a,b),maxf(a,b)]
+	if found.is_empty() or absf(station_near(flat(road(s,side*found[0]))).y)<found[0]-1.0: return []
+	return found
+
+func on_spectator_ground(at: Vector2) -> bool:
+	if Dressing.in_crowd(crowd_ground,at): return true
+	if spectator_boxes.size()!=spectator_outlines.size():
+		spectator_boxes.clear()
+		for outline in spectator_outlines:
+			var box := Rect2(outline[0],Vector2.ZERO)
+			for point in outline: box = box.expand(point)
+			spectator_boxes.append(box)
+	for k in range(spectator_outlines.size()):
+		if spectator_boxes[k].has_point(at) and Geometry2D.is_point_in_polygon(at,spectator_outlines[k]): return true
+	return false
+var spectator_boxes: Array[Rect2] = []
 
 # Covered grandstands every 30 m from station from to station to, on a side (-1 left, 1 right),
 # lane metres from the centreline, where the road, the pits, the buildings and the water leave
