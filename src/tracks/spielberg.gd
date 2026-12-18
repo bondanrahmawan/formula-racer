@@ -172,6 +172,8 @@ func tree_allowed(location: Vector3) -> bool:
 # each, read once. They keep the meadows inside the lap and the bank between Turns 3 and 4 open.
 const Forest := preload("res://src/tracks/spielberg_forest.gd")
 var forest := PackedStringArray()
+# The map's width in squares: its longest row, as open ground at a row's end is left out.
+var forest_width := 0
 func forest_at(at: Vector2) -> String:
 	if forest.is_empty(): read_forest()
 	var cell := ((at-Forest.ORIGIN)/Forest.CELL).floor()
@@ -189,6 +191,7 @@ func read_forest() -> void:
 			line += c.repeat(count)
 			count = 0
 		forest.append(line)
+		forest_width = maxi(forest_width,line.length())
 
 # How likely a tree and a bush are at a ground point (woodland.gd): dense spruce in the mapped
 # woods, bushes and a few trees in the scrub, and a lone tree now and then in the meadows.
@@ -346,6 +349,41 @@ func build_dressing() -> void:
 	# The long climb to Turn 3 and the run down to Turn 4 have walls on both sides.
 	for straight: Array in dressing.wall_straights():
 		if straight[1]-straight[0]>600.0: dressing.wall_run(straight[0],straight[1],-straight[2])
+
+# The hills round the circuit out to about 4 km, from the survey in spielberg_relief.gd
+# (hill_track.gd build_skirt()), read once.
+const Relief := preload("res://src/tracks/spielberg_relief.gd")
+var survey := PackedFloat64Array()
+var survey_columns := 0
+var survey_rows := 0
+func relief_at(at: Vector2) -> float:
+	if survey.is_empty(): read_relief()
+	var cell := (at/plan_scale-Relief.ORIGIN)/Relief.CELL
+	if cell.x<0.0 or cell.y<0.0 or cell.x>=survey_columns-1 or cell.y>=survey_rows-1: return NAN
+	var x := floori(cell.x)
+	var z := floori(cell.y)
+	var share := cell-Vector2(x,z)
+	var k := z*survey_columns+x
+	var near_row := lerpf(survey[k],survey[k+1],share.x)
+	var far_row := lerpf(survey[k+survey_columns],survey[k+survey_columns+1],share.x)
+	return lerpf(near_row,far_row,share.y)
+
+# Within the mapped woods the distant land takes their outline; past them, its steep slopes.
+func relief_forest(at: Vector2, slope: float) -> float:
+	if forest.is_empty(): read_forest()
+	var cell := ((at-Forest.ORIGIN)/Forest.CELL).floor()
+	if cell.x<0 or cell.y<0 or cell.y>=Forest.ROWS.size() or cell.x>=forest_width: return super(at,slope)
+	match forest_at(at):
+		"f", "t": return 1.0
+		"s": return 0.5
+	return 0.0
+
+func read_relief() -> void:
+	for row: String in Relief.ROWS:
+		var heights := row.split_floats(",")
+		survey_columns = heights.size()
+		survey.append_array(heights)
+	survey_rows = Relief.ROWS.size()
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:

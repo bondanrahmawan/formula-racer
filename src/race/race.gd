@@ -1035,7 +1035,7 @@ func _load_circuit_from_picker(id: String) -> void:
 func apply_options() -> void:
 	profile.bind_controls()
 	var detail := int(profile.options.detail)
-	get_viewport().scaling_3d_scale = 1.0 if detail>=1 else 0.72
+	get_viewport().scaling_3d_scale = ULTRA_SCALE if detail>=ULTRA else (1.0 if detail>=1 else 0.72)
 	get_viewport().msaa_3d = Viewport.MSAA_4X if detail>=ULTRA else (Viewport.MSAA_2X if detail>=2 else Viewport.MSAA_DISABLED)
 	apply_grade()
 	apply_ultra(detail>=ULTRA)
@@ -1068,9 +1068,12 @@ func apply_options() -> void:
 
 # Ultra graphics, for faster graphics cards: the detailed car model, sun shadows in four bands
 # out to ULTRA_SHADOW metres on a larger shadow map, and detailed trees farther out (track.gd
-# set_far_trees()). Its anti-aliasing is set with the other levels'. Contact shading (SSAO) was
-# tried and left out: it changed 2-3% of the picture for about 1.1 ms a frame on a GTX 1050 Ti.
+# set_far_trees()). Its anti-aliasing is set with the other levels': 4x MSAA, and the 3D scene drawn
+# at ULTRA_SCALE times the screen's resolution, which also smooths the shimmer inside materials
+# that MSAA leaves (about 1.3 ms a frame at 1080p on a GTX 1050 Ti, Dec 2026). Contact shading
+# (SSAO) was tried and left out: it changed 2-3% of the picture for about 1.1 ms a frame there.
 const ULTRA := 3
+const ULTRA_SCALE := 1.25
 const ULTRA_SHADOW := 350.0
 const ULTRA_SHADOW_MAP := 8192
 const SHADOW_MAP := 4096

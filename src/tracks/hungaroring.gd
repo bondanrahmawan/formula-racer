@@ -377,9 +377,91 @@ func build_dressing() -> void:
 		var to := minf(s+160.0,ADMISSION_LAPS.y)
 		dressing.hillside_crowd(LINE+s,LINE+to,-1.0,rng,fans_allowed,ADMISSION_REACH-BARRIER,1)
 		s = to
+	build_fan_amenities(dressing,rng)
 	# The long straights have walls on both sides.
 	for straight: Array in dressing.wall_straights():
 		if straight[1]-straight[0]>600.0: dressing.wall_run(straight[0],straight[1],-straight[2])
+
+# Race-weekend screens and food, placed by eye: neither OpenStreetMap nor the ticket map shows them.
+# A big screen stands in the infield across from the Chicane stands, the hillside and the Fan stand,
+# at each of SCREENS (lap distances from the line), at the nearest of SCREEN_LANES metres right of the
+# centreline that is clear of the road and the woods, facing the spectators. A food tent between two
+# kiosks stands every KIOSK_STEP metres behind the hillside crowd, at the nearest of KIOSK_LANES that
+# has room, and two rows of kiosks fill the plaza behind the main stand (PLAZA, in plan metres).
+# Trees keep AMENITY_CLEAR metres from each (tree_allowed()).
+const SCREENS := [2260.0,2700.0,3060.0,3290.0]
+const SCREEN_LANES := [34.0,42.0,50.0,60.0,72.0]
+const KIOSK_STEP := 70.0
+const KIOSK_LANES := [-118.0,-126.0,-136.0,-148.0]
+const PLAZA := Rect2(-92,-215,44,240)
+const AMENITY_CLEAR := 10.0
+const CANOPIES := [Color("#c8423a"),Color("#f2c230"),Color("#2f5f8a"),Color("#3f7d52"),Color("#e07b39"),Color("#f2efe6")]
+var amenity_spots := PackedVector2Array()
+var screen_count := 0
+var kiosk_count := 0
+func build_fan_amenities(dressing: Dressing, rng: RandomNumberGenerator) -> void:
+	for at_s: float in SCREENS:
+		var s := LINE+at_s
+		var right := (road(s,1.0)-road(s,0.0)).normalized()
+		for lane: float in SCREEN_LANES:
+			var foot := forest_floor(road(s,lane))
+			var spot := Vector2(foot.x,foot.z)
+			if not clear_of_road(foot,lane-6.0) or forest_at(spot)=="f" or in_building(spot,8.0): continue
+			# The screen's face is on its -X side: turn +X away from the spectators on the left.
+			var place := Transform3D(Basis(Vector3.UP,atan2(-right.z,right.x)),foot)
+			if not dressing.room_for(foot,Vector2(2.0,8.0),place.basis): continue
+			dressing.claim(place,Vector2(2.0,8.0))
+			fan_screen(dressing,place)
+			amenity_spots.append(spot)
+			screen_count += 1
+			break
+	var s := LINE+ADMISSION_LAPS.x+30.0
+	while s<LINE+ADMISSION_LAPS.y-30.0:
+		var along := direction(s)
+		for lane: float in KIOSK_LANES:
+			var foot := forest_floor(road(s,lane))
+			var at := Vector2(foot.x,foot.z)
+			var place := Transform3D(Basis(Vector3.UP,atan2(-along.x,-along.z)),foot)
+			if not on_admission(at) or forest_at(at)=="f" or not dressing.room_for(foot,Vector2(3.5,10.5),place.basis): continue
+			dressing.claim(place,Vector2(3.5,10.5))
+			dressing.build_tent(place,CANOPIES[rng.randi_range(0,CANOPIES.size()-1)])
+			for z: float in [-7.4,7.4]:
+				kiosk(dressing,place,Vector3(0,0,z),CANOPIES[rng.randi_range(0,CANOPIES.size()-1)])
+			amenity_spots.append(at)
+			break
+		s += KIOSK_STEP
+	var straight := direction(LINE)
+	var plaza_basis := Basis(Vector3.UP,atan2(-straight.x,-straight.z))
+	var z := PLAZA.position.y+6.0
+	while z<PLAZA.end.y-6.0:
+		for x: float in [PLAZA.position.x+8.0,PLAZA.end.x-8.0]:
+			var foot := forest_floor(Vector3(x,0,z)*plan_scale)
+			if in_building(Vector2(foot.x,foot.z),3.0) or not dressing.room_for(foot,Vector2(2.0,2.0),plaza_basis): continue
+			kiosk(dressing,Transform3D(plaza_basis,foot),Vector3.ZERO,CANOPIES[rng.randi_range(0,CANOPIES.size()-1)])
+			amenity_spots.append(Vector2(foot.x,foot.z))
+		z += 9.0
+
+# A pop-up food kiosk under a coloured canopy, at a point in place's frame (as Mexico City's).
+func kiosk(dressing: Dressing, place: Transform3D, at: Vector3, canopy: Color) -> void:
+	var spot := Transform3D(place.basis,forest_floor(place*at))
+	dressing.put(spot,Vector3(0,1.1,0),Vector3(3.0,2.2,3.0),Color("#efece3"),true,true)
+	dressing.put(spot,Vector3(0,2.45,0),Vector3(3.5,0.3,3.5),canopy,false,true)
+	dressing.claim(spot,Vector2(1.8,1.8))
+	kiosk_count += 1
+
+# A big video screen on two legs, its face on the -X side, lit at night (as Mexico City's).
+func fan_screen(dressing: Dressing, place: Transform3D) -> void:
+	for z: float in [-4.5,4.5]:
+		dressing.put(place,Vector3(0,3.0,z),Vector3(0.6,6.0,0.6),Color("#4b5259"),true,true)
+	dressing.put(place,Vector3(0,8.4,0),Vector3(0.8,8.4,14.0),Color("#2b3036"),false,true)
+	dressing.put(place,Vector3(-0.42,4.75,0),Vector3(0.05,0.8,12.6),STAND_RED,false,true)
+	scenery.add_box(Vector3(0.2,7.0,12.6),place*Transform3D(Basis.IDENTITY,Vector3(-0.45,8.6,0)),
+		night_material(Color("#1d3550"),Color("#3d79b0")),GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,Color.WHITE,true,dressing.cell)
+
+func near_amenity(at: Vector2) -> bool:
+	for spot in amenity_spots:
+		if spot.distance_squared_to(at)<AMENITY_CLEAR*AMENITY_CLEAR: return true
+	return false
 
 func on_admission(at: Vector2) -> bool:
 	return Geometry2D.is_point_in_polygon(at,admission)
@@ -395,7 +477,7 @@ func tree_allowed(location: Vector3) -> bool:
 	# Open grass between the straight and Turn 2, and the plaza behind the main stand.
 	if Rect2(38,-470,59,325).has_point(at/plan_scale): return false
 	if Rect2(-100,-235,60,280).has_point(at/plan_scale): return false
-	if in_building(at,4.0) or on_field(location): return false
+	if in_building(at,4.0) or on_field(location) or near_amenity(at): return false
 	return not on_admission(at) or forest_at(at)=="f"
 
 func on_field(location: Vector3) -> bool:

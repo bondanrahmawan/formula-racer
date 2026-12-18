@@ -247,7 +247,7 @@ func begin() -> void:
 	race.profile.options.detail = 2
 	race.apply_options()
 	check(race.sun.shadow_enabled and race.env.glow_enabled and race.env.tonemap_mode==Environment.TONE_MAPPER_FILMIC and race.get_viewport().msaa_3d==Viewport.MSAA_2X,"High graphics adds MSAA, filmic tone mapping and glow")
-	check(not race.cars[0].Body.detailed and race.sun.directional_shadow_max_distance==140.0,"High graphics keeps Ultra's extras off")
+	check(not race.cars[0].Body.detailed and race.sun.directional_shadow_max_distance==140.0 and race.get_viewport().scaling_3d_scale==1.0,"High graphics keeps Ultra's extras off")
 	race.profile.options.detail = 3
 	race.apply_options()
 	var far_trees := false
@@ -255,6 +255,7 @@ func begin() -> void:
 		if item.material_override==race.track.tree_material and item.visibility_range_end==race.track.FAR_TREES: far_trees = true
 	check(race.get_viewport().msaa_3d==Viewport.MSAA_4X and race.env.glow_enabled and race.sun.shadow_enabled \
 		and race.sun.directional_shadow_max_distance==race.ULTRA_SHADOW and race.sun.directional_shadow_mode==DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS,"Ultra graphics adds 4x MSAA and far shadows")
+	check(race.get_viewport().scaling_3d_scale==race.ULTRA_SCALE,"Ultra graphics draws the 3D scene above the screen's resolution")
 	check(race.cars[0].shell.mesh==race.cars[0].Body.get_detailed_mesh(race.cars[0].team) and race.cars[0].tyre_mesh.radial_segments==20,"Ultra graphics draws the detailed car")
 	check(far_trees or race.track.scenery.drawn.all(func(item): return item.material_override!=race.track.tree_material),"Ultra graphics draws detailed trees farther out")
 	race.profile.options.detail = 0

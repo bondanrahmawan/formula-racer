@@ -267,6 +267,30 @@ const SKIRT_RINGS := [0.0,70.0,220.0,520.0,1100.0,2000.0,3200.0]
 # lowest part of the road.
 const SKIRT_RELIEF := 34.0
 const SEA_BELOW_ROAD := 1.2
+# A circuit with surveyed land round it (relief_at()) gets real hills instead: rings closer
+# together, to keep their shape, out to the last of RELIEF_RINGS; the land eases from the grid's
+# rim to the survey over RELIEF_BLEND metres, and its wooded slopes take FOREST_TINT.
+const RELIEF_RINGS := [0.0,40.0,100.0,180.0,280.0,400.0,540.0,700.0,880.0,1080.0,1300.0,1550.0,1850.0,2200.0,2600.0,3000.0,3400.0]
+const RELIEF_BLEND := 300.0
+const FOREST_TINT := Color("#34503e")
+
+# Surveyed land beyond the hillside grid: the game height at a ground point (x, z), or NAN where
+# the circuit has no survey; the skirt then makes up low hills there.
+func relief_at(_at: Vector2) -> float:
+	return NAN
+
+# How wooded surveyed land is at a ground point, from 0 to 1, given its slope in metres per metre:
+# by default the steep sides of the hills are wooded and the flatter ground is open.
+func relief_forest(_at: Vector2, slope: float) -> float:
+	return smoothstep(0.1,0.22,slope)
+
+# The slope of the surveyed land at a ground point, in metres per metre, or 0 at the survey's edge.
+func relief_slope(at: Vector2) -> float:
+	const STEP_M := 40.0
+	var east := relief_at(at+Vector2(STEP_M,0))-relief_at(at-Vector2(STEP_M,0))
+	var south := relief_at(at+Vector2(0,STEP_M))-relief_at(at-Vector2(0,STEP_M))
+	var slope := Vector2(east,south).length()/(2.0*STEP_M)
+	return 0.0 if is_nan(slope) else slope
 
 func build_skirt() -> void:
 	var rim: Array[Vector2i] = []
@@ -283,6 +307,8 @@ func build_skirt() -> void:
 	relief.frequency = 0.0016
 	relief.fractal_octaves = 2
 	var far_land := grass_color.lerp(land_tint,0.7)
+	var surveyed := not is_nan(relief_at(middle))
+	var rings: Array = RELIEF_RINGS if surveyed else SKIRT_RINGS
 	# Each rim point's ring of points out to the horizon, and their colours.
 	var points: Array[PackedVector3Array] = []
 	var colours: Array[PackedColorArray] = []
@@ -295,8 +321,15 @@ func build_skirt() -> void:
 		var fall := maxf(220.0,(start.y-sea_level)*4.0)
 		var ring := PackedVector3Array()
 		var tints := PackedColorArray()
-		for d: float in SKIRT_RINGS:
+		for d: float in rings:
 			var at := Vector2(start.x,start.z)+out*d
+			var surveyed_height := relief_at(at) if surveyed else NAN
+			if not is_nan(surveyed_height):
+				var ease := smoothstep(0.0,RELIEF_BLEND,d)
+				ring.append(Vector3(at.x,lerpf(start.y,surveyed_height,ease),at.y))
+				var open_land := grass_color.lerp(far_land,smoothstep(0.0,1500.0,d))
+				tints.append(open_land.lerp(FOREST_TINT,relief_forest(at,relief_slope(at))*ease))
+				continue
 			var hill := (0.35+0.65*relief.get_noise_2d(at.x,at.y))*minf(d*0.014,SKIRT_RELIEF)
 			var shore := sea*smoothstep(0.0,fall,d)
 			ring.append(Vector3(at.x,lerpf(start.y+hill,sea_level,shore),at.y))
@@ -319,7 +352,7 @@ func build_skirt() -> void:
 		skirt.set_material(mat)
 		for k in range(start_k,end_k):
 			var j := (k+1)%n
-			for r in range(SKIRT_RINGS.size()-1):
+			for r in range(rings.size()-1):
 				var corners := [points[k][r],points[j][r],points[k][r+1],points[j][r+1]]
 				var tints := [colours[k][r],colours[j][r],colours[k][r+1],colours[j][r+1]]
 				var normal: Vector3 = (corners[2]-corners[0]).cross(corners[1]-corners[0]).normalized()
