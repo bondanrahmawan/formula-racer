@@ -67,6 +67,8 @@ var pedals := Pedals.new()
 var camera_direction := Vector3.FORWARD
 var frozen_result := 0
 var effects := Effects.new()
+# Compiles what the race will draw before the start (shader_warmup.gd).
+var warmup := preload("res://src/race/shader_warmup.gd").new()
 var sun := DirectionalLight3D.new()
 # Controller vibration in use: weak (high-frequency) and strong (low-frequency) motor, 0 to 1.
 var rumble := Vector2.ZERO
@@ -480,6 +482,7 @@ func _ready() -> void:
 	sun.shadow_bias = 0.06
 	add_child(sun)
 	add_child(effects)
+	add_child(warmup)
 	add_child(guide)
 	add_child(ghost)
 	add_child(replay)
@@ -1664,6 +1667,7 @@ func reset_grid() -> void:
 	update_camera(1.0,true)
 	refresh_hud()
 	if has_player_radio(): radio.grid_plan()
+	if session_active: warmup.run(self)
 
 # The session's clock for car states: elapsed once the lights are out, and before that negative,
 # counting up through the grid shot and the lights, so that the clocks of two computers can be
@@ -3781,7 +3785,10 @@ func _classified_before(a: int,b: int) -> bool:
 func _physics_process(dt: float) -> void:
 	if not session_active: return
 	var counting := countdown>0
-	if grid_intro>0 and countdown==countdown_total:
+	# The grid shot and the lights wait for the shader warm-up; an online race keeps its shared clock.
+	if counting and warmup.busy and not online.shared_race():
+		pass
+	elif grid_intro>0 and countdown==countdown_total:
 		grid_intro = maxf(grid_intro-dt,0.0)
 	else:
 		grid_intro = 0.0
@@ -4249,7 +4256,8 @@ func _process(dt: float) -> void:
 	pedals.watch(dt,session_active and countdown<=0 and not cars.is_empty() and cars[0].speed>15.0)
 	if session_active:
 		if finished and radio.visible: radio.dismiss()
-		update_camera(dt,false)
+		# The shader warm-up moves the camera round the lap behind the loading screen.
+		if not warmup.busy: update_camera(dt,false)
 		update_tags()
 		refresh_hud()
 	if is_instance_valid(track): track.update_lights(camera.global_position)
