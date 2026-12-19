@@ -318,7 +318,7 @@ func poll_host(dt: float) -> void:
 			continue
 		var ws := WebSocketPeer.new()
 		if ws.accept_stream(tcp)!=OK: continue
-		peers.append({"socket":ws,"id":next_id,"name":"","seat":-1,"greeted":false,"since":clock,"open":false,"trip":-1.0,"timed":"","watching":false})
+		peers.append({"socket":ws,"id":next_id,"name":"","spoken":"","seat":-1,"greeted":false,"since":clock,"open":false,"trip":-1.0,"timed":"","watching":false})
 		next_id += 1
 	for peer in peers.duplicate():
 		var ws: WebSocketPeer = peer.socket
@@ -406,6 +406,7 @@ func host_text(peer: Dictionary, text: String) -> void:
 				peer.socket.close(1000,"Another version")
 				return
 			peer.name = unique_name(Profile.clean_name(str(message.get("name",""))),peer.id)
+			peer.spoken = Profile.clean_name(str(message.get("spoken","")),Profile.SPOKEN_LENGTH)
 			peer.greeted = true
 			send_text(peer.socket,{"type":"welcome","host":host_label(),"you":peer.name})
 			send_lobby(peer)
@@ -501,8 +502,9 @@ func before_grid() -> void:
 				if taken.has(i): race.hand_to_remote(i)
 				else: race.hand_to_ai(i)
 			race.shown_names.clear()
+			race.spoken_names.clear()
 			for peer in greeted():
-				if peer.seat>0: race.set_shown_name(peer.seat,peer.name)
+				if peer.seat>0: race.set_shown_name(peer.seat,peer.name,peer.spoken)
 			for i in range(1,n):
 				if not taken.has(i): race.set_shown_name(i,"")
 		Role.GUEST:
@@ -525,13 +527,17 @@ func after_grid() -> void:
 
 func race_setup(peer: Dictionary) -> Dictionary:
 	var names := {"0":host_label()}
+	var spoken := {}
+	if race.profile.driver_name!="" and race.profile.spoken_name!="": spoken["0"] = race.profile.spoken_name
 	for other in greeted():
-		if other.seat>0 and other!=peer: names[str(other.seat)] = other.name
+		if other.seat>0 and other!=peer:
+			names[str(other.seat)] = other.name
+			if other.spoken!="": spoken[str(other.seat)] = other.spoken
 	var slots := []
 	for i in range(race.cars.size()): slots.append(race.grid_slot(i))
 	var wind: Vector3 = race.session_wind
 	return {"type":"race","session":session,"circuit":race.profile.circuit,"laps":race.race_laps,"teams":race.team_ids,"seat":peer.seat,
-		"names":names,"slots":slots,"wet":race.session_wet,"air":race.session_air_offset,"wind":[wind.x,wind.y,wind.z],
+		"names":names,"spoken":spoken,"slots":slots,"wet":race.session_wet,"air":race.session_air_offset,"wind":[wind.x,wind.y,wind.z],
 		"night":race.night,"countdown":race.countdown_total,"rain_change":race.rain_change_at}
 
 # The race for a player to watch, joined wherever it is: with the host's race clock now.
@@ -680,7 +686,7 @@ func poll_guest(dt: float) -> void:
 				opened = true
 				connect_since = clock
 				socket.set_no_delay(true)
-				send_text(socket,{"type":"hello","protocol":PROTOCOL,"name":race.profile.driver_name})
+				send_text(socket,{"type":"hello","protocol":PROTOCOL,"name":race.profile.driver_name,"spoken":race.profile.spoken_name})
 				dirty = true
 			while role==Role.GUEST and socket.get_available_packet_count()>0:
 				var data := socket.get_packet()
@@ -790,6 +796,13 @@ func guest_setup(message: Dictionary) -> Dictionary:
 		for key: Variant in sent:
 			var h := str(key).to_int()
 			if h>=0 and h<n and h!=own: names[to_guest(h,own)] = Profile.clean_name(str(sent[key]))
+	var spoken := {}
+	var said: Variant = message.get("spoken",{})
+	if said is Dictionary:
+		for key: Variant in said:
+			var h := str(key).to_int()
+			var guest := to_guest(h,own) if h>=0 and h<n and h!=own else -1
+			if names.has(guest): spoken[guest] = Profile.clean_name(str(said[key]),Profile.SPOKEN_LENGTH)
 	var wind: Variant = message.get("wind",[0,0,0])
 	var air := Vector3.ZERO
 	if wind is Array and wind.size()==3: air = Vector3(float(wind[0]),float(wind[1]),float(wind[2])).limit_length(20.0)
@@ -799,7 +812,7 @@ func guest_setup(message: Dictionary) -> Dictionary:
 	# Watching, the race is joined where the host's clock stands, carried on by half a trip.
 	var joined := float(message.get("clock",NAN))
 	if watch and is_finite(joined) and not is_nan(best_trip): joined += best_trip/2.0
-	return {"watch":watch,"clock":clampf(joined,-60.0,36000.0) if watch and is_finite(joined) else NAN,"circuit":circuit,"teams":order,"driver_ids":ids,"grid_order":grid_order,"names":names,"laps":clampi(int(message.get("laps",3)),1,99),
+	return {"watch":watch,"clock":clampf(joined,-60.0,36000.0) if watch and is_finite(joined) else NAN,"circuit":circuit,"teams":order,"driver_ids":ids,"grid_order":grid_order,"names":names,"spoken":spoken,"laps":clampi(int(message.get("laps",3)),1,99),
 		"wet":bool(message.get("wet",false)),"air":clampf(float(message.get("air",0.0)),-20.0,20.0),"wind":air,
 		"night":bool(message.get("night",false)),"countdown":clampf(float(message.get("countdown",3.0)),3.0,6.0),
 		"rain_change":float(message.get("rain_change",-1.0))}

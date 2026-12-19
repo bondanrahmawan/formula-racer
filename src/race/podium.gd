@@ -612,9 +612,11 @@ func take_picture() -> void:
 	if taking: return
 	taking = true
 	hint_layer.visible = false
+	get_tree().set_group("hide_in_pictures","picture_hold",true)
 	await RenderingServer.frame_post_draw
 	var kind := "driver-of-the-day" if award_car!=null else ""
 	var path := save_picture(get_viewport().get_texture().get_image(),kind)
+	get_tree().set_group("hide_in_pictures","picture_hold",false)
 	taking = false
 	hint.text = ("Saved  "+path.get_file() if path!="" else "The picture could not be saved")
 	note_until = clock+3.0

@@ -612,7 +612,7 @@ func announce_driver_of_the_day(driver: int) -> void:
 
 func speak_message(message: String) -> void:
 	var volume := roundi(100*float(race.profile.options.radio_volume))
-	if volume>0: speak(message,volume)
+	if volume>0: speak(race.speech_text(message),volume)
 
 func order(choice: int) -> String:
 	if race.pit_phase[0]>0: return "Already in the pit lane."

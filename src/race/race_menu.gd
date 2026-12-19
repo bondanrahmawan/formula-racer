@@ -69,6 +69,7 @@ const OPTIONS := {
 	"fullscreen":["Fullscreen","Fill the screen, or play in a window."],
 	"frame_limit":["Frame limit","VSync waits for the display. 30 and 60 FPS cap the frame rate; Unlimited does not."],
 	"fps_counter":["Frame counter","Frames per second, with the average and slowest frame time over the last two seconds."],
+	"wall_clock":["Clock","The time of day on this computer, in the top-right corner in races and menus."],
 	"camera_shake":["Camera shake","Curbs, grass and impacts shake the camera."],
 	"name_tags":["Rival name tags","Rival names float over the cars near you in a race."],
 	"ghost":["Time Trial ghost","A see-through car drives the lap you are chasing: your personal best, or the session's best lap until you have one."],
@@ -96,8 +97,8 @@ const SETTINGS_CATEGORIES := {
 	},
 	"hud": {
 		"title":"HUD",
-		"hint":"Frame counter, rival name tags and the Time Trial ghost.",
-		"options":["fps_counter","name_tags","ghost"],
+		"hint":"Frame counter, clock, rival name tags and the Time Trial ghost.",
+		"options":["fps_counter","wall_clock","name_tags","ghost"],
 	},
 }
 # The row on the parent page that a page is reached from, for Back when no page opened it.
@@ -891,7 +892,20 @@ func build(which: String, restore_scroll := -1) -> void:
 				profile.driver_name = Profile.clean_name(value)
 			)
 			entry.text_submitted.connect(func(_value: String) -> void: profile.save_driver())
-			register_text_entry(entry,"driver_name","Use a keyboard to type your name. Tab moves to Recent performance.")
+			register_text_entry(entry,"driver_name","Use a keyboard to type your name. Tab moves to how it is said.")
+			text_row("Name as race engineers say it online",16,GOLD)
+			var said := LineEdit.new()
+			said.max_length = Profile.SPOKEN_LENGTH
+			said.text = profile.spoken_name
+			said.placeholder_text = "As written"
+			said.custom_minimum_size.y = 42
+			said.add_theme_font_size_override("font_size",19)
+			said.text_changed.connect(func(value: String) -> void:
+				profile.spoken_name = Profile.clean_name(value,Profile.SPOKEN_LENGTH)
+			)
+			said.text_submitted.connect(func(_value: String) -> void: profile.save_driver())
+			register_text_entry(said,"spoken_name","Spell your name the way it sounds, such as Oh con for Ocon, so other players' engineers say it right. Leave empty to have it read as written. Tab moves to Recent performance.")
+			default_focus = "driver_name"
 			draw_race_totals(profile.player_race_totals)
 			button("Recent performance   ›",open_recent_performance.bind(""),"recent_performance",
 				"Review your last %d races or compare teams, difficulty, power units and conditions." % Profile.PLAYER_RACE_HISTORY_LIMIT)
@@ -1775,7 +1789,7 @@ func option_values(key: String) -> Array:
 		"dead_zone": return [0.05,0.12,0.20,0.30]
 		"engine","radio_volume","effects","music": return [0.0,0.2,0.4,0.6,0.8,1.0]
 		"radio_frequency": return range(Profile.RADIO_FREQUENCY_NAMES.size())
-		"steering_aid","traction_aid","abs","stability_aid","aero_aid","vibration","camera_shake","name_tags","ghost","qualifying": return [true,false]
+		"steering_aid","traction_aid","abs","stability_aid","aero_aid","vibration","camera_shake","name_tags","ghost","wall_clock","qualifying": return [true,false]
 		"hybrid": return [false,true]
 		"fullscreen","fps_counter": return [false,true]
 	return []
@@ -1786,7 +1800,7 @@ func shown_value(key: String) -> String:
 		"start_tyre": return Profile.Tyres.description(int(val))
 		"detail": return str(Profile.DETAIL_NAMES[int(val)])
 		"rival_skill": return str(Profile.SKILL_NAMES[int(val)])
-		"fullscreen","steering_aid","traction_aid","abs","stability_aid","aero_aid","vibration","camera_shake","name_tags","ghost","fps_counter","qualifying": return "On" if val else "Off"
+		"fullscreen","steering_aid","traction_aid","abs","stability_aid","aero_aid","vibration","camera_shake","name_tags","ghost","fps_counter","wall_clock","qualifying": return "On" if val else "Off"
 		"hybrid": return "2026 hybrid" if val else "Engine only"
 		"frame_limit": return str(Profile.FRAME_NAMES[int(val)])
 		"radio_volume","effects","engine","dead_zone","music": return "%d%%" % roundi(float(val)*100)

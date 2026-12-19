@@ -122,7 +122,7 @@ func check_settings_navigation() -> void:
 		"controls":["sensitivity","dead_zone","vibration","remap","calibrate","back"],
 		"audio":["engine","radio_volume","radio_frequency","effects","music","back"],
 		"graphics":["detail","fullscreen","frame_limit","camera_shake","back"],
-		"hud":["fps_counter","name_tags","ghost","back"],
+		"hud":["fps_counter","wall_clock","name_tags","ghost","back"],
 	}
 	for category: String in categories:
 		choose(category)
@@ -268,7 +268,10 @@ func check_driver_focus() -> void:
 	press_pad(JOY_BUTTON_A)
 	check(entry!=null and entry.is_editing(),"A opens name editing on a focused field")
 	press_key(KEY_TAB)
-	check(root.gui_get_focus_owner()==menu.find_row("recent_performance"),"Tab moves from the name to performance")
+	var said := root.gui_get_focus_owner() as LineEdit
+	check(said!=null and said.get_meta("key","")=="spoken_name","Tab moves from the name to how it is said")
+	press_key(KEY_TAB)
+	check(root.gui_get_focus_owner()==menu.find_row("recent_performance"),"Tab moves from how the name is said to performance")
 	press_key(KEY_ENTER)
 	check(menu.page=="recent_performance","Enter opens the focused performance page")
 	press_key(KEY_ESCAPE)

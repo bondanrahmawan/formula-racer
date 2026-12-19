@@ -6,7 +6,7 @@ const Teams := preload("res://src/data/team_grid.gd")
 const FILE := "user://driver.cfg"
 const Tyres := preload("res://src/car/tyres.gd")
 const CarSetup := preload("res://src/car/car_setup.gd")
-const DEFAULTS := {"sensitivity":1.0,"dead_zone":0.12,"engine":0.8,"radio_volume":0.8,"radio_frequency":1,"effects":0.8,"detail":1,"fullscreen":false,"steering_aid":true,"traction_aid":true,"abs":true,"stability_aid":true,"rival_skill":1,"laps":3,"start_tyre":Tyres.SOFT,"qualifying":false,"vibration":true,"camera":0,"weather":0,"time_of_day":0,"racing_line":2,"camera_shake":true,"name_tags":true,"ghost":true,"music":0.4,"team":0,"grid_size":11,"fps_counter":false,"frame_limit":0,"aero_aid":true,"hybrid":false}
+const DEFAULTS := {"sensitivity":1.0,"dead_zone":0.12,"engine":0.8,"radio_volume":0.8,"radio_frequency":1,"effects":0.8,"detail":1,"fullscreen":false,"steering_aid":true,"traction_aid":true,"abs":true,"stability_aid":true,"rival_skill":1,"laps":3,"start_tyre":Tyres.SOFT,"qualifying":false,"vibration":true,"camera":0,"weather":0,"time_of_day":0,"racing_line":2,"camera_shake":true,"name_tags":true,"ghost":true,"music":0.4,"team":0,"grid_size":11,"fps_counter":false,"wall_clock":true,"frame_limit":0,"aero_aid":true,"hybrid":false}
 const KEYS := {"gas":KEY_W,"brake":KEY_S,"left":KEY_A,"right":KEY_D,"restart":KEY_R,"recover":KEY_F,"camera":KEY_C,"pit":KEY_P,"radio":KEY_T,"ers_mode":KEY_M,"boost":KEY_SPACE,"override":KEY_E,"aero":KEY_Q}
 # Throttle and brake ignore this much of their travel above where they rest (pedals.gd).
 const PEDAL_DEAD_ZONE := 0.15
@@ -25,6 +25,8 @@ const FRAME_NAMES := ["VSync","30 FPS","60 FPS","Unlimited"]
 const DETAIL_NAMES := ["Low","Standard","High","Ultra"]
 const RADIO_FREQUENCY_NAMES := ["Essential","Balanced","Detailed"]
 const NAME_LENGTH := 12
+# Room for a respelled name, such as "Borto letto" for Bortoleto.
+const SPOKEN_LENGTH := 24
 # Championship rounds in order, and points by finishing place.
 const SEASON := ["monza","spa","suzuka","imola","interlagos","silverstone","monaco","zandvoort","mexico","bahrain","jeddah","spielberg","austin","hungaroring","barcelona","montreal","melbourne","las_vegas","baku","singapore","abu_dhabi","shanghai","portimao","sepang","miami"]
 const POINTS := [10,7,5,3,2,1]
@@ -97,6 +99,8 @@ var last_season := ""
 var pit_order := []
 # The player's name in results; empty shows "You".
 var driver_name := ""
+# How race engineers say driver_name in online races; empty says it as written.
+var spoken_name := ""
 # Per circuit: lap time at every 10 m of the personal-best lap, and best driving-school times.
 var best_traces := {}
 # Where Mexico City's start line stands. Change it whenever the line moves.
@@ -254,7 +258,7 @@ func load_driver() -> void:
 			"team": options[key] = clampi(value,0,Teams.NAMES.size()-1)
 			"grid_size": options[key] = Teams.field(value)
 			"music": options[key] = clampf(value,0,1)
-			"fullscreen","steering_aid","traction_aid","abs","stability_aid","qualifying","vibration","camera_shake","name_tags","ghost","fps_counter","aero_aid","hybrid": options[key] = value
+			"fullscreen","steering_aid","traction_aid","abs","stability_aid","qualifying","vibration","camera_shake","name_tags","ghost","fps_counter","wall_clock","aero_aid","hybrid": options[key] = value
 	for group in ["keys","pads"]:
 		var defaults: Dictionary = KEYS if group=="keys" else PADS
 		var loaded := {}
@@ -341,6 +345,8 @@ func load_driver() -> void:
 		round_weather = kept.duplicate()
 	var saved_name: Variant = cfg.get_value("driver","name","")
 	if saved_name is String: driver_name = clean_name(saved_name)
+	var saved_spoken: Variant = cfg.get_value("driver","spoken","")
+	if saved_spoken is String: spoken_name = clean_name(saved_spoken,SPOKEN_LENGTH)
 	var season_text: Variant = cfg.get_value("championship","last_season","")
 	if season_text is String:
 		last_season = season_text.left(90)
@@ -652,6 +658,7 @@ func _build_driver_config() -> ConfigFile:
 	_set_snapshot_value(cfg,"championship","last_season",last_season)
 	_set_snapshot_value(cfg,"championship","pit_order",pit_order)
 	_set_snapshot_value(cfg,"driver","name",driver_name)
+	_set_snapshot_value(cfg,"driver","spoken",spoken_name)
 	_set_snapshot_value(cfg,"player_races","history",player_race_history)
 	_set_snapshot_value(cfg,"player_races","totals",player_race_totals)
 	_set_snapshot_value(cfg,"player_races","circuits",player_circuit_totals)
@@ -809,12 +816,12 @@ static func valid_trace(trace: PackedFloat32Array) -> bool:
 		if not is_finite(trace[i]) or trace[i]<trace[i-1]: return false
 	return true
 
-# Printable characters only, no surrounding spaces, at most NAME_LENGTH characters.
-static func clean_name(value: String) -> String:
+# Printable characters only, no surrounding spaces, at most length characters.
+static func clean_name(value: String, length := NAME_LENGTH) -> String:
 	var kept := ""
 	for character in value:
 		if character.unicode_at(0)>=32 and character.unicode_at(0)!=127: kept += character
-	return kept.strip_edges().left(NAME_LENGTH)
+	return kept.strip_edges().left(length)
 
 func shown_name() -> String:
 	return driver_name if driver_name!="" else "You"

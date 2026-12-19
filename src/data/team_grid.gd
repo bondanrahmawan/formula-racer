@@ -6,6 +6,11 @@ const NAMES := ["McLaren","Mercedes","Red Bull Racing","Ferrari","Williams","Rac
 # Each team's two drivers. A driver's number is the team's, plus the number of teams for the
 # second driver, so a save from before teams had two cars names the first driver of each team.
 const DRIVERS := [["Norris","Piastri"],["Russell","Antonelli"],["Verstappen","Hadjar"],["Leclerc","Hamilton"],["Albon","Sainz"],["Lawson","Lindblad"],["Alonso","Stroll"],["Ocon","Bearman"],["Hülkenberg","Bortoleto"],["Gasly","Colapinto"],["Pérez","Bottas"]]
+# How the race engineer's English voice should say the names it reads wrongly by spelling.
+# Only speech uses these; the screen keeps the real spelling. Each was checked against the
+# sounds the Windows voice reports. A short syllable such as "Luh" or "Ahd" is read as letters
+# ("L U H"), so respell with whole syllables.
+const SPOKEN := {"Verstappen":"Ver stappen","Antonelli":"Antoe nelly","Hadjar":"Ad jar","Sainz":"Signs","Ocon":"Oh con","Bortoleto":"Borto letto","Bottas":"Bot tass"}
 # The fields a race can have: one car or both cars of every team.
 const FIELDS := [11,22]
 const MOST := 22
@@ -49,6 +54,37 @@ static func driver_ids(teams: Array) -> Array:
 
 static func driver(id: int) -> String:
 	return str(DRIVERS[id%NAMES.size()][floori(float(id)/NAMES.size())])
+
+# A name as the race engineer should say it.
+static func spoken(name: String) -> String:
+	return str(SPOKEN.get(name,name))
+
+# The text with each whole-word name in names (shown name -> spoken name) swapped for its
+# spoken form, longest names first, in one pass so a spoken form is never swapped again.
+static func speech_text(text: String, names: Dictionary) -> String:
+	if names.is_empty(): return text
+	var keys: Array = names.keys()
+	keys.sort_custom(func(a: String, b: String) -> bool: return a.length()>b.length())
+	var result := ""
+	var at := 0
+	while at<text.length():
+		var matched := ""
+		if at==0 or not _word_character(text[at-1]):
+			for key: String in keys:
+				var after := at+key.length()
+				if text.substr(at,key.length())==key and (after>=text.length() or not _word_character(text[after])):
+					matched = key
+					break
+		if matched.is_empty():
+			result += text[at]
+			at += 1
+		else:
+			result += str(names[matched])
+			at += matched.length()
+	return result
+
+static func _word_character(character: String) -> bool:
+	return character.to_lower()!=character.to_upper() or character.is_valid_int()
 
 # The offered field nearest a saved size.
 static func field(count: int) -> int:

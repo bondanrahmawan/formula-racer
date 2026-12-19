@@ -344,6 +344,13 @@ func check_settings() -> void:
 	race.menu.back()
 	race.menu.find_row("hud").pressed.emit()
 	check(buttons().has("Frame counter    On"),"HUD offers the frame counter")
+	check(buttons().has("Clock    On") and race.wall_clock.visible,"HUD offers the clock, on by default")
+	race.profile.options.wall_clock = false
+	race.apply_options()
+	check(not race.wall_clock.visible,"turning the clock off hides it")
+	race.profile.options.wall_clock = true
+	race.apply_options()
+	check(race.wall_clock.visible and race.wall_clock.time_label.text.length()==5,"the clock shows hours and minutes")
 	race.profile.options.frame_limit = 0
 	race.profile.options.fps_counter = false
 	race.apply_options()

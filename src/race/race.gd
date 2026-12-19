@@ -91,6 +91,8 @@ var finale_due := false
 
 const Profile := preload("res://src/data/driver_profile.gd")
 const Menu := preload("res://src/race/race_menu.gd")
+const WallClock := preload("res://src/race/wall_clock.gd")
+var wall_clock := WallClock.new()
 const Timing := preload("res://src/race/lap_timing.gd")
 const DriverOfTheDay := preload("res://src/race/driver_of_the_day.gd")
 # Quick Race length, set from Settings when a race starts.
@@ -258,7 +260,16 @@ const FOLLOW_BRAKING := 9.0
 const FOLLOW_APART := 2.3
 const FOLLOW_APART_BENDS := 2.7
 var lap_pace := PackedFloat32Array()
+# Easy through Expert. Distances in metres, closing speeds in m/s, holds in seconds.
+const PASS_RANGE := [20.0,28.0,32.0,36.0]
+const PASS_GAIN := [1.8,0.3,0.2,0.1]
+const DEFEND_RANGE := [0.0,12.0,16.0,18.0]
+const DEFEND_HOLD := [0.0,0.65,0.95,1.2]
 var defended := PackedInt32Array()
+var defend_until := PackedFloat64Array()
+var cover_lane := PackedFloat32Array()
+var passing := PackedInt32Array()
+var pass_side := PackedFloat32Array()
 var pace_rng := RandomNumberGenerator.new()
 var planned_key := ""
 # Each car's own line (offsets from the centreline), speed plan and brake pedal response,
@@ -297,6 +308,8 @@ const Online := preload("res://src/race/online.gd")
 var online := Online.new()
 var online_setup := {}
 var shown_names := {}
+# How the race engineer says an online player's name, by car, when they gave a spelling for it.
+var spoken_names := {}
 # Watching the host's race (online_setup.watch): every car is driven elsewhere, car 0 is the
 # host's. The camera follows watch_car; watch_order is the host's running order, [car, lap].
 var watch_car := 0
@@ -531,6 +544,7 @@ func _ready() -> void:
 	pause_layer.add_child(pause_shot)
 	add_child(pause_layer)
 	add_child(menu)
+	add_child(wall_clock)
 	menu.visibility_changed.connect(show_cursor)
 	menu.requested.connect(_menu_requested)
 	_build_circuit_loading_overlay()
@@ -631,6 +645,10 @@ func configure_grid() -> void:
 	rival_bias.resize(cars.size())
 	lap_pace.resize(cars.size())
 	defended.resize(cars.size())
+	pass_side.resize(cars.size())
+	passing.resize(cars.size())
+	cover_lane.resize(cars.size())
+	defend_until.resize(cars.size())
 	for list in [mistake_kind,mistake_apex,mistake_extra,mistake_timer,next_roll,mistakes]: list.resize(cars.size())
 	qualifying_done.resize(cars.size())
 	# A new field starts with the rival AI in every car but the player's; spectating, in every car.
@@ -1050,6 +1068,7 @@ func apply_options() -> void:
 	# Frame pacing: wait for the display, or cap the frame rate with the display not waited for.
 	apply_frame_limit()
 	hud.fps_enabled = bool(profile.options.fps_counter)
+	wall_clock.enabled = bool(profile.options.wall_clock)
 	if DisplayServer.get_name()!="headless":
 		var fullscreen := DisplayServer.window_get_mode() in [DisplayServer.WINDOW_MODE_FULLSCREEN,DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN]
 		if fullscreen!=bool(profile.options.fullscreen):
@@ -1225,18 +1244,25 @@ func end_podium() -> void:
 	var page := "season_final" if was_finale else "results"
 	if was_finale: set_finale_report()
 	if DisplayServer.get_name()!="headless":
-		# A clean picture first: the drivers up, the trophy raised and no hints.
+		# A clean picture first: the drivers up, the trophy raised and no hints. The clock
+		# stays out of it and out of the still behind the table, which the results picture uses.
+		wall_clock.picture_hold = true
 		podium.pose_for_picture()
 		await RenderingServer.frame_post_draw
-		if not finished or not world_frozen: return
+		if not finished or not world_frozen:
+			wall_clock.picture_hold = false
+			return
 		var shot := get_viewport().get_texture().get_image()
 		if shot!=null and not shot.is_empty(): podium_picture = shot
 		# The still behind the table is the podium again, framed in the space right of it.
 		var width: int = menu.STANDINGS_WIDTH if was_finale else menu.RESULTS_WIDTH
 		podium.frame_beside(float(width)/get_viewport().get_visible_rect().size.x)
 		await RenderingServer.frame_post_draw
-		if not finished or not world_frozen: return
+		if not finished or not world_frozen:
+			wall_clock.picture_hold = false
+			return
 	capture_backdrop()
+	wall_clock.picture_hold = false
 	results_backdrop = pause_shot.texture
 	podium.stop()
 	bay.hide()
@@ -1563,6 +1589,10 @@ func reset_grid() -> void:
 	rival_bias.fill(0.0)
 	lap_pace.fill(1.0)
 	defended.fill(-1)
+	pass_side.fill(0.0)
+	passing.fill(-1)
+	cover_lane.fill(0.0)
+	defend_until.fill(0.0)
 	mistake_kind.fill(-1)
 	mistake_timer.fill(-1.0)
 	next_roll.fill(-INF)
@@ -1876,6 +1906,20 @@ func best_trace() -> PackedFloat32Array:
 func driver_name(i: int) -> String:
 	if shown_names.has(i): return shown_names[i]
 	return profile.shown_name() if i==0 and not spectate else Teams.driver(driver_ids[i])
+
+# A car's driver name as the race engineer says it.
+func spoken_name(i: int) -> String:
+	var said: String = spoken_names.get(i,"")
+	return said if said!="" else Teams.spoken(driver_name(i))
+
+# The text as the race engineer says it: every driver name in it in its spoken form.
+func speech_text(text: String) -> String:
+	var names := {}
+	for i in range(cars.size()):
+		var shown := driver_name(i)
+		var said := spoken_name(i)
+		if said!=shown and shown!="": names[shown] = said
+	return Teams.speech_text(text,names)
 
 # Driving school: three challenges built from the circuit's own corners and the player's plan.
 func build_challenges() -> void:
@@ -2763,9 +2807,11 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 	var bend := track.turn_ahead(car.s,150.0)
 	var inside := signf(bend) if absf(bend)>0.25 else 0.0
 	var braking_ahead := speed_for(index,car.s+120.0)<car.speed*0.8
+	var skill := int(profile.options.rival_skill)
 	var pass_lane := NAN
 	var pass_target: Car = null
 	var nearest_ahead := INF
+	var blocker := -1
 	var traffic := 0
 	var check_crowd := cars.size()>6
 	ai_gaps.resize(cars.size())
@@ -2783,7 +2829,7 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 		if check_crowd and absf(g)<22.0: traffic += 1
 	var crowded := traffic>=3
 	var buffer := 4.0 if crowded else 0.0
-	var defend_lane := NAN
+	var threatened := false
 	# A car overlapping alongside bounds the lanes this car may use, so both leave a car's width.
 	var lowest := -track.line_limit
 	var highest := track.line_limit
@@ -2809,22 +2855,39 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 			# Under flags also follow nearby racing cars in other lanes.
 			if blocked or (held_back and gap<40.0 and other.speed>=RaceControl.SLOW_CAR and not clocks[j].out_of_race() and pit_phase[j]==0):
 				ai_follow.append(j)
-		if gap<28 and blocked:
-			var closing := car.speed-other.speed
-			if (cars.size()<=6 or gap<nearest_ahead) and (not crowded or other.speed<5.0) and (not held_back or other.speed<RaceControl.SLOW_CAR) and (closing>0.3 or gap<10.0+FOLLOW_TIME*car.speed):
-				nearest_ahead = gap
-				pass_lane = NAN
-				var side := inside
-				if side==0.0: side = -signf(apart) if absf(apart)>0.3 else (1.0 if other.lane<0 else -1.0)
-				pass_target = null
-				for attempt in [side,-side]:
-					var lane := clampf(other.lane+attempt*3.4,-track.line_limit,track.line_limit)
-					if absf(lane-other.lane)>2.8 and lane_available(car,other,lane):
-						pass_lane = lane
-						pass_target = other
-						break
-		elif not crowded and gap<0 and gap>-18 and other.speed>car.speed+0.5 and inside!=0.0 and braking_ahead and defended[index]!=clocks[index].lap:
-			defend_lane = clampf(inside*4.5,-track.line_limit,track.line_limit)
+		# Keep the target while pulling alongside, even after clearing its lane.
+		if gap>0.0 and gap<nearest_ahead and (blocked or (j==passing[index] and absf(apart)<4.5)):
+			nearest_ahead = gap
+			blocker = j
+		if gap < -7.0 and -gap<DEFEND_RANGE[skill] and other.speed>car.speed+0.5:
+			threatened = true
+
+	if blocker>=0:
+		var other := cars[blocker]
+		var slow := other.speed<RaceControl.SLOW_CAR
+		var committed := passing[index]==blocker
+		var closing := car.speed-other.speed
+		var close_enough := nearest_ahead<10.0+FOLLOW_TIME*car.speed
+		var attack: bool = closing>PASS_GAIN[skill] or (skill>0 and close_enough)
+		var pursue := attack or slow or (committed and closing>=-1.0)
+		if nearest_ahead<PASS_RANGE[skill] and (not crowded or other.speed<5.0) and (not held_back or slow) and pursue:
+			var apart := other.lane-car.lane
+			var side := inside
+			if side==0.0: side = -signf(apart) if absf(apart)>0.3 else (1.0 if other.lane<0 else -1.0)
+			# When the inside is covered, Expert sets up wide for the next exit.
+			if skill==3 and braking_ahead and inside*other.lane>1.5:
+				side = -inside
+			if committed: side = pass_side[index]
+			for attempt in [side,-side]:
+				var lane := clampf(other.lane+attempt*room_beside,-track.line_limit,track.line_limit)
+				if absf(lane-other.lane)>2.8 and lane_available(car,other,lane):
+					pass_lane = lane
+					pass_target = other
+					pass_side[index] = attempt
+					break
+				# Abort a blocked move before considering a change of side.
+				if committed: break
+	passing[index] = blocker if pass_target!=null else -1
 	# A car ahead in this car's path, now or where this car's line will be when it gets
 	# there: hold a speed from which this car can still stop behind it if it brakes. The gap
 	# is about 7 m centre to centre plus FOLLOW_TIME at speed, more in the rain and in a crowd.
@@ -2846,10 +2909,23 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 		var room := to_safety_car-8.0
 		target_speed = minf(target_speed,maxf(0.0,sqrt(maxf(0.0,reaction*reaction+control.sc_speed*control.sc_speed+2.0*decel*room))-reaction))
 	var chosen := line_here
-	if not is_nan(pass_lane): chosen = pass_lane
-	elif not is_nan(defend_lane) and lane_available(car,null,defend_lane):
-		chosen = defend_lane
-		defended[index] = clocks[index].lap
+	if not is_nan(pass_lane):
+		chosen = pass_lane
+		defend_until[index] = 0.0
+	elif held_back or crowded:
+		defend_until[index] = 0.0
+	elif elapsed<defend_until[index]:
+		if lane_available(car,null,cover_lane[index]):
+			chosen = cover_lane[index]
+		else:
+			defend_until[index] = 0.0
+	elif threatened and inside!=0.0 and braking_ahead and defended[index]!=clocks[index].lap:
+		var lane := clampf(inside*4.5,-track.line_limit,track.line_limit)
+		if lane_available(car,null,lane):
+			chosen = lane
+			cover_lane[index] = lane
+			defend_until[index] = elapsed+DEFEND_HOLD[skill]
+			defended[index] = clocks[index].lap
 	rival_bias[index] = move_toward(rival_bias[index],chosen-line_here,dt*3.0)
 	var lookahead := clampf(5+car.speed*0.37,6,30)
 	var line_ahead := line_for(index,car.s+lookahead)
@@ -3020,6 +3096,8 @@ func update_pit(i: int, dt: float) -> void:
 			if d>=track.pit_length()-1.0 or d<-1.0:
 				pit_phase[i] = 0
 				# Rejoin from this side of the road and drift back to the racing line.
+				passing[i] = -1
+				defend_until[i] = 0.0
 				rival_bias[i] = car.lane-line_for(i,car.s+clampf(5+car.speed*0.37,6,30))
 				if i==0: notify_driver("Pit exit")
 
@@ -3157,6 +3235,8 @@ func hand_to_ai(i: int) -> void:
 			car.linear_velocity = newest.velocity
 			car.angular_velocity = newest.angular
 		car.reset_physics_interpolation()
+	passing[i] = -1
+	defend_until[i] = 0.0
 	rival_bias[i] = car.lane-line_for(i,car.s+clampf(5+car.speed*0.37,6,30))
 	mistake_kind[i] = -1
 	next_roll[i] = car.s+MISTAKE_SPACING
@@ -3222,10 +3302,12 @@ func withdraw_car(i: int) -> void:
 	car.stop_audio()
 
 # The name a car shows in results and over the car; empty gives it back its driver's name.
-func set_shown_name(i: int, value: String) -> void:
+func set_shown_name(i: int, value: String, said := "") -> void:
 	if i<=0 or i>=cars.size(): return
 	if value=="": shown_names.erase(i)
 	else: shown_names[i] = value
+	if value=="" or said=="": spoken_names.erase(i)
+	else: spoken_names[i] = said
 	name_tags[i-1].text = driver_name(i).to_upper()
 
 # A race the host of the lobby this computer joined has started: their circuit, field, grid,
@@ -3234,6 +3316,7 @@ func start_online_race(setup: Dictionary) -> void:
 	online_setup = setup
 	set_spectate(false)
 	shown_names = setup.names.duplicate()
+	spoken_names = setup.get("spoken",{}).duplicate()
 	championship = false
 	menu.championship = false
 	if setup.circuit!=profile.circuit:
@@ -3258,6 +3341,7 @@ func leave_online_setup() -> void:
 	if online_setup.is_empty(): return
 	online_setup = {}
 	shown_names.clear()
+	spoken_names.clear()
 	grid_order.clear()
 	team_ids = []
 	if not session_active: configure_grid()
@@ -3311,6 +3395,8 @@ func recover(i: int) -> void:
 			var original_lane := car.home_lane
 			car.place(spot,track.direction(station),station,side,track.surface_up(station))
 			car.home_lane = original_lane
+			passing[i] = -1
+			defend_until[i] = 0.0
 			rival_bias[i] = 0.0
 			end_mistake(i)
 			timing.last_legal = station
