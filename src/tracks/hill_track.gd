@@ -98,7 +98,9 @@ func build_ground() -> void:
 				if level_ground: height = minf(height,weighted/weights)
 				hill_heights[z*hill_columns+x] = height-1.5
 	var grass_mat := ground_material(grass_color)
-	var chunk_cells := maxi(1,roundi(220.0/grid_spacing))
+	# Group the same terrain triangles into larger tiles, limiting the extra geometry
+	# drawn at the edge of the camera view on fine grids.
+	var chunk_cells := clampi(roundi(500.0/grid_spacing),1,48)
 	var grid_normals := PackedVector3Array()
 	if rolling_terrain:
 		grid_normals.resize(hill_columns*hill_rows)

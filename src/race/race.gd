@@ -247,8 +247,8 @@ var rival_bias := PackedFloat32Array()
 var ai_gaps := PackedFloat64Array()
 # The cars near enough to matter to the rival being decided (rival_input()).
 var ai_near := PackedInt32Array()
-# 1 for each of those ahead that is in the car's path.
-var ai_blocked := PackedByteArray()
+# Cars that limit this rival's speed, kept in grid index order.
+var ai_follow := PackedInt32Array()
 # Following: seconds of gap kept at speed on top of the 7 m, and the braking in m/s² a rival
 # assumes when working out whether it can still stop behind the car ahead.
 const FOLLOW_TIME := 0.15
@@ -302,7 +302,8 @@ var shown_names := {}
 var watch_car := 0
 var watch_order := []
 var _watch_row_cars := PackedInt32Array()
-var _watch_row_names := PackedStringArray()
+var _watch_row_drivers := PackedInt32Array()
+var _watch_row_aliases := PackedStringArray()
 var _watch_row_status := PackedStringArray()
 var _watch_rows := PackedStringArray()
 var _watch_rows_focus := -1
@@ -314,7 +315,7 @@ var spectate := false
 var crash_car := 0
 # Whether the winner's flag has been on the banner, spectating.
 var winner_told := false
-# Seconds the results wait after the winner's flag for the rest of the field, when spectating;
+# Seconds the results wait after the first finish for the rest of the field, when spectating;
 # cars still running then are given projected finishes.
 const SPECTATE_WAIT := 60.0
 var guide_key := ""
@@ -904,23 +905,14 @@ func seconds_behind(i: int) -> float:
 # the centreline distance is much longer than the cars' real distance apart.
 func gap_to(car: Car, other: Car) -> float:
 	var gap := wrapf(other.s-car.s,-track.length_m/2,track.length_m/2)
-	if absf(gap)<40.0: gap = signf(gap)*minf(absf(gap),car.global_position.distance_to(other.global_position))
-	return gap
+	return close_gap(car,other,gap) if absf(gap)<40.0 else gap
 
-# Sideways metres between other, gap metres ahead, and car's path: the smaller of the gap
-# now and the gap to where car's own line (with its current offset) is when it gets there.
-# turning is path_turning(car), passed in so it is worked out once per car and tick.
-func in_path(index: int, car: Car, other: Car, gap: float, turning: float) -> bool:
-	return path_apart(index,car,other,gap)<lerpf(FOLLOW_APART,FOLLOW_APART_BENDS,clampf(turning/0.3,0.0,1.0))
+func close_gap(car: Car, other: Car, gap: float) -> float:
+	return signf(gap)*minf(absf(gap),car.global_position.distance_to(other.global_position))
 
 # Heading change over each 20 m of the next 40 m from car; each half of a chicane counts on its own.
 func path_turning(car: Car) -> float:
 	return maxf(absf(track.turn_ahead(car.s,20.0)),absf(track.turn_ahead(car.s+20.0,20.0)))
-
-func path_apart(index: int, car: Car, other: Car, gap: float) -> float:
-	var apart := absf(other.lane-car.lane)
-	if gap>6.5: apart = minf(apart,absf(other.lane-line_for(index,other.s)-rival_bias[index]))
-	return apart
 
 # A car's own racing line and target speed at station s.
 func line_for(i: int, s: float) -> float:
@@ -2703,15 +2695,16 @@ func _input(event: InputEvent) -> void:
 func side_traffic() -> Vector2i:
 	var beside := Vector2i.ZERO
 	if not (mode=="race" or mode=="sprint") or countdown>0 or clocks[0].out_of_race(): return beside
-	var player := cars[0]
+	var to_player := cars[0].global_transform.affine_inverse()
 	for i in range(1,cars.size()):
 		var other := cars[i]
 		if not other.visible or clocks[i].out_of_race(): continue
 		# The car looks along +Z, so +X is to its left.
-		var local := player.to_local(other.global_position)
+		var local := to_player*other.global_position
 		if absf(local.z)<5.0 and absf(local.x)>0.5 and absf(local.x)<4.8 and absf(local.y)<2.0:
 			if local.x>0.0: beside.x = 1
 			else: beside.y = 1
+			if beside==Vector2i.ONE: break
 	return beside
 
 # The controls for the device the player last used: the driving controls before the start,
@@ -2784,7 +2777,7 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 		var other := cars[j]
 		var along := wrapf(other.s-car.s,-half_lap,half_lap)
 		if along<=-40.0 or along>150.0 or other==car or not other.visible: continue
-		var g := gap_to(car,other)
+		var g := close_gap(car,other,along) if absf(along)<40.0 else along
 		ai_gaps[j] = g
 		ai_near.append(j)
 		if check_crowd and absf(g)<22.0: traffic += 1
@@ -2794,10 +2787,9 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 	# A car overlapping alongside bounds the lanes this car may use, so both leave a car's width.
 	var lowest := -track.line_limit
 	var highest := track.line_limit
-	# Worked out once for this car and reused by both passes over the other cars below.
-	var turning := path_turning(car)
+	var follow_width := lerpf(FOLLOW_APART,FOLLOW_APART_BENDS,clampf(path_turning(car)/0.3,0.0,1.0))
 	var room_beside := 3.4/sqrt(car.weather_grip)
-	ai_blocked.clear()
+	ai_follow.clear()
 	for j in ai_near:
 		var other := cars[j]
 		var gap := ai_gaps[j]
@@ -2810,9 +2802,13 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 			var drift := other.linear_velocity.dot(other.road_right)*0.4
 			if other_left: lowest = maxf(lowest,maxf(other.lane,other.lane+drift)+room_beside)
 			else: highest = minf(highest,minf(other.lane,other.lane+drift)-room_beside)
-		# Kept for the pass below, which asks the same of the same cars.
-		var blocked := gap>0.0 and gap<=150.0 and in_path(index,car,other,gap,turning)
-		ai_blocked.append(1 if blocked else 0)
+		# Check the current lane first. Only sample the racing line if it could change the answer.
+		var blocked := false
+		if gap>0.0:
+			blocked = absf(apart)<follow_width or (gap>6.5 and absf(other.lane-line_for(index,other.s)-rival_bias[index])<follow_width)
+			# Under flags also follow nearby racing cars in other lanes.
+			if blocked or (held_back and gap<40.0 and other.speed>=RaceControl.SLOW_CAR and not clocks[j].out_of_race() and pit_phase[j]==0):
+				ai_follow.append(j)
 		if gap<28 and blocked:
 			var closing := car.speed-other.speed
 			if (cars.size()<=6 or gap<nearest_ahead) and (not crowded or other.speed<5.0) and (not held_back or other.speed<RaceControl.SLOW_CAR) and (closing>0.3 or gap<10.0+FOLLOW_TIME*car.speed):
@@ -2832,18 +2828,13 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 	# A car ahead in this car's path, now or where this car's line will be when it gets
 	# there: hold a speed from which this car can still stop behind it if it brakes. The gap
 	# is about 7 m centre to centre plus FOLLOW_TIME at speed, more in the rain and in a crowd.
-	for k in range(ai_near.size()):
-		var j := ai_near[k]
+	var decel := FOLLOW_BRAKING*car.weather_grip
+	var reaction := decel*FOLLOW_TIME
+	var spacing := lerpf(6.0,(7.0+buffer)/car.weather_grip,clampf(car.speed/15.0,0.0,1.0))
+	for j in ai_follow:
 		var other := cars[j]
 		var gap := ai_gaps[j]
-		if gap<=0.0 or gap>150.0: continue
-		# Under the flags a racing car close ahead is followed in any lane, so it is not passed.
-		var queue := held_back and gap<40.0 and other.speed>=RaceControl.SLOW_CAR and not clocks[j].out_of_race() and pit_phase[j]==0
-		if not queue and ai_blocked[k]==0: continue
-		var decel := FOLLOW_BRAKING*car.weather_grip
-		# From a standstill (the grid rows are 8 m apart) 6 m is enough; the full gap applies by 15 m/s.
-		var room := gap-lerpf(6.0,(7.0+buffer)/car.weather_grip,clampf(car.speed/15.0,0.0,1.0))
-		var reaction := decel*FOLLOW_TIME
+		var room := gap-spacing
 		var hold := maxf(0.0,sqrt(maxf(0.0,reaction*reaction+other.speed*other.speed+2.0*decel*room))-reaction)
 		# A stopped or crawling car with room beside it is driven around, not waited for.
 		if other==pass_target and gap>5.5: hold = maxf(hold,5.0)
@@ -2852,9 +2843,7 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 	if held_back: target_speed = control.rival_speed(car.s,target_speed)
 	var to_safety_car := control.gap_to_safety_car(car)
 	if to_safety_car<150.0:
-		var decel := FOLLOW_BRAKING*car.weather_grip
 		var room := to_safety_car-8.0
-		var reaction := decel*FOLLOW_TIME
 		target_speed = minf(target_speed,maxf(0.0,sqrt(maxf(0.0,reaction*reaction+control.sc_speed*control.sc_speed+2.0*decel*room))-reaction))
 	var chosen := line_here
 	if not is_nan(pass_lane): chosen = pass_lane
@@ -3287,8 +3276,12 @@ func follow_remote(i: int, dt := 1.0/60.0) -> void:
 	else: cars[i].chase(state)
 
 func lane_available(car: Car, obstacle: Car, lane: float) -> bool:
-	for other in cars:
-		if other.visible and other!=car and other!=obstacle and absf(wrapf(other.s-car.s,-track.length_m/2,track.length_m/2))<10 and absf(other.lane-lane)<2.3:
+	# The nearby list already excludes hidden cars and the rival itself. Use the
+	# distance along the track here, since ai_gaps can be shorter in a hairpin.
+	var half_lap := track.length_m*0.5
+	for j in ai_near:
+		var other := cars[j]
+		if other!=obstacle and absf(other.lane-lane)<2.3 and absf(wrapf(other.s-car.s,-half_lap,half_lap))<10:
 			return false
 	return true
 
@@ -3899,12 +3892,14 @@ func _physics_process(dt: float) -> void:
 		var order := ordered_grid()
 		for i in order:
 			if clocks[i].finished_at>=0 or not clocks[i].retired.is_empty(): results[i] = order.find(i)+1
-		if spectate and mode=="race" and not winner_told and clocks[order[0]].finished_at>=0:
-			winner_told = true
-			notify_driver("Chequered flag   ·   %s wins" % driver_name(order[0]))
+		# A car still racing can beat a finisher whose adjusted time is in the future.
+		if spectate and mode=="race" and clocks[order[0]].total_time()<=elapsed:
+			announce_winner(order[0])
 	if spectate and mode=="race" and not finished and spectate_settled():
 		# Spectating, the race ends when every car is classified, or SPECTATE_WAIT seconds after
-		# the winner's flag; the results then project the finishes of cars still running.
+		# the first finish. Include projected times before announcing a close result.
+		var final_order := project_finishes()
+		announce_winner(final_order[0])
 		finished = true
 		replay.hold(4.0)
 		finish_session()
@@ -3956,7 +3951,7 @@ func _physics_process(dt: float) -> void:
 		# The podium and its backdrop take over the camera after the replay returns it.
 		if settled and not replay.playing:
 			if mode=="race" and not online.shared_race():
-				finalize_driver_of_the_day(project_finishes())
+				finalize_driver_of_the_day(ordered_grid() if spectate else project_finishes())
 			update_results()
 			if mode=="race" and not spectate:
 				profile.last_race = "Last race · %d %s    %s" % [race_laps,"lap" if race_laps==1 else "laps",menu.summary]
@@ -3973,7 +3968,12 @@ func _physics_process(dt: float) -> void:
 					if not menu.final_player_result.is_empty(): menu.show_page("results")
 					elif online.is_host(): menu.refresh()
 
-# Spectating: every car is classified, or the winner took the flag SPECTATE_WAIT seconds ago.
+func announce_winner(i: int) -> void:
+	if winner_told or clocks[i].finished_at<0: return
+	winner_told = true
+	notify_driver("Chequered flag   ·   %s wins" % driver_name(i))
+
+# Spectating: every car is classified, or the first finish was SPECTATE_WAIT seconds ago.
 func spectate_settled() -> bool:
 	if results.size()==cars.size(): return true
 	var winner := -1.0
@@ -4054,8 +4054,9 @@ func update_air() -> void:
 		car.tow = 0.0
 		car.wake = 0.0
 		if not car.visible or car.speed<10.0: continue
-		var forward := car.global_transform.basis.z
-		var left := car.global_transform.basis.x
+		var frame := car.global_transform.basis
+		var forward := frame.z
+		var left := frame.x
 		var position := _wake_positions[i]
 		var station := _wake_stations[i]
 		for j in range(count):
@@ -4065,10 +4066,10 @@ func update_air() -> void:
 			var other := cars[j]
 			if not other.visible or other.collision_layer==0: continue
 			var rel := _wake_positions[j]-position
-			var flow := smoothstep(0.0,10.0,other.linear_velocity.dot(forward))
-			if flow==0.0: continue
 			var ahead := rel.dot(forward)
 			if ahead<=0.0 or ahead>=Car.TOW_RANGE: continue
+			var flow := smoothstep(0.0,10.0,other.linear_velocity.dot(forward))
+			if flow==0.0: continue
 			var shares := Car.air_shares(ahead,absf(rel.dot(left)))*flow
 			car.tow = maxf(car.tow,shares.x)
 			car.wake = maxf(car.wake,shares.y)
@@ -4440,25 +4441,35 @@ func _watch_standings(order: Array[int]) -> String:
 	var resized := _watch_rows.size()!=count
 	if resized:
 		_watch_row_cars.resize(count)
-		_watch_row_names.resize(count)
+		_watch_row_drivers.resize(count)
+		_watch_row_aliases.resize(count)
 		_watch_row_status.resize(count)
 		_watch_rows.resize(count)
 	var changed := resized
 	for k in range(count):
 		var i := order[k]
-		var name_text := driver_name(i)
+		var driver_id: int = driver_ids[i]
+		var alias: String = shown_names.get(i,"")
 		var status := _watch_status(i)
 		var marked := i==watch_car
-		if not resized and i==_watch_row_cars[k] and name_text==_watch_row_names[k] and status==_watch_row_status[k] and marked==(i==_watch_rows_focus):
+		if (not resized and i==_watch_row_cars[k] and driver_id==_watch_row_drivers[k]
+				and alias==_watch_row_aliases[k] and status==_watch_row_status[k]
+				and marked==(i==_watch_rows_focus)):
 			continue
 		_watch_row_cars[k] = i
-		_watch_row_names[k] = name_text
+		_watch_row_drivers[k] = driver_id
+		_watch_row_aliases[k] = alias
 		_watch_row_status[k] = status
-		_watch_rows[k] = _format_watch_row(k+1,marked,name_text,status)
+		_watch_rows[k] = _format_watch_row(k+1,marked,driver_name(i),status)
 		changed = true
 	_watch_rows_focus = watch_car
 	if changed: _watch_rows_text = "\n".join(_watch_rows)
 	return _watch_rows_text
+
+func refresh_start_lights() -> void:
+	var count := lit_lamps()
+	hud.show_start_lights(count,grid_intro<=0 and (countdown>0 or elapsed<1.0))
+	track.set_start_lights(count)
 
 # Watching, the HUD shows the car followed and the running order, the followed car marked.
 func refresh_watch_hud() -> void:
@@ -4468,8 +4479,7 @@ func refresh_watch_hud() -> void:
 	if countdown>0: banner = air_report
 	elif elapsed<0.8: banner = "GO"
 	elif message_until>elapsed: banner = message
-	hud.show_start_lights(lit_lamps(),grid_intro<=0 and (countdown>0 or elapsed<1.0))
-	track.set_start_lights(lit_lamps())
+	refresh_start_lights()
 	hud.show_gaps(_watch_standings(order))
 	hud.update_map(cars,elapsed,watch_car)
 	hud.show_side(false,false)
@@ -4511,8 +4521,7 @@ func refresh_hud() -> void:
 	elif mode=="race" and player.burn_per_metre>0.0 and player.fuel<=0.0 and clock.finished_at<0 and clock.retired.is_empty(): banner = "Out of fuel"
 	elif player.speed>2 and player.global_transform.basis.z.dot(track.direction(player.s))< -0.5: banner = "Wrong way"
 	var timing := elapsed-clock.lap_start if mode=="trial" or mode=="qualify" else elapsed
-	hud.show_start_lights(lit_lamps(),grid_intro<=0 and (countdown>0 or elapsed<1.0))
-	track.set_start_lights(lit_lamps())
+	refresh_start_lights()
 	if mode=="race" and elapsed>4.0 and clock.finished_at<0: hud.show_gaps(live_gaps(order))
 	elif (mode=="trial" or mode=="qualify") and not is_nan(delta):
 		hud.show_gaps("DELTA    %s%.2f S\nTO BEST LAP" % ["+" if delta>=0 else "-",absf(delta)],hud.BEHIND_RED if delta>0.005 else hud.AHEAD_GREEN)
@@ -4554,7 +4563,8 @@ func refresh_hud() -> void:
 	var damage := player.damage_text()
 	if not clock.retired.is_empty(): damage = "RETIRED · "+str(RETIRE_REASONS[clock.retired]).to_upper()
 	if not damage.is_empty(): condition += ("     " if not condition.is_empty() else "")+damage
-	hud.show_energy(player,override_offer>=0.0,profile.binding_name("pads" if hud.using_pad else "keys","override"))
+	var offer := override_offer>=0.0
+	hud.show_energy(player,offer,profile.binding_name("pads" if hud.using_pad else "keys","override") if offer else "")
 	update_lens(player)
 	hud.show_race(pos_label,lap_label,Profile.clock_time(timing),record,banner,player.speed,player.gear,player.rpm,condition)
 

@@ -430,8 +430,9 @@ func update(dt: float) -> void:
 		else: place_flag(hazard)
 	update_debris(elapsed)
 	if racing_session():
+		var previous_sc_s := sc_s
 		update_flags(dt)
-		judge_passes()
+		judge_passes(previous_sc_s)
 
 func update_flags(dt: float) -> void:
 	var elapsed: float = race.elapsed
@@ -482,7 +483,7 @@ func stops_under_flags() -> void:
 
 # Overtaking is not allowed in a yellow zone or under the safety car or VSC: each pass of a
 # racing car moving faster than SLOW_CAR, and each pass of the safety car, is a penalty.
-func judge_passes() -> void:
+func judge_passes(previous_sc_s: float = sc_s) -> void:
 	var cars: Array = race.cars
 	if previous_s.size()!=cars.size():
 		previous_s.resize(cars.size())
@@ -507,7 +508,7 @@ func judge_passes() -> void:
 				race.add_penalty(a,pass_reason())
 		if sc_out and not passed_sc.has(a):
 			var ahead: float = fposmod(cars[a].s-sc_s+half_len,len_m)-half_len
-			var was: float = fposmod(previous_s[a]-sc_s+half_len,len_m)-half_len
+			var was: float = fposmod(previous_s[a]-previous_sc_s+half_len,len_m)-half_len
 			if was<0.0 and ahead>=0.0 and ahead<PASS_WINDOW:
 				passed_sc[a] = true
 				race.add_penalty(a,"passing the safety car")

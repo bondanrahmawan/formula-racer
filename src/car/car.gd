@@ -296,6 +296,12 @@ var _normals := PackedVector3Array([Vector3.UP,Vector3.UP,Vector3.UP,Vector3.UP]
 var _spring_lengths := PackedFloat32Array([SPRING_LENGTH,SPRING_LENGTH,SPRING_LENGTH,SPRING_LENGTH])
 var _long_speed := PackedFloat32Array([0,0,0,0])
 var _side_speed := PackedFloat32Array([0,0,0,0])
+var _axis_forward := PackedVector3Array([Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,Vector3.ZERO])
+var _axis_left := PackedVector3Array([Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,Vector3.ZERO])
+# Keep the substep inputs at the precision of the original scalar calculations.
+var _reference_speed := PackedFloat64Array([0,0,0,0])
+var _slip_tan := PackedFloat64Array([0,0,0,0])
+var _effective_inertia := PackedFloat64Array([0,0,0,0])
 var _peak_grip := PackedFloat32Array([0,0,0,0])
 var _rolling_resistance := PackedFloat32Array([0,0,0,0])
 var _sum_long_force := PackedFloat32Array([0,0,0,0])
@@ -1454,7 +1460,8 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 	sense_hits()
 	if not retired.is_empty(): throttle = 0.0
 	var applied := Vector3.ZERO
-	var frame := global_transform.basis
+	var body_pose := global_transform
+	var frame := body_pose.basis
 	var forward := frame.z
 	var left := frame.x
 	var up := frame.y
@@ -1503,13 +1510,13 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 			_corrective_brakes[1 if yaw>0 else 0] = torque
 			command *= clampf(1.0-(excess-0.05)*3.0,0.0,1.0)
 	var space := get_world_3d().direct_space_state
-	var centre := global_transform*center_of_mass
+	var centre := body_pose*center_of_mass
 	_grounded.fill(false)
 	_contacts.fill(Vector3.ZERO)
 	_normals.fill(up)
 	_spring_lengths.fill(SPRING_LENGTH)
 	for i in range(4):
-		var mount := global_transform*MOUNTS[i]
+		var mount := body_pose*MOUNTS[i]
 		wheel_ray.from = mount
 		wheel_ray.to = mount-up*(SPRING_LENGTH+WHEEL_RADIUS)
 		var hit := space.intersect_ray(wheel_ray)
@@ -1528,7 +1535,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		var force := rate*(SPRING_LENGTH-length)+closing*(BUMP_DAMPING if closing>0 else REBOUND_DAMPING)
 		if length<BUMP_STOP_LENGTH: force += BUMP_STOP_RATE*(BUMP_STOP_LENGTH-length)
 		loads[i] = force
-	for axle in [0,2]:
+	for axle in range(0,4,2):
 		if _grounded[axle] and _grounded[axle+1]:
 			var roll := (_spring_lengths[axle]-_spring_lengths[axle+1])*(FRONT_ANTI_ROLL if axle==0 else REAR_ANTI_ROLL)
 			loads[axle] -= roll
@@ -1537,7 +1544,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		spring[i] = _spring_lengths[i]
 		loads[i] = maxf(0.0,loads[i])
 		if _grounded[i]:
-			apply_force(up*loads[i],global_transform*MOUNTS[i]-global_position)
+			apply_force(up*loads[i],body_pose*MOUNTS[i]-body_pose.origin)
 			applied += up*loads[i]
 	# Air. Each axle's ride height is compared with where its springs settle on a straight at
 	# this speed, under its share of the weight and of the downforce.
@@ -1545,13 +1552,13 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 	var airspeed := air.dot(forward)
 	var downforce := DOWNFORCE*downforce_scale*air_density*(1.0-wake)*aero_downforce_share()*airspeed*airspeed
 	var heights := Vector2.ZERO
-	for axle in [0,1]:
+	for axle in range(2):
 		var settled := SPRING_LENGTH
 		if axle==0: settled -= (mass*GRAVITY*FRONT_WEIGHT+downforce*DOWNFORCE_FRONT_SHARE)*0.5/FRONT_SPRING
 		else: settled -= (mass*GRAVITY*(1.0-FRONT_WEIGHT)+downforce*(1.0-DOWNFORCE_FRONT_SHARE))*0.5/REAR_SPRING
 		var wheels := 0
 		var total := 0.0
-		for i in [axle*2,axle*2+1]:
+		for i in range(axle*2,axle*2+2):
 			if _grounded[i]:
 				wheels += 1
 				total += _spring_lengths[i]
@@ -1569,8 +1576,11 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 	apply_central_force(drag)
 	applied += nose_force+tail_force+drag
 	# Tyres. Wheel spin is integrated in substeps; body forces are their average.
-	var axis_forward := PackedVector3Array([forward,forward,forward,forward])
-	var axis_left := PackedVector3Array([left,left,left,left])
+	var ratio := gear_ratio(gear)
+	var steps := SUBSTEPS
+	var h := dt/steps
+	var rear_inertia := WHEEL_INERTIA+ENGINE_INERTIA*ratio*ratio*0.5
+	var rotation_rate := angular_velocity
 	for i in range(4):
 		if not _grounded[i]:
 			_long_speed[i] = 0.0
@@ -1582,15 +1592,15 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		var n := _normals[i]
 		var wf := (heading-n*heading.dot(n)).normalized()
 		var wl := n.cross(wf)
-		axis_forward[i] = wf
-		axis_left[i] = wl
-		var point_velocity := velocity+angular_velocity.cross(_contacts[i]-centre)
+		_axis_forward[i] = wf
+		_axis_left[i] = wl
+		var point_velocity := velocity+rotation_rate.cross(_contacts[i]-centre)
 		_long_speed[i] = point_velocity.dot(wf)
 		_side_speed[i] = point_velocity.dot(wl)
 		# The wheel's distance from the centreline is measured across the road, so it stays
 		# right when the car is sliding sideways.
 		var across_road := road_right if road_right!=Vector3.ZERO else -left
-		var signed_lane := lane+(_contacts[i]-global_position).dot(across_road)
+		var signed_lane := lane+(_contacts[i]-body_pose.origin).dot(across_road)
 		var wheel_lane := absf(signed_lane)
 		var on_curb := curb_beside
 		if wheel_lane>road_half_width and wheel_lane<=road_half_width+CURB_WIDTH and curb_at_contact.is_valid():
@@ -1615,12 +1625,15 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		var water := lerpf(line_wetness,wetness,smoothstep(LINE_DRY_NEAR,LINE_DRY_FAR,absf(signed_lane-line_lane)))
 		wheel_water[i] = water
 		_peak_grip[i] = GRIP*tread_grip(i,water)*SURFACE_GRIP[wheel_surface[i]]*sensitivity*loads[i]*(REAR_GRIP_BIAS if i>=2 else 1.0)
-	var ratio := gear_ratio(gear)
+		# Contact speed and load stay fixed while wheel spin changes over the substeps.
+		var reference := maxf(absf(_long_speed[i]),SLIP_REFERENCE_SPEED)
+		_reference_speed[i] = reference
+		_slip_tan[i] = _side_speed[i]/reference
+		var stiffness := WHEEL_RADIUS*WHEEL_RADIUS*_peak_grip[i]*2.0/(PEAK_SLIP_RATIO*reference)
+		_effective_inertia[i] = (WHEEL_INERTIA if i<2 else rear_inertia)+h*stiffness
 	_sum_long_force.fill(0.0)
 	_sum_side_force.fill(0.0)
 	var most_slip := 0.0
-	var steps := SUBSTEPS
-	var h := dt/steps
 	var dry := burn_per_metre>0 and fuel<=0.0
 	ice_power = 0.0
 	ers_power = 0.0
@@ -1629,6 +1642,9 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 	var choice := ers_choice(dt) if power_unit else 0
 	# Rear brake torque the pedal asks for, both wheels together.
 	var rear_request := pedal*brake_torque*(1.0-brake_front)
+	var front_brake := pedal*brake_torque*brake_front*0.5
+	var abs_enabled: bool = aids.abs
+	var traction_enabled: bool = aids.traction
 	for step in range(steps):
 		var wheel_rpm := (spin[2]+spin[3])*0.5*60.0/TAU
 		rpm = maxf(IDLE_RPM,wheel_rpm*ratio)
@@ -1650,7 +1666,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 			var source := -1
 			var flat_out := command>DEPLOY_THROTTLE and not dry and pedal<REGEN_PEDAL
 			if pedal>=REGEN_PEDAL:
-				var release := abs_release() if aids.abs and minf(slip_ratios[2],slip_ratios[3])<-PEAK_SLIP_RATIO*1.3 else 1.0
+				var release := abs_release() if abs_enabled and minf(slip_ratios[2],slip_ratios[3])<-PEAK_SLIP_RATIO*1.3 else 1.0
 				request = -rear_request*release/(ratio*DRIVELINE_EFFICIENCY)
 				shaft = maxf(wheel_rpm,0.0)*ratio*TAU/60.0
 				source = HARVEST_BRAKING
@@ -1686,30 +1702,28 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		var axle_torque := torque*ratio*DRIVELINE_EFFICIENCY
 		var lock := clampf(DIFF_LOCKING*(spin[2]-spin[3])*0.5,-absf(axle_torque)*0.4-60.0,absf(axle_torque)*0.4+60.0)
 		var rear_slide := 0.0
+		var rear_brake := maxf(0.0,rear_request*0.5-regen_brake*0.5)
 		for i in range(4):
-			var inertia := WHEEL_INERTIA
 			var drive_torque := 0.0
 			if i>=2:
-				inertia += ENGINE_INERTIA*ratio*ratio*0.5
 				drive_torque = axle_torque*0.5+(-lock if i==2 else lock)
-			var friction := pedal*brake_torque*(brake_front if i<2 else 1.0-brake_front)*0.5
-			if i>=2: friction = maxf(0.0,friction-regen_brake*0.5)
+			var friction := front_brake if i<2 else rear_brake
 			var brake := friction+_corrective_brakes[i]
-			if aids.abs and slip_ratios[i]<-PEAK_SLIP_RATIO*1.3: brake *= abs_release()
+			if abs_enabled and slip_ratios[i]<-PEAK_SLIP_RATIO*1.3: brake *= abs_release()
 			if not _grounded[i]:
+				var inertia := WHEEL_INERTIA if i<2 else rear_inertia
 				spin[i] = move_toward(spin[i]+h*drive_torque/inertia,0.0,h*(brake+5.0)/inertia)
 				slip_ratios[i] = (spin[i]*WHEEL_RADIUS-forward_speed)/maxf(absf(forward_speed),SLIP_REFERENCE_SPEED)
 				continue
-			var reference := maxf(absf(_long_speed[i]),SLIP_REFERENCE_SPEED)
-			var force := tyre_force((spin[i]*WHEEL_RADIUS-_long_speed[i])/reference,_side_speed[i]/reference,_peak_grip[i])
+			var reference := _reference_speed[i]
+			var force := tyre_force((spin[i]*WHEEL_RADIUS-_long_speed[i])/reference,_slip_tan[i],_peak_grip[i])
 			# Implicit step: the tyre's restoring torque is treated as stiff so the wheel never oscillates.
-			var stiffness := WHEEL_RADIUS*WHEEL_RADIUS*_peak_grip[i]*2.0/(PEAK_SLIP_RATIO*reference)
-			var effective := inertia+h*stiffness
+			var effective := _effective_inertia[i]
 			var rolling := _rolling_resistance[i]*WHEEL_RADIUS*signf(spin[i])
 			var free_spin := spin[i]+h*(drive_torque-force.x*WHEEL_RADIUS-rolling)/effective
 			spin[i] = move_toward(free_spin,0.0,h*brake/effective)
 			slip_ratios[i] = (spin[i]*WHEEL_RADIUS-_long_speed[i])/reference
-			force = tyre_force(slip_ratios[i],_side_speed[i]/reference,_peak_grip[i])
+			force = tyre_force(slip_ratios[i],_slip_tan[i],_peak_grip[i])
 			_sum_long_force[i] += force.x
 			_sum_side_force[i] += force.y
 			most_slip = maxf(most_slip,force.z)
@@ -1718,11 +1732,11 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		# Traction control trims engine torque within the substep where the rear wheels pass peak slip.
 		var rear_slip := maxf(slip_ratios[2],slip_ratios[3])
 		var allowed := 1.0
-		if aids.traction and rear_slip>PEAK_SLIP_RATIO*TRACTION_SLIP:
+		if traction_enabled and rear_slip>PEAK_SLIP_RATIO*TRACTION_SLIP:
 			allowed = clampf(1.0-(rear_slip-PEAK_SLIP_RATIO*TRACTION_SLIP)*8.0,0.05,1.0)
 		# Driving through a corner the rears slide past their grip with little wheel spin: the 2026
 		# hybrid's traction control also trims torque by their combined slide.
-		if aids.traction and torque>0.0 and rear_slide>traction_slide:
+		if traction_enabled and torque>0.0 and rear_slide>traction_slide:
 			allowed = minf(allowed,clampf(1.0-(rear_slide-traction_slide)*TRACTION_SLIDE_GAIN,0.05,1.0))
 		traction_cut = allowed if allowed<traction_cut else move_toward(traction_cut,1.0,h*2.5)
 	# Apply the averaged tyre forces. At very low speed each force is limited to what
@@ -1740,8 +1754,9 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		# Only a braked or rolling wheel (turning slower than the ground) is limited; a driven one is not.
 		if along*_long_speed[i]<0 and absf(spin[i]*WHEEL_RADIUS)<=absf(_long_speed[i]):
 			along = clampf(along,-corner_mass*absf(_long_speed[i])/dt,corner_mass*absf(_long_speed[i])/dt)
-		apply_force(axis_forward[i]*along+axis_left[i]*across,_contacts[i]-global_position)
-		applied += axis_forward[i]*along+axis_left[i]*across
+		var wheel_force := _axis_forward[i]*along+_axis_left[i]*across
+		apply_force(wheel_force,_contacts[i]-body_pose.origin)
+		applied += wheel_force
 	front_scrub = move_toward(front_scrub,scrub,dt*(13.0 if scrub>front_scrub else 6.0))
 	slipped = clampf((most_slip-0.9)*2.0,0,1)
 	for i in range(4):

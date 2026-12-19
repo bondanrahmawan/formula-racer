@@ -156,10 +156,15 @@ func circuit() -> void:
 	control.safety_car.visible = true
 	control.sc_s = FAR+lap_len
 	control.passed_sc.clear()
+	# Both advance one metre, with the lapped car already half a metre ahead.
+	var p_before_sc := race.clocks[0].penalty
+	control.previous_s[0] = FAR-0.5
+	race.cars[0].s = FAR+0.5
+	control.judge_passes(control.sc_s-1.0)
+	check(race.clocks[0].penalty==p_before_sc and not control.passed_sc.has(0),"keeping the same lead over a moving safety car is no pass")
 	control.previous_s[0] = FAR-2.0
 	race.cars[0].s = FAR+2.0
-	var p_before_sc := race.clocks[0].penalty
-	control.judge_passes()
+	control.judge_passes(control.sc_s-1.0)
 	check(race.clocks[0].penalty==p_before_sc+Race.PENALTY_SECONDS,"a lapped car passing the safety car is a penalty")
 	race.cars[0].s = saved[0]
 	race.cars[1].s = saved[1]

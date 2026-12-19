@@ -28,6 +28,7 @@ const LIGHT_COLORS: Array[Color] = [Color("#38d16a"),Color("#38d16a"),Color("#38
 const LIGHT_OFF := Color("#2a3c3f")
 var lights: Array[ColorRect] = []
 var flash := 0
+var lit_count := 0
 # Tyres, fuel and penalties during a race.
 var condition_label := Label.new()
 var condition_panel: Control
@@ -70,8 +71,17 @@ class CourseMap extends Control:
 	var origin := Vector2.ZERO
 	var scale_factor := 1.0
 	var bg_style: StyleBoxFlat
+	# The track outline stays drawn while the cars move on a separate layer.
+	var dots := Node2D.new()
+
+	func _init() -> void:
+		dots.draw.connect(_draw_markers)
+		add_child(dots)
 
 	func set_course(points: PackedVector3Array) -> void:
+		markers.clear()
+		marker_colors.clear()
+		dots.queue_redraw()
 		outline.clear()
 		var bounds := Rect2(Vector2(points[0].x,points[0].z),Vector2.ZERO)
 		for point in points:
@@ -86,6 +96,20 @@ class CourseMap extends Control:
 	func project_point(point: Vector3) -> Vector2:
 		return origin+Vector2(point.x,point.z)*scale_factor
 
+	func update_markers(cars: Array, highlight: int) -> void:
+		markers.resize(cars.size())
+		marker_colors.resize(cars.size())
+		var count := 0
+		for i in range(cars.size()):
+			var car = cars[i]
+			if not car.visible: continue
+			markers[count] = project_point(car.position)
+			marker_colors[count] = GOLD if i==highlight else car.paint_material.albedo_color.lightened(0.22)
+			count += 1
+		markers.resize(count)
+		marker_colors.resize(count)
+		dots.queue_redraw()
+
 	func _draw() -> void:
 		if outline.size()<2: return
 		if bg_style!=null: draw_style_box(bg_style,Rect2(Vector2.ZERO,size))
@@ -96,12 +120,14 @@ class CourseMap extends Control:
 		var tangent := (outline[1]-outline[0]).normalized()
 		var across := Vector2(-tangent.y,tangent.x)*5.5
 		draw_line(outline[0]-across,outline[0]+across,Color("#ffcb64"),2.2,true)
+
+	func _draw_markers() -> void:
+		if outline.size()<2: return
 		for i in range(markers.size()-1,-1,-1):
-			var col := marker_colors[i] if i<marker_colors.size() else (Color("#ffcb64") if i==0 else Color("#fff2d2"))
 			var r := 4.8 if i==0 else 3.2
-			draw_circle(markers[i],r+1.3,Color("#05070ae0"))
-			draw_circle(markers[i],r,col)
-			if i==0: draw_arc(markers[i],r+1.6,0.0,TAU,16,Color("#ffcb64"),1.3,true)
+			dots.draw_circle(markers[i],r+1.3,Color("#05070ae0"))
+			dots.draw_circle(markers[i],r,marker_colors[i])
+			if i==0: dots.draw_arc(markers[i],r+1.6,0.0,TAU,16,GOLD,1.3,true)
 
 var map := CourseMap.new()
 var map_time := -1.0
@@ -133,8 +159,9 @@ class EnergyPanel extends Control:
 	const BAR := Rect2(12,28,179,12)
 	const LOW := 0.15
 	var bg_style: StyleBoxFlat
-	# [mode, charge in half percent, flow in 5 kW steps, lamps, Override key]
-	var shown := []
+	# Charge in half percent, flow in 5 kW steps.
+	var shown_charge := -1
+	var shown_flow := 0
 	var charge := 0.0
 	var flow := 0.0
 	var mode := 1
@@ -142,9 +169,11 @@ class EnergyPanel extends Control:
 	var override_key := ""
 
 	func show_energy(new_mode: int, new_charge: float, kw: float, new_lamps: int, key: String) -> void:
-		var state := [new_mode,roundi(new_charge*200.0),roundi(kw/5.0),new_lamps,key]
-		if state==shown: return
-		shown = state
+		var charge_step := roundi(new_charge*200.0)
+		var flow_step := roundi(kw/5.0)
+		if new_mode==mode and charge_step==shown_charge and flow_step==shown_flow and lamps==new_lamps and key==override_key: return
+		shown_charge = charge_step
+		shown_flow = flow_step
 		mode = new_mode
 		charge = clampf(new_charge,0.0,1.0)
 		flow = kw
@@ -189,8 +218,6 @@ var energy := EnergyPanel.new()
 
 func set_course(points: PackedVector3Array,title: String) -> void:
 	map_time = -1.0
-	map.markers.clear()
-	map.marker_colors.clear()
 	map.set_course(points)
 	circuit_label.text = title.to_upper()
 
@@ -198,14 +225,7 @@ func set_course(points: PackedVector3Array,title: String) -> void:
 func update_map(cars: Array,time: float,highlight := 0) -> void:
 	if time>=map_time and time-map_time<0.10: return
 	map_time = time
-	map.markers.clear()
-	map.marker_colors.clear()
-	for i in range(cars.size()):
-		var car = cars[i]
-		if car.visible:
-			map.markers.append(map.project_point(car.position))
-			map.marker_colors.append(Color("#ffcb64") if i==highlight else car.paint_material.albedo_color.lightened(0.22))
-	map.queue_redraw()
+	map.update_markers(cars,highlight)
 
 func _ready() -> void:
 	card_style = make_card_style(INK)
@@ -406,11 +426,11 @@ func label(caption: String, pos: Vector2, pixels: int, color: Color) -> void:
 func show_lights(rpm: float) -> void:
 	flash = (flash+1)%8
 	var lit := clampi(ceili((rpm-LIGHT_START_RPM)/(UPSHIFT_RPM-LIGHT_START_RPM)*lights.size()),0,lights.size())
-	var limiter := rpm>=UPSHIFT_RPM-60
-	for k in range(lights.size()):
-		var on := k<lit and (not limiter or flash<4)
-		var c := LIGHT_COLORS[k] if on else LIGHT_OFF
-		if lights[k].color!=c: lights[k].color = c
+	if rpm>=UPSHIFT_RPM-60 and flash>=4: lit = 0
+	if lit==lit_count: return
+	for k in range(mini(lit,lit_count),maxi(lit,lit_count)):
+		lights[k].color = LIGHT_COLORS[k] if k<lit else LIGHT_OFF
+	lit_count = lit
 
 # Edge vignette from speed (0..1), rain haze at the edges and raindrops on the nose camera.
 # The rect is hidden when it has nothing to draw, so it costs nothing at low speed in the dry.
@@ -450,16 +470,20 @@ func show_side(left: bool, right: bool) -> void:
 	side_right.visible = right
 
 var gap_pixels := 16
+var gap_lines := 0
 func show_gaps(text: String, color := CREAM) -> void:
-	if gap_label.text!=text: gap_label.text = text
 	if gap_color==null or gap_color!=color:
 		gap_color = color
 		gap_label.add_theme_color_override("font_color",color)
+	if gap_lines!=0 and gap_label.text==text: return
+	gap_label.text = text
 	gap_label.visible = text!=""
 	gap_panel.visible = text!=""
 	# Two lines fit the panel; a longer list (the running order while watching) stretches it, in
 	# smaller type for a full field so it ends above the map.
 	var lines := text.count("\n")+1
+	if lines==gap_lines: return
+	gap_lines = lines
 	var pixels := 16 if lines<=16 else 12
 	if gap_pixels!=pixels:
 		gap_pixels = pixels

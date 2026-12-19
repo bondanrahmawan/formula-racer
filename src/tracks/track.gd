@@ -144,6 +144,7 @@ var centres := PackedVector3Array()
 var headings := PackedFloat32Array()
 # Start lights under the gantry, and where the crowd sits, for the race to light and to play.
 var start_lamps: Array[MeshInstance3D] = []
+var lit_start_lamps := -1
 var lamp_lit := StandardMaterial3D.new()
 var lamp_dark := StandardMaterial3D.new()
 var crowd_spots := PackedVector3Array()
@@ -2592,7 +2593,8 @@ func build_floodlights() -> void:
 	floodlights.add_child(halos)
 
 func set_start_lights(count: int) -> void:
-	# Called every tick: only a lamp that changes is handed to the renderer.
+	if count==lit_start_lamps: return
+	lit_start_lamps = count
 	for k in range(start_lamps.size()):
 		var look := lamp_lit if k<count else lamp_dark
 		if start_lamps[k].material_override!=look: start_lamps[k].material_override = look

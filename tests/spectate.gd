@@ -39,10 +39,10 @@ func run() -> void:
 	race.profile.options.steering_aid = false
 	race.profile.options.abs = false
 	race.profile.driver_name = "Tester"
-	race.profile.last_race = ""
 	race.apply_options()
 	race.start_rng.seed = 1
 	race.select_circuit("monza",false)
+	race.profile.last_race = "Previous Monza result"
 	await physics_frame
 	check(race.drivers[0]==Race.Driver.LOCAL and not race.watching(),"the player drives car 0 before watching")
 
@@ -89,7 +89,7 @@ func run() -> void:
 	var order := race.ordered_grid()
 	check(race.menu.summary.begins_with("Winner    "+race.driver_name(order[0])),"the summary names the winner: "+race.menu.summary)
 	check(not race.menu.report.contains("Your laps"),"the results list no laps as the player's")
-	check(race.profile.last_race=="","the Quick Race's last result stays the player's")
+	check(race.profile.last_race=="Previous Monza result","the Quick Race's last result stays the player's")
 
 	race.menu_command("home")
 	await process_frame
@@ -97,5 +97,19 @@ func run() -> void:
 	check(race.drivers[0]==Race.Driver.LOCAL and race.driver_name(0)=="Tester","the player drives car 0 again")
 	check(not race.own_tag.visible,"the player's own car carries no tag again")
 	check(race.cars[0].aids.steering==false and race.cars[0].aids.abs==false,"the player's own aids come back")
+	race.menu_command("watch_race")
+	while race.countdown>0: await physics_frame
+	for t in range(120): await physics_frame
+	race.clocks[0].finished_at = race.elapsed
+	race.clocks[0].penalty = Race.PENALTY_SECONDS
+	await physics_frame
+	check(not race.winner_told and not race.message.ends_with(" wins"),"a five-second penalty leaves the first finisher's win undecided")
+	for t in range(119): await physics_frame
+	race.clocks[1].finished_at = race.elapsed
+	await physics_frame
+	check(race.message.ends_with(race.driver_name(1)+" wins"),"the car finishing two seconds later wins on adjusted time")
+	for i in range(2,race.cars.size()): race.clocks[i].finished_at = race.elapsed
+	await physics_frame
+	check(race.menu.summary.begins_with("Winner    "+race.driver_name(1)),"the final classification agrees with the banner")
 	print("FAILURES ",failures)
 	quit(1 if failures else 0)
