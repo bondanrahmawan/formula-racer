@@ -29,12 +29,25 @@ const VSC_DELTA_MOST := 2.0
 const VSC_DELTA_LIMIT := -1.0
 const VSC_ENDING := 5.0
 # The safety car drives at this share of the target speed, between these limits in m/s, and
-# joins this many metres ahead of the leader.
+# joins this many metres ahead of the leader. In a slow corner it never goes above SC_CORNER
+# of the target speed, so it is no faster there than the field (SC_FIELD_SHARE).
 const SC_SHARE := 0.6
 const SC_SLOWEST := 16.0
 const SC_FASTEST := 45.0
+const SC_CORNER := 0.75
 const SC_AHEAD := 120.0
 const SC_ACCEL := 8.0
+# It plans its braking at SC_BRAKE m/s² over the whole stopping distance. It watches cars up
+# to SC_LOOK metres ahead: one in its path it follows, stopping SC_ROOM metres behind it
+# (centre to centre) with SC_REACTION seconds to react; one slower than SLOW_CAR it drives
+# around SC_PASS_LANE metres to the side. A car more than SC_PATH metres to the side is out
+# of its path.
+const SC_BRAKE := 10.0
+const SC_LOOK := 150.0
+const SC_ROOM := 9.0
+const SC_REACTION := 0.3
+const SC_PASS_LANE := 3.4
+const SC_PATH := 2.6
 # Rivals drive at these shares of their pace: catching the queue behind the safety car, and
 # through a yellow zone.
 const SC_FIELD_SHARE := 0.8
@@ -69,6 +82,8 @@ var lamp_off := StandardMaterial3D.new()
 var sc_s := 0.0
 var sc_speed := 0.0
 var sc_lane := 0.0
+# Metres beside its line the safety car drives to go around a stopped car.
+var sc_offset := 0.0
 var sc_gone := false
 var sc_entering := false
 var green_lap := 0
@@ -310,6 +325,7 @@ func send_out_safety_car() -> void:
 		start += 40.0
 	sc_s = start
 	sc_lane = track.line_at(sc_s)
+	sc_offset = 0.0
 	sc_speed = sc_target(sc_s)
 	safety_car.visible = true
 	safety_car.collision_layer = 2
@@ -318,14 +334,65 @@ func send_out_safety_car() -> void:
 	safety_car.reset_physics_interpolation()
 
 func sc_target(s: float) -> float:
-	return clampf(SC_SHARE*race.track.target_speed(s),SC_SLOWEST,SC_FASTEST)
+	var target: float = race.track.target_speed(s)
+	return minf(clampf(SC_SHARE*target,SC_SLOWEST,SC_FASTEST),SC_CORNER*target)
+
+# The fastest the safety car may go at station s from the given speed and still brake at
+# SC_BRAKE to its target speed everywhere within its stopping distance, in m/s.
+func sc_planned(s: float, speed: float) -> float:
+	var best := sc_target(s)
+	var reach := speed*speed/(2.0*SC_BRAKE)+10.0
+	var d := 5.0
+	while d<=reach:
+		var target := sc_target(s+d)
+		best = minf(best,sqrt(target*target+2.0*SC_BRAKE*d))
+		d += 5.0
+	return best
+
+# Sets sc_offset to drive around the nearest car stopped or crawling on the safety car's line,
+# and returns the fastest the safety car may go and still stop behind the nearest car in its
+# path, in m/s (INF when its path is clear).
+func sc_traffic_limit() -> float:
+	var track: Track = race.track
+	var half := length_m()/2
+	# A stopped car still counts until the safety car is a car's length past it, so it does
+	# not swing back into it.
+	var nearest_slow := INF
+	var offset := 0.0
+	for car: Car in race.cars:
+		if not car.visible or car.speed>=SLOW_CAR: continue
+		var along := wrapf(car.s-sc_s,-half,half)
+		if along<=-6.0 or along>SC_LOOK or along>=nearest_slow: continue
+		var line := track.line_at(car.s)
+		if absf(car.lane-line)>=SC_PATH: continue
+		var chosen := NAN
+		for lane in [car.lane+SC_PASS_LANE,car.lane-SC_PASS_LANE]:
+			if absf(lane)<=track.line_limit and (is_nan(chosen) or absf(lane-line)<absf(chosen-line)): chosen = lane
+		if is_nan(chosen): continue
+		nearest_slow = along
+		offset = chosen-line
+	sc_offset = offset
+	var limit := INF
+	var reaction := SC_BRAKE*SC_REACTION
+	for car: Car in race.cars:
+		if not car.visible: continue
+		var along := wrapf(car.s-sc_s,-half,half)
+		if along<=0.0 or along>SC_LOOK: continue
+		# Close by, the path is where the safety car is now; farther on, where it is heading.
+		var path := lerpf(sc_lane,track.line_at(car.s)+sc_offset,clampf(along/40.0,0.0,1.0))
+		if absf(car.lane-path)>=SC_PATH: continue
+		var ahead_speed := maxf(car.speed,0.0)
+		var room := along-SC_ROOM
+		limit = minf(limit,maxf(0.0,sqrt(maxf(0.0,reaction*reaction+ahead_speed*ahead_speed+2.0*SC_BRAKE*room))-reaction))
+	return limit
 
 func move_safety_car(dt: float) -> void:
 	var track: Track = race.track
-	var wanted := sc_target(sc_s+sc_speed)
-	sc_speed = move_toward(sc_speed,wanted,SC_ACCEL*dt)
+	var wanted := minf(sc_planned(sc_s,sc_speed),sc_traffic_limit())
+	# It brakes harder than it plans to, so it keeps to the plan.
+	sc_speed = move_toward(sc_speed,wanted,(SC_ACCEL if wanted>sc_speed else SC_BRAKE*1.5)*dt)
 	sc_s += sc_speed*dt
-	var lane := track.line_at(sc_s)
+	var lane := clampf(track.line_at(sc_s)+sc_offset,-track.line_limit,track.line_limit)
 	if ending:
 		# It comes in at the pit entry: across to the pit lane's side, then off the circuit.
 		var d := track.pit_approach(sc_s)

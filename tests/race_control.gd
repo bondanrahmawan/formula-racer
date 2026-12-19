@@ -238,6 +238,42 @@ func circuit() -> void:
 	print("safety car: leader %d is %.0f m behind it after %d s" % [leader,control.sc_s-race.cars[leader].s,waited])
 	check(queued and after==rival_penalties,"no rival passes the safety car or another car under it")
 	check(control.sc_s-race.cars[leader].s<60.0,"the leader catches the safety car")
+	# A car on the safety car's line ahead of it: first slow and moving, then stopped. The
+	# safety car follows the first and drives around the second, never touching either.
+	player.visible = true
+	player.freeze = false
+	player.collision_layer = 2
+	player.collision_mask = 3
+	var ahead_s := control.sc_s+50.0
+	put(race,ahead_s,track.line_at(ahead_s))
+	await physics_frame
+	player.launch_at(12.0)
+	var closest := INF
+	var touched := false
+	for k in range(roundi(4.0/DT)):
+		await physics_frame
+		closest = minf(closest,control.safety_car.global_position.distance_to(player.global_position))
+		touched = touched or touches(player,control.safety_car)
+	print("safety car behind a slow car: closest %.1f m, touched %s, car at %.1f m/s" % [closest,touched,player.speed])
+	check(closest>6.0 and not touched,"the safety car follows a slow car ahead without hitting it")
+	ahead_s = control.sc_s+40.0
+	put(race,ahead_s,track.line_at(ahead_s))
+	closest = INF
+	touched = false
+	var went_by := false
+	for k in range(roundi(15.0/DT)):
+		await physics_frame
+		closest = minf(closest,control.safety_car.global_position.distance_to(player.global_position))
+		touched = touched or touches(player,control.safety_car)
+		if control.sc_s>player.s+15.0:
+			went_by = true
+			break
+	print("safety car past a stopped car: passed %s, closest %.1f m, touched %s" % [went_by,closest,touched])
+	check(went_by and closest>2.8 and not touched,"the safety car drives around a stopped car without hitting it")
+	player.visible = false
+	player.freeze = true
+	player.collision_layer = 0
+	player.collision_mask = 0
 	for hazard in control.hazards: hazard.until = race.elapsed
 	await wait(0.1)
 	check(control.ending and race.message.contains("SAFETY CAR IN THIS LAP"),"the safety car comes in once the track is clear")
@@ -267,6 +303,14 @@ func circuit() -> void:
 	check(race.clocks[0].retired=="beached" and race.clocks[0].recoveries==recoveries,"a car stopped in a gravel trap is stuck there and retires")
 	check(control.state==RaceControl.VSC,"a car stuck in the gravel brings out the virtual safety car")
 	check(race.message.contains("stuck in the gravel"),"the driver is told why the race ended")
+
+# Whether the car is in contact with the body this physics tick.
+func touches(car: Car, body: Object) -> bool:
+	var state := PhysicsServer3D.body_get_direct_state(car.get_rid())
+	if state==null: return false
+	for k in range(state.get_contact_count()):
+		if state.get_contact_collider_object(k)==body: return true
+	return false
 
 # Moves the player to station s, with the lap's timing gates up to there counted as crossed.
 func put(race: Race, s: float, lane: float) -> void:
