@@ -330,6 +330,9 @@ const Dressing := preload("res://src/tracks/dressing.gd")
 const STAND_NAVY := Color("#24406e")
 const BANK_REACH := 40.0
 var crowd_ground: Array = []
+# Campsites and car parks from OpenStreetMap (spielberg_camps.gd), filled by dressing.gd
+# camps_and_parks().
+const Camps := preload("res://src/tracks/spielberg_camps.gd")
 func build_dressing() -> void:
 	var dressing := Dressing.new(self)
 	dressing.mark_taken()
@@ -349,24 +352,13 @@ func build_dressing() -> void:
 	# The long climb to Turn 3 and the run down to Turn 4 have walls on both sides.
 	for straight: Array in dressing.wall_straights():
 		if straight[1]-straight[0]>600.0: dressing.wall_run(straight[0],straight[1],-straight[2])
+	dressing.camps_and_parks(Camps,rng)
 
 # The hills round the circuit out to about 4 km, from the survey in spielberg_relief.gd
-# (hill_track.gd build_skirt()), read once.
+# (hill_track.gd build_skirt()).
 const Relief := preload("res://src/tracks/spielberg_relief.gd")
-var survey := PackedFloat64Array()
-var survey_columns := 0
-var survey_rows := 0
-func relief_at(at: Vector2) -> float:
-	if survey.is_empty(): read_relief()
-	var cell := (at/plan_scale-Relief.ORIGIN)/Relief.CELL
-	if cell.x<0.0 or cell.y<0.0 or cell.x>=survey_columns-1 or cell.y>=survey_rows-1: return NAN
-	var x := floori(cell.x)
-	var z := floori(cell.y)
-	var share := cell-Vector2(x,z)
-	var k := z*survey_columns+x
-	var near_row := lerpf(survey[k],survey[k+1],share.x)
-	var far_row := lerpf(survey[k+survey_columns],survey[k+survey_columns+1],share.x)
-	return lerpf(near_row,far_row,share.y)
+func relief_data() -> Script:
+	return Relief
 
 # Within the mapped woods the distant land takes their outline; past them, its steep slopes.
 func relief_forest(at: Vector2, slope: float) -> float:
@@ -377,13 +369,6 @@ func relief_forest(at: Vector2, slope: float) -> float:
 		"f", "t": return 1.0
 		"s": return 0.5
 	return 0.0
-
-func read_relief() -> void:
-	for row: String in Relief.ROWS:
-		var heights := row.split_floats(",")
-		survey_columns = heights.size()
-		survey.append_array(heights)
-	survey_rows = Relief.ROWS.size()
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:

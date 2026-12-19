@@ -53,7 +53,7 @@ func run() -> void:
 	var all_ai := true
 	for i in range(race.cars.size()): all_ai = all_ai and race.is_ai(i)
 	check(all_ai and not race.player_drives(0),"the rival AI drives every car, car 0 too")
-	check(race.driver_name(0)==str(Race.Teams.NAMES[race.team_ids[0]]),"car 0 carries its team's name, not the player's")
+	check(race.driver_name(0)==Race.Teams.driver(race.driver_ids[0]),"car 0 carries its driver's name, not the player's")
 	check(not race.cars[0].aids.values().has(false) and race.cars[0].aero_assist,"the AI in car 0 has every aid whatever the player's settings")
 	check(race.driver_lines[0]!=race.track.line,"the AI in car 0 drives its team's own line")
 	# The estimated laps themselves are cleared with the session's other timing at the start.

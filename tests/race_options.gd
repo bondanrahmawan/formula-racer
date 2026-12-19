@@ -242,7 +242,7 @@ func begin() -> void:
 		if car.visible: visible += 1
 	check(visible==1,"only the player drives in qualifying")
 	check(race.cars[0].s<Track.LINE-40,"the qualifying run starts before the line")
-	check(race.sun.shadow_enabled and not race.shadow_pads[0].visible,"Standard graphics uses real shadows")
+	check(race.sun.shadow_enabled,"Standard graphics uses real shadows")
 	check(not race.env.glow_enabled and race.get_viewport().msaa_3d==Viewport.MSAA_DISABLED,"Standard graphics keeps MSAA and glow off")
 	race.profile.options.detail = 2
 	race.apply_options()
@@ -260,7 +260,7 @@ func begin() -> void:
 	check(far_trees or race.track.scenery.drawn.all(func(item): return item.material_override!=race.track.tree_material),"Ultra graphics draws detailed trees farther out")
 	race.profile.options.detail = 0
 	race.apply_options()
-	check(not race.sun.shadow_enabled and race.shadow_pads[0].visible and not race.env.glow_enabled,"Low graphics uses the shadow pad")
+	check(not race.sun.shadow_enabled and not race.env.glow_enabled,"Low graphics casts no sun shadows")
 	race.profile.options.detail = 1
 	race.apply_options()
 	check(race.camera.global_position.distance_to(race.cars[0].global_position)>5,"the chase camera starts behind the car")
@@ -305,7 +305,7 @@ func step() -> void:
 			print("Qualifying ",race.menu.summary)
 			print(race.menu.report)
 			check(own>0,"a clean flying lap sets a qualifying time")
-			check(race.grid_order.size()==6,"qualifying orders all six drivers")
+			check(race.grid_order.size()==race.cars.size() and race.cars.size()==11,"qualifying orders all eleven drivers")
 			check(race.menu.find_row("start_race")!=null,"the qualifying result offers Start race")
 			var place := race.grid_order.find(0)
 			race.menu_command("start_race")
@@ -316,7 +316,7 @@ func step() -> void:
 				if car.s>furthest.s: furthest = car
 				if car.s<nearest.s: nearest = car
 			check(furthest==race.cars[race.grid_order[0]],"the fastest qualifier starts on pole")
-			check(nearest==race.cars[race.grid_order[5]],"the slowest qualifier starts at the back")
+			check(nearest==race.cars[race.grid_order[-1]],"the slowest qualifier starts at the back")
 			print("Player grid position P",place+1)
 			phase = "race"
 			ticks = 0

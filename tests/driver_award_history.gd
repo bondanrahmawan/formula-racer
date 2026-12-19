@@ -89,7 +89,7 @@ func check_championship_history(profile: Profile) -> void:
 	var player_award := round_result(3)
 	player_award["driver_of_the_day_team"] = player_award.team
 	var invalid := round_result(4)
-	invalid["driver_of_the_day_team"] = Profile.Teams.NAMES.size()
+	invalid["driver_of_the_day_team"] = Profile.Teams.MOST
 	var retired := round_result(5)
 	retired["finish"] = 0
 	retired["driver_of_the_day_team"] = retired.team

@@ -36,10 +36,13 @@ const Effects := preload("res://src/race/driving_effects.gd")
 const Teams := preload("res://src/data/team_grid.gd")
 var track: Track
 var team_ids := []
+# The driver in each car, by number (Teams.driver_ids()); the player takes the place of car 0's.
+var driver_ids := []
 var car_pool: Array[Car] = []
 var sounds := {}
 var cars: Array[Car] = []
 var _wake_positions := PackedVector3Array()
+var _wake_stations := PackedFloat32Array()
 var camera := Camera3D.new()
 var events := preload("res://src/race/trackside_events.gd").new()
 const RaceControl := preload("res://src/race/race_control.gd")
@@ -244,6 +247,8 @@ var rival_bias := PackedFloat32Array()
 var ai_gaps := PackedFloat64Array()
 # The cars near enough to matter to the rival being decided (rival_input()).
 var ai_near := PackedInt32Array()
+# 1 for each of those ahead that is in the car's path.
+var ai_blocked := PackedByteArray()
 # Following: seconds of gap kept at speed on top of the 7 m, and the braking in m/s² a rival
 # assumes when working out whether it can still stop behind the car ahead.
 const FOLLOW_TIME := 0.15
@@ -345,10 +350,11 @@ var mistake_rng := RandomNumberGenerator.new()
 var rival_mistakes := true
 var forced_mistake := -1
 # Qualifying: the rivals leave the qualifying start one after another, QUALIFYING_GAP seconds
-# apart in a random order behind the driver, and each has QUALIFYING_ATTEMPTS flying laps to
+# apart (FULL_FIELD_GAP with both cars of every team) in a random order behind the driver, and each has QUALIFYING_ATTEMPTS flying laps to
 # set a clean time. After the driver's lap the provisional grid shows; the session ends when
 # every rival is done, or QUALIFYING_WAIT seconds later, when the rest are estimated.
 const QUALIFYING_GAP := 8.0
+const FULL_FIELD_GAP := 5.0
 const QUALIFYING_ATTEMPTS := 2
 const QUALIFYING_WAIT := 150.0
 var qualifying_queue: Array[int] = []
@@ -573,10 +579,12 @@ func box_of(i: int) -> float:
 func configure_grid() -> void:
 	var teams: Array = profile.season_teams if championship else Teams.entrants(profile.options.team,profile.options.grid_size)
 	if online_setup.has("teams"): teams = online_setup.teams
-	if team_ids == teams:
+	var ids: Array = online_setup.get("driver_ids",Teams.driver_ids(teams))
+	if team_ids==teams and driver_ids==ids:
 		assign_boxes()
 		return
 	team_ids = teams.duplicate()
+	driver_ids = ids.duplicate()
 	while car_pool.size()<teams.size():
 		var car := Car.new()
 		car.air_density = track.air_density if is_instance_valid(track) else 1.0
@@ -606,7 +614,7 @@ func configure_grid() -> void:
 		car.engine_gain = float(profile.options.engine)
 		car.effects_gain = float(profile.options.effects)
 		if i>0:
-			name_tags[i-1].text = Teams.NAMES[teams[i]].to_upper()
+			name_tags[i-1].text = Teams.driver(driver_ids[i]).to_upper()
 			car.hide()
 	if _wake_positions.size()!=cars.size(): _wake_positions.resize(cars.size())
 	next_compound.resize(cars.size())
@@ -1070,8 +1078,10 @@ func apply_options() -> void:
 # out to ULTRA_SHADOW metres on a larger shadow map, and detailed trees farther out (track.gd
 # set_far_trees()). Its anti-aliasing is set with the other levels': 4x MSAA, and the 3D scene drawn
 # at ULTRA_SCALE times the screen's resolution, which also smooths the shimmer inside materials
-# that MSAA leaves (about 1.3 ms a frame at 1080p on a GTX 1050 Ti, Dec 2026). Contact shading
-# (SSAO) was tried and left out: it changed 2-3% of the picture for about 1.1 ms a frame there.
+# that MSAA leaves (about 1.3 ms a frame at 1080p on a GTX 1050 Ti, Dec 2026). Left out, as they
+# change little of the picture for their cost there in a race at Spa: contact shading (SSAO), about
+# 3.2 ms a frame at full size and High quality (lower settings leave dots or stripes on flat
+# grass), and the finest shadow filter, about 0.4 ms for slightly softer edges.
 const ULTRA := 3
 const ULTRA_SCALE := 1.25
 const ULTRA_SHADOW := 350.0
@@ -1271,6 +1281,10 @@ func season_report() -> String:
 		var podiums := 0
 		for k in range(mini(3,finishes.size())): podiums += int(finishes[k])
 		rows.append("%d\t%s\t%d\t%d\t%d" % [place+1,driver_name(i),int(profile.season_points[i]),int(finishes[0]) if not finishes.is_empty() else 0,podiums])
+	if table.size()>Teams.NAMES.size():
+		rows.append("")
+		rows.append("Teams")
+		rows.append(menu.team_table())
 	rows.append("")
 	rows.append("Round podiums")
 	rows.append("Round\tCircuit\tP1\tP2\tP3")
@@ -1286,9 +1300,9 @@ func season_report() -> String:
 		rows.append(awards)
 	return "\n".join(rows)
 
-# A team in a round's top three: the player's name for the player's team, else the team.
-func podium_name(team: int, player_team: int) -> String:
-	return profile.shown_name() if team==player_team else str(Teams.NAMES[team])
+# A driver in a round's top three, by number. The player drives their team's first car.
+func podium_name(id: int, player_team: int) -> String:
+	return profile.shown_name() if id==player_team else Teams.driver(id)
 
 func unfreeze_world() -> void:
 	if not world_frozen: return
@@ -1601,10 +1615,9 @@ func reset_grid() -> void:
 		car.collision_layer = 2 if enabled else 0
 		car.collision_mask = 3 if enabled else 0
 		car.stop_audio()
-		# Larger fields extend back from the original front rows.
 		var slot := grid_slot(i)
 		if award_eligible: race_grid_positions.append(cars.size()-slot)
-		slot -= 2*ceili((cars.size()-6)/2.0)
+		slot = start_slot(i)
 		var station := Track.grid_station(slot)
 		var offset := -2.4 if posmod(slot,2)==0 else 2.4
 		if mode=="trial" and i==0:
@@ -1716,6 +1729,13 @@ func has_player_radio() -> bool:
 func grid_slot(i: int) -> int:
 	if mode=="race" and grid_order.size()==cars.size(): return cars.size()-1-grid_order.find(i)
 	return i
+
+# The painted slot a car starts from: fields larger than six extend back from the front rows.
+func start_slot(i: int) -> int:
+	return grid_slot(i)-2*ceili((cars.size()-6)/2.0)
+
+func start_station(i: int) -> float:
+	return Track.grid_station(start_slot(i))
 
 # All five lights are out: the reaction clock starts, and a rolling school start gets its speed.
 func lights_out() -> void:
@@ -1863,7 +1883,7 @@ func best_trace() -> PackedFloat32Array:
 
 func driver_name(i: int) -> String:
 	if shown_names.has(i): return shown_names[i]
-	return profile.shown_name() if i==0 and not spectate else str(Teams.NAMES[team_ids[i]])
+	return profile.shown_name() if i==0 and not spectate else Teams.driver(driver_ids[i])
 
 # Driving school: three challenges built from the circuit's own corners and the player's plan.
 func build_challenges() -> void:
@@ -2058,11 +2078,12 @@ func park(i: int) -> void:
 func run_qualifying(dt: float) -> void:
 	var station := qualifying_start()
 	var lane := track.line_at(station)
+	var spacing := FULL_FIELD_GAP if cars.size()>Teams.NAMES.size() else QUALIFYING_GAP
 	var spot := track.road(station,lane)
 	for k in range(qualifying_queue.size()):
 		var i := qualifying_queue[k]
 		var car := cars[i]
-		if car.visible or qualifying_done[i] or elapsed<(k+1)*QUALIFYING_GAP: continue
+		if car.visible or qualifying_done[i] or elapsed<(k+1)*spacing: continue
 		var clear := true
 		for other in cars:
 			if other.visible and other.global_position.distance_to(spot)<25.0: clear = false
@@ -2761,9 +2782,8 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 	var half_lap := track.length_m*0.5
 	for j in range(cars.size()):
 		var other := cars[j]
-		if other==car or not other.visible: continue
 		var along := wrapf(other.s-car.s,-half_lap,half_lap)
-		if along<=-40.0 or along>150.0: continue
+		if along<=-40.0 or along>150.0 or other==car or not other.visible: continue
 		var g := gap_to(car,other)
 		ai_gaps[j] = g
 		ai_near.append(j)
@@ -2777,6 +2797,7 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 	# Worked out once for this car and reused by both passes over the other cars below.
 	var turning := path_turning(car)
 	var room_beside := 3.4/sqrt(car.weather_grip)
+	ai_blocked.clear()
 	for j in ai_near:
 		var other := cars[j]
 		var gap := ai_gaps[j]
@@ -2789,7 +2810,10 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 			var drift := other.linear_velocity.dot(other.road_right)*0.4
 			if other_left: lowest = maxf(lowest,maxf(other.lane,other.lane+drift)+room_beside)
 			else: highest = minf(highest,minf(other.lane,other.lane+drift)-room_beside)
-		if gap>0 and gap<28 and in_path(index,car,other,gap,turning):
+		# Kept for the pass below, which asks the same of the same cars.
+		var blocked := gap>0.0 and gap<=150.0 and in_path(index,car,other,gap,turning)
+		ai_blocked.append(1 if blocked else 0)
+		if gap<28 and blocked:
 			var closing := car.speed-other.speed
 			if (cars.size()<=6 or gap<nearest_ahead) and (not crowded or other.speed<5.0) and (not held_back or other.speed<RaceControl.SLOW_CAR) and (closing>0.3 or gap<10.0+FOLLOW_TIME*car.speed):
 				nearest_ahead = gap
@@ -2808,13 +2832,14 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 	# A car ahead in this car's path, now or where this car's line will be when it gets
 	# there: hold a speed from which this car can still stop behind it if it brakes. The gap
 	# is about 7 m centre to centre plus FOLLOW_TIME at speed, more in the rain and in a crowd.
-	for j in ai_near:
+	for k in range(ai_near.size()):
+		var j := ai_near[k]
 		var other := cars[j]
 		var gap := ai_gaps[j]
 		if gap<=0.0 or gap>150.0: continue
 		# Under the flags a racing car close ahead is followed in any lane, so it is not passed.
 		var queue := held_back and gap<40.0 and other.speed>=RaceControl.SLOW_CAR and not clocks[j].out_of_race() and pit_phase[j]==0
-		if not queue and not in_path(index,car,other,gap,turning): continue
+		if not queue and ai_blocked[k]==0: continue
 		var decel := FOLLOW_BRAKING*car.weather_grip
 		# From a standstill (the grid rows are 8 m apart) 6 m is enough; the full gap applies by 15 m/s.
 		var room := gap-lerpf(6.0,(7.0+buffer)/car.weather_grip,clampf(car.speed/15.0,0.0,1.0))
@@ -3207,7 +3232,7 @@ func withdraw_car(i: int) -> void:
 	car.collision_mask = 0
 	car.stop_audio()
 
-# The name a car shows in results and over the car; empty gives it back its team's name.
+# The name a car shows in results and over the car; empty gives it back its driver's name.
 func set_shown_name(i: int, value: String) -> void:
 	if i<=0 or i>=cars.size(): return
 	if value=="": shown_names.erase(i)
@@ -3414,7 +3439,7 @@ func award_points(retired := false, retirement := "retired") -> void:
 	menu.awaiting = ""
 	var details := round_details()
 	if not menu.driver_of_the_day.is_empty():
-		details.driver_of_the_day_team = menu.driver_of_the_day.team
+		details.driver_of_the_day_team = menu.driver_of_the_day.get("id",menu.driver_of_the_day.team)
 	score_round(current_round,ordered_grid(),retired,retired_cars(),details,retirement)
 	update_results()
 	if menu.visible and menu.page=="results": menu.show_page("results")
@@ -3423,7 +3448,9 @@ func award_points(retired := false, retirement := "retired") -> void:
 # Cars in out retired from the round and score nothing.
 func score_round(round: int, finish_order: Array, retired: bool, out := [], details := {}, retirement := "interrupted") -> void:
 	if round!=profile.season_round or round<1: return
-	var previous_leader: int = profile.season_teams[standings()[0]] if round>1 else -1
+	var ids := Teams.driver_ids(profile.season_teams)
+	var previous_leader: int = ids[standings()[0]] if round>1 else -1
+	var points_table := Profile.points_table(ids.size())
 	var previous_points: int = profile.season_points[0]
 	var order := finish_order.duplicate()
 	if retired:
@@ -3432,23 +3459,23 @@ func score_round(round: int, finish_order: Array, retired: bool, out := [], deta
 	for place in range(order.size()):
 		var i: int = order[place]
 		if (retired and i==0) or out.has(i): continue
-		profile.season_points[i] += Profile.POINTS[place] if place<Profile.POINTS.size() else 0
+		profile.season_points[i] += points_table[place] if place<points_table.size() else 0
 		profile.season_places[i][place] += 1
 	profile.season_last_order = order.duplicate()
-	# The round's top three by team, for the championship table; retired cars are left off.
-	var podium_teams := []
+	# The round's top three by driver number, for the championship table; retired cars are left off.
+	var podium_ids := []
 	for i: int in order:
-		if podium_teams.size()==3: break
+		if podium_ids.size()==3: break
 		if (retired and i==0) or out.has(i): continue
-		podium_teams.append(int(profile.season_teams[i]))
+		podium_ids.append(ids[i])
 	if profile.championship_history.is_empty(): profile.championship_history.append([])
 	profile.championship_history[-1].append({
 		"round":round, "circuit":Profile.SEASON[round-1], "team":profile.season_teams[0],
 		"start":details.get("start",-1), "finish":0 if retired or out.has(0) else order.find(0)+1,
 		"stops":details.get("stops",-1), "penalty":details.get("penalty",-1.0),
 		"points":profile.season_points[0]-previous_points, "total":profile.season_points[0],
-		"previous":previous_leader, "leader":profile.season_teams[standings()[0]],
-		"podium":podium_teams, "driver_of_the_day_team":details.get("driver_of_the_day_team",-1)
+		"previous":previous_leader, "leader":ids[standings()[0]],
+		"podium":podium_ids, "driver_of_the_day_team":details.get("driver_of_the_day_team",-1)
 	})
 	finalize_player_race(details.get("player_result",{}),order,retired or out.has(0),retirement)
 	profile.running_details.clear()
@@ -3456,7 +3483,7 @@ func score_round(round: int, finish_order: Array, retired: bool, out := [], deta
 		var table := standings()
 		profile.last_season = "Last championship    P%d · %d points" % [table.find(0)+1,profile.season_points[0]]
 		# Next season the champions take the first pit box, and so on down the standings.
-		profile.pit_order = table.map(func(i: int) -> int: return int(profile.season_teams[i]))
+		profile.pit_order = profile.team_standings().map(func(row: Array) -> int: return int(row[0]))
 		profile.season_round = 0
 	else:
 		profile.season_round = round+1
@@ -3630,12 +3657,12 @@ func update_progress(i: int,dt: float) -> void:
 		if clock.valid and (mode=="trial" or mode=="qualify") and i==0:
 			notify_driver("Track limits · lap invalid")
 		clock.valid = false
-	# Off the road a car may run across the run-off into the tyre walls. It is put back once it
-	# has been stopped there for 2 seconds or off for 8, when it is beyond the walls or below the
-	# ground, or when it has moved further along the lap than it has driven, which only a
-	# shortcut does.
-	# A car stopped in a gravel trap in a race is stuck there and retires; anywhere else a
-	# stopped car is put back.
+	# Off the road a car may run across the run-off into the tyre walls. It is put back when it is
+	# beyond the walls or below the ground. A rival is also put back when it has moved further
+	# along the lap than it has driven, which only a shortcut does, or once it is off the road and
+	# has stopped after 2 seconds, or has been off for 8. The player is not put back for a
+	# shortcut or for time off the road: they drive back or press Return to track.
+	# A car stopped in a gravel trap in a race is stuck there and retires.
 	var in_gravel := 0
 	for w in range(4):
 		if car.wheel_grounded[w] and car.wheel_surface[w]==Car.GRAVEL: in_gravel += 1
@@ -3646,23 +3673,27 @@ func update_progress(i: int,dt: float) -> void:
 	else: clock.beached = 0.0
 	var stopped := clock.off_time>2.0 and car.linear_velocity.length()<2.0 and not stuck
 	var beyond := planar.length_squared()>(Track.BARRIER+5.0)*(Track.BARRIER+5.0)
-	var shortcut := clock.off_time>0 and car.s-clock.last_legal>clock.off_travel+9.0
+	var shortcut := not own and clock.off_time>0 and car.s-clock.last_legal>clock.off_travel+9.0
 	var fallen := car.position.y<track.verge_floor(car.s,car.lane).y-1.0 and pit_phase[i]==0
+	var overdue := not own and (stopped or clock.off_time>8.0)
 	# A car driven at another computer is put back there, not here.
-	if (outside and (stopped or clock.off_time>8.0 or beyond)) or shortcut or fallen:
+	if (outside and (overdue or beyond)) or shortcut or fallen:
 		if not is_remote(i): recover(i)
 		return
 	if outside:
 		if is_ai(i): clock.stalled += dt
-		return
-	# A gate missed in the runoff must be crossed on the circuit.
-	var gate := clock.next_station(Track.LINE,track.length_m)
-	if mode!="sprint" and car.s>gate+1.0 and previous>=gate:
-		if not is_remote(i): recover(i)
-		return
-	clock.off_time = 0
-	clock.off_travel = 0.0
-	clock.last_legal = car.s
+		# The player's car counts the timing gates it passes off the road, so it is not put back
+		# when it rejoins; the lap is already invalid.
+		if not own: return
+	else:
+		# A rival's gate missed in the runoff must be crossed on the circuit.
+		var gate := clock.next_station(Track.LINE,track.length_m)
+		if mode!="sprint" and car.s>gate+1.0 and previous>=gate:
+			if not is_remote(i): recover(i)
+			return
+		clock.off_time = 0
+		clock.off_travel = 0.0
+		clock.last_legal = car.s
 	if mode=="sprint":
 		if previous<track.sprint_finish and car.s>=track.sprint_finish:
 			clock.finished_at = elapsed-dt+dt*(track.sprint_finish-previous)/(car.s-previous)
@@ -3987,7 +4018,7 @@ func finalize_driver_of_the_day(order: Array[int]) -> void:
 	var finish := order.find(i)+1
 	var clock := clocks[i]
 	menu.driver_of_the_day = {
-		"driver":i, "team":team_ids[i], "name":driver_name(i), "start":start, "finish":finish, "gained":start-finish,
+		"driver":i, "id":driver_ids[i], "team":team_ids[i], "name":driver_name(i), "start":start, "finish":finish, "gained":start-finish,
 		"best_lap":clock.session_best, "stops":clock.stops, "penalty":clock.penalty
 	}
 	if not spectate: radio.announce_driver_of_the_day(i)
@@ -4004,7 +4035,7 @@ func mean_lap(i: int) -> float:
 
 # A car's lap at its average since the start; 0 when it has driven too little to tell.
 func lap_since_start(i: int) -> float:
-	var driven := cars[i].s-Track.grid_station(grid_slot(i))
+	var driven := cars[i].s-start_station(i)
 	if driven<track.length_m*0.1 or elapsed<=0: return 0.0
 	return elapsed*track.length_m/driven
 
@@ -4013,7 +4044,11 @@ func lap_since_start(i: int) -> float:
 func update_air() -> void:
 	# Each car's position is read once here rather than once for every pair of cars.
 	var count := cars.size()
-	for j in range(count): _wake_positions[j] = cars[j].global_position
+	_wake_stations.resize(count)
+	for j in range(count):
+		_wake_positions[j] = cars[j].global_position
+		_wake_stations[j] = cars[j].s
+	var half_lap := track.length_m*0.5
 	for i in range(count):
 		var car := cars[i]
 		car.tow = 0.0
@@ -4022,12 +4057,13 @@ func update_air() -> void:
 		var forward := car.global_transform.basis.z
 		var left := car.global_transform.basis.x
 		var position := _wake_positions[i]
+		var station := _wake_stations[i]
 		for j in range(count):
-			var other := cars[j]
-			if other==car or not other.visible or other.collision_layer==0: continue
 			# Nearby roads can cross in space while lying far apart along the lap.
-			var gap := wrapf(other.s-car.s,-track.length_m*0.5,track.length_m*0.5)
+			var gap := wrapf(_wake_stations[j]-station,-half_lap,half_lap)
 			if gap<=0.0 or gap>Car.TOW_RANGE+5.0: continue
+			var other := cars[j]
+			if not other.visible or other.collision_layer==0: continue
 			var rel := _wake_positions[j]-position
 			var flow := smoothstep(0.0,10.0,other.linear_velocity.dot(forward))
 			if flow==0.0: continue

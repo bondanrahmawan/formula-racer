@@ -43,7 +43,7 @@ func check_details_layout() -> void:
 		var row := menu.find_row(key)
 		check(row!=null and menu.scroll.get_global_rect().encloses(row.get_global_rect()),key+" is visible at 720p")
 	check(focus_is("championship") and details_contain(Profile.CIRCUITS.spa),"Details opens on the launch for the scheduled round")
-	check(details_contain("Locked field and team · 6 cars") and details_contain("Round options · 3 laps"),
+	check(details_contain("Locked field and team · 11 cars") and details_contain("Round options · 3 laps"),
 		"Details shows the locked field separately from round options")
 
 func check_details_navigation() -> void:
@@ -82,12 +82,12 @@ func check_replacement() -> void:
 	check(menu.page=="championship_details" and focus_is("championship_new") and profile.season_round==3
 		and profile.season_points[0]>old_points and not race.session_active,"A confirmation opened before the season advanced is rejected")
 
-	profile.options.grid_size = 7
+	profile.options.grid_size = 22
 	menu.refresh()
 	choose("championship")
 	check(menu.page=="new_season" and focus_is("championship_continue"),"The field mismatch still opens review with Continue focused")
 	choose("championship_new")
-	profile.options.grid_size = 6
+	profile.options.grid_size = 11
 	choose("replace_season_confirm")
 	check(menu.page=="new_season" and focus_is("championship_new") and profile.season_round==3
 		and not race.session_active,"Changing the replacement field invalidates a mismatch confirmation")
@@ -97,7 +97,7 @@ func check_replacement() -> void:
 	choose("championship_new")
 	choose("replace_season_confirm")
 	check(race.championship and race.session_active and race.current_round==1 and race.mode=="qualify"
-		and profile.circuit==Profile.SEASON[0] and profile.season_points==[0,0,0,0,0,0],
+		and profile.circuit==Profile.SEASON[0] and profile.season_points==Profile.new_places()[0],
 		"Confirming starts round one with the selected options and resets the active points")
 	check(profile.championship_history==[recorded_rounds,[]],"The completed rounds remain in Championship history")
 

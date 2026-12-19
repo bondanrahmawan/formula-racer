@@ -340,6 +340,12 @@ func build_landmarks() -> void:
 		for face: float in [-1.34,1.34]:
 			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat_s,false,stripe_c)
 
+# The hills round the circuit out to about 4 km, from the survey in portimao_relief.gd
+# (hill_track.gd build_skirt()).
+const Relief := preload("res://src/tracks/portimao_relief.gd")
+func relief_data() -> Script:
+	return Relief
+
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:
 	# The Serra de Monchique to the north, with lower ridges towards the coast.

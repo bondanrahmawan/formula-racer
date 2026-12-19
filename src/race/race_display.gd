@@ -449,6 +449,7 @@ func show_side(left: bool, right: bool) -> void:
 	side_left.visible = left
 	side_right.visible = right
 
+var gap_pixels := 16
 func show_gaps(text: String, color := CREAM) -> void:
 	if gap_label.text!=text: gap_label.text = text
 	if gap_color==null or gap_color!=color:
@@ -456,8 +457,14 @@ func show_gaps(text: String, color := CREAM) -> void:
 		gap_label.add_theme_color_override("font_color",color)
 	gap_label.visible = text!=""
 	gap_panel.visible = text!=""
-	# Two lines fit the panel; a longer list (the running order while watching) stretches it.
-	gap_panel.size.y = maxf(58.0,12.0+21.0*(text.count("\n")+1))
+	# Two lines fit the panel; a longer list (the running order while watching) stretches it, in
+	# smaller type for a full field so it ends above the map.
+	var lines := text.count("\n")+1
+	var pixels := 16 if lines<=16 else 12
+	if gap_pixels!=pixels:
+		gap_pixels = pixels
+		gap_label.add_theme_font_size_override("font_size",pixels)
+	gap_panel.size.y = maxf(58.0,12.0+(21.0 if pixels==16 else 16.0)*lines)
 
 func show_race(position_text: String,lap: String,time: String,record: String,banner: String,speed: float,gear: int,rpm := 0.0,condition := "") -> void:
 	show_lights(rpm)

@@ -6,7 +6,7 @@ const Teams := preload("res://src/data/team_grid.gd")
 const FILE := "user://driver.cfg"
 const Tyres := preload("res://src/car/tyres.gd")
 const CarSetup := preload("res://src/car/car_setup.gd")
-const DEFAULTS := {"sensitivity":1.0,"dead_zone":0.12,"engine":0.8,"radio_volume":0.8,"radio_frequency":1,"effects":0.8,"detail":1,"fullscreen":false,"steering_aid":true,"traction_aid":true,"abs":true,"stability_aid":true,"rival_skill":1,"laps":3,"start_tyre":Tyres.SOFT,"qualifying":false,"vibration":true,"camera":0,"weather":0,"time_of_day":0,"racing_line":2,"camera_shake":true,"name_tags":true,"ghost":true,"music":0.4,"team":0,"grid_size":6,"fps_counter":false,"frame_limit":0,"aero_aid":true,"hybrid":false}
+const DEFAULTS := {"sensitivity":1.0,"dead_zone":0.12,"engine":0.8,"radio_volume":0.8,"radio_frequency":1,"effects":0.8,"detail":1,"fullscreen":false,"steering_aid":true,"traction_aid":true,"abs":true,"stability_aid":true,"rival_skill":1,"laps":3,"start_tyre":Tyres.SOFT,"qualifying":false,"vibration":true,"camera":0,"weather":0,"time_of_day":0,"racing_line":2,"camera_shake":true,"name_tags":true,"ghost":true,"music":0.4,"team":0,"grid_size":11,"fps_counter":false,"frame_limit":0,"aero_aid":true,"hybrid":false}
 const KEYS := {"gas":KEY_W,"brake":KEY_S,"left":KEY_A,"right":KEY_D,"restart":KEY_R,"recover":KEY_F,"camera":KEY_C,"pit":KEY_P,"radio":KEY_T,"ers_mode":KEY_M,"boost":KEY_SPACE,"override":KEY_E,"aero":KEY_Q}
 # Throttle and brake ignore this much of their travel above where they rest (pedals.gd).
 const PEDAL_DEAD_ZONE := 0.15
@@ -28,6 +28,8 @@ const NAME_LENGTH := 12
 # Championship rounds in order, and points by finishing place.
 const SEASON := ["monza","spa","suzuka","imola","interlagos","silverstone","monaco","zandvoort","mexico","bahrain","jeddah","spielberg","austin","hungaroring","barcelona","montreal","melbourne","las_vegas","baku","singapore","abu_dhabi","shanghai","portimao","sepang","miami"]
 const POINTS := [10,7,5,3,2,1]
+# With both cars of every team racing, the first ten score.
+const FULL_FIELD_POINTS := [25,18,15,12,10,8,6,4,2,1]
 var options := DEFAULTS.duplicate()
 var keys := KEYS.duplicate()
 var pads := PADS.duplicate()
@@ -72,17 +74,17 @@ var last_player_race: Dictionary:
 var championship_history: Array = []
 var running_details := {}
 var season_round := 0
-var season_teams := Teams.entrants(0,6)
-var season_points := [0,0,0,0,0,0]
+var season_teams := Teams.entrants(0,Teams.FIELDS[0])
+var season_points := [0,0,0,0,0,0,0,0,0,0,0]
 # Each driver's count of finishes in each place this season, for the tie-break: equal points
 # go to the driver with more wins, then more second places, and so on.
 var season_places := new_places()
 # Finishing order of the latest round, the last tie-break.
-var season_last_order := [0,1,2,3,4,5]
+var season_last_order := range(Teams.FIELDS[0])
 # A championship race that is running: its round (0 means none), the running order and whether
 # the player had finished. If the game ends before the round is scored, the next launch scores it.
 var running_round := 0
-var running_order := [0,1,2,3,4,5]
+var running_order := range(Teams.FIELDS[0])
 var running_finished := false
 # Cars that had retired from that race; they score nothing.
 var running_out := []
@@ -250,7 +252,7 @@ func load_driver() -> void:
 			"racing_line": options[key] = clampi(value,0,LINE_NAMES.size()-1)
 			"frame_limit": options[key] = clampi(value,0,FRAME_NAMES.size()-1)
 			"team": options[key] = clampi(value,0,Teams.NAMES.size()-1)
-			"grid_size": options[key] = clampi(value,2,Teams.NAMES.size())
+			"grid_size": options[key] = Teams.field(value)
 			"music": options[key] = clampf(value,0,1)
 			"fullscreen","steering_aid","traction_aid","abs","stability_aid","qualifying","vibration","camera_shake","name_tags","ghost","fps_counter","aero_aid","hybrid": options[key] = value
 	for group in ["keys","pads"]:
@@ -286,26 +288,26 @@ func load_driver() -> void:
 				if not row is Dictionary or not CIRCUITS.has(row.get("circuit")): continue
 				if not row.get("round") is int or row.round<1 or row.round>SEASON.size(): continue
 				if not rows.is_empty() and row.round<=rows[-1].round: continue
-				if not row.get("team") in range(Teams.NAMES.size()) or not row.get("leader") in range(Teams.NAMES.size()): continue
+				if not row.get("team") in range(Teams.NAMES.size()) or not row.get("leader") in range(Teams.MOST): continue
 				if not ["start","finish","stops","points","total","previous"].all(func(k): return row.get(k) is int): continue
 				if not (row.get("penalty") is float or row.get("penalty") is int): continue
-				if row.previous < -1 or row.previous>=Teams.NAMES.size(): continue
-				# The round's top three by team; rounds saved before it was kept have none.
-				if row.has("podium") and not (row.podium is Array and row.podium.size()<=3 and row.podium.all(func(t): return t is int and t>=0 and t<Teams.NAMES.size())): row.erase("podium")
+				if row.previous < -1 or row.previous>=Teams.MOST: continue
+				# The round's top three by driver number; rounds saved before it was kept have none.
+				if row.has("podium") and not (row.podium is Array and row.podium.size()<=3 and row.podium.all(func(t): return t is int and t>=0 and t<Teams.MOST)): row.erase("podium")
 				var award_team: Variant = row.get("driver_of_the_day_team",-1)
-				if not _valid_race_int(award_team,-1,Teams.NAMES.size()-1) or (award_team==row.team and row.finish<=0):
+				if not _valid_race_int(award_team,-1,Teams.MOST-1) or (award_team==row.team and row.finish<=0):
 					row.erase("driver_of_the_day_team")
 				rows.append(row)
 			championship_history.append(rows)
 	running_details.clear()
 	var round: Variant = cfg.get_value("championship","round",0)
 	var points: Variant = cfg.get_value("championship","points",[])
-	if round is int and round>=1 and round<=SEASON.size() and points is Array and points.size()>=2 and points.size()<=Teams.NAMES.size() and points.all(func(value: Variant) -> bool: return value is int and value>=0):
+	if round is int and round>=1 and round<=SEASON.size() and points is Array and points.size()>=2 and points.size()<=Teams.MOST and points.all(func(value: Variant) -> bool: return value is int and value>=0):
 		season_round = round
 		season_points = points.duplicate()
 		var count: int = points.size()
 		var saved_teams: Variant = cfg.get_value("championship","teams",[])
-		season_teams = saved_teams.duplicate() if Teams.valid(saved_teams,count) else Teams.entrants(0,count)
+		season_teams = saved_teams.duplicate() if Teams.valid(saved_teams,count,2) else Teams.entrants(0,count)
 		season_places = new_places(count)
 		season_last_order = range(count)
 		var places: Variant = cfg.get_value("championship","places",[])
@@ -481,7 +483,7 @@ static func _valid_player_race(row: Variant) -> bool:
 	if not (row.get("wet_start") is bool and row.get("wet_end") is bool):
 		return false
 	var field: Variant = row.get("field_size")
-	if not _valid_race_int(field,2,Teams.NAMES.size()) or not _valid_race_int(row.get("grid_position"),1,field):
+	if not _valid_race_int(field,2,Teams.MOST) or not _valid_race_int(row.get("grid_position"),1,field):
 		return false
 	var scheduled: Variant = row.get("scheduled_laps")
 	var completed: Variant = row.get("completed_laps")
@@ -533,7 +535,7 @@ static func _read_player_race_totals(value: Variant) -> Dictionary:
 		if not _valid_race_int(value.get(key),0,2147483647): return totals
 	if value.dnf>value.recorded or value.podiums>value.recorded-value.dnf or value.wins>value.podiums:
 		return totals
-	if not _valid_race_int(value.best_finish,0,Teams.NAMES.size()): return totals
+	if not _valid_race_int(value.best_finish,0,Teams.MOST): return totals
 	if value.recorded==value.dnf:
 		if value.best_finish!=0: return totals
 	elif value.best_finish==0 or (value.wins>0)!=(value.best_finish==1) or (value.podiums>0)!=(value.best_finish<=3):
@@ -827,7 +829,7 @@ static func clock_time(seconds: float) -> String:
 	var ms := roundi(seconds*1000)
 	return "%d:%02d.%03d" % [ms/60000,(ms/1000)%60,ms%1000]
 
-static func new_places(count := 6) -> Array:
+static func new_places(count: int = Teams.FIELDS[0]) -> Array:
 	var rows := []
 	for i in range(count):
 		var row := range(count)
@@ -876,3 +878,25 @@ func standings() -> Array[int]:
 		return season_last_order.find(x)<season_last_order.find(y)
 	)
 	return table
+
+# Points for a finishing place, counted from 0, in a championship of this many cars.
+static func points_table(cars: int) -> Array:
+	return FULL_FIELD_POINTS if cars>Teams.NAMES.size() else POINTS
+
+# The season's teams in championship order as [team, points]: both cars' points together, then
+# their wins, second places and so on, then the car that finished the latest round higher.
+func team_standings() -> Array:
+	var totals := {}
+	for i: int in season_last_order:
+		var team: int = season_teams[i]
+		if not totals.has(team): totals[team] = {"team":team,"points":0,"places":new_places(season_teams.size())[0],"last":totals.size()}
+		totals[team].points += int(season_points[i])
+		for place in range(season_teams.size()): totals[team].places[place] += int(season_places[i][place])
+	var table := totals.values()
+	table.sort_custom(func(x: Dictionary,y: Dictionary) -> bool:
+		if x.points!=y.points: return x.points>y.points
+		for place in range(season_teams.size()):
+			if x.places[place]!=y.places[place]: return x.places[place]>y.places[place]
+		return x.last<y.last
+	)
+	return table.map(func(row: Dictionary) -> Array: return [row.team,row.points])

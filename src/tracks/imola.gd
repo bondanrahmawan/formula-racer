@@ -295,6 +295,12 @@ func mapped_tree_chance(at: Vector2) -> Vector2:
 		Ground.BARE: return Vector2.ZERO
 	return Vector2(0.012,0.0)
 
+# The hills round the circuit out to about 4 km, from the survey in imola_relief.gd
+# (hill_track.gd build_skirt()).
+const Relief := preload("res://src/tracks/imola_relief.gd")
+func relief_data() -> Script:
+	return Relief
+
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:
 	# The first hills of the Apennines to the south, the town of Imola to the north.

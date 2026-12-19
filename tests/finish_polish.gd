@@ -61,7 +61,7 @@ func fresh_profile() -> void:
 	race.profile.pads = Profile.PADS.duplicate()
 	race.profile.options.laps = 1
 	race.profile.season_round = 0
-	race.profile.season_points = [0,0,0,0,0,0]
+	race.profile.season_points = Profile.new_places()[0]
 	race.profile.season_places = Profile.new_places()
 	race.profile.last_season = ""
 	race.profile.best_laps.clear()
@@ -161,7 +161,7 @@ func check_team_grid() -> void:
 				item.pressed.emit()
 				break
 		var count: int = race.profile.options.grid_size
-		check(Teams.valid(race.team_ids,count) and race.cars.size()==count,"distinct entrants for a field of %d cars" % count)
+		check(count in Teams.FIELDS and Teams.valid(race.team_ids,count,2) and race.cars.size()==count,"two cars a team at most for a field of %d cars" % count)
 	race.profile.options.grid_size = 11
 	race.profile.options.qualifying = true
 	race.menu_command("race")
@@ -211,12 +211,12 @@ func check_team_grid() -> void:
 
 func check_tie_break() -> void:
 	var profile := race.profile
-	profile.season_points = [12,0,0,12,0,12]
+	profile.season_points = [12,0,0,12,0,12,0,0,0,0,0]
 	profile.season_places = Profile.new_places()
-	profile.season_places[0] = [1,0,1,0,0,0]
-	profile.season_places[3] = [1,1,0,0,0,0]
-	profile.season_places[5] = [1,0,1,0,0,0]
-	profile.season_last_order = [5,1,2,3,4,0]
+	profile.season_places[0] = [1,0,1,0,0,0,0,0,0,0,0]
+	profile.season_places[3] = [1,1,0,0,0,0,0,0,0,0,0]
+	profile.season_places[5] = [1,0,1,0,0,0,0,0,0,0,0]
+	profile.season_last_order = [5,1,2,3,4,0,6,7,8,9,10]
 	var table := profile.standings()
 	check(table[0]==3,"equal points go to the driver with more of the next-best finishes")
 	check(table[1]==5 and table[2]==0,"identical finishes go to the driver ahead in the latest round")
@@ -365,33 +365,33 @@ func check_interrupted() -> void:
 	saved.file = TEST_FILE
 	saved.season_round = 3
 	saved.running_round = 3
-	saved.running_order = [2,0,1,3,4,5]
+	saved.running_order = [2,0,1,3,4,5,6,7,8,9,10]
 	saved.save_driver()
 	var loaded := Profile.new()
 	loaded.file = TEST_FILE
 	loaded.load_driver()
-	check(loaded.running_round==3 and loaded.running_order==[2,0,1,3,4,5] and not loaded.running_finished,"a running championship race is kept in the save")
+	check(loaded.running_round==3 and loaded.running_order==[2,0,1,3,4,5,6,7,8,9,10] and not loaded.running_finished,"a running championship race is kept in the save")
 	for suffix in ["",".bak",".new"]:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(TEST_FILE+suffix))
 	var profile := race.profile
 	profile.season_round = 3
-	profile.season_points = [0,0,0,0,0,0]
+	profile.season_points = Profile.new_places()[0]
 	profile.season_places = Profile.new_places()
 	profile.running_round = 3
-	profile.running_order = [2,0,1,3,4,5]
+	profile.running_order = [2,0,1,3,4,5,6,7,8,9,10]
 	profile.running_finished = false
 	var notice := race.score_interrupted_round()
-	check(notice.begins_with("Retired from round 3") and profile.season_points==[0,7,10,5,3,2] and profile.season_round==4 and profile.running_round==0,"a race the game ended during is scored as a retirement on the next launch")
+	check(notice.begins_with("Retired from round 3") and profile.season_points==[0,7,10,5,3,2,1,0,0,0,0] and profile.season_round==4 and profile.running_round==0,"a race the game ended during is scored as a retirement on the next launch")
 	check(race.score_interrupted_round()=="" and profile.season_points[2]==10,"that round is scored only once")
-	profile.season_points = [0,0,0,0,0,0]
+	profile.season_points = Profile.new_places()[0]
 	profile.running_round = 4
 	profile.running_finished = true
 	race.score_interrupted_round()
-	check(profile.season_points==[7,5,10,3,2,1] and profile.season_round==5,"a player who had finished keeps the place")
+	check(profile.season_points==[7,5,10,3,2,1,0,0,0,0,0] and profile.season_round==5,"a player who had finished keeps the place")
 	profile.running_round = 2
 	check(race.score_interrupted_round()=="" and profile.season_round==5,"a mark from another round is ignored")
 	profile.season_round = 0
-	profile.season_points = [0,0,0,0,0,0]
+	profile.season_points = Profile.new_places()[0]
 	profile.season_places = Profile.new_places()
 	profile.running_round = 0
 
@@ -402,7 +402,7 @@ func check_season_change() -> void:
 	var profile := race.profile
 	var menu := race.menu
 	var options := profile.options.duplicate()
-	profile.options.grid_size = 6
+	profile.options.grid_size = 11
 	profile.options.qualifying = true
 	profile.options.weather = 2
 	profile.season_round = 0
@@ -421,14 +421,14 @@ func check_season_change() -> void:
 	check(not race.hud.circuit_label.text.contains("ROUND"),"after the championship the display shows only the circuit")
 	race.menu_command("home")
 	check(not profile.season_differs(),"unchanged options continue the season")
-	profile.options.grid_size = 11
-	check(profile.season_differs() and menu.championship_hint().contains("6 cars"),"a changed field is told on the Championship row")
+	profile.options.grid_size = 22
+	check(profile.season_differs() and menu.championship_hint().contains("11 cars"),"a changed field is told on the Championship row")
 	race.menu_command("championship")
-	check(menu.page=="new_season" and not race.session_active and Array(menu.captions()).any(func(text: String) -> bool: return text.begins_with("New championship") and text.contains("11 cars")),"continuing after a field change offers a new championship")
+	check(menu.page=="new_season" and not race.session_active and Array(menu.captions()).any(func(text: String) -> bool: return text.begins_with("New championship") and text.contains("22 cars")),"continuing after a field change offers a new championship")
 	menu.back()
-	check(menu.page=="home" and profile.season_round==1 and profile.season_teams.size()==6,"Back from the offer keeps the season")
+	check(menu.page=="home" and profile.season_round==1 and profile.season_teams.size()==11,"Back from the offer keeps the season")
 	race.menu_command("championship_continue")
-	check(race.session_active and race.current_round==1 and race.cars.size()==6,"Continue keeps the season's field")
+	check(race.session_active and race.current_round==1 and race.cars.size()==11,"Continue keeps the season's field")
 	race.menu_command("home")
 	profile.options.team = (int(profile.season_teams[0])+1)%Profile.Teams.NAMES.size()
 	race.menu_command("championship")
@@ -437,18 +437,18 @@ func check_season_change() -> void:
 	press(JOY_BUTTON_A)
 	check(menu.page=="replace_season_confirm" and root.gui_get_focus_owner()==menu.find_row("keep_season"),"replacing a season defaults to keeping it")
 	press(JOY_BUTTON_B)
-	check(menu.page=="new_season" and root.gui_get_focus_owner()==menu.find_row("championship_new") and profile.season_teams.size()==6,"cancel keeps the original field and returns to the replacement row")
+	check(menu.page=="new_season" and root.gui_get_focus_owner()==menu.find_row("championship_new") and profile.season_teams.size()==11,"cancel keeps the original field and returns to the replacement row")
 	press(JOY_BUTTON_A)
 	if menu.page!="replace_season_confirm":
 		check(false,"the season replacement confirmation can be reopened")
 		return
 	menu.find_row("replace_season_confirm").grab_focus()
 	press(JOY_BUTTON_A)
-	check(race.current_round==1 and race.cars.size()==11 and race.team_ids[0]==profile.options.team and profile.season_points.size()==11,"New championship starts with the options' field and team")
+	check(race.current_round==1 and race.cars.size()==22 and race.team_ids[0]==profile.options.team and profile.season_points.size()==22,"New championship starts with the options' field and team")
 	race.menu_command("home")
 	profile.options = options
 	profile.season_round = 0
-	profile.season_points = [0,0,0,0,0,0]
+	profile.season_points = Profile.new_places()[0]
 	profile.season_places = Profile.new_places()
 	profile.round_weather = {}
 	race.apply_options()
@@ -474,7 +474,7 @@ func step() -> void:
 				race.menu.find_row("retire_confirm").grab_focus()
 				press(JOY_BUTTON_A)
 				var points: Array = race.profile.season_points
-				check(points[0]==0 and points.reduce(func(a,b): return a+b)==27,"retiring scores nothing and the rivals score by running order")
+				check(points[0]==0 and points.reduce(func(a,b): return a+b)==28,"retiring scores nothing and the rivals score by running order")
 				check(race.profile.season_round==2 and race.menu.notice.begins_with("Retired"),"retiring moves the championship on")
 				if OS.get_cmdline_user_args().has("safeguards_only"):
 					finish()
@@ -487,13 +487,13 @@ func step() -> void:
 		"close":
 			if ticks==60*7:
 				check(race.countdown<=0 and race.session_active,"the second championship round is racing")
-				check(race.profile.running_round==1 and race.profile.running_order.size()==6 and not race.profile.running_finished,"the running championship race is marked for saving")
+				check(race.profile.running_round==1 and race.profile.running_order.size()==11 and not race.profile.running_finished,"the running championship race is marked for saving")
 				race.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
 				check(race.profile.running_round==0,"scoring the round clears the mark")
 				var points: Array = race.profile.season_points
-				check(race.awarded and points[0]==0 and points.reduce(func(a,b): return a+b)==27 and race.profile.season_round==2,"closing the window mid-race scores the round as a retirement")
+				check(race.awarded and points[0]==0 and points.reduce(func(a,b): return a+b)==28 and race.profile.season_round==2,"closing the window mid-race scores the round as a retirement")
 				race.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
-				check(race.profile.season_points.reduce(func(a,b): return a+b)==27,"a second close request scores nothing more")
+				check(race.profile.season_points.reduce(func(a,b): return a+b)==28,"a second close request scores nothing more")
 				race.open_home()
 				race.profile.season_round = 0
 				race.select_circuit("monza",false)
@@ -521,7 +521,7 @@ func step() -> void:
 				race.clocks[0].finished_at = race.elapsed
 			if ticks==60*6+30:
 				check(race.finished and race.menu.page=="results","the player's finish opens the results")
-				check(race.menu.awaiting.begins_with("Waiting for 5 cars") and not buttons().has("Main menu") and not buttons().any(func(text: String) -> bool: return text.begins_with("Next round")),"the results offer no exit until every car is classified")
+				check(race.menu.awaiting.begins_with("Waiting for 10 cars") and not buttons().has("Main menu") and not buttons().any(func(text: String) -> bool: return text.begins_with("Next round")),"the results offer no exit until every car is classified")
 				race.menu.back()
 				check(race.menu.page=="results" and race.session_active and not race.awarded,"going back does not leave unscored results")
 			if ticks>60*6+30 and race.awarded:

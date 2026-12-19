@@ -593,6 +593,12 @@ func wheel_beam(surface: SurfaceTool,box: BoxMesh,a: Vector3,b: Vector3,width: f
 	var basis := rotation*Basis.from_scale(Vector3(width,axis.length(),width))
 	surface.append_from(box,0,Transform3D(basis,(a+b)/2))
 
+# The hills round the circuit out to about 4 km, from the survey in suzuka_relief.gd
+# (hill_track.gd build_skirt()).
+const Relief := preload("res://src/tracks/suzuka_relief.gd")
+func relief_data() -> Script:
+	return Relief
+
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:
 	# The Suzuka Mountains to the west and north-west, lower hills elsewhere.

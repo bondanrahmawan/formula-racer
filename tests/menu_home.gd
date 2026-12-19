@@ -196,7 +196,7 @@ func run() -> void:
 	check_home_geometry("Active-season Home")
 	var quick := summary_label("quick_summary")
 	var season := summary_label("season_summary")
-	check(fully_visible(quick) and quick.text.contains(Profile.CIRCUITS.austin) and quick.text.contains("6 cars")
+	check(fully_visible(quick) and quick.text.contains(Profile.CIRCUITS.austin) and quick.text.contains("11 cars")
 		and quick.text.contains("3 laps") and quick.text.contains("Dry") and quick.text.contains(Profile.Teams.NAMES[0]),
 		"Quick Race shows the long free-play circuit, field, laps, weather and team")
 	check(fully_visible(season) and season.text.contains("Round 2") and season.text.contains(Profile.CIRCUITS.spa),
@@ -210,7 +210,7 @@ func run() -> void:
 			check(menu.page=="driver" and focus_is("circuit_records"),"Back restores the circuit records link")
 			key(KEY_ESCAPE)
 	# A different grid must trigger the review flow even when launched from Details.
-	race.profile.options.grid_size = 11
+	race.profile.options.grid_size = 22
 	menu.refresh()
 	if focus_row("championship_details"):
 		key(KEY_ENTER)
@@ -236,7 +236,7 @@ func run() -> void:
 				key(KEY_ESCAPE)
 				check(menu.page=="championship_details" and focus_is("championship") and race.profile.season_round==2,"canceling returns to Details and preserves the current round")
 		key(KEY_ESCAPE)
-	race.profile.options.grid_size = 6
+	race.profile.options.grid_size = 11
 	menu.refresh()
 	focus_row("championship")
 	race.profile.persist = true

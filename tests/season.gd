@@ -35,7 +35,7 @@ func begin() -> void:
 	race.profile.pads = Profile.PADS.duplicate()
 	race.profile.options.laps = 1
 	race.profile.season_round = 0
-	race.profile.season_points = [0,0,0,0,0,0]
+	race.profile.season_points = Profile.new_places()[0]
 	race.profile.last_season = ""
 	race.profile.pit_order = []
 	race.apply_options()

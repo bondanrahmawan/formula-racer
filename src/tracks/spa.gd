@@ -574,6 +574,9 @@ func stand_runs(from: float, to: float, side: float, front: float, depth: float)
 # generic lots.
 const Dressing := preload("res://src/tracks/dressing.gd")
 var crowd_ground: Array = []
+# Campsites and car parks from OpenStreetMap (spa_camps.gd), filled by dressing.gd
+# camps_and_parks().
+const Camps := preload("res://src/tracks/spa_camps.gd")
 func build_dressing() -> void:
 	gather_boxes(self)
 	var dressing := Dressing.new(self)
@@ -598,6 +601,7 @@ func build_dressing() -> void:
 		dressing.wall_run(from,to,side)
 		if to-from>600.0: dressing.wall_run(from,to,-side)
 		side = -side
+	dressing.camps_and_parks(Camps,rng)
 
 # Whether a ground point is free for the crowd: clear of mapped buildings, the stands and the
 # campsite.
@@ -642,6 +646,12 @@ func mapped_tree_chance(at: Vector2) -> Vector2:
 		FOREST: return Vector2(0.7,0.1)
 		SCRUB: return Vector2(0.1,0.45)
 	return Vector2(0.004,0.012)
+
+# The hills round the circuit out to about 4 km, from the survey in spa_relief.gd
+# (hill_track.gd build_skirt()).
+const Relief := preload("res://src/tracks/spa_relief.gd")
+func relief_data() -> Script:
+	return Relief
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:

@@ -124,7 +124,7 @@ func plant(count: int, mix: Dictionary) -> void:
 					kind = pick(mix,weights)
 			if kind=="" or occupied[z*columns+x]: continue
 			var at := origin+(Vector2(x,z)+Vector2(rng.randf_range(0.15,0.85),rng.randf_range(0.15,0.85)))*SPACING
-			if not road_allows(at): continue
+			if not road_allows(at) or (not track.camp_outlines.is_empty() and track.in_camps(at)): continue
 			var floor: Vector3 = track.forest_floor(Vector3(at.x,0,at.y))
 			if not track.tree_allowed(floor): continue
 			var species: Dictionary = SPECIES[kind]

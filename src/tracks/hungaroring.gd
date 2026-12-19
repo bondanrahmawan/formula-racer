@@ -364,6 +364,9 @@ const STAND_GREEN := Color("#3c7a4a")
 const ADMISSION_LAPS := Vector2(2405.0,3445.0)
 const ADMISSION_REACH := 110.0
 var admission := PackedVector2Array()
+# Campsites and car parks from OpenStreetMap (hungaroring_camps.gd), filled by dressing.gd
+# camps_and_parks().
+const Camps := preload("res://src/tracks/hungaroring_camps.gd")
 func build_dressing() -> void:
 	for i in range(0,Map.GENERAL_ADMISSION.size(),2):
 		admission.append(Vector2(Map.GENERAL_ADMISSION[i],Map.GENERAL_ADMISSION[i+1])*plan_scale)
@@ -378,6 +381,7 @@ func build_dressing() -> void:
 		dressing.hillside_crowd(LINE+s,LINE+to,-1.0,rng,fans_allowed,ADMISSION_REACH-BARRIER,1)
 		s = to
 	build_fan_amenities(dressing,rng)
+	dressing.camps_and_parks(Camps,rng)
 	# The long straights have walls on both sides.
 	for straight: Array in dressing.wall_straights():
 		if straight[1]-straight[0]>600.0: dressing.wall_run(straight[0],straight[1],-straight[2])
@@ -538,6 +542,12 @@ func build_village() -> void:
 				village.plot(at,rng.randf_range(9.0,12.0),rng.randf_range(12.0,16.0),rng.randf_range(-0.2,0.2))
 			x += rng.randf_range(20.0,26.0)
 		z += rng.randf_range(22.0,26.0)
+
+# The hills round the circuit out to about 4 km, from the survey in hungaroring_relief.gd
+# (hill_track.gd build_skirt()).
+const Relief := preload("res://src/tracks/hungaroring_relief.gd")
+func relief_data() -> Script:
+	return Relief
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:

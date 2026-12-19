@@ -111,11 +111,36 @@ func reset() -> void:
 	for crew_guns: Array in guns:
 		for gun: AudioStreamPlayer3D in crew_guns: gun.stop()
 
+# The car each shared box serves: team-mates stop at the same one, and only one crew stands there.
+# It is the nearest car still to leave the box, or else the one that left it last.
+var served := {}
+func choose_served(race) -> void:
+	served.clear()
+	var ranks := {}
+	for i in range(race.cars.size()):
+		var car = race.cars[i]
+		if not car.visible: continue
+		var gap: float = race.box_of(i)-race.track.pit_approach(car.s)
+		if absf(gap)>=22.0 or phase_of(race,i,gap)==0: continue
+		var slot: int = race.pit_slot[i]
+		var rank := gap if gap>-4.0 else 100.0-gap
+		if not ranks.has(slot) or rank<ranks[slot]:
+			ranks[slot] = rank
+			served[slot] = i
+
+# A car's pit phase; for one driven on another computer, from where it stands.
+func phase_of(race, i: int, gap: float) -> int:
+	if not race.is_remote(i): return race.pit_phase[i]
+	var car = race.cars[i]
+	if absf(absf(car.lane)-race.track.PIT_BOX)>=1.5 or absf(gap)>=4.0: return 0
+	return 2 if car.speed<0.5 else 1
+
 # Each crew waits at its box while its car comes in, swarms it while it stands there, steps back
 # when the work is done and shows green when the car may leave. Crews of cars driven on another
 # computer step in while their car stands at its box.
 func service(race,dt: float,gain: float) -> void:
 	var track = race.track
+	choose_served(race)
 	for i in range(crews.size()):
 		var crew := crews[i]
 		if i>=race.cars.size() or not race.cars[i].visible:
@@ -124,13 +149,9 @@ func service(race,dt: float,gain: float) -> void:
 		var car = race.cars[i]
 		var box: float = race.box_of(i)
 		var gap: float = box-track.pit_approach(car.s)
-		var phase: int = race.pit_phase[i]
-		var working: bool = phase==2 and race.pit_timer[i]>0.0
-		if race.is_remote(i):
-			var in_box: bool = absf(absf(car.lane)-track.PIT_BOX)<1.5 and absf(gap)<4.0
-			phase = (2 if car.speed<0.5 else 1) if in_box else 0
-			working = phase==2
-		crew.visible = phase>0 and absf(gap)<22.0
+		var phase := phase_of(race,i,gap)
+		var working: bool = phase==2 and (race.is_remote(i) or race.pit_timer[i]>0.0)
+		crew.visible = phase>0 and absf(gap)<22.0 and served.get(race.pit_slot[i],i)==i
 		if not crew.visible:
 			deployed[i] = 0.0
 			previous_service[i] = 0.0

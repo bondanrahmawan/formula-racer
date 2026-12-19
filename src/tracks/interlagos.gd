@@ -522,6 +522,12 @@ func on_dry_ground(location: Vector3) -> bool:
 
 const CLIMB := Vector2(3357.0,4200.0)
 
+# The hills round the circuit out to about 4 km, from the survey in interlagos_relief.gd
+# (hill_track.gd build_skirt()).
+const Relief := preload("res://src/tracks/interlagos_relief.gd")
+func relief_data() -> Script:
+	return Relief
+
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:
 	# São Paulo all round, its towers highest toward the city centre to the north.

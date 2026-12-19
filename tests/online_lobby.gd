@@ -172,7 +172,7 @@ func hosting() -> void:
 	lines.append("ORDER "+",".join(PackedStringArray(race.ordered_grid().map(func(i: int) -> String: return str(i)))))
 	check(await until(func(): return player.seat==-1,120.0),"the player leaves the race")
 	check(race.drivers[seat]==Race.Driver.AI,"the rival AI takes the car back")
-	check(race.driver_name(seat)==Teams.NAMES[team],"the car shows its team's name again")
+	check(race.driver_name(seat)==Teams.driver(team),"the car shows its driver's name again")
 	check(await until(func(): return race.online.greeted().is_empty(),60.0),"the player leaves the lobby")
 	race.online.stop_hosting()
 
@@ -273,7 +273,7 @@ func joining() -> void:
 	check(not race.online.in_race and race.online.is_guest(),"the player leaves the race but stays in the lobby")
 	await seconds(8.0)
 	race.online.leave("")
-	check(race.cars.size()==6 and race.drivers.count(Race.Driver.REMOTE)==0,"the player's own field of six returns, all rivals AI")
+	check(race.cars.size()==11 and race.drivers.count(Race.Driver.REMOTE)==0,"the player's own field of eleven returns, all rivals AI")
 	var waited := 0.0
 	while OS.is_process_running(host) and waited<90.0:
 		await seconds(1.0)

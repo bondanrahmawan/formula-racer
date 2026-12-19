@@ -29,7 +29,7 @@ func run() -> void:
 	race.profile = Profile.new()
 	race.profile.file = "user://circuit_loading_disposable_%d.cfg" % Time.get_ticks_usec()
 	race.profile.persist = false
-	race.profile.options.grid_size = 6
+	race.profile.options.grid_size = 11
 	race.profile.options.weather = 0
 	race.profile.options.detail = 1
 	race.profile.options.engine = 0.0
@@ -59,15 +59,15 @@ func report(id: String, operation: String, started: int, elapsed: int) -> void:
 	await process_frame
 	check(race.profile.circuit==id and race.track.get_script().resource_path==Race.COURSE_PATHS[id],id+" track")
 	check(not race.session_wet and race.wetness==0.0 and race.profile.options.detail==1,id+" dry Standard")
-	check(race.cars.size()==6 and race.team_ids.size()==6,id+" six-car grid")
-	check(race.driver_plans.size()==6 and race.driver_lines.size()==6,id+" six driver plans")
+	check(race.cars.size()==11 and race.team_ids.size()==11,id+" eleven-car grid")
+	check(race.driver_plans.size()==11 and race.driver_lines.size()==11,id+" six driver plans")
 	for plan in race.driver_plans: check(not plan.is_empty(),id+" nonempty plan")
 	check(is_equal_approx(race.cars[0].s,Track.LINE-16.0),id+" showroom station")
 	for i in range(1,race.cars.size()):
-		check(is_equal_approx(race.cars[i].s,Track.grid_station(race.grid_slot(i))),id+" rival grid slot")
+		check(is_equal_approx(race.cars[i].s,race.start_station(i)),id+" rival grid slot")
 	race.reset_grid()
 	for i in range(race.cars.size()):
-		check(is_equal_approx(race.cars[i].s,Track.grid_station(race.grid_slot(i))),id+" reset grid slot")
+		check(is_equal_approx(race.cars[i].s,race.start_station(i)),id+" reset grid slot")
 	race.show_showroom()
 	var at: Vector3 = race.track.road(Track.grid_station(0),0.0)
 	var up: Vector3 = race.track.surface_up(Track.grid_station(0))

@@ -22,7 +22,7 @@ func run() -> void:
 	race.profile.file = "user://picker_loading_disposable_%d.cfg" % Time.get_ticks_usec()
 	race.profile.persist = false
 	race.profile.circuit = "monza"
-	race.profile.options.grid_size = 6
+	race.profile.options.grid_size = 11
 	race.profile.options.weather = 0
 	race.profile.options.detail = 1
 	race.profile.options.qualifying = false
@@ -109,11 +109,11 @@ func run() -> void:
 	check(race.menu.page=="home","picker returns to its parent page")
 	check(race.menu.visible and paused,"home menu is visible and the tree is paused")
 	check(race.profile.circuit=="spa" and race.track.get_script().resource_path==Race.COURSE_PATHS.spa,"selected circuit and profile agree")
-	check(race.cars.size()==6 and race.driver_plans.size()==6,"six-car grid and plans ready")
+	check(race.cars.size()==11 and race.driver_plans.size()==11,"eleven-car grid and plans ready")
 	race.menu.requested.emit("race")
 	check(race.session_active and race.mode=="race","race starts after picker load")
 	for i in range(race.cars.size()):
-		check(is_equal_approx(race.cars[i].s,Track.grid_station(race.grid_slot(i))),"race grid slot %d" % i)
+		check(is_equal_approx(race.cars[i].s,race.start_station(i)),"race grid slot %d" % i)
 	print("FAILURES ",failures)
 	race.queue_free()
 	quit(1 if failures else 0)

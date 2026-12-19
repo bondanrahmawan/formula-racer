@@ -14,7 +14,7 @@ const PASSES := ["full","near_trees","far_trees","stands","static_boxes","scener
 # Possible additions for a graphics level above High, each added alone to the chosen level, and
 # all of them together. car_detail is a stand-in: about 16,000 extra triangles hidden in each car.
 const CANDIDATES := ["msaa4","ssao","shadows_far","trees_far","small_far","car_detail","ultra_all"]
-const FAR_TREES := 600.0
+const FAR_TREES := 900.0
 const FAR_SHADOW := 350.0
 const SHADOW_ATLAS := 8192
 

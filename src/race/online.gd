@@ -29,7 +29,7 @@ const Profile := preload("res://src/data/driver_profile.gd")
 const Teams := preload("res://src/data/team_grid.gd")
 const Menu := preload("res://src/race/race_menu.gd")
 
-const PROTOCOL := 2
+const PROTOCOL := 3
 const PORT := 8787
 const SEND_EVERY := 1.0/30.0
 const LOBBY_EVERY := 1.0
@@ -762,21 +762,25 @@ func guest_setup(message: Dictionary) -> Dictionary:
 	var slots: Variant = message.get("slots")
 	if not Profile.CIRCUITS.has(circuit) or not teams is Array or not slots is Array: return {}
 	var n: int = teams.size()
-	if n<2 or n>Teams.NAMES.size() or slots.size()!=n: return {}
+	if n<2 or n>Teams.MOST or slots.size()!=n: return {}
 	var watch := bool(message.get("watch",false))
 	var own := -1 if watch else int(message.get("seat",-1))
 	if not watch and (own<1 or own>=n): return {}
 	var host_teams := []
 	for team: Variant in teams:
 		var t := int(team)
-		if t<0 or t>=Teams.NAMES.size() or t in host_teams: return {}
+		if t<0 or t>=Teams.NAMES.size() or host_teams.count(t)>=2: return {}
 		host_teams.append(t)
+	# Numbered in the host's order, so every computer puts the same driver in each car.
+	var host_drivers := Teams.driver_ids(host_teams)
 	var order := []
+	var ids := []
 	var grid := []
 	grid.resize(n)
 	for c in range(n):
 		var h := to_host(c,own)
 		order.append(host_teams[h])
+		ids.append(host_drivers[h])
 		var slot := int(slots[h])
 		if slot<0 or slot>=n or grid[n-1-slot]!=null: return {}
 		grid[n-1-slot] = c
@@ -795,7 +799,7 @@ func guest_setup(message: Dictionary) -> Dictionary:
 	# Watching, the race is joined where the host's clock stands, carried on by half a trip.
 	var joined := float(message.get("clock",NAN))
 	if watch and is_finite(joined) and not is_nan(best_trip): joined += best_trip/2.0
-	return {"watch":watch,"clock":clampf(joined,-60.0,36000.0) if watch and is_finite(joined) else NAN,"circuit":circuit,"teams":order,"grid_order":grid_order,"names":names,"laps":clampi(int(message.get("laps",3)),1,99),
+	return {"watch":watch,"clock":clampf(joined,-60.0,36000.0) if watch and is_finite(joined) else NAN,"circuit":circuit,"teams":order,"driver_ids":ids,"grid_order":grid_order,"names":names,"laps":clampi(int(message.get("laps",3)),1,99),
 		"wet":bool(message.get("wet",false)),"air":clampf(float(message.get("air",0.0)),-20.0,20.0),"wind":air,
 		"night":bool(message.get("night",false)),"countdown":clampf(float(message.get("countdown",3.0)),3.0,6.0),
 		"rain_change":float(message.get("rain_change",-1.0))}
@@ -907,7 +911,7 @@ func host_start_caption() -> String:
 func host_race_details() -> String:
 	var profile: Profile = race.profile
 	var laps := int(profile.options.laps)
-	var cars := clampi(int(profile.options.grid_size),1,Teams.NAMES.size())
+	var cars := clampi(int(profile.options.grid_size),1,Teams.MOST)
 	var occupied := mini(1+greeted().size(),cars)
 	return "No qualifying · %s · %d %s · %d/%d seats" % [
 		Profile.CIRCUITS[profile.circuit],laps,"lap" if laps==1 else "laps",occupied,cars]

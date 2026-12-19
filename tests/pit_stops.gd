@@ -226,9 +226,10 @@ func start_long_race() -> void:
 	race.profile.options.laps = RACE_LAPS
 	phase = "race"
 	ticks = 0
-	stop_laps = [[],[],[],[],[],[]]
 	wear_report = []
 	race.start_session("race")
+	stop_laps = []
+	for i in range(race.cars.size()): stop_laps.append([])
 
 func race_step() -> void:
 	var clock := race.clocks[0]

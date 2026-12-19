@@ -1207,17 +1207,24 @@ func direction(s: float) -> Vector3:
 func progress(position_3d: Vector3, previous: float) -> float:
 	var p := Vector2(position_3d.x, position_3d.z)
 	var centre_index := floori(previous / STEP)
-	var best := INF
+	var count := centres.size()-1
 	var result := previous
-	for raw in range(centre_index-6,centre_index+7):
-		var i := posmod(raw,centres.size()-1)
-		var a := Vector2(centres[i].x, centres[i].z)
-		var delta := Vector2(centres[i+1].x, centres[i+1].z) - a
-		var f := clampf((p-a).dot(delta) / delta.length_squared(), 0, 1)
-		var d := p.distance_squared_to(a + delta*f)
-		if d < best:
-			best = d
-			result = (raw+f)*STEP
+	# A car near the centreline moves less than one step in a tick, so two steps each way find it.
+	# The wider search is for one farther out, where two parts of a tight bend can be as near.
+	for reach: int in [2,6]:
+		var best := INF
+		var nearest := centre_index
+		for raw in range(centre_index-reach,centre_index+reach+1):
+			var i := posmod(raw,count)
+			var a := Vector2(centres[i].x, centres[i].z)
+			var delta := Vector2(centres[i+1].x, centres[i+1].z) - a
+			var f := clampf((p-a).dot(delta) / delta.length_squared(), 0, 1)
+			var d := p.distance_squared_to(a + delta*f)
+			if d < best:
+				best = d
+				nearest = raw
+				result = (raw+f)*STEP
+		if best<64.0 and absi(nearest-centre_index)<reach: break
 	return result
 
 var wet := false
@@ -1483,7 +1490,7 @@ var service_vehicles := false
 var taken_ground: Array[Rect2] = []
 # Ultra graphics draws the woodland's faceted trees out to FAR_TREES metres, and their few-sided
 # stand-ins only beyond.
-const FAR_TREES := 600.0
+const FAR_TREES := 900.0
 func set_far_trees(far: bool) -> void:
 	var reach := FAR_TREES if far else Woodland.NEAR_REACH
 	for item in scenery.drawn:
@@ -1769,7 +1776,8 @@ func build_road() -> void:
 				runoff_side = -1.0 if turn>0 else 1.0
 			ribbon(s,s+STEP,runoff_side*(BARRIER-0.3),runoff_side*(half_width+1.1),0.006,runoff_color_at(s))
 			runoff_sides[i] = runoff_side
-	for i in range(-6,6):
+	# Slots for the largest field, both cars of every team; smaller ones leave the back rows empty.
+	for i in range(-16,6):
 		var s := grid_station(i)
 		var lane := -2.4 if i%2==0 else 2.4
 		ribbon(s+1.9,s+2.05,lane-1.2,lane+1.2,0.028,chalk)
@@ -2384,6 +2392,13 @@ func build_forest(rng: RandomNumberGenerator, count: int) -> void:
 # Whether a tree may stand at this ground point; a circuit leaves out water and buildings.
 func tree_allowed(_location: Vector3) -> bool:
 	return true
+
+# Campsites and car parks in ground metres (dressing.gd camps_and_parks()), kept clear of trees.
+var camp_outlines: Array[PackedVector2Array] = []
+func in_camps(at: Vector2) -> bool:
+	for outline: PackedVector2Array in camp_outlines:
+		if Geometry2D.is_point_in_polygon(at,outline): return true
+	return false
 
 # How likely a tree and a bush are at a ground point, as Vector2(tree, bush), for a circuit that
 # maps its woods; woodland.gd then plants by the map instead of its noise clumps. NO_TREE_MAP, the

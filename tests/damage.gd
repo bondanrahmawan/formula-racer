@@ -4,8 +4,8 @@ extends SceneTree
 # rising speeds, a glancing scrape along one, a rear-end between two cars, and what bent
 # suspension, lost downforce, a flat tyre and an overheating engine do. Then the game on its
 # circuits: tyre walls stand clear of the road, a car can run into the run-off and hit them,
-# a shortcut is still put back, retired cars are classified and score nothing, and a pit stop
-# changes a broken front wing. Nothing here saves.
+# the player's car is not put back for time off the road or a shortcut while a rival is,
+# retired cars are classified and score nothing, and a pit stop changes a broken front wing. Nothing here saves.
 const Car := preload("res://src/car/car.gd")
 const Race := preload("res://src/race/race.gd")
 const Track := preload("res://src/tracks/track.gd")
@@ -277,9 +277,12 @@ func circuits() -> void:
 	print("monza, 12 m/s from the run-off into the right tyre wall at station %d: front wing %.2f, suspension %s, recoveries %d" % [roundi(s),player.front_wing,player.suspension,clock.recoveries])
 	check(player.front_wing>0.4,"a car that runs off the road hits the tyre wall and breaks its wing")
 	check(clock.recoveries==0,"a car off the road is not put back while it is still moving")
-	await wait(race,3.5)
-	check(clock.recoveries==1 and player.front_wing>0.4,"a car stopped against the wall is put back, still damaged")
-	# A shortcut is still put back: progress along the lap beyond the distance driven.
+	await wait(race,9.0)
+	check(clock.off_time>8.0 and clock.recoveries==0,"the player's car is not put back for time spent off the road, moving or stopped")
+	race.recover(0)
+	check(clock.recoveries==1 and player.front_wing>0.4,"Return to track puts the car back, still damaged")
+	# The player's car is not put back for a shortcut: progress along the lap beyond the distance
+	# driven.
 	s = straight_after(track,s+300.0)
 	player.place(track.road(s,12.0),track.direction(s),s,12.0)
 	clock.last_legal = s
@@ -290,11 +293,42 @@ func circuits() -> void:
 	check(clock.off_time>0.3,"a car running beside the road is not put back while it keeps moving")
 	player.place(track.road(s+60.0,12.0),track.direction(s+60.0),s+60.0,12.0)
 	await wait(race,0.1)
-	check(clock.recoveries==before+1,"a jump along the lap off the road is put back as a shortcut")
+	check(clock.recoveries==before,"the player's car is not put back for a jump along the lap off the road")
+	# The player's car drives past a timing gate off the road and is not put back when it rejoins.
+	var gate := clock.next_station(Track.LINE,track.length_m)
+	var along := gate-10.0
+	player.place(track.road(along),track.direction(along),along,0.0)
+	await wait(race,0.1)
+	var gates_before := clock.next_gate
+	before = clock.recoveries
+	player.place(track.road(along,-12.0),track.direction(along),along,-12.0)
+	await physics_frame
+	player.launch_at(25.0)
+	await wait(race,1.5)
+	check(player.s>gate+5.0 and clock.recoveries==before,"the player's car passes a timing gate off the road")
+	player.place(track.road(player.s),track.direction(player.s),player.s,0.0)
+	await wait(race,0.5)
+	print("gate at station %d passed off the road: gates %d to %d, recoveries %d to %d" % [roundi(gate),gates_before,clock.next_gate,before,clock.recoveries])
+	check(clock.next_gate==gates_before+1 and clock.recoveries==before,"a gate passed off the road counts for the player, who rejoins where they are")
 	# Retirements in a race.
 	race.start_session("race")
 	while race.countdown>0: await physics_frame
 	await wait(race,2.0)
+	# A rival off the road for over 8 seconds is still put back, and so is a rival's shortcut.
+	var rival := race.cars[1]
+	rival.place(track.road(rival.s,12.0),track.direction(rival.s),rival.s,12.0)
+	race.clocks[1].off_time = 8.1
+	before = race.clocks[1].recoveries
+	await wait(race,0.1)
+	check(race.clocks[1].recoveries==before+1,"a rival off the road for over 8 seconds is put back")
+	var cut := rival.s+20.0
+	rival.place(track.road(cut,12.0),track.direction(cut),cut,12.0)
+	race.clocks[1].off_time = 0.5
+	race.clocks[1].off_travel = 0.0
+	race.clocks[1].last_legal = cut-20.0
+	before = race.clocks[1].recoveries
+	await wait(race,0.1)
+	check(race.clocks[1].recoveries==before+1,"a rival's shortcut is still put back")
 	race.cars[2].retire("engine")
 	await wait(race,0.1)
 	check(race.clocks[2].retired=="engine" and race.message.contains("retired"),"a rival's retirement is reported")

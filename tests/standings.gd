@@ -47,7 +47,7 @@ func run() -> void:
 	profile.persist = false
 	root.add_child(race)
 	profile.options = Profile.DEFAULTS.duplicate()
-	profile.options.grid_size = 6
+	profile.options.grid_size = 11
 	profile.options.engine = 0.0
 	profile.options.effects = 0.0
 	profile.options.music = 0.0

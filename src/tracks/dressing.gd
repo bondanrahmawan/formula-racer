@@ -304,3 +304,177 @@ func tree_belts(seed_value: int, bands: Array, mix: Dictionary, open: Callable, 
 					at+Vector3.DOWN*0.25),track.tree_material,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,Color.WHITE,0.0,0.0,kind=="bush")
 				claim(Transform3D(Basis.IDENTITY,at),Vector2(2.0,2.0))
 		s += step
+
+# Campsites and car parks mapped round a circuit (a <name>_camps.gd of OpenStreetMap outlines in
+# plan units): rows of ridge tents, caravans and camper vans across each campsite, and rows of
+# parked cars, back to back between aisles, across each car park, set out along the outline's
+# longest side. Only ground on the hillside grid is filled: clear of the road, the pits and mapped
+# buildings, free of what already stands, and level enough for the piece. The outlines, in game
+# metres, go to track.camp_outlines for the woods to keep out of. The outlines nearest the road
+# are filled first, up to MOST_PITCHES and MOST_CARS. Everything here is left out with Low graphics.
+const MOST_PITCHES := 900
+const MOST_CARS := 2400
+const PITCH := Vector2(9.0,8.5)
+const CAR_GAP := 2.7
+# Across a car park: two rows of cars back to back, CAR_ROWS apart, then an aisle, every CAR_BAND.
+const CAR_ROWS := 5.2
+const CAR_BAND := 17.0
+const CAMP_CANVAS := [Color("#d9772c"),Color("#3d6ea8"),Color("#5f8a3a"),Color("#c9b43c"),Color("#b8433b"),Color("#e2ddcf"),
+	Color("#6b5a8e"),Color("#2f7f86")]
+const CAMP_FLAGS := [[Color("#c8312f"),Color("#f2f0e8"),Color("#c8312f")],[Color("#c8312f"),Color("#f2f0e8"),Color("#2d4f9b")],
+	[Color("#3f7d45"),Color("#f2f0e8"),Color("#c8312f")],[Color("#1d1d1d"),Color("#f2c230"),Color("#c8312f")],[Color("#f2c230"),Color("#f2c230"),Color("#f2c230")]]
+
+func camps_and_parks(data: Script, random: RandomNumberGenerator) -> Vector2i:
+	var scale: float = track.plan_scale
+	var lots := []
+	for kind in range(2):
+		for flat_points: Array in (data.CAMPS if kind==0 else data.CAR_PARKS):
+			var outline := PackedVector2Array()
+			for i in range(0,flat_points.size(),2): outline.append(Vector2(flat_points[i],flat_points[i+1])*scale)
+			var middle := Vector2.ZERO
+			for p in outline: middle += p
+			middle /= outline.size()
+			var distance := INF
+			for i in range(0,track.centres.size()-1,10):
+				distance = minf(distance,middle.distance_to(Vector2(track.centres[i].x,track.centres[i].z)))
+			lots.append([kind,distance,outline])
+	lots.sort_custom(func(a: Array,b: Array) -> bool: return a[1]<b[1])
+	var made := Vector2i.ZERO
+	for lot: Array in lots:
+		var outline: PackedVector2Array = lot[2]
+		var count := lay_camp(outline,random,MOST_PITCHES-made.x) if lot[0]==0 else lay_car_park(outline,random,MOST_CARS-made.y)
+		if count>0: track.camp_outlines.append(outline)
+		if lot[0]==0: made.x += count
+		else: made.y += count
+	return made
+
+# The outline's longest side as a unit direction on the ground.
+static func longest_side(outline: PackedVector2Array) -> Vector2:
+	var best := Vector2.RIGHT
+	var length := 0.0
+	for i in range(outline.size()):
+		var edge := outline[(i+1)%outline.size()]-outline[i]
+		if edge.length()>length:
+			length = edge.length()
+			best = edge/length
+	return best
+
+# Whether a piece half (along, across) in size at a point lies inside the outline, on the
+# hillside grid, clear of the road, the pits and buildings, and level to within rise metres.
+func lot_allows(outline: PackedVector2Array, at: Vector2, along: Vector2, half: Vector2, rise: float) -> bool:
+	var grid_end: Vector2 = track.hill_origin+Vector2(track.hill_columns-1,track.hill_rows-1)*track.grid_spacing
+	if not Rect2(track.hill_origin,grid_end-track.hill_origin).grow(-20.0).has_point(at): return false
+	var side := Vector2(-along.y,along.x)
+	for corner: Vector2 in [along*half.x+side*half.y,along*half.x-side*half.y,-along*half.x+side*half.y,-along*half.x-side*half.y]:
+		if not Geometry2D.is_point_in_polygon(at+corner,outline): return false
+	if not track.clear_of_road(Vector3(at.x,0,at.y),28.0) or near_pits(at): return false
+	if track.has_method("in_building") and track.in_building(at,3.0): return false
+	var low := INF
+	var high := -INF
+	for corner: Vector2 in [along*half.x+side*half.y,-along*half.x-side*half.y,along*half.x-side*half.y,-along*half.x+side*half.y]:
+		var y: float = track.forest_floor(Vector3(at.x+corner.x,0,at.y+corner.y)).y
+		low = minf(low,y)
+		high = maxf(high,y)
+	return high-low<=rise
+
+# Whether a point lies within 40 m of the pit lane, answered once for each square PIT_SQUARE
+# metres across: track.in_pits() walks the whole lane for a point beside it.
+const PIT_SQUARE := 10.0
+var pit_squares := {}
+func near_pits(at: Vector2) -> bool:
+	var key := Vector2i((at/PIT_SQUARE).floor())
+	if not pit_squares.has(key):
+		var middle := (Vector2(key)+Vector2(0.5,0.5))*PIT_SQUARE
+		pit_squares[key] = track.in_pits(Vector3(middle.x,0,middle.y),40.0+PIT_SQUARE*0.71)
+	return pit_squares[key]
+
+# Rows of cars across a car park; returns how many stand.
+func lay_car_park(outline: PackedVector2Array, random: RandomNumberGenerator, most: int) -> int:
+	var along := longest_side(outline)
+	var side := Vector2(-along.y,along.x)
+	var box := lot_box(outline,along)
+	var count := 0
+	var v := box.position.y+3.0
+	while v<box.end.y-2.0 and count<most:
+		for row: float in [0.0,CAR_ROWS]:
+			var u := box.position.x+1.5
+			while u<box.end.x-1.0 and count<most:
+				var at := along*u+side*(v+row)
+				u += CAR_GAP
+				if random.randf()<0.18 or not lot_allows(outline,at,along,Vector2(1.0,2.3),0.9): continue
+				var foot: Vector3 = track.forest_floor(Vector3(at.x,0,at.y))
+				var facing := Vector3(along.x,0,along.y)
+				if row>0.0: facing = -facing
+				var place := Transform3D(Basis(facing,Vector3.UP,facing.cross(Vector3.UP)),foot)
+				if not room_for(foot,Vector2(1.0,2.3),place.basis): continue
+				claim(place,Vector2(1.0,2.3))
+				put(place,Vector3(0,0.55,0),Vector3(1.8,0.75,4.3),CAR_COLOURS[random.randi_range(0,CAR_COLOURS.size()-1)],true,true)
+				put(place,Vector3(0,1.15,-0.2),Vector3(1.6,0.5,2.2),Color("#3a4a55"),false,true)
+				count += 1
+		v += CAR_BAND
+	return count
+
+# Pitches across a campsite, with a grass track every fifth row; returns how many are used.
+func lay_camp(outline: PackedVector2Array, random: RandomNumberGenerator, most: int) -> int:
+	var along := longest_side(outline)
+	var side := Vector2(-along.y,along.x)
+	var box := lot_box(outline,along)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var flat_shade := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var count := 0
+	var row := 0
+	var v := box.position.y+PITCH.y*0.5
+	while v<box.end.y and count<most:
+		row += 1
+		if row%5==0:
+			v += PITCH.y
+			continue
+		var u := box.position.x+PITCH.x*0.5
+		while u<box.end.x and count<most:
+			var at := along*(u+random.randf_range(-1.2,1.2))+side*(v+random.randf_range(-1.0,1.0))
+			u += PITCH.x*random.randf_range(0.9,1.1)
+			var roll := random.randf()
+			if roll>0.93 or not lot_allows(outline,at,along,Vector2(3.5,3.5),1.2): continue
+			var foot: Vector3 = track.forest_floor(Vector3(at.x,0,at.y))
+			var turn := Basis(Vector3.UP,atan2(-along.x,-along.y)+random.randf_range(-0.25,0.25)+(PI*0.5 if random.randf()<0.3 else 0.0))
+			if not room_for(foot,Vector2(3.5,3.5),turn): continue
+			claim(Transform3D(turn,foot),Vector2(3.5,3.5))
+			var canvas: Color = CAMP_CANVAS[random.randi_range(0,CAMP_CANVAS.size()-1)]
+			if roll<0.52:
+				# A ridge tent: a square-section box turned on its edge, half sunk in the grass.
+				var size := random.randf_range(1.5,2.1)
+				track.scenery.add_box(Vector3(size,size,random.randf_range(2.4,3.4)),Transform3D(turn*Basis(Vector3.BACK,PI*0.25),foot+Vector3.UP*0.12),
+					paint,shade,false,canvas,true,cell)
+			elif roll<0.75:
+				# A caravan with a coloured band, and the car that pulled it.
+				put(Transform3D(turn,foot),Vector3(0,1.45,0),Vector3(2.4,2.4,6.2),Color("#f1ede2") if random.randf()<0.7 else Color("#e3dccb"),true,true)
+				put(Transform3D(turn,foot),Vector3(0,1.2,0),Vector3(2.45,0.3,6.25),canvas,false,true)
+				put(Transform3D(turn,foot),Vector3(2.6,0.7,-0.8),Vector3(1.8,1.4,4.3),CAR_COLOURS[random.randi_range(0,CAR_COLOURS.size()-1)],true,true)
+			else:
+				# A camper van with a band of windows and an awning out to one side.
+				put(Transform3D(turn,foot),Vector3(0,1.45,0),Vector3(2.3,2.6,6.4),Color("#ece9e0"),true,true)
+				put(Transform3D(turn,foot),Vector3(0,2.0,0.6),Vector3(2.35,0.6,4.0),Color("#3a4650"),false,true)
+				track.scenery.add_box(Vector3(2.8,0.08,3.6),Transform3D(turn*Basis(Vector3.BACK,0.12),foot+Vector3.UP*2.4+turn*Vector3(2.5,0,0.4)),
+					paint,shade,false,canvas,true,cell)
+			if random.randf()<0.08:
+				# A flag on a pole over the pitch.
+				var pole := foot+turn*Vector3(-1.8,0,1.5)
+				track.scenery.add_box(Vector3(0.08,6.5,0.08),Transform3D(Basis.IDENTITY,pole+Vector3.UP*3.25),paint,flat_shade,false,Color("#cfd3d4"),true,cell)
+				var flag: Array = CAMP_FLAGS[random.randi_range(0,CAMP_FLAGS.size()-1)]
+				for band in range(3):
+					track.scenery.add_box(Vector3(0.04,0.36,1.6),Transform3D(turn,pole+Vector3.UP*(6.05-band*0.36)+turn*Vector3(0,0,-0.85)),
+						paint,flat_shade,false,flag[band],true,cell)
+			count += 1
+		v += PITCH.y
+	return count
+
+# The outline's extent along its longest side (x) and across it (y).
+static func lot_box(outline: PackedVector2Array, along: Vector2) -> Rect2:
+	var side := Vector2(-along.y,along.x)
+	var low := Vector2(INF,INF)
+	var high := Vector2(-INF,-INF)
+	for p in outline:
+		var q := Vector2(p.dot(along),p.dot(side))
+		low = low.min(q)
+		high = high.max(q)
+	return Rect2(low,high-low)

@@ -267,17 +267,45 @@ const SKIRT_RINGS := [0.0,70.0,220.0,520.0,1100.0,2000.0,3200.0]
 # lowest part of the road.
 const SKIRT_RELIEF := 34.0
 const SEA_BELOW_ROAD := 1.2
-# A circuit with surveyed land round it (relief_at()) gets real hills instead: rings closer
+# A circuit with surveyed land round it (relief_data()) gets real hills instead: rings closer
 # together, to keep their shape, out to the last of RELIEF_RINGS; the land eases from the grid's
 # rim to the survey over RELIEF_BLEND metres, and its wooded slopes take FOREST_TINT.
 const RELIEF_RINGS := [0.0,40.0,100.0,180.0,280.0,400.0,540.0,700.0,880.0,1080.0,1300.0,1550.0,1850.0,2200.0,2600.0,3000.0,3400.0]
 const RELIEF_BLEND := 300.0
 const FOREST_TINT := Color("#34503e")
 
+# The survey of the land round the circuit (a *_relief.gd script: ORIGIN, CELL and ROWS of heights in
+# the plan's units, and SEA, the sea's height), or null where there is none.
+func relief_data() -> Script:
+	return null
+
 # Surveyed land beyond the hillside grid: the game height at a ground point (x, z), or NAN where
 # the circuit has no survey; the skirt then makes up low hills there.
-func relief_at(_at: Vector2) -> float:
-	return NAN
+var survey := PackedFloat64Array()
+var survey_columns := 0
+var survey_rows := 0
+var survey_sea := -INF
+func relief_at(at: Vector2) -> float:
+	var data := relief_data()
+	if data==null: return NAN
+	if survey.is_empty(): read_survey(data)
+	var cell: Vector2 = (at/plan_scale-data.ORIGIN)/data.CELL
+	if cell.x<0.0 or cell.y<0.0 or cell.x>=survey_columns-1 or cell.y>=survey_rows-1: return NAN
+	var x := floori(cell.x)
+	var z := floori(cell.y)
+	var share := cell-Vector2(x,z)
+	var k := z*survey_columns+x
+	var near_row := lerpf(survey[k],survey[k+1],share.x)
+	var far_row := lerpf(survey[k+survey_columns],survey[k+survey_columns+1],share.x)
+	return lerpf(near_row,far_row,share.y)
+
+func read_survey(data: Script) -> void:
+	for row: String in data.ROWS:
+		var heights := row.split_floats(",")
+		survey_columns = heights.size()
+		survey.append_array(heights)
+	survey_rows = data.ROWS.size()
+	survey_sea = data.get_script_constant_map().get("SEA",-INF)
 
 # How wooded surveyed land is at a ground point, from 0 to 1, given its slope in metres per metre:
 # by default the steep sides of the hills are wooded and the flatter ground is open.
@@ -328,7 +356,10 @@ func build_skirt() -> void:
 				var ease := smoothstep(0.0,RELIEF_BLEND,d)
 				ring.append(Vector3(at.x,lerpf(start.y,surveyed_height,ease),at.y))
 				var open_land := grass_color.lerp(far_land,smoothstep(0.0,1500.0,d))
-				tints.append(open_land.lerp(FOREST_TINT,relief_forest(at,relief_slope(at))*ease))
+				var tint := open_land.lerp(FOREST_TINT,relief_forest(at,relief_slope(at))*ease)
+				# The survey reads the sea as its surface; the shore is a metre above it.
+				var sea_part := 0.0 if is_inf(survey_sea) else 1.0-smoothstep(survey_sea+0.2,survey_sea+1.0,surveyed_height)
+				tints.append(tint.lerp(sea_tint,sea_part))
 				continue
 			var hill := (0.35+0.65*relief.get_noise_2d(at.x,at.y))*minf(d*0.014,SKIRT_RELIEF)
 			var shore := sea*smoothstep(0.0,fall,d)

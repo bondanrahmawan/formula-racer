@@ -11,6 +11,7 @@ var left_grid := false
 var largest_rival_offset := 0.0
 var player_peak_speed := 0.0
 var highest_gear := 1
+var start := 0.0
 
 func _initialize() -> void:
 	call_deferred("begin")
@@ -28,8 +29,9 @@ func begin() -> void:
 	# A fixed start-light hold keeps every run the same.
 	race.start_rng.seed = 1
 	race.start_session("sprint")
-	check(race.cars.size()==6,"six cars on grid")
+	check(race.cars.size()==11,"eleven cars on grid")
 	check(race.cars[0].s < race.cars[1].s,"player starts at the back")
+	start = race.start_station(0)
 	key(KEY_W,true)
 	physics_frame.connect(step)
 
@@ -57,7 +59,7 @@ func step() -> void:
 	ticks += 1
 	var car := race.cars[0]
 	if ticks==150:
-		check(absf(car.s-Track.START)<0.20,"countdown holds grid with throttle pressed")
+		check(absf(car.s-start)<0.20,"countdown holds grid with throttle pressed")
 		var bend: Vector2 = race.track.bends[0]
 		var curb := race.track.road((bend.x+bend.y)*0.5,race.track.half_width+0.52)
 		var space := race.get_world_3d().direct_space_state
@@ -69,7 +71,7 @@ func step() -> void:
 	if ticks==395:
 		before_braking = car.speed
 		print("Throttle check: station=",car.s," speed=",car.speed," throttle=",car.gas," W held=",Input.is_physical_key_pressed(KEY_W))
-		left_grid = car.s>Track.START+12.0
+		left_grid = car.s>start+12.0
 		check(left_grid and before_braking>8.0,"keyboard throttle moves player down the straight")
 		key(KEY_W,false)
 		key(KEY_S,true)
@@ -92,7 +94,7 @@ func step() -> void:
 		key(KEY_R,false)
 	if ticks==2590:
 		check(race.countdown>2.5 and race.results.is_empty(),"restart restores countdown and clears results")
-		check(absf(car.s-Track.START)<0.25 and car.speed<0.3,"restart returns player to stationary grid slot")
+		check(absf(car.s-start)<0.25 and car.speed<0.3,"restart returns player to stationary grid slot")
 		axis(JOY_AXIS_LEFT_X,0.08)
 		Input.flush_buffered_events()
 		check(is_zero_approx(race.driver(1.0/60).x),"small controller stick drift stays inside dead zone")
@@ -107,7 +109,7 @@ func step() -> void:
 	if ticks==5100:
 		check(race.finished and race.results.has(0),"controller axis events drive the player through the sector finish")
 		check(player_peak_speed>16.0 and highest_gear>=2,"player reaches racing speed through automatic gears")
-		check(race.frozen_result>=1 and race.frozen_result<=6,"sector result records a valid finishing place")
+		check(race.frozen_result>=1 and race.frozen_result<=race.cars.size(),"sector result records a valid finishing place")
 		var restart := InputEventJoypadButton.new()
 		restart.button_index = JOY_BUTTON_X
 		restart.pressed = true

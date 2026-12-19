@@ -43,7 +43,7 @@ const CELL_BREAK := " "
 const TITLES := {"home":"Race weekend","history":"Championship history","standings":"Championship standings","pause":"Paused","settings":"Settings","remap":"Remap driving controls","calibrate":"Calibrate pedals","restore_controls":"Restore default controls","results":"Results","season_final":"Championship","credits":"Credits","school":"Driving school","driver":"Driver & records","circuits":"Circuit","circuit_stats":"Circuit stats","recent_performance":"Recent performance","lap_details":"Lap details","teams":"Team car","pit_tyres":"Choose pit tyres","setup":"Car setup","round_setup":"Round setup","race_options":"Race options","new_season":"Championship","championship_details":"Championship details","season_calendar":"Season calendar","more":"More ways to drive","garage":"Garage"}
 # Each saved option's row title and the help shown while it has focus.
 const OPTIONS := {
-	"grid_size":["Cars including you","Cars in a Quick Race, sprint or new championship, yours included. Each team enters once. A championship in progress keeps the field and team it started with; continuing it after a change offers a new one."],
+	"grid_size":["Cars including you","Cars in a Quick Race, sprint or new championship, yours included: 11, one from each team, or 22, two from each team. A championship in progress keeps the field and team it started with; continuing it after a change offers a new one."],
 	"start_tyre":["Starting tyres","The tyres for the start of a race or championship round. Hards start with 4% less grip and wear at half the soft rate."],
 	"laps":["Race laps","Laps in a Quick Race and in each championship round."],
 	"qualifying":["Qualifying","Qualify first to set the grid for a Quick Race or championship round."],
@@ -1112,7 +1112,11 @@ func build_championship_details() -> void:
 	button("Back",back,"back")
 
 func build_season_calendar() -> void:
-	text_row("The first six finishers score 10, 7, 5, 3, 2 and 1 points.",17,CREAM)
+	var field: int = profile.season_teams.size() if profile.season_round>0 else int(profile.options.grid_size)
+	var table := Profile.points_table(field)
+	var scores := ", ".join(table.slice(0,-1).map(func(value: int) -> String: return str(value)))
+	text_row("The first %s finishers score %s and %d points.%s" % ["ten" if table.size()==10 else "six",scores,table[-1],
+		" Both cars count toward their team's total." if field>Profile.Teams.NAMES.size() else ""],17,CREAM)
 	var calendar := HBoxContainer.new()
 	calendar.add_theme_constant_override("separation",12)
 	column.add_child(calendar)
@@ -1541,13 +1545,13 @@ func draw_history() -> void:
 			var line := "%d\t%s\t%s\t%s\t%s\t%s\t+%d\t%d\t%s" % [
 				row.round,Profile.CIRCUITS[row.circuit],"P%d"%row.start if row.start>0 else "—",
 				"P%d"%row.finish if row.finish>0 else "DNF",str(row.stops) if row.stops>=0 else "—",
-				"%.0f s"%row.penalty if row.penalty>=0 else "—",row.points,row.total,Profile.Teams.NAMES[row.leader]]
+				"%.0f s"%row.penalty if row.penalty>=0 else "—",row.points,row.total,race_driver(row.leader,row.team)]
 			if not awards.is_empty(): line += "\t"+round_award_recipient(row)
 			lines.append(line)
 		draw_report("\n".join(lines))
 		for row: Dictionary in rounds:
 			if row.previous>=0 and row.previous!=row.leader:
-				text_row("Round %d   ·   %s took the lead from %s." % [row.round,Profile.Teams.NAMES[row.leader],Profile.Teams.NAMES[row.previous]],16,CREAM)
+				text_row("Round %d   ·   %s took the lead from %s." % [row.round,race_driver(row.leader,row.team),race_driver(row.previous,row.team)],16,CREAM)
 
 func season_awards_report(season: Array) -> String:
 	var counts := {}
@@ -1562,11 +1566,23 @@ func season_awards_report(season: Array) -> String:
 	return "   ·   ".join(entries)
 
 func round_award_recipient(row: Dictionary) -> String:
-	var team: int = row.get("driver_of_the_day_team",-1)
-	if team<0 or team>=Profile.Teams.NAMES.size(): return "—"
-	if team==row.team:
+	var id: int = row.get("driver_of_the_day_team",-1)
+	if id<0 or id>=Profile.Teams.MOST: return "—"
+	if id==row.team:
 		return profile.shown_name()+" (you)" if not profile.driver_name.is_empty() else "You"
-	return Profile.Teams.NAMES[team]
+	return Profile.Teams.driver(id)
+
+# A driver in a saved round, by number; the player drives the first car of their team.
+func race_driver(id: int, player_team: int) -> String:
+	return profile.shown_name() if id==player_team else Profile.Teams.driver(id)
+
+# The teams' championship, for a field with both cars of every team.
+func team_table() -> String:
+	var rows := PackedStringArray(["Pos\tTeam\tPoints\tGap"])
+	var table := profile.team_standings()
+	for place in range(table.size()):
+		rows.append("%d\t%s\t%d\t%s" % [place+1,Profile.Teams.NAMES[table[place][0]],table[place][1],"—" if place==0 else "-%d" % (table[0][1]-table[place][1])])
+	return "\n".join(rows)
 
 # Rounds scored in the championship in progress, or in the last one once it has ended; 0 when
 # there is nothing to show.
@@ -1594,14 +1610,15 @@ func draw_standings() -> void:
 		if not awards.is_empty(): text_row(awards,17,CREAM)
 	details = VBoxContainer.new()
 	column.add_child(details)
-	var lines := PackedStringArray(["Pos\tDriver\tPoints\tGap\tWins\tPodiums"])
+	var lines := PackedStringArray(["Pos\tDriver\tTeam\tPoints\tGap\tWins\tPodiums"])
 	for place in range(table.size()):
 		var i: int = table[place]
 		var points: int = profile.season_points[i]
 		var places: Array = profile.season_places[i]
 		var podiums := 0
 		for k in range(mini(3,places.size())): podiums += int(places[k])
-		lines.append("%d\t%s\t%d\t%s\t%d\t%d" % [place+1,standings_name(i)+("   ·   you" if i==0 and profile.driver_name!="" else ""),points,"—" if place==0 else "-%d" % (leader-points),int(places[0]) if places.size()>0 else 0,podiums])
+		lines.append("%d\t%s\t%s\t%d\t%s\t%d\t%d" % [place+1,standings_name(i)+("   ·   you" if i==0 and profile.driver_name!="" else ""),Profile.Teams.NAMES[int(profile.season_teams[i])],points,"—" if place==0 else "-%d" % (leader-points),int(places[0]) if places.size()>0 else 0,podiums])
+	if table.size()>Profile.Teams.NAMES.size(): lines.append_array(["","Teams",team_table()])
 	draw_report("\n".join(lines))
 	var own := table.find(0)+1
 	if own>1:
@@ -1610,7 +1627,7 @@ func draw_standings() -> void:
 	button("Back",back,"back")
 
 func standings_name(i: int) -> String:
-	return profile.shown_name() if i==0 else str(Profile.Teams.NAMES[int(profile.season_teams[i])])
+	return profile.shown_name() if i==0 else Profile.Teams.driver(Profile.Teams.driver_ids(profile.season_teams)[i])
 
 func refresh_report() -> void:
 	draw_report(report)
@@ -1745,7 +1762,7 @@ func option(key: String) -> Button:
 
 func option_values(key: String) -> Array:
 	match key:
-		"grid_size": return range(2,Profile.Teams.NAMES.size()+1)
+		"grid_size": return Profile.Teams.FIELDS
 		"start_tyre": return [Profile.Tyres.SOFT,Profile.Tyres.HARD,Profile.Tyres.INTER,Profile.Tyres.WET]
 		"laps": return Profile.LAP_CHOICES
 		"weather": return range(Profile.WEATHER_NAMES.size())
