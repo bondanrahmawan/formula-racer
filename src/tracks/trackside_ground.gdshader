@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled;
+#include "res://src/tracks/circuit_light.gdshaderinc"
 
 uniform vec4 ground_color : source_color;
 uniform bool wet;
@@ -109,7 +110,7 @@ void fragment() {
 		tint *= mix(vec3(1.0), vec3(0.80, 0.80, 0.70), slope);
 	}
 	float shade = cloud_shadow > 0.001 ? (1.0 - cloud_shadow * cloud_cover_at(ground_metres)) : 1.0;
-	ALBEDO = ground_color.rgb * paint * tint * (1.0 + grain * 0.23) * shade * (wet ? 0.78 : 1.0);
+	ALBEDO = local_light(ground_metres) * ground_color.rgb * paint * tint * (1.0 + grain * 0.23) * shade * (wet ? 0.78 : 1.0);
 	ROUGHNESS = wet ? 0.79 : 0.96;
 	SPECULAR = 0.17;
 	if (!FRONT_FACING) {

@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled;
+#include "res://src/tracks/circuit_light.gdshaderinc"
 
 // Water on the road, 0 dry to 1 standing water, away from the rubbered line and on it.
 uniform float wetness = 0.0;
@@ -12,7 +13,9 @@ uniform sampler2D paving : filter_nearest, repeat_enable;
 uniform float road_length = 0.0;
 uniform float venue_seed = 0.0;
 uniform bool kerb;
-uniform bool night = false;
+uniform vec3 nearby_heads[4];
+uniform int lit_heads = 0;
+uniform sampler2D fixture_map : filter_linear, repeat_enable;
 // Cloud shadows drifting over the road, matching the ground's (trackside_ground.gdshader).
 uniform float cloud_shadow = 0.0;
 uniform vec2 cloud_drift = vec2(3.0, 1.0);
@@ -169,23 +172,42 @@ void fragment() {
 			NORMAL = bump;
 		}
 	}
-	// At night, periodic warm floodlight pools along the track match MAST_SPACING (46 m).
-	float flood_pool = 0.0;
-	if (night) {
-		// The first regular mast is on the left. Squaring keeps a peak on both sides.
-		float mast_side = cos((UV.y - 11.0) * (3.14159265 / 46.0));
-		float along = mast_side * mast_side;
-		float side_bias = clamp(1.0 - abs(UV.x + mast_side * 5.0) * 0.035, 0.65, 1.0);
-		flood_pool = pow(along, 1.6) * side_bias;
+	// R is the overlap of actual floodlight cones. G/B are board spill and hue.
+	vec4 fixture = vec4(0.0);
+	if (road_length > 0.0 && night) {
+		vec2 lamp_uv = vec2(clamp(0.5 + UV.x / 22.5, 0.056, 0.944), (UV.y + 1.0) / road_length);
+		fixture = texture(fixture_map, lamp_uv);
 	}
+	float flood_pool = mix(fixture.r, 0.64, fixture.a);
+	vec3 board = 0.5 + 0.5 * cos(6.283185 * (fixture.b + vec3(0.0, 0.667, 0.333)));
+	vec3 spill = board * fixture.g;
 	float shade = cloud_shadow > 0.001 ? (1.0 - cloud_shadow * cloud_cover_at(road_metres)) : 1.0;
-	float night_lift = night ? (0.84 + 0.34 * flood_pool) : 1.0;
+	float night_lift = night ? (0.77 + 0.67 * flood_pool) : 1.0;
 	// Water darkens the asphalt; painted kerbs darken less so they stay readable in the rain.
 	float soak = mix(1.0, kerb ? 0.88 : 0.76, sheen);
-	ALBEDO = paint * (0.94 + 0.12 * variation + agg * 0.11) * (1.0 - rubber) * (1.0 - fragments) * soak * shade * night_lift;
+	ALBEDO = local_light(road_metres) * paint * (0.94 + 0.12 * variation + agg * 0.11) * (1.0 - rubber) * (1.0 - fragments) * soak * shade * night_lift;
 	ROUGHNESS = clamp(mix(0.88 + (grain - 1.0) * 0.14 - rubber * 0.28 - agg * 0.08, mix(0.13, 0.33, variation), sheen) + 0.16 * fragments, 0.08, 0.98);
 	SPECULAR = mix(0.33, 0.78, sheen);
-	if (night && flood_pool > 0.01) {
-		EMISSION = vec3(0.055, 0.047, 0.036) * flood_pool * (0.35 + 0.65 * sheen) * (1.0 - 0.35 * rubber);
+	if (night) {
+		// Stretch reflected highlights toward the viewer on wet asphalt.
+		float grazing = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+		float gloss = sheen * grazing * grazing * (0.6 + 0.8 * detail);
+		vec3 lamps = mix(lamp_tint.rgb, vec3(1.0, 0.77, 0.5), fixture.a);
+		// A rough water film blurs the reflected lamp vertically more than laterally.
+		float reflection = 0.0;
+		if (lit_heads > 0 && sheen > 0.03 && !kerb) {
+			vec3 mirror = reflect(-VIEW, NORMAL);
+			vec3 across = normalize(cross(NORMAL, VIEW) + vec3(0.00001));
+			for (int i = 0; i < 4; i++) {
+				if (i >= lit_heads) break;
+				vec3 offset = (VIEW_MATRIX * vec4(nearby_heads[i], 1.0)).xyz - VERTEX;
+				vec3 ray = normalize(offset);
+				float miss = dot(ray, across) + (detail - 0.5) * 0.08;
+				float stretch = smoothstep(0.50, 0.99, dot(mirror, ray));
+				reflection += stretch * exp(-miss * miss * 280.0) * (1.0 - smoothstep(45.0, 100.0, length(offset)));
+			}
+		}
+		EMISSION = (lamps * (flood_pool * (0.062 + 0.17 * gloss) + reflection * gloss * 0.65)
+		          + spill * (0.022 + 0.13 * gloss)) * (1.0 - 0.35 * rubber);
 	}
 }

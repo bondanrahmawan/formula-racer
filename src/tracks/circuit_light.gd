@@ -1,0 +1,221 @@
+extends RefCounted
+
+# Art-directed local race conditions. Elevation and yaw are degrees in the
+# mapped scene, visibility is metres. The day and night presets share the air.
+# Sun elevation, yaw, sky, horizon, cloud cover, visibility, lamp colour, night mist.
+const VENUES := {
+	"monza":[31,-58,"6383a0","eed9bd",0.15,2900,"ffe5c6",0.0032],
+	"spa":[28,52,"71889c","c4d2d6",0.33,1660,"dbeaff",0.0042],
+	"suzuka":[39,-67,"668ba4","cedfdf",0.26,2030,"eef6ff",0.0038],
+	"imola":[33,-74,"6285a2","f0dbc1",0.18,2600,"ffe9cd",0.0033],
+	"interlagos":[36,128,"68849b","d7d4ca",0.31,2140,"ffefdb",0.0036],
+	"silverstone":[35,33,"6588a9","d6e0e6",0.30,3820,"e5f1ff",0.0030],
+	"monaco":[43,-35,"4c82ab","dce8e9",0.12,2520,"ffe0b9",0.0035],
+	"zandvoort":[34,60,"6188ab","d7e2e4",0.25,2750,"f1f8ff",0.0036],
+	"mexico":[48,-53,"5a80a5","e7d7c2",0.17,2500,"ffe7cd",0.0031],
+	"bahrain":[24,-66,"938f90","f2d0a3",0.06,1770,"ffdeb1",0.0034],
+	"jeddah":[29,-82,"6b93b2","efdbbf",0.09,2200,"ecf5ff",0.0030],
+	"spielberg":[37,45,"547da7","d6e2ea",0.22,3260,"f5f9ff",0.0033],
+	"austin":[32,-63,"6488ac","efdac2",0.16,3140,"ffe1be",0.0030],
+	"hungaroring":[44,-49,"6787a1","e2d7c4",0.19,2480,"fff0d8",0.0034],
+	"barcelona":[49,-61,"5185af","dce4df",0.11,3250,"ffebca",0.0032],
+	"montreal":[37,55,"648aac","d7e1e4",0.24,3040,"eef6ff",0.0034],
+	"melbourne":[30,136,"6186a5","eadccf",0.19,2840,"ffefda",0.0033],
+	"las_vegas":[25,-72,"637e9f","edc8a6",0.07,3520,"cddfff",0.0026],
+	"baku":[32,-38,"7995aa","e2ded3",0.14,2410,"ffe7c8",0.0035],
+	"singapore":[42,-88,"839aa7","d1d7d1",0.34,1380,"fff2db",0.0049],
+	"abu_dhabi":[19,-76,"808499","ffcc96",0.08,2000,"ffebd2",0.0031],
+	"shanghai":[40,-52,"8095a4","d5dbd9",0.29,1720,"e6efff",0.0040],
+	"portimao":[35,-43,"5483ae","e9dfcc",0.14,3410,"ffebcf",0.0032],
+	"sepang":[51,-79,"79939e","d5dedb",0.32,1500,"fff1de",0.0046],
+	"miami":[46,-57,"558cb3","dce6e5",0.22,2320,"ffe7d0",0.0037],
+}
+
+static func mood(id: String) -> Dictionary:
+	var v: Array = VENUES.get(id,VENUES.monza)
+	var warmth := smoothstep(18,50,v[0])
+	return {"zenith":Color(v[2]),"horizon":Color(v[3]),"sun_rot":Vector3(-v[0],v[1],0),
+		"sun_col":Color("ffcd92").lerp(Color("fff7eb"),warmth),
+		"cloud":Color("ffe0bc").lerp(Color("f3f6fa"),warmth),
+		"cover":v[4],"visibility":v[5],"lamp":Color(v[6]),"mist":v[7]}
+
+var shade: ImageTexture
+var lights: ImageTexture
+var projection: Vector2
+var origin: Vector2
+var metres: float
+var buildings: Array[PackedVector2Array] = []
+var heights := PackedFloat32Array()
+var foundations := PackedVector3Array()
+var signs: Array[Vector3] = []
+var fixtures: Array[Vector2] = []
+var tint: Color
+var mask: Image
+var bounds: Rect2i
+
+func _init(course) -> void:
+	var sky := mood(course.circuit_id)
+	tint = sky.lamp
+	var solar := Basis.from_euler(sky.sun_rot*PI/180.0).z
+	projection = -Vector2(solar.x,solar.z)/maxf(solar.y,0.25)
+	var rect := Rect2(flat(course.centres[0]),Vector2.ZERO)
+	for p: Vector3 in course.centres: rect = rect.expand(flat(p))
+	rect = rect.grow(105.0)
+	origin = rect.position
+	metres = maxf(0.85,rect.size[rect.size.max_axis_index()]/2048.0)
+	bounds = Rect2i(Vector2i.ZERO,Vector2i((rect.size/metres).ceil()))
+
+static func flat(p: Vector3) -> Vector2:
+	return Vector2(p.x,p.z)
+
+func structure(outline: PackedVector2Array, height: float) -> void:
+	buildings.append(outline)
+	heights.append(height)
+
+func segment(a: Vector3, b: Vector3, height: float) -> void:
+	foundations.append(a)
+	foundations.append(b)
+	foundations.append(Vector3(0,height,0))
+
+func stamp(p: Vector2, radius: float, value: Color) -> void:
+	var pos := (p-origin)/metres
+	var r := maxf(0.65,radius/metres)
+	var area := Rect2i(Vector2i((pos-Vector2.ONE*r).floor()),Vector2i.ONE*ceili(2*r))
+	if bounds.intersects(area): mask.fill_rect(area.intersection(bounds),value)
+
+# Scan convert the projected convex silhouette once, outside the race loop.
+func project(outline: PackedVector2Array, height: float, ink: Color) -> void:
+	var cloud := PackedVector2Array()
+	var shift := projection*minf(height,55.0)/metres
+	for p in outline:
+		var v := (p-origin)/metres
+		cloud.append(v)
+		cloud.append(v+shift)
+	var hull := Geometry2D.convex_hull(cloud)
+	if hull.size()<4: return
+	var box := Rect2(hull[0],Vector2.ZERO)
+	for v in hull: box = box.expand(v)
+	for y in range(maxi(0,floori(box.position.y)),mini(bounds.end.y,ceili(box.end.y))):
+		var lo := INF
+		var hi := -INF
+		for i in range(1,hull.size()):
+			var a := hull[i-1]
+			var b := hull[i]
+			if (a.y>y+0.5)==(b.y>y+0.5): continue
+			var x := lerpf(a.x,b.x,(y+0.5-a.y)/(b.y-a.y))
+			lo = minf(lo,x)
+			hi = maxf(hi,x)
+		if hi<=0 or lo>=bounds.end.x: continue
+		var start := maxi(0,floori(lo))
+		mask.fill_rect(Rect2i(start,y,mini(bounds.end.x,ceili(hi))-start,1),ink)
+
+func block(pose: Transform3D, width: float, depth: float, height: float) -> void:
+	var centre := flat(pose.origin)
+	var x := flat(pose.basis.x)*width*0.5
+	var z := flat(pose.basis.z)*depth*0.5
+	structure(PackedVector2Array([centre-x-z,centre+x-z,centre+x+z,centre-x+z]),height)
+
+# Red is directional shade, green is contact darkening, blue is night spill.
+func bake(course) -> void:
+	mask = Image.create(bounds.size.x,bounds.size.y,false,Image.FORMAT_RGB8)
+	if "hill_heights" in course and not course.hill_heights.is_empty():
+		var step: float = course.grid_spacing
+		var toward := -projection.normalized()
+		for i in range(0,course.centres.size()-1,4):
+			var point: Vector3 = course.centres[i]
+			var target: Vector2 = flat(point)+toward*step*1.5
+			var index := Vector2i(((target-course.hill_origin)/step).round())
+			if index.x<0 or index.y<0 or index.x>=course.hill_columns or index.y>=course.hill_rows: continue
+			var rise: float = course.hill_heights[index.y*course.hill_columns+index.x]-point.y
+			if rise>0.0:
+				stamp(flat(point),12,Color(smoothstep(0.0,step*1.5,rise*projection.length())*0.75,0,0))
+	for key: Array in course.scenery.groups:
+		if key[1]!=course.tree_material or key[5]>0: continue
+		for pose: Transform3D in course.scenery.groups[key][0]:
+			var height := pose.basis.y.length()
+			if height<3: continue
+			var base := flat(pose.origin)
+			stamp(base+projection*height*0.68,minf(5.0,height*0.24),Color(0.64,0,0))
+			stamp(base,1.5,Color(0.38,0.68,0))
+	for pose: Transform3D in course.scenery.box_poses:
+		var size := pose.basis.get_scale().abs()
+		if size.y<0.55 or maxf(size.x,size.z)<1.2: continue
+		if size.y>3 and minf(size.x,size.z)>2 and maxf(size.x,size.z)<105:
+			block(pose,1,1,size.y)
+		elif size.y<3.5 and minf(size.x,size.z)>0.85:
+			stamp(flat(pose.origin),minf(2.0,size.x*0.55),Color(0.42,0.68,0))
+	for i in buildings.size():
+		project(buildings[i],heights[i],Color(0.95,0.06,0.18))
+		project(buildings[i],0,Color(0.88,0.9,0.38))
+	for i in range(0,foundations.size(),3):
+		var a := flat(foundations[i])
+		var b := flat(foundations[i+1])
+		var cast := projection*foundations[i+2].y
+		var n := maxi(1,ceili(a.distance_to(b)/metres))
+		for k in n:
+			var p := a.lerp(b,float(k)/n)
+			stamp(p+cast*0.5,0.72,Color(0.48,0.12,0))
+			stamp(p,0.62,Color(0.36,0.68,0))
+	for span: Vector2 in course.pavement_profile.spans:
+		var s := span.x
+		var offset: Vector2 = flat(course.direction(s))*span.y
+		var a := flat(course.road(s,-17))
+		var b := flat(course.road(s,17))
+		var cast := projection*7.0
+		project(PackedVector2Array([a-offset,a+offset,b+offset,b-offset]),0,Color(0.2,0.35,0))
+		project(PackedVector2Array([a-offset+cast,a+offset+cast,b+offset+cast,b-offset+cast]),0,Color(0.98,0,0))
+	mask.generate_mipmaps()
+	shade = ImageTexture.create_from_image(mask)
+	mask = null
+	buildings.clear()
+	heights.clear()
+	foundations.clear()
+	var extent := Vector2(bounds.size)*metres
+	for mat: ShaderMaterial in course.ground_materials.values()+course.pavement_materials.values():
+		mat.set_shader_parameter("shade_map",shade)
+		mat.set_shader_parameter("shade_bounds",Vector4(origin.x,origin.y,1.0/extent.x,1.0/extent.y))
+		mat.set_shader_parameter("lamp_tint",tint)
+
+# Light only accepted mast sites. Each cone points across the road, with
+# the lamp's side brighter. The longitudinal texture wraps at the finish.
+func bake_lamps(course) -> void:
+	var rows := ceili(course.length_m/2.0)
+	var data := Image.create(9,rows,false,Image.FORMAT_RGBA8)
+	data.fill(Color(0,0,0,0))
+	var density: float = rows/course.length_m
+	for site in fixtures:
+		var reach := clampf(course.mast_height*2.25,27.0,48.0)
+		var radius := ceili(reach*density)
+		for k in range(-radius,radius+1):
+			var row := posmod(roundi(site.x*density)+k,rows)
+			var strength := 1.0-smoothstep(0.0,reach,absf(k)/density)
+			for x in 9:
+				var lane := (x-4)*2.5
+				var lateral := 1.0-smoothstep(0,24,absf(lane-signf(site.y)*4.0))
+				var pixel := data.get_pixel(x,row)
+				pixel.r = minf(1.0,pixel.r+strength*lateral)
+				data.set_pixel(x,row,pixel)
+	for sign_at in signs:
+		for k in range(-4,5):
+			var row := posmod(roundi(sign_at.x*density)+k,rows)
+			for x in 9:
+				var distance := absf(sign_at.y-(x-4)*2.5)
+				var pixel := data.get_pixel(x,row)
+				var spill := (1.0-smoothstep(2,34,distance))*(1.0-absf(k)/5.0)
+				if spill<=pixel.g: continue
+				pixel.g = spill
+				pixel.b = sign_at.z
+				data.set_pixel(x,row,pixel)
+	for row in rows:
+		var s := row/density
+		var roof: float = course.tunnel_cover(s)
+		var pit: bool = course.paved_pit_side(s)>0
+		if not pit and roof<=0: continue
+		for x in 9:
+			var pixel := data.get_pixel(x,row)
+			if pit: pixel.r = maxf(pixel.r,0.60+0.06*(x-4)*course.pit_side)
+			pixel.a = roof
+			data.set_pixel(x,row,pixel)
+	lights = ImageTexture.create_from_image(data)
+	for mat: ShaderMaterial in course.pavement_materials.values():
+		mat.set_shader_parameter("fixture_map",lights)

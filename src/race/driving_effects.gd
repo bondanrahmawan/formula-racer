@@ -39,15 +39,57 @@ var bursts := 0
 var debris_bursts := 0
 var floor_spark_at := {}
 var active_layer := 1
+var contacts := MultiMeshInstance3D.new()
+
+func build_contacts() -> void:
+	var falloff := GradientTexture2D.new()
+	falloff.fill = GradientTexture2D.FILL_RADIAL
+	falloff.fill_from = Vector2(0.5,0.5)
+	falloff.fill_to = Vector2(1,0.5)
+	falloff.gradient = Gradient.new()
+	falloff.gradient.colors = PackedColorArray([Color(0,0,0,0.68),Color(0,0,0,0)])
+	var ink := StandardMaterial3D.new()
+	ink.albedo_texture = falloff
+	ink.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ink.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var quad := QuadMesh.new()
+	quad.orientation = PlaneMesh.FACE_Y
+	quad.size = Vector2(0.68,0.86)
+	quad.material = ink
+	contacts.multimesh = MultiMesh.new()
+	contacts.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	contacts.multimesh.mesh = quad
+	contacts.multimesh.instance_count = 22*4
+	contacts.multimesh.visible_instance_count = 0
+	contacts.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	contacts.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	add_child(contacts)
+
+func update_contacts(cars: Array[Car], eye: Vector3) -> void:
+	var count := 0
+	for car in cars:
+		if not car.visible or car.global_position.distance_squared_to(eye)>10000: continue
+		var pose := car.get_global_transform_interpolated()
+		var delta := pose.origin-car.global_position
+		for i in 4:
+			if not car.wheel_grounded[i]: continue
+			var up := car.wheel_normal[i]
+			var right := up.cross(pose.basis.z).normalized()
+			var point := car.wheel_contact[i]+delta+up*0.029
+			contacts.multimesh.set_instance_transform(count,Transform3D(Basis(right,up,right.cross(up)),point))
+			count += 1
+	contacts.multimesh.visible_instance_count = count
 
 func set_active_layer(layer: int) -> void:
 	active_layer = layer
+	contacts.layers = layer
 	for node: GPUParticles3D in sparks: node.layers = layer
 	for node: GPUParticles3D in debris: node.layers = layer
 	for node: GPUParticles3D in dust.values(): node.layers = layer
 	for node: GPUParticles3D in spray.values(): node.layers = layer
 
 func _ready() -> void:
+	build_contacts()
 	for k in range(BURST_POOL):
 		sparks.append(new_sparks())
 		debris.append(new_debris())
@@ -88,6 +130,7 @@ func _ready() -> void:
 		mark_pool_lru[p] = 0
 
 func clear() -> void:
+	contacts.multimesh.visible_instance_count = 0
 	mark_count = 0
 	next_mark = 0
 	mark_clock = 0

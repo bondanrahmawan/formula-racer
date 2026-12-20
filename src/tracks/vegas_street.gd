@@ -115,8 +115,9 @@ func paint_sign(lines: Array, colour: Color) -> Vector2i:
 	return at
 
 # An abstract moving-picture still: broad sweeps of two colours.
+const HUES := [[0.92,0.62],[0.55,0.83],[0.08,0.95],[0.47,0.66],[0.78,0.12]]
+
 func paint_screen(number: int) -> Vector2i:
-	const HUES := [[0.92,0.62],[0.55,0.83],[0.08,0.95],[0.47,0.66],[0.78,0.12]]
 	var hues: Array = HUES[number%HUES.size()]
 	var rough := Image.create(ROUGH.x,ROUGH.y,false,Image.FORMAT_RGB8)
 	for y in ROUGH.y:
@@ -171,6 +172,7 @@ func pylon(dressing, item: Array) -> void:
 			track.scenery.add_box(Vector3(1.6,PYLON_FOOT+0.6,1.0),Transform3D(turn,foot+Vector3.UP*(PYLON_FOOT*0.5-0.3)),paint,shade,true,dark)
 			track.scenery.add_box(Vector3(PYLON_WIDTH+0.5,PYLON_BOARD+0.5,0.8),Transform3D(turn,foot+Vector3.UP*(tall-PYLON_BOARD*0.5)),paint,shade,false,dark)
 			var at := paint_sign(item[2],item[3])
+			if track.illumination!=null: track.illumination.signs.append(Vector3(s,item[1]*lane,item[3].h))
 			var middle := foot+Vector3.UP*(tall-PYLON_BOARD*0.5)
 			# The face seen by the approaching cars reads left to right across the road.
 			var forward: Vector3 = track.direction(s)
@@ -207,6 +209,7 @@ func screen(item: Array) -> void:
 	var turn := Basis(out,Vector3.UP,out.cross(Vector3.UP))
 	track.scenery.add_box(Vector3(0.5,item[3]+0.8,item[2]+0.8),Transform3D(turn,middle+out*0.3),track.material(Color.WHITE),
 		GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,Color("#1c2029"))
+	if track.illumination!=null: track.illumination.signs.append(Vector3(s,side*nearest,HUES[screens%HUES.size()][0]))
 	add_panel(middle-out*0.05,along*side*item[2]*0.5,item[3],paint_screen(screens))
 	screens += 1
 

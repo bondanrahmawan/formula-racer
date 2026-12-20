@@ -230,8 +230,8 @@ func begin() -> void:
 	race.apply_options()
 	check(race.profile.options.laps==3,"races default to three laps")
 	race.menu.step_option("laps")
-	check(race.profile.options.laps==5,"the lap setting cycles to the next choice")
-	check(quick_race_summary().contains("5 laps"),"the home page shows the chosen lap count")
+	check(race.profile.options.laps==8,"the lap setting cycles to the next choice")
+	check(quick_race_summary().contains("8 laps"),"the home page shows the chosen lap count")
 	while race.profile.options.laps!=1:
 		race.menu.step_option("laps")
 	check(race.profile.options.qualifying==false,"qualifying is off by default")

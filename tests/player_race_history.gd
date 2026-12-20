@@ -86,6 +86,7 @@ func run() -> void:
 	for suffix in ["",".bak",".new"]:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(profile.file+suffix))
 	check_recent_stats()
+	check_race_lengths()
 	check_individual_stats()
 	quit(1 if failures else 0)
 
@@ -122,6 +123,14 @@ func check_recent_stats() -> void:
 		and all_dnf.mean_finish==null and all_dnf.net_positions_gained==null,
 		"empty samples and all-DNF history preserve unavailable values")
 
+
+func check_race_lengths() -> void:
+	var kept := func(laps: int) -> bool:
+		var row := result(1,"monza",1)
+		row.scheduled_laps = laps
+		return Profile._valid_player_race(row)
+	check((Profile.LAP_CHOICES+[2,5]).all(kept) and not kept.call(4),
+		"races over every offered length, and the retired two and five laps, stay in the history")
 
 func check_individual_stats() -> void:
 	var row := result(1,"monza",null)

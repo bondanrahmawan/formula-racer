@@ -2583,16 +2583,13 @@ func refresh_night() -> void:
 func sun_shadows() -> bool:
 	return profile.options.detail>=1 and not wet and not night
 
-# The haze's distances in metres: none nearer than HAZE_BEGIN, all of it at HAZE_END.
-const HAZE_BEGIN := 150.0
-const HAZE_END := 3600.0
 # The picture's grade: Linear on Low/Standard, Filmic + selective Glow on High.
 const GRADE_EXPOSURE := 0.85
 const GRADE_CONTRAST := 1.05
-const GRADE_SATURATION := 1.07
+const GRADE_SATURATION := 0.96
 const GRADE_EXPOSURE_HIGH := 0.88
 const GRADE_CONTRAST_HIGH := 1.07
-const GRADE_SATURATION_HIGH := 1.10
+const GRADE_SATURATION_HIGH := 0.99
 
 func apply_grade() -> void:
 	if env==null: return
@@ -2603,16 +2600,8 @@ func apply_grade() -> void:
 	env.adjustment_saturation = GRADE_SATURATION_HIGH if high else GRADE_SATURATION
 	env.glow_enabled = high
 	if is_instance_valid(bay): bay.lighting.glow_enabled = high
-# Daytime circuit lighting moods: golden late afternoon, crisp coastal, or cooler temperate sky.
-const GOLDEN_CIRCUITS := ["monza","austin","interlagos","mexico","portimao","imola","hungaroring"]
-const COASTAL_CIRCUITS := ["monaco","barcelona","miami","melbourne","abu_dhabi","baku","jeddah","bahrain","las_vegas"]
-
 func day_mood() -> Dictionary:
-	if profile.circuit in GOLDEN_CIRCUITS:
-		return {"zenith":Color("#497aa9"),"horizon":Color("#f4d5b2"),"sun_rot":Vector3(-25,-48,0),"sun_col":Color("#ffdfa8"),"cloud":Color("#fce6c7")}
-	if profile.circuit in COASTAL_CIRCUITS:
-		return {"zenith":Color("#407eb6"),"horizon":Color("#dee5e6"),"sun_rot":Vector3(-38,-36,0),"sun_col":Color("#ffebcc"),"cloud":Color("#faf2e4")}
-	return {"zenith":Color("#527fa4"),"horizon":Color("#dbe1e2"),"sun_rot":Vector3(-30,-40,0),"sun_col":Color("#ffe6c2"),"cloud":Color("#f5eee2")}
+	return Track.CircuitLight.mood(track.circuit_id if is_instance_valid(track) else profile.circuit)
 
 # Sky, ambient light, mist and the main light for the weather and time of day. At night the
 # main light stands in for the floodlights: high overhead, warm white, with no single shadow,
@@ -2634,53 +2623,44 @@ func apply_weather_light() -> void:
 	var mood := day_mood()
 	if night:
 		air.set_shader_parameter("zenith",Color("#080e20"))
-		air.set_shader_parameter("horizon",Color("#29364b").lerp(Color("#403e43"),blend))
+		air.set_shader_parameter("horizon",Color("#172038").lerp(mood.lamp,0.045+12.0*mood.mist).lerp(Color("#403e43"),blend))
 		env.ambient_light_color = Color("#9aa6c0")
-		env.ambient_light_energy = lerpf(0.34,0.30,blend)
+		env.ambient_light_energy = lerpf(0.31,0.28,blend)
 		env.ambient_light_sky_contribution = 0.2
 		env.fog_enabled = true
 		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 		env.fog_light_color = Color("#0a0e15").lerp(Color("#151a21"),blend)
-		env.fog_density = lerpf(0.0032,0.0055,blend)
+		env.fog_density = lerpf(mood.mist,0.0055+0.22*mood.mist,blend)
 		env.fog_sky_affect = 0.0
 		sun.rotation_degrees = Vector3(-72,-31,0)
-		sun.light_color = Color("#fff1dc")
-		sun.light_energy = lerpf(0.8,0.55,blend)
+		sun.light_color = mood.lamp
+		sun.light_energy = lerpf(0.68,0.49,blend)
 		sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 	else:
 		var horizon_col: Color = mood.horizon
 		air.set_shader_parameter("zenith",mood.zenith.lerp(Color("#606e83"),blend))
 		air.set_shader_parameter("horizon",horizon_col.lerp(Color("#b6bdc4"),blend))
-		env.ambient_light_color = Color("#dee9f5").lerp(Color("#c3cbcf"),blend)
-		env.ambient_light_energy = lerpf(0.75,0.62,blend)
+		env.ambient_light_color = Color("#dae5f3").lerp(horizon_col,0.34).lerp(Color("#c3cbcf"),blend)
+		env.ambient_light_energy = lerpf(0.59+mood.cover*0.32,0.62,blend)
 		env.ambient_light_sky_contribution = 0.5
 		# Rain brings mist. A dry day has haze that thickens with distance, so the land fades
 		# into the horizon's colour where it meets the distant scenery in the sky.
 		env.fog_enabled = true
-		# Fade the far haze out before introducing exponential rain mist.
-		if blend>0.15:
-			env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-			env.fog_light_color = Color("#9aa3a5")
-			env.fog_density = 0.0045*(blend-0.15)/0.85
-			env.fog_sky_affect = 0.3*blend
-		else:
-			env.fog_mode = Environment.FOG_MODE_DEPTH
-			# The haze takes on a little of the land's colour, as the hazed hills in the sky do.
-			var land: Color = track.land_tint if is_instance_valid(track) else horizon_col
-			env.fog_light_color = horizon_col.lerp(land.darkened(0.18),0.24)
-			env.fog_density = 1.0-blend/0.15
-			env.fog_depth_begin = HAZE_BEGIN
-			env.fog_depth_end = HAZE_END
-			env.fog_depth_curve = 0.74
-			env.fog_sky_affect = 0.0
+		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+		var land: Color = track.land_tint if is_instance_valid(track) else horizon_col
+		env.fog_light_color = horizon_col.lerp(land.darkened(0.18),0.20).lerp(Color("#9aa3a5"),blend)
+		env.fog_density = lerpf(1.15/mood.visibility,0.0045,blend)
+		env.fog_sky_affect = 0.24*blend
 		sun.rotation_degrees = mood.sun_rot
 		sun.light_color = mood.sun_col.lerp(Color("#dbe2ec"),blend)
-		sun.light_energy = lerpf(1.05,0.32,blend)
+		sun.light_energy = lerpf(1.14-mood.cover*0.55,0.32,blend)
 		sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_AND_SKY
 	air.set_shader_parameter("cloud_tint",Color("#303543") if night else mood.cloud.lerp(Color("#a6abb4"),blend))
-	air.set_shader_parameter("cover",lerpf(0.20,0.52,blend))
+	air.set_shader_parameter("cover",lerpf(mood.cover,0.52,blend))
 	if is_instance_valid(track):
-		track.set_cloud_shadow(0.0 if night else 0.2*(1.0-blend))
+		track.set_cloud_shadow(0.0 if night else (0.07+0.62*mood.cover)*(1.0-blend))
+		for mat: ShaderMaterial in track.ground_materials.values()+track.pavement_materials.values():
+			mat.set_shader_parameter("sun_fraction",1.0-blend)
 
 # Falling streaks in a box around the camera, drawn as thin quads that turn to face it.
 func build_rain() -> void:
@@ -4999,7 +4979,10 @@ func _process(dt: float) -> void:
 	if session_active:
 		if finished and radio.visible: radio.dismiss()
 		# The shader warm-up moves the camera round the lap behind the loading screen.
-		if not warmup.busy: update_camera(dt,false)
+		if not warmup.busy:
+			update_camera(dt,false)
+			if not replay.playing and DisplayServer.get_name()!="headless":
+				effects.update_contacts(cars,camera.global_position)
 		update_tags()
 		refresh_hud()
 	if is_instance_valid(track): track.update_lights(camera.global_position)

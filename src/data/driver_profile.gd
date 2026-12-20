@@ -15,7 +15,9 @@ const PADS := {"gas":111,"brake":109,"left":100,"right":101,"restart":JOY_BUTTON
 const TITLES := {"gas":"Accelerate","brake":"Brake","left":"Steer left","right":"Steer right","restart":"Restart","recover":"Return to track","camera":"Change camera","radio":"Team radio","pit":"Pit stop","ers_mode":"Energy mode","boost":"Boost (hold)","override":"Manual Override","aero":"Straight Mode"}
 const ARROWS := {"gas":KEY_UP,"brake":KEY_DOWN,"left":KEY_LEFT,"right":KEY_RIGHT}
 const SKILL_NAMES := ["Easy","Medium","Hard","Expert"]
-const LAP_CHOICES := [1,2,3,5,8]
+const LAP_CHOICES := [1,3,8,12,20]
+# Lengths the menu no longer offers; saved races over them stay in the history.
+const RETIRED_LAP_CHOICES := [2,5]
 const WEATHER_NAMES := ["Dry","Rain","Random","Changing"]
 # Circuit runs night races at night and the rest by day; Day and Night apply to every circuit.
 const TIME_NAMES := ["Circuit","Day","Night"]
@@ -494,7 +496,7 @@ static func _valid_player_race(row: Variant) -> bool:
 		return false
 	var scheduled: Variant = row.get("scheduled_laps")
 	var completed: Variant = row.get("completed_laps")
-	if not scheduled is int or not LAP_CHOICES.has(scheduled) or not _valid_race_int(completed,0,scheduled):
+	if not scheduled is int or not (LAP_CHOICES.has(scheduled) or RETIRED_LAP_CHOICES.has(scheduled)) or not _valid_race_int(completed,0,scheduled):
 		return false
 	if not _valid_race_int(row.get("pit_stops"),0,2147483647) or not _valid_race_time(row.get("penalty_seconds"),0.0):
 		return false

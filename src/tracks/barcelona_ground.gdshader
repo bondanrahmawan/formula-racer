@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled;
+#include "res://src/tracks/circuit_light.gdshaderinc"
 
 uniform vec4 ground_color : source_color;
 uniform bool wet;
@@ -82,7 +83,7 @@ void fragment() {
 	if (!OUTPUT_IS_SRGB) {
 		asphalt = pow(asphalt, vec3(2.2));
 	}
-	ALBEDO = mix(ground_color.rgb * paint, asphalt, coverage) * tint * (1.0 + grain * 0.23) * shade * (wet ? 0.78 : 1.0);
+	ALBEDO = local_light(ground_metres) * mix(ground_color.rgb * paint, asphalt, coverage) * tint * (1.0 + grain * 0.23) * shade * (wet ? 0.78 : 1.0);
 	ROUGHNESS = wet ? 0.79 : 0.96;
 	SPECULAR = 0.17;
 	if (!FRONT_FACING) {

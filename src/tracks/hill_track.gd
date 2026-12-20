@@ -457,6 +457,7 @@ func build_concrete_walls(wall_lane: float, fence_height := 0.0) -> void:
 			var b := verge_floor(end,side*(wall_at(end,side) if boundaries!=null else wall_lane))
 			var mid := (a+b)*0.5
 			if not clear_of_road(mid,wall_lane-1.2): continue
+			if illumination!=null: illumination.segment(a,b,1.1)
 			var key := Vector2i(floori(mid.x/CHUNK),floori(mid.z/CHUNK))
 			if not surfaces.has(key):
 				var st := SurfaceTool.new()

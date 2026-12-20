@@ -173,6 +173,8 @@ enum Pavement { NONE, ASPHALT, KERB }
 const ROAD_SHADER := preload("res://src/tracks/road_surface.gdshader")
 const PavementProfile := preload("res://src/tracks/pavement_profile.gd")
 var pavement_profile: PavementProfile
+const CircuitLight := preload("res://src/tracks/circuit_light.gd")
+var illumination: CircuitLight
 var pavement_materials := {}
 var mast_heads: Array[Vector3] = []
 var wet_lights: Array[OmniLight3D] = []
@@ -248,6 +250,7 @@ func _build_layout_inputs() -> void:
 	build_curb_reference()
 	if profile_edges!=null:
 		pavement_profile = PavementProfile.new(self)
+		illumination = CircuitLight.new(self)
 		boundaries = Boundary.new(self)
 
 func _build_track_line() -> void:
@@ -1544,6 +1547,7 @@ func batch_scenery() -> void:
 	if forest_count>0:
 		Woodland.new(self,forest_rng,tree_material).plant(forest_count,tree_mix)
 	plant_ground_cover()
+	if illumination!=null: illumination.bake(self)
 	scenery.finish()
 
 # A circuit's own low planting, added once everything else stands, so it grows only on free ground.
@@ -1729,6 +1733,7 @@ func build_big_screen(s: float, lane: float) -> void:
 	glow.emission = Color("#3d79b0")
 	glow.emission_energy_multiplier = 0.6
 	screen.material_override = glow
+	if illumination!=null: illumination.signs.append(Vector3(s,lane,glow.emission.h))
 	for x: float in [-4.5,4.5]:
 		var leg := block(Vector3(0.6,6.0,0.6),frame.to_global(Vector3(x,-7.2,0)),Color("#4b5259"))
 		leg.basis = frame.basis
@@ -2174,6 +2179,7 @@ func build_pit_garages(accent: Color) -> void:
 		var s := LINE+pit_from+pit_box_at(i)
 		var side := across(s)*pit_side
 		var frame := Transform3D(Basis(side,Vector3.UP,side.cross(Vector3.UP)),road(s,(PIT_EDGE+0.65)*pit_side))
+		if illumination!=null: illumination.block(Transform3D(frame.basis,frame.origin+side*6),12,width,7.0)
 		garages.bay(frame,width,i,accent)
 		garages.stand(Transform3D(frame.basis,road(s,PIT_WALL*pit_side)),i,accent)
 	garages.finish()
@@ -2286,6 +2292,7 @@ func build_catch_fence(runs: Array, height: float) -> void:
 		var a: Vector3 = runs[k][0]
 		var b: Vector3 = runs[k][1]
 		var inward: Vector3 = runs[k][2]
+		if illumination!=null: illumination.segment(a,b,height*0.40)
 		var lean := inward*height*0.16
 		var a_top := a+Vector3.UP*height+lean
 		var b_top := b+Vector3.UP*height+lean
@@ -2415,6 +2422,7 @@ func build_barriers() -> void:
 					sb.append(st)
 				sector_belts[sector] = sb
 			var belts: Array = sector_belts[sector]
+			if illumination!=null: illumination.segment(a,b,BARRIER_HEIGHT)
 			var rise := Vector3.UP*(BARRIER_HEIGHT+0.4)
 			var toward: Vector3 = -across((s+end)*0.5)*side
 			var depth: Vector3 = -toward*0.7
@@ -2571,6 +2579,9 @@ func grandstand(s: float,lane: float,length_m: float,rows: int,accent: Color,cov
 		for z in range(ceili(length_m/4.0)+1):
 			var offset := minf(z*4.0,length_m)-length_m*0.5
 			if not clear_of_road(front+outward*x+along*offset,half_width+1.8): return
+	if illumination!=null:
+		var pose := Transform3D(Basis(outward,Vector3.UP,along),front+outward*rows*0.72)
+		illumination.block(pose,rows*1.45,length_m,rows*0.45+(4.0 if covered else 0.0))
 	var stand := Grandstand.new()
 	stand.name = "Grandstand"
 	stand.transform = Transform3D(Basis(outward,Vector3.UP,along),front)
@@ -2676,7 +2687,7 @@ func build_start_bridge(caption: String) -> void:
 func set_night(value: bool) -> void:
 	night = value
 	for m: StandardMaterial3D in night_materials.values(): m.emission_enabled = value
-	for m: ShaderMaterial in pavement_materials.values(): m.set_shader_parameter("night",value)
+	for m: ShaderMaterial in pavement_materials.values()+ground_materials.values(): m.set_shader_parameter("night",value)
 	for m: ShaderMaterial in water_materials: m.set_shader_parameter("night",value)
 	if value and floodlights==null: build_floodlights()
 	if floodlights!=null: floodlights.visible = value
@@ -2684,6 +2695,7 @@ func set_night(value: bool) -> void:
 
 func hide_wet_lights() -> void:
 	for light in wet_lights: light.hide()
+	for mat: ShaderMaterial in pavement_materials.values(): mat.set_shader_parameter("lit_heads",0)
 	last_light_view = Vector3.INF
 
 # Updates dynamic local lights near the camera (floodlights in wet/night races, tunnel lights on Monaco).
@@ -2700,9 +2712,14 @@ func update_wet_lights(view: Vector3) -> void:
 		if view.distance_squared_to(head)<100.0*100.0: nearby.append(head)
 	nearby.sort_custom(func(a: Vector3,b: Vector3) -> bool: return view.distance_squared_to(a)<view.distance_squared_to(b))
 	var count := mini(nearby.size(),4)
+	var heads := PackedVector3Array(nearby)
+	heads.resize(4)
+	for mat: ShaderMaterial in pavement_materials.values():
+		mat.set_shader_parameter("lit_heads",count)
+		mat.set_shader_parameter("nearby_heads",heads)
 	while wet_lights.size()<count:
 		var light := OmniLight3D.new()
-		light.light_color = Color("#fff1cf")
+		light.light_color = illumination.tint if illumination!=null else Color("#fff1cf")
 		light.light_energy = 1.25
 		# Taller masts reach as far down to the road.
 		light.omni_range = 43.0*mast_height/MAST_HEIGHT
@@ -2771,14 +2788,16 @@ func build_floodlights() -> void:
 		steel.append_from(box,0,Transform3D(facing*Basis.from_scale(Vector3(3.2,0.3,0.3)),top+toward_road*1.4))
 		var head := top+toward_road*2.4-Vector3.UP*0.5
 		mast_heads.append(head)
+		if illumination!=null: illumination.fixtures.append(site)
 		lamps.append_from(box,0,Transform3D(facing*Basis.from_scale(Vector3(1.2,0.7,3.4)),head))
 		masts += 1
 	floodlight_count = masts
+	if illumination!=null: illumination.bake_lamps(self)
 	if masts==0: return
 	var steel_mat := material(Color("#5f6668"))
 	var glow := StandardMaterial3D.new()
 	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	glow.albedo_color = Color("#fff4d8")
+	glow.albedo_color = illumination.tint if illumination!=null else Color("#fff4d8")
 	for key: Vector2i in steel_chunks:
 		var steel: SurfaceTool = steel_chunks[key]
 		var frame := MeshInstance3D.new()
@@ -2796,6 +2815,9 @@ func build_floodlights() -> void:
 	var quad := QuadMesh.new()
 	var halo := ShaderMaterial.new()
 	halo.shader = HALO_SHADER
+	if illumination!=null:
+		halo.set_shader_parameter("glow_color",illumination.tint)
+		halo.set_shader_parameter("strength",0.44+65.0*CircuitLight.mood(circuit_id).mist)
 	quad.material = halo
 	var glows := MultiMesh.new()
 	glows.transform_format = MultiMesh.TRANSFORM_3D

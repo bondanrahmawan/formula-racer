@@ -173,6 +173,7 @@ func build_boards(bend: Vector2, outside: float, index: int) -> void:
 		var place := frame(s,lane)
 		if allowed(s,lane,place,Vector2(0.4,4.4)):
 			claim(place,Vector2(0.4,4.4))
+			if track.illumination!=null: track.illumination.signs.append(Vector3(s,lane,scheme[0].h))
 			put(place,Vector3(0,0.95,0),Vector3(0.16,1.1,8.6),scheme[0],true)
 			put(place,Vector3(-0.05,1.05,0),Vector3(0.08,0.24,6.2),scheme[1])
 		s += 9.0

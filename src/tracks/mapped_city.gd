@@ -249,6 +249,7 @@ func add_walls(surfaces: Dictionary, outline: PackedVector2Array, low: float, fo
 	var area := 0.0
 	for k in range(outline.size()): area += outline[k].cross(outline[(k+1)%outline.size()])
 	if absf(area)*0.5<40.0: return
+	if illumination!=null: illumination.structure(outline,top-low)
 	if area<0.0: outline.reverse()
 	var centre := outline[0]
 	var key := Vector2i(floori(centre.x/BUILDING_CELL),floori(centre.y/BUILDING_CELL))
