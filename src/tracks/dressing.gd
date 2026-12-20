@@ -24,7 +24,7 @@ func wall_run(from: float, to: float, side: float) -> void:
 				GeometryInstance3D.SHADOW_CASTING_SETTING_ON,true,Color("#d9d6cf"))
 			var scheme: Array = BOARDS[(piece/6)%BOARDS.size()]
 			for face: float in [-0.23,0.23]:
-				track.scenery.add_box(Vector3(0.05,0.8,3.8),Transform3D(basis,middle+Vector3.UP*0.95+basis.x*face),paint,
+				track.scenery.add_box(Vector3(0.05,0.8,3.8),Transform3D(basis,middle+Vector3.UP*0.95+basis.x*face),track.board_material,
 					GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,scheme[0])
 			runs.append([a+Vector3.UP*1.6,b+Vector3.UP*1.6,-track.across(s)*side])
 		s += 4.0

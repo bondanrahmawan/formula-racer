@@ -39,7 +39,9 @@ void sky() {
 	float sun_facing = 0.0;
 	if (daylight && LIGHT0_ENABLED) {
 		sun_facing = max(dot(EYEDIR,LIGHT0_DIRECTION),0.0);
-		light += LIGHT0_COLOR*(0.15*pow(sun_facing,28.0)+smoothstep(0.99990,0.99998,sun_facing))*(1.0-cover);
+		float horizon_band = 1.0 - smoothstep(0.0, 0.42, altitude);
+		float mie = pow(sun_facing, 5.0) * (0.14 + 0.22 * horizon_band) + 0.16 * pow(sun_facing, 28.0);
+		light += LIGHT0_COLOR * (mie + smoothstep(0.99988, 0.99997, sun_facing)) * (1.0 - cover * 0.85);
 	}
 	// Cloud volume: darker undersides near the base, warm silver-lining toward the sun.
 	vec3 cloud_col = cloud_tint.rgb * (0.76 + 0.30 * shape);
@@ -53,18 +55,20 @@ void sky() {
 		float elevation = asin(clamp(EYEDIR.y, -1.0, 1.0));
 		float top = scene.r * BACKDROP_PEAK;
 		float shade = daylight ? 1.0 : 0.08;
-		// Distance fades the scenery toward the horizon's own colour.
-		float haze = mix(0.86, 0.24, scene.a);
+		// Distance fades the scenery toward the horizon's own colour, with denser mist near the base.
+		float rel_h = clamp(elevation / max(top, 0.001), 0.0, 1.0);
+		float base_mist = (1.0 - smoothstep(0.0, 0.45, rel_h)) * 0.28;
+		float haze = clamp(mix(0.86, 0.22, scene.a) + base_mist, 0.0, 0.94);
 		vec3 tint = scene.g > 0.8 ? city_tint.rgb : land_tint.rgb;
 		if (scene.g > 0.5 && scene.g < 0.8 && elevation > top - 0.011 - 0.04 * top) {
 			tint = vec3(0.90, 0.92, 0.95);
 		}
-		vec3 body = mix(tint * shade * (0.82 + 0.18 * clamp(elevation / max(top, 0.001), 0.0, 1.0)), light, haze);
-		float inside = 1.0 - smoothstep(top - 0.0012, top + 0.0012, elevation);
+		vec3 body = mix(tint * shade * (0.80 + 0.20 * rel_h), light, haze);
+		float inside = 1.0 - smoothstep(top - 0.0016, top + 0.0016, elevation);
 		color = mix(color, body, inside * step(0.0005, top));
 		if (elevation < 0.0) {
 			vec3 below = scene.b > 0.5 ? sea_tint.rgb : land_tint.rgb;
-			color = mix(below * shade, horizon.rgb, mix(0.55, 0.30, smoothstep(0.0, 0.05, -elevation)));
+			color = mix(below * shade, horizon.rgb, mix(0.62, 0.28, smoothstep(0.0, 0.05, -elevation)));
 		}
 	}
 	COLOR = color;

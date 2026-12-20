@@ -133,6 +133,11 @@ func plant(count: int, mix: Dictionary) -> void:
 			var pose := Transform3D(Basis(Vector3.UP,rng.randf_range(0,TAU)).scaled(Vector3(width,height,width)),floor+Vector3.DOWN*0.25)
 			var light := rng.randf_range(0.80,1.0)*(0.9+0.16*shade.get_noise_2d(at.x,at.y))
 			var tint := Color(light,light,light*0.94)
+			var irregular := sin(at.x*1.87+at.y*0.77)
+			pose.basis.z *= 1.0+0.21*irregular
+			pose.basis.y.x += width*0.09*irregular
+			if track.venue!=null:
+				tint *= Color.WHITE.lerp(Color("#ffdc99"),track.venue.dryness*(0.30+0.22*irregular))
 			var extra := rng.randf()>BASE_SHARE
 			var shadows := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			if kind=="bush":
@@ -140,6 +145,16 @@ func plant(count: int, mix: Dictionary) -> void:
 				continue
 			if track.pavement_profile!=null: track.pavement_profile.canopy(at,height)
 			track.scenery.add(models[kind],pose,material,shadows,tint,0.0,NEAR_REACH,extra,CELL)
+			var field := Vector2i(((at-field_origin)/FIELD).floor())
+			var distance := nearest_distance[field.y*field_columns+field.x]
+			if track.venue!=null and distance<76 and absf(irregular)<track.venue.density*0.36:
+				# Keep the understorey in the parent tree's cleared planting cell.
+				var foot := floor+Vector3(1.35*cos(at.y),0,1.35*sin(at.x))
+				foot = track.forest_floor(foot)
+				if track.tree_allowed(foot) and track.on_dry_ground(foot) and absf(foot.y-floor.y)<1.25:
+					var small := Transform3D(Basis.from_scale(Vector3(2.6+irregular,1.0+0.55*irregular,2.2)),foot-Vector3.UP*0.1)
+					track.scenery.add(models["bush"],small,material,shadows,tint.darkened(0.14),0.0,BUSH_REACH,true,CELL)
+					track.venue.understory += 1
 			var far: Color = species.foliage*tint
 			track.scenery.add(stand_in,pose,material,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,far,NEAR_REACH,0.0,extra,CELL)
 
@@ -282,18 +297,39 @@ func lathe(surface: SurfaceTool, profile: Array, sides: int, trunk_bands: int, b
 				var section: Vector2 = profile[ring]
 				for k in range(2):
 					var angle := TAU*((side+k)%sides)/sides
-					var radius := section.x*(1.0+0.09*sin(3.0*angle+ring))
-					points.append(Vector3(cos(angle)*radius,section.y,sin(angle)*radius))
+					var crown := 1.0 if ring>trunk_bands else 0.0
+					var radius := section.x*(1.0+crown*(0.14*sin(3.0*angle+ring)+0.08*cos(2.0*angle-ring)))
+					points.append(Vector3(cos(angle)*radius,section.y+0.035*crown*sin(angle*2.0+ring),sin(angle)*radius))
 			var normal := (points[2]-points[0]).cross(points[1]-points[0]).normalized()
 			var shade := bark if band<trunk_bands else foliage.lightened(0.035*(band-trunk_bands))
 			# The lowest leaves are in the shade of the rest.
 			if band==trunk_bands: shade = shade.darkened(0.12)
 			for j: int in [0,1,2,1,3,2]:
 				surface.set_color(shade)
-				surface.set_normal(normal)
+				var n := normal
+				if band>=trunk_bands:
+					var outward := Vector3(points[j].x,0.26,points[j].z).normalized()
+					n = normal.lerp(outward,0.48).normalized()
+				surface.set_normal(n)
 				surface.add_vertex(points[j])
 
 # The near model of a species, one unit wide and one unit tall, standing on its origin.
+func bough(surface: SurfaceTool, centre: Vector3, size: Vector3, foliage: Color) -> void:
+	var upper := PackedVector3Array()
+	var lower := PackedVector3Array()
+	for k in 5:
+		var angle := k*TAU/5.0+centre.y*7.0
+		var radial := Vector3(cos(angle),0,sin(angle))
+		upper.append(centre+(radial*0.78+Vector3.UP*(0.61+0.21*sin(angle)))*size)
+		lower.append(centre+(radial*0.93-Vector3.UP*(0.55+0.27*cos(angle)))*size)
+	for k in 5:
+		var n := (k+1)%5
+		for v: Vector3 in [upper[k],lower[k],lower[n],upper[k],lower[n],upper[n],
+				upper[k],upper[n],centre+Vector3.UP*size.y,lower[n],lower[k],centre-Vector3.UP*size.y]:
+			surface.set_color(foliage)
+			surface.set_normal((v-centre+Vector3.UP*0.08).normalized())
+			surface.add_vertex(v)
+
 func model(name: String) -> ArrayMesh:
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -306,6 +342,10 @@ func model(name: String) -> ArrayMesh:
 			lathe(surface,[Vector2(0.055,0.0),Vector2(0.045,0.25),Vector2(0.52,0.27),
 				Vector2(0.30,0.53),Vector2(0.40,0.50),Vector2(0.01,1.0)],7,1,TRUNK,foliage)
 		"broadleaf":
+			for i in 3:
+				var angle := i*2.4
+				var at := Vector3(cos(angle)*0.34,0.52+i*0.123,sin(angle)*0.34)
+				bough(surface,at,Vector3(0.36,0.22,0.35),foliage.lightened(0.026*i))
 			lathe(surface,[Vector2(0.065,0.0),Vector2(0.055,0.30),Vector2(0.39,0.34),
 				Vector2(0.61,0.52),Vector2(0.50,0.74),Vector2(0.24,0.88),Vector2(0.01,0.90)],7,1,TRUNK,foliage)
 		"poplar":

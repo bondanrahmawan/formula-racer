@@ -17,27 +17,81 @@ var truck_boxes: Array[Transform3D] = []
 var truck_tints: Array[Color] = []
 var panels: MultiMesh
 var trucks: MultiMesh
+var engineers_mm: MultiMesh
+var crew_mm: MultiMesh
 var labels: Array[Label3D] = []
 var painted: Array = []
+# Pit-wall engineers and dynamic pit-box crew (8 active stop mechanics + 2 inside-garage mechanics per bay).
+var engineer_poses: Array[Transform3D] = []
+var engineer_tints: Array[Color] = []
+var engineer_teamed: Array[Vector3i] = []
+var bay_frames: Array[Transform3D] = []
+var crew_poses: Array[Transform3D] = []
+var crew_tints: Array[Color] = []
+var crew_teamed: Array[Vector3i] = []
+var bay_blends := PackedFloat32Array()
+var bay_last_states := PackedInt32Array()
+const CREW_PER_BAY := 10
+# Local offsets in bay frame (+X into garage, -X toward pit box at x = -2.25, Z along pit lane).
+const CREW_IDLE := [
+	Vector3(0.55,0,-2.35), Vector3(0.55,0,-0.80), Vector3(0.55,0,0.80), Vector3(0.55,0,2.35),
+	Vector3(0.75,0,-3.10), Vector3(0.75,0,3.10), Vector3(1.15,0,-1.40), Vector3(1.15,0,1.40),
+	Vector3(2.85,0,-1.75), Vector3(3.65,0,1.55)
+]
+const CREW_READY := [
+	Vector3(-1.15,0,-1.85), Vector3(-1.15,0,1.85), Vector3(-3.35,0,-1.85), Vector3(-3.35,0,1.85),
+	Vector3(-2.25,0,-3.35), Vector3(-2.25,0,3.35), Vector3(-0.95,0,-0.45), Vector3(-0.95,0,0.45),
+	Vector3(2.85,0,-1.75), Vector3(3.65,0,1.55)
+]
+const CREW_SERVICE := [
+	Vector3(-1.28,0,-1.55), Vector3(-1.28,0,1.55), Vector3(-3.22,0,-1.55), Vector3(-3.22,0,1.55),
+	Vector3(-2.25,0,-2.95), Vector3(-2.25,0,2.95), Vector3(-1.18,0,-0.35), Vector3(-1.18,0,0.35),
+	Vector3(2.85,0,-1.75), Vector3(3.65,0,1.55)
+]
+const CREW_RELEASE := [
+	Vector3(-0.55,0,-2.15), Vector3(-0.55,0,2.15), Vector3(-3.65,0,-2.25), Vector3(-3.65,0,2.25),
+	Vector3(-0.75,0,-3.10), Vector3(-0.75,0,3.10), Vector3(-0.45,0,-0.65), Vector3(-0.45,0,0.65),
+	Vector3(2.85,0,-1.75), Vector3(3.65,0,1.55)
+]
 
 func piece(frame: Transform3D, at: Vector3, size: Vector3, tint: Color, bay := -1, role := BASE) -> void:
 	if bay>=0: teamed.append(Vector3i(boxes.size(),bay,role))
 	boxes.append(frame*Transform3D(Basis.from_scale(size),at))
 	tints.append(tint)
 
-func bay(frame: Transform3D, width: float, index: int, accent: Color) -> void:
+func bay(frame: Transform3D, width: float, index: int, accent: Color, venue = null) -> void:
 	var steel := Color("#414a50")
 	var shell := Color("#ccd0cb")
+	if venue!=null:
+		shell = shell.lerp(venue.accent,0.11)
+		var trim: Color = venue.accent
+		var projection := 0.45+0.18*posmod(venue.seed_value,4)
+		piece(frame,Vector3(0.08,5.42,0),Vector3(projection,0.18,width),trim)
+		piece(frame,Vector3(6.76,2.17,0),Vector3(0.17,0.20,width-0.6),trim)
+		for k in 3:
+			piece(frame,Vector3(6.35,0.65,(k-1)*width*0.21),Vector3(0.88,1.30,width*0.19),steel)
+			piece(frame,Vector3(5.89,0.93,(k-1)*width*0.21),Vector3(0.05,0.07,width*0.15),shell)
+		piece(frame,Vector3(3.68,3.47,width*0.30),Vector3(6.38,0.09,0.12),steel)
+		piece(frame,Vector3(6.79,1.78,width*0.30),Vector3(0.12,3.36,0.12),steel)
+	var interior := Color("#232a2f")
 	var marker := Color("#d7aa4b") if index==0 else accent
-	piece(frame,Vector3(3.4,-1.0,0),Vector3(8.0,2.0,width),Color("#8c9291"))
-	piece(frame,Vector3(7.2,2.0,0),Vector3(0.25,4.0,width),Color("#566165"))
+	piece(frame,Vector3(3.4,-1.0,0),Vector3(8.0,2.0,width),Color("#7c8281"))
+	# Deep recessed interior back wall and dark ceiling soffit give open garages real depth.
+	piece(frame,Vector3(7.2,2.0,0),Vector3(0.25,4.0,width),interior)
+	piece(frame,Vector3(3.7,3.82,0),Vector3(7.1,0.14,width-0.44),interior)
 	for side: float in [-1.0,1.0]:
 		piece(frame,Vector3(3.7,1.95,side*(width/2-0.12)),Vector3(7.4,3.9,0.22),shell)
+		piece(frame,Vector3(3.9,1.90,side*(width/2-0.26)),Vector3(6.8,3.6,0.06),interior)
 	piece(frame,Vector3(3.7,4.0,0),Vector3(7.6,0.24,width),steel)
 	piece(frame,Vector3(0.1,3.72,0),Vector3(0.27,0.5,width),marker,index,BASE)
 	piece(frame,Vector3(0.09,3.43,0),Vector3(0.25,0.08,width),shell,index,ACCENT)
+	# Overhead F1 pit-box gantry boom cantilevered out over the service box.
+	piece(frame,Vector3(-1.35,3.38,0),Vector3(2.8,0.16,0.28),steel)
+	piece(frame,Vector3(-2.68,3.22,0),Vector3(0.24,0.34,1.35),marker,index,BASE)
+	piece(frame,Vector3(-2.78,3.02,0),Vector3(0.08,0.08,1.15),shell,index,ACCENT)
+	strips.append(frame*Transform3D(Basis.from_scale(Vector3(0.12,0.06,0.95)),Vector3(-2.55,3.06,0)))
 	piece(frame,Vector3(3.9,4.72,0),Vector3(6.8,1.30,width),shell)
-	piece(frame,Vector3(0.44,4.74,0),Vector3(0.13,0.85,width-0.5),Color("#3e5963"))
+	piece(frame,Vector3(0.44,4.74,0),Vector3(0.13,0.85,width-0.5),Color("#243844"))
 	for z: float in [-0.25,0.0,0.25]:
 		piece(frame,Vector3(0.34,4.75,z*width),Vector3(0.12,0.94,0.09),shell)
 	piece(frame,Vector3(3.75,5.45,0),Vector3(7.55,0.18,width),shell)
@@ -58,6 +112,14 @@ func bay(frame: Transform3D, width: float, index: int, accent: Color) -> void:
 	number.transform = frame*Transform3D(Basis(Vector3.UP,-PI/2),Vector3(-0.06,3.72,0))
 	add_child(number)
 	labels.append(number)
+	bay_frames.append(frame)
+	bay_blends.append(0.0)
+	bay_last_states.append(0)
+	for m in range(CREW_PER_BAY):
+		crew_teamed.append(Vector3i(crew_poses.size(),index,BASE if m<8 else ACCENT))
+		var yaw := -PI*0.5 if m<8 else (PI*0.35 if m==8 else -PI*0.65)
+		crew_poses.append(frame*Transform3D(Basis(Vector3.UP,yaw),CREW_IDLE[m]))
+		crew_tints.append(marker)
 
 # The team's stand on the pit wall in front of its box: a desk of screens on the wall top under
 # an awning on two posts. frame stands on the pit wall's line at road level, +X toward the
@@ -73,11 +135,16 @@ func stand(frame: Transform3D, index: int, accent: Color) -> void:
 	for z: float in [-0.75,0.0,0.75]:
 		piece(frame,Vector3(0.1,1.32,z),Vector3(0.07,0.42,0.6),Color("#1d2529"))
 		screens.append(frame*Transform3D(Basis.from_scale(Vector3(0.02,0.34,0.52)),Vector3(0.06,1.32,z)))
+		# Seated race engineer under the pit-wall awning facing the monitors (+X).
+		engineer_teamed.append(Vector3i(engineer_poses.size(),index,BASE))
+		engineer_poses.append(frame*Transform3D(Basis(Vector3.UP,PI*0.5),Vector3(-0.34,0.82,z)))
+		engineer_tints.append(accent)
 
 func finish() -> void:
 	var paint := StandardMaterial3D.new()
 	paint.vertex_color_use_as_albedo = true
 	paint.vertex_color_is_srgb = true
+	paint.roughness = 0.78
 	var panel := BoxMesh.new()
 	panel.material = paint
 	panels = batch(panel,boxes,tints,self)
@@ -103,12 +170,105 @@ func finish() -> void:
 	glow.albedo_color = Color("#5d8fa8")
 	glass.material = glow
 	batch(glass,screens,[],self)
+	if not engineer_poses.is_empty():
+		engineers_mm = batch(crew_figure_mesh(true),engineer_poses,engineer_tints,self)
+	if not crew_poses.is_empty():
+		crew_mm = batch(crew_figure_mesh(false),crew_poses,crew_tints,self)
 	boxes.clear()
 	tints.clear()
 	tyres.clear()
 	strips.clear()
 	screens.clear()
+	engineer_poses.clear()
+	engineer_tints.clear()
+	crew_poses.clear()
+	crew_tints.clear()
 	if not painted.is_empty(): paint_teams(painted)
+
+# Clean low-poly pit crew / race engineer figure: dark boots/visor baked in vertex colour,
+# overalls and helmet left white so instance colour dresses each team in one MultiMesh draw.
+static func crew_figure_mesh(seated: bool) -> ArrayMesh:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var box := BoxMesh.new()
+	var dark := Color(0.24,0.26,0.29)
+	var visor := Color(0.12,0.14,0.17)
+	var suit := Color.WHITE
+	var parts: Array = []
+	if seated:
+		parts = [
+			[Vector3(0.42,0.52,0.26),Vector3(0,0.32,0),suit],
+			[Vector3(0.24,0.25,0.25),Vector3(0,0.72,0),Color(0.88,0.76,0.66)],
+			[Vector3(0.28,0.11,0.12),Vector3(0,0.75,0.0),visor],
+			[Vector3(0.12,0.28,0.12),Vector3(-0.24,0.34,0.12),suit],
+			[Vector3(0.12,0.28,0.12),Vector3(0.24,0.34,0.12),suit],
+		]
+	else:
+		parts = [
+			[Vector3(0.16,0.74,0.18),Vector3(-0.11,0.37,0),dark],
+			[Vector3(0.16,0.74,0.18),Vector3(0.11,0.37,0),dark],
+			[Vector3(0.46,0.62,0.28),Vector3(0,1.03,0),suit],
+			[Vector3(0.13,0.48,0.14),Vector3(-0.29,1.00,0.06),suit],
+			[Vector3(0.13,0.48,0.14),Vector3(0.29,1.00,0.06),suit],
+			[Vector3(0.27,0.28,0.29),Vector3(0,1.50,0),suit],
+			[Vector3(0.23,0.09,0.06),Vector3(0,1.51,0.14),visor],
+		]
+	var arrays := box.get_mesh_arrays()
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	for part: Array in parts:
+		var sz: Vector3 = part[0]
+		var pos: Vector3 = part[1]
+		var col: Color = part[2]
+		for index in indices:
+			surface.set_color(col)
+			surface.set_normal(normals[index])
+			surface.add_vertex(vertices[index]*sz+pos)
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = true
+	mat.roughness = 0.72
+	surface.set_material(mat)
+	surface.index()
+	return surface.commit()
+
+# Smoothly moves each bay's 8 pit-stop mechanics between idle (0), ready (1), servicing (2),
+# and release (3). Does zero matrix work when all bays are settled and idle.
+func update_crew(bay_states: PackedInt32Array, dt: float, clock: float) -> void:
+	if crew_mm==null or bay_frames.is_empty(): return
+	var n := mini(bay_frames.size(),bay_states.size())
+	for b in range(n):
+		var st := bay_states[b]
+		var target := 1.0 if st>0 else 0.0
+		var prev := bay_blends[b]
+		var moving := not is_equal_approx(prev,target) or st!=bay_last_states[b] or st==2
+		if not moving: continue
+		var rate := 3.5 if st>0 else 2.2
+		var next_b := move_toward(prev,target,dt*rate)
+		bay_blends[b] = next_b
+		bay_last_states[b] = st
+		var frame := bay_frames[b]
+		var base_idx := b*CREW_PER_BAY
+		for m in range(8):
+			var idle_pos: Vector3 = CREW_IDLE[m]
+			var goal: Vector3 = CREW_READY[m] if st==1 else (CREW_SERVICE[m] if st==2 else (CREW_RELEASE[m] if st==3 else idle_pos))
+			var pos: Vector3 = idle_pos.lerp(goal,next_b)
+			var crouch := 1.0
+			var yaw := -PI*0.5
+			if st==2:
+				var work := 0.5+0.5*sin(clock*13.0+float(m)*1.7)
+				crouch = 0.78+0.08*work if m<6 else 0.94
+				if m<4:
+					yaw = -PI*0.5 if pos.x>-2.25 else PI*0.5
+				elif m==4:
+					yaw = 0.0
+				elif m==5:
+					yaw = PI
+			elif st==1:
+				if m==2 or m==3: yaw = PI*0.5
+			var basis := Basis(Vector3.UP,yaw).scaled(Vector3(1.0,crouch,1.0))
+			crew_mm.set_instance_transform(base_idx+m,frame*Transform3D(basis,pos))
 
 # A piece of a paddock truck or motorhome in the colours of the team using bay index.
 func truck_piece(pose: Transform3D, index: int, role: int) -> void:
@@ -121,6 +281,7 @@ func finish_paddock(parent: Node) -> void:
 	var paint := StandardMaterial3D.new()
 	paint.vertex_color_use_as_albedo = true
 	paint.vertex_color_is_srgb = true
+	paint.roughness = 0.78
 	var panel := BoxMesh.new()
 	panel.material = paint
 	trucks = batch(panel,truck_boxes,truck_tints,parent)
@@ -136,7 +297,7 @@ func paint_teams(teams: Array) -> void:
 		if not order.has(team): order.append(team)
 	for k in range(labels.size()):
 		labels[k].text = str(Teams.NAMES[order[k%order.size()]]).to_upper()
-	for pair: Array in [[panels,teamed],[trucks,truck_teamed]]:
+	for pair: Array in [[panels,teamed],[trucks,truck_teamed],[engineers_mm,engineer_teamed],[crew_mm,crew_teamed]]:
 		var instances: MultiMesh = pair[0]
 		if instances==null: continue
 		for part: Vector3i in pair[1]:

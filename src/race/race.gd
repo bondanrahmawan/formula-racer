@@ -75,6 +75,9 @@ var effects := Effects.new()
 # Compiles what the race will draw before the start (shader_warmup.gd).
 var warmup := preload("res://src/race/shader_warmup.gd").new()
 var sun := DirectionalLight3D.new()
+# Ultra-only local dynamic lights for night circuits: two nearest floodlight pools and rear car glow.
+var night_pools: Array[OmniLight3D] = []
+var tail_glow: OmniLight3D
 # Controller vibration in use: weak (high-frequency) and strong (low-frequency) motor, 0 to 1.
 var rumble := Vector2.ZERO
 var rumble_sent := Vector2.ZERO
@@ -194,6 +197,7 @@ var pit_wing := PackedByteArray()
 var pit_rng := RandomNumberGenerator.new()
 # Each car's pit box, counted from the first box at the pit entry (Profile.box_teams()).
 var pit_slot := PackedInt32Array()
+var _bay_states := PackedInt32Array()
 var tyre_metres := PackedFloat32Array()
 # Penalties: seconds added to the race time, and how many times off the track earn the first.
 const PENALTY_SECONDS := 5.0
@@ -552,9 +556,26 @@ func _ready() -> void:
 	sun.rotation_degrees = Vector3(-48,-31,0)
 	sun.light_energy = 1.05
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = 140
+	sun.directional_shadow_max_distance = 180
 	sun.shadow_bias = 0.06
 	add_child(sun)
+	for k in range(2):
+		var pool := OmniLight3D.new()
+		pool.omni_range = 38.0
+		pool.omni_attenuation = 1.6
+		pool.light_energy = 2.2
+		pool.shadow_enabled = false
+		pool.visible = false
+		add_child(pool)
+		night_pools.append(pool)
+	tail_glow = OmniLight3D.new()
+	tail_glow.light_color = Color("#ff2a18")
+	tail_glow.omni_range = 7.0
+	tail_glow.omni_attenuation = 1.8
+	tail_glow.light_energy = 1.8
+	tail_glow.shadow_enabled = false
+	tail_glow.visible = false
+	add_child(tail_glow)
 	add_child(effects)
 	add_child(warmup)
 	add_child(guide)
@@ -750,6 +771,7 @@ func _prepare_course() -> void:
 	cached_qualifying_start = NAN
 	track.scenery.extras.visible = profile.options.detail>=1
 	track.set_far_trees(profile.options.detail>=ULTRA)
+	track.set_ultra_scenery(profile.options.detail>=ULTRA)
 	track.set_setup(track.default_setup())
 	apply_air()
 	if env!=null: refresh_night()
@@ -1156,14 +1178,20 @@ func apply_options() -> void:
 # grass), and the finest shadow filter, about 0.4 ms for slightly softer edges.
 const ULTRA := 3
 const ULTRA_SCALE := 1.25
-const ULTRA_SHADOW := 350.0
+const ULTRA_SHADOW := 460.0
 const ULTRA_SHADOW_MAP := 8192
 const SHADOW_MAP := 4096
 
 func apply_ultra(on: bool) -> void:
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if on else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = ULTRA_SHADOW if on else 140.0
+	sun.directional_shadow_max_distance = ULTRA_SHADOW if on else 180.0
 	RenderingServer.directional_shadow_atlas_set_size(ULTRA_SHADOW_MAP if on else SHADOW_MAP,true)
+	RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_HIGH if on else RenderingServer.SHADOW_QUALITY_SOFT_LOW)
+	if is_instance_valid(track) and track.has_method("set_ultra_scenery"):
+		track.set_ultra_scenery(on)
+	if not on:
+		for pool in night_pools: pool.visible = false
+		if tail_glow!=null: tail_glow.visible = false
 	if Car.Body.detailed==on: return
 	Car.Body.detailed = on
 	for car in car_pool: car.refresh_model()
@@ -2583,18 +2611,19 @@ func refresh_night() -> void:
 func sun_shadows() -> bool:
 	return profile.options.detail>=1 and not wet and not night
 
-# The picture's grade: Linear on Low/Standard, Filmic + selective Glow on High.
-const GRADE_EXPOSURE := 0.85
-const GRADE_CONTRAST := 1.05
-const GRADE_SATURATION := 0.96
-const GRADE_EXPOSURE_HIGH := 0.88
-const GRADE_CONTRAST_HIGH := 1.07
-const GRADE_SATURATION_HIGH := 0.99
+# The picture's grade: Filmic on Low, AgX on Standard+, plus selective Glow on High+.
+const GRADE_EXPOSURE := 0.94
+const GRADE_CONTRAST := 1.06
+const GRADE_SATURATION := 0.98
+const GRADE_EXPOSURE_HIGH := 0.98
+const GRADE_CONTRAST_HIGH := 1.08
+const GRADE_SATURATION_HIGH := 1.01
 
 func apply_grade() -> void:
 	if env==null: return
-	var high := int(profile.options.detail)>=2
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC if high else Environment.TONE_MAPPER_LINEAR
+	var detail := int(profile.options.detail)
+	var high := detail>=2
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX if detail>=1 else Environment.TONE_MAPPER_FILMIC
 	env.tonemap_exposure = GRADE_EXPOSURE_HIGH if high else GRADE_EXPOSURE
 	env.adjustment_contrast = GRADE_CONTRAST_HIGH if high else GRADE_CONTRAST
 	env.adjustment_saturation = GRADE_SATURATION_HIGH if high else GRADE_SATURATION
@@ -2640,9 +2669,9 @@ func apply_weather_light() -> void:
 		var horizon_col: Color = mood.horizon
 		air.set_shader_parameter("zenith",mood.zenith.lerp(Color("#606e83"),blend))
 		air.set_shader_parameter("horizon",horizon_col.lerp(Color("#b6bdc4"),blend))
-		env.ambient_light_color = Color("#dae5f3").lerp(horizon_col,0.34).lerp(Color("#c3cbcf"),blend)
-		env.ambient_light_energy = lerpf(0.59+mood.cover*0.32,0.62,blend)
-		env.ambient_light_sky_contribution = 0.5
+		env.ambient_light_color = Color("#c8dcf4").lerp(horizon_col,0.26).lerp(Color("#bfc8cc"),blend)
+		env.ambient_light_energy = lerpf(0.38+mood.cover*0.24,0.50,blend)
+		env.ambient_light_sky_contribution = 0.68
 		# Rain brings mist. A dry day has haze that thickens with distance, so the land fades
 		# into the horizon's colour where it meets the distant scenery in the sky.
 		env.fog_enabled = true
@@ -2653,7 +2682,7 @@ func apply_weather_light() -> void:
 		env.fog_sky_affect = 0.24*blend
 		sun.rotation_degrees = mood.sun_rot
 		sun.light_color = mood.sun_col.lerp(Color("#dbe2ec"),blend)
-		sun.light_energy = lerpf(1.14-mood.cover*0.55,0.32,blend)
+		sun.light_energy = lerpf(2.05-mood.cover*0.85,0.45,blend)
 		sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_AND_SKY
 	air.set_shader_parameter("cloud_tint",Color("#303543") if night else mood.cloud.lerp(Color("#a6abb4"),blend))
 	air.set_shader_parameter("cover",lerpf(mood.cover,0.52,blend))
@@ -4985,8 +5014,74 @@ func _process(dt: float) -> void:
 				effects.update_contacts(cars,camera.global_position)
 		update_tags()
 		refresh_hud()
-	if is_instance_valid(track): track.update_lights(camera.global_position)
+	if is_instance_valid(track):
+		track.update_lights(camera.global_position)
+		update_ultra_night_lights()
+		if track.has_method("update_flag_panels"):
+			var flag_mode := 0
+			if control.state==RaceControl.SAFETY_CAR: flag_mode = 2
+			elif control.state==RaceControl.VSC: flag_mode = 3
+			elif not control.hazards.is_empty(): flag_mode = 1
+			track.update_flag_panels(flag_mode,elapsed)
+		if track.garages!=null and session_active and not warmup.busy:
+			update_pit_crew(dt)
 	if wet and session_active: rain.global_position = camera.global_position+camera_direction*10.0+Vector3.UP*16.0
+
+func update_pit_crew(dt: float) -> void:
+	if _bay_states.size()!=11: _bay_states.resize(11)
+	_bay_states.fill(0)
+	for i in range(mini(cars.size(),pit_slot.size())):
+		var slot := pit_slot[i]
+		if slot<0 or slot>=11: continue
+		var ph := pit_phase[i]
+		var st := 0
+		if ph==2: st = 2
+		elif ph==1: st = 1
+		elif ph==3: st = 3
+		elif pit_called[i] and track.pit_approach(cars[i].s)>-260.0 and track.pit_approach(cars[i].s)<track.pit_length():
+			st = 1
+		if st==0: continue
+		var cur := _bay_states[slot]
+		if st==2 or (st==1 and cur!=2) or (st==3 and cur==0):
+			_bay_states[slot] = st
+	track.garages.update_crew(_bay_states,dt,elapsed)
+
+func update_ultra_night_lights() -> void:
+	var active := night and int(profile.options.detail)>=ULTRA and session_active and not warmup.busy
+	if not active or not is_instance_valid(track):
+		for pool in night_pools: pool.visible = false
+		if tail_glow!=null: tail_glow.visible = false
+		return
+	var lamp_col: Color = day_mood().lamp
+	var heads: Array[Vector3] = track.mast_heads
+	var view := camera.global_position
+	var best_d := [INF,INF]
+	var best_p := [Vector3.ZERO,Vector3.ZERO]
+	for head: Vector3 in heads:
+		var d := head.distance_squared_to(view)
+		if d<best_d[0]:
+			best_d[1] = best_d[0]
+			best_p[1] = best_p[0]
+			best_d[0] = d
+			best_p[0] = head
+		elif d<best_d[1]:
+			best_d[1] = d
+			best_p[1] = head
+	for k in range(night_pools.size()):
+		var pool := night_pools[k]
+		if best_d[k]<14400.0:
+			pool.visible = true
+			pool.light_color = lamp_col
+			pool.global_position = best_p[k]+Vector3.DOWN*3.0
+		else:
+			pool.visible = false
+	if tail_glow!=null and not cars.is_empty() and watch_car<cars.size():
+		var car: Car = cars[watch_car]
+		var lit: bool = wet or car.brake_pedal>0.15
+		tail_glow.visible = lit
+		if lit:
+			tail_glow.global_position = car.global_position-car.global_basis.z*2.6+Vector3.UP*0.55
+			tail_glow.light_energy = 2.1 if car.brake_pedal>0.15 else 1.1
 
 func new_tag(car: Car) -> Label3D:
 	var tag := Label3D.new()

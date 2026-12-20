@@ -23,7 +23,7 @@ var driving_fov := 65.0
 var stations_tv := PackedFloat32Array()
 var positions_tv := PackedVector3Array()
 # In the TV view the followed car fills about this many metres of the picture across.
-const FRAMING := 14.0
+const FRAMING := 11.5
 const VIEWS := ["TV CAMERA","CHASE","T-CAM","COCKPIT","NOSE"]
 # While a replay plays, the live cars and their effects are drawn only on this render layer,
 # which the replay camera leaves out.
@@ -413,5 +413,5 @@ func aim(target: Vector3, s: float) -> void:
 		camera.near = 0.15
 		camera.position = positions_tv[index]
 	var gap := maxf(camera.position.distance_to(target),1.0)
-	camera.fov = clampf(rad_to_deg(2.0*atan(FRAMING*0.5/gap)),6.0,62.0)
+	camera.fov = clampf(rad_to_deg(2.0*atan(FRAMING*0.5/gap)),6.0,44.0)
 	camera.look_at(target+Vector3.UP*0.5)

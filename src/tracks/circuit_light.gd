@@ -79,9 +79,28 @@ func segment(a: Vector3, b: Vector3, height: float) -> void:
 
 func stamp(p: Vector2, radius: float, value: Color) -> void:
 	var pos := (p-origin)/metres
-	var r := maxf(0.65,radius/metres)
-	var area := Rect2i(Vector2i((pos-Vector2.ONE*r).floor()),Vector2i.ONE*ceili(2*r))
-	if bounds.intersects(area): mask.fill_rect(area.intersection(bounds),value)
+	var r := maxf(0.75,radius/metres)
+	var x0 := maxi(0,floori(pos.x-r))
+	var y0 := maxi(0,floori(pos.y-r))
+	var x1 := mini(bounds.end.x,ceili(pos.x+r)+1)
+	var y1 := mini(bounds.end.y,ceili(pos.y+r)+1)
+	if x0>=x1 or y0>=y1: return
+	var inv_r := 1.0/r
+	for y in range(y0,y1):
+		var dy := (y+0.5-pos.y)*inv_r
+		var dy2 := dy*dy
+		if dy2>=1.0: continue
+		for x in range(x0,x1):
+			var dx := (x+0.5-pos.x)*inv_r
+			var d2 := dx*dx+dy2
+			if d2>=1.0: continue
+			var falloff := 1.0-d2
+			var cur := mask.get_pixel(x,y)
+			mask.set_pixel(x,y,Color(
+				maxf(cur.r,value.r*falloff),
+				maxf(cur.g,value.g*falloff),
+				maxf(cur.b,value.b*falloff)
+			))
 
 # Scan convert the projected convex silhouette once, outside the race loop.
 func project(outline: PackedVector2Array, height: float, ink: Color) -> void:
@@ -164,6 +183,17 @@ func bake(course) -> void:
 		var cast := projection*7.0
 		project(PackedVector2Array([a-offset,a+offset,b+offset,b-offset]),0,Color(0.2,0.35,0))
 		project(PackedVector2Array([a-offset+cast,a+offset+cast,b+offset+cast,b-offset+cast]),0,Color(0.98,0,0))
+	# Preserve RGB shade. Alpha is intact turf, worn down beside service roads.
+	mask.convert(Image.FORMAT_RGBA8)
+	if course.venue!=null:
+		for point: Vector2 in course.venue.paths:
+			var centre := (point-origin)/metres
+			var reach := ceili(4.8/metres)
+			for y in range(maxi(0,int(centre.y)-reach),mini(bounds.end.y,int(centre.y)+reach+1)):
+				for x in range(maxi(0,int(centre.x)-reach),mini(bounds.end.x,int(centre.x)+reach+1)):
+					var pixel := mask.get_pixel(x,y)
+					pixel.a = minf(pixel.a,smoothstep(1.8,4.8,centre.distance_to(Vector2(x+0.5,y+0.5))*metres))
+					mask.set_pixel(x,y,pixel)
 	mask.generate_mipmaps()
 	shade = ImageTexture.create_from_image(mask)
 	mask = null
@@ -173,6 +203,7 @@ func bake(course) -> void:
 	var extent := Vector2(bounds.size)*metres
 	for mat: ShaderMaterial in course.ground_materials.values()+course.pavement_materials.values():
 		mat.set_shader_parameter("shade_map",shade)
+		if course.venue!=null: mat.set_shader_parameter("grass_stress",course.venue.dryness)
 		mat.set_shader_parameter("shade_bounds",Vector4(origin.x,origin.y,1.0/extent.x,1.0/extent.y))
 		mat.set_shader_parameter("lamp_tint",tint)
 

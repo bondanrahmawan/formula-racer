@@ -618,7 +618,16 @@ func bank_point(s: float, side: float, start: float, width: float, fraction: flo
 	var point := road(s,side*lerpf(start,width,fraction))
 	var base := forest_floor(road(s,side*width))
 	var blend := lerpf(fraction,smoothstep(0.0,1.0,fraction),0.3)
+	var relief := base.y-point.y
 	point.y = lerpf(point.y,base.y,blend)
+	if venue!=null and fraction>0 and fraction<1 and width-start>6.0:
+		# The first strip catches water. A cut into rising ground has a steeper
+		# shoulder above the channel. Both ends stay welded to the surveyed ground.
+		var phase := TAU*fposmod(s,length_m)/length_m
+		var ripple := 0.12*sin(phase*33+side)+0.065*sin(phase*71-side)
+		var channel := (0.16+0.08*(1.0-venue.dryness)) if fraction==0.25 else 0.0
+		var cutting := clampf(relief*0.12,0.0,0.45)
+		point.y += (ripple-cutting)*sin(PI*fraction)-channel
 	# Where the hillside rises close to the track, keep the collision strips
 	# and the foundations of trackside objects on the visible surface.
 	if terrain_margin>=0.0 and fraction>0.0 and fraction<1.0:

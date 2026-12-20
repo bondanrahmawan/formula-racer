@@ -7,8 +7,6 @@ extends RefCounted
 # is placed where it would stand on another part of the road, in the pits or on other scenery.
 
 const CROWD_SHADER := preload("res://src/tracks/crowd.gdshader")
-# Marshal posts stand about this many metres apart along the lap.
-const MARSHAL_SPACING := 260.0
 # A corner whose planned speed is above this, in m/s, has a catch fence on its outside.
 const FAST_CORNER := 40.0
 # A corner the cars brake for by more than this, in m/s, has spectators.
@@ -66,7 +64,9 @@ static func person_mesh(body: float) -> ArrayMesh:
 func build() -> void:
 	mark_taken()
 	if track.bends.is_empty(): return
+	if track.venue!=null: track.venue.place(self)
 	build_marshal_posts()
+	if not track.trackside_furniture: return
 	for i in range(track.bends.size()):
 		var bend: Vector2 = track.bends[i]
 		var outside: float = track.outside_of(bend)
@@ -80,6 +80,9 @@ func build() -> void:
 	build_car_park()
 	if track.shared_footbridges: build_footbridges()
 	build_service_roads()
+	build_aero_markers()
+	build_apex_bollards()
+	build_ultra_tufts()
 
 # Footprints of the scenery already built, so nothing new stands on it.
 func mark_taken() -> void:
@@ -148,20 +151,51 @@ func put(place: Transform3D, at: Vector3, size: Vector3, tint: Color, grounded :
 	track.scenery.add_box(size,place*Transform3D(Basis.IDENTITY,at),paint,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,grounded,tint,extra,cell)
 
 func build_marshal_posts() -> void:
-	var count := floori(track.length_m/MARSHAL_SPACING)
-	for k in range(count):
-		var s: float = track.LINE+120.0+k*MARSHAL_SPACING
-		for side: float in [1.0 if k%2==0 else -1.0,-1.0 if k%2==0 else 1.0]:
+	var sites: Array[Vector2] = []
+	var last := -INF
+	for i in track.bends.size():
+		var bend: Vector2 = track.bends[i]
+		var side: float = track.outside_of(bend)
+		var start := bend.x-18.0
+		if start-last>64:
+			sites.append(Vector2(start,side))
+			last = start
+		var next: float = track.bends[(i+1)%track.bends.size()].x
+		var gap := fposmod(next-bend.y,track.length_m)
+		if gap>165:
+			sites.append(Vector2(bend.y+23,-side))
+			if gap>480: sites.append(Vector2(bend.y+gap*0.54,side))
+	for site in sites:
+		var s := site.x
+		for side: float in [site.y,-site.y]:
 			var lane: float = side*(track.wall_at(s,side)+3.4)
 			var place := frame(s,lane)
-			if not allowed(s,lane,place,Vector2(1.6,1.8)): continue
-			claim(place,Vector2(1.6,1.8))
+			if not allowed(s,lane,place,Vector2(2.6,2.1)): continue
+			if track.has_method("in_building") and track.in_building(Vector2(place.origin.x,place.origin.z),3.0): continue
+			claim(place,Vector2(2.6,2.1))
+			var local := Color("#d9662b")
+			if track.venue!=null:
+				local = track.venue.accent
+				track.venue.sites.append({"role":"post","s":s,"lane":lane,"position":place.origin})
+			var variant := posmod(roundi(s)+int(track.length_m),3)
+			put(place,Vector3(-0.35,0.42,0.82),Vector3(0.23,0.78,0.23),Color("#b12b26"))
+			put(place,Vector3(-0.35,0.86,0.82),Vector3(0.08,0.13,0.13),Color("#272e33"))
+			put(place,Vector3(0.3,3.38,-1.11),Vector3(0.055,2.26+variant*0.66,0.055),Color("#56616a"))
+			var camera := place*Transform3D(Basis(Vector3.UP,0.66*side),Vector3(-0.22,2.23,-0.96))
+			put(camera,Vector3.ZERO,Vector3(0.55,0.19,0.22),Color("#c7c9c4"))
+			put(camera,Vector3(-0.29,0,0),Vector3(0.08,0.14,0.16),Color("#20262e"))
 			put(place,Vector3(1.1,1.15,0),Vector3(2.2,2.3,2.6),Color("#e8e4d8"),true)
-			put(place,Vector3(1.1,2.42,0),Vector3(2.8,0.25,3.2),Color("#d9662b"))
+			put(place,Vector3(1.1,2.42,0),Vector3(2.8+variant*0.23,0.18,3.15+variant*0.16),local)
 			put(place,Vector3(-0.02,1.6,0),Vector3(0.08,0.7,2.0),Color("#2f3d45"))
 			put(place,Vector3(-0.35,1.8,1.45),Vector3(0.08,3.6,0.08),Color("#8a9194"),true)
 			track.scenery.add_box(Vector3(0.9,0.6,0.03),place*Transform3D(Basis.IDENTITY,Vector3(0.12,3.25,1.45)),flags,
 				GeometryInstance3D.SHADOW_CASTING_SETTING_ON,false,Color("#f2c230"))
+			# FIA LED marshal light panel facing oncoming drivers beside the post.
+			var panel_pose := place*Transform3D(Basis(Vector3.UP,-0.35*side),Vector3(-1.35,2.05,-1.25))
+			put(panel_pose,Vector3.ZERO,Vector3(0.14,0.86,0.92),Color("#1b1f23"))
+			put(panel_pose,Vector3(0,-1.0,0),Vector3(0.10,1.25,0.10),Color("#5c646a"),true)
+			track.scenery.add_box(Vector3(0.05,0.66,0.74),panel_pose*Transform3D(Basis.IDENTITY,Vector3(-0.07,0,0)),track.flag_panel_material,
+				GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,Color.WHITE,false,cell)
 			break
 
 # A run of boards behind the tyre wall on the outside of a bend, from the braking zone to the exit.
@@ -174,8 +208,8 @@ func build_boards(bend: Vector2, outside: float, index: int) -> void:
 		if allowed(s,lane,place,Vector2(0.4,4.4)):
 			claim(place,Vector2(0.4,4.4))
 			if track.illumination!=null: track.illumination.signs.append(Vector3(s,lane,scheme[0].h))
-			put(place,Vector3(0,0.95,0),Vector3(0.16,1.1,8.6),scheme[0],true)
-			put(place,Vector3(-0.05,1.05,0),Vector3(0.08,0.24,6.2),scheme[1])
+			track.scenery.add_box(Vector3(0.18,1.12,8.6),place*Transform3D(Basis.IDENTITY,Vector3(0,0.95,0)),track.board_material,
+				GeometryInstance3D.SHADOW_CASTING_SETTING_ON,false,scheme[0],false,cell)
 		s += 9.0
 
 # A catch fence behind the tyre wall on the outside of a fast bend; every bend's runs are built
@@ -231,7 +265,7 @@ func build_spectators(bend: Vector2, side: float) -> bool:
 	while s<to:
 		var lane := near
 		while lane<far-4.0:
-			if rng.randf()<0.55:
+			if rng.randf()<0.48+0.19*sin(s*0.082+lane*0.17):
 				var spot := frame(s+rng.randf_range(-0.3,0.3),side*(lane+rng.randf_range(-0.3,0.3)))
 				var look := Basis(Vector3.UP,PI*0.5+rng.randf_range(-0.4,0.4))
 				var height := rng.randf_range(0.9,1.08)
@@ -431,8 +465,12 @@ func lay_service_road(run: Array[float], lane: float, side: float, used: Diction
 		if up.y<0.0:
 			across = -across
 			up = -up
-		var centre := (a+b)*0.5+up*0.02
-		track.scenery.add_box(Vector3(SERVICE_WIDTH,0.3,SERVICE_PIECE+0.4),Transform3D(Basis(across,up,ahead),centre),paint,shadows,false,ASPHALT)
+		var centre := (a+b)*0.5-up*0.10
+		if track.venue!=null:
+			for k in 4:
+				var at := a.lerp(b,k*0.25)
+				track.venue.paths.append(Vector2(at.x,at.z))
+		track.scenery.add_box(Vector3(SERVICE_WIDTH,0.3,a.distance_to(b)+0.35),Transform3D(Basis(across,up,ahead),centre),paint,shadows,false,ASPHALT)
 		claim(frame(middle,lane),Vector2(SERVICE_WIDTH*0.5+0.5,SERVICE_PIECE*0.5+1.0))
 		since_lamp += SERVICE_PIECE
 		if since_lamp<LAMP_SPACING: continue
@@ -476,3 +514,83 @@ func park_service_van(run: Array[float], lane: float, side: float) -> void:
 			for z: float in [-1.55,1.55]:
 				put(place,Vector3(x,0.32,z),Vector3(0.25,0.68,0.72),Color("#252629"))
 		return
+
+# FIA Active Aero / DRS activation marker boards beside the start of each aero straight.
+func build_aero_markers() -> void:
+	var zones: Array[Vector2] = track.aero_zone_list()
+	for zone: Vector2 in zones:
+		var s := zone.x
+		for side: float in [-1.0,1.0]:
+			var lane: float = side*(track.wall_at(s,side)+0.9)
+			var place := frame(s,lane)
+			if not allowed(s,lane,place,Vector2(0.6,0.8)): continue
+			claim(place,Vector2(0.6,0.8))
+			put(place,Vector3(0,0.85,0),Vector3(0.08,1.7,0.08),Color("#5f676e"),true)
+			put(place,Vector3(-0.04,1.65,0),Vector3(0.10,0.72,1.15),Color("#12171c"))
+			put(place,Vector3(-0.09,1.65,0),Vector3(0.04,0.26,0.92),Color("#24d464"))
+			break
+
+# Low-poly fluorescent orange apex bollards at chicane and escape-road entries.
+func build_apex_bollards() -> void:
+	if track.boundaries==null: return
+	var placed := {}
+	for i in range(track.bends.size()):
+		var bend: Vector2 = track.bends[i]
+		var s := bend.x+6.0
+		for side: float in [-1.0,1.0]:
+			var cell_info = track.boundaries.at(s,side)
+			if not cell_info.escape and cell_info.kind!=track.Boundary.Kerb.SAUSAGE: continue
+			var key := int(s/20.0)*2+(1 if side>0 else 0)
+			if placed.has(key): continue
+			placed[key] = true
+			var lane: float = side*(track.edge_at(s,side)+cell_info.width+0.35)
+			var place := frame(s,lane)
+			if not track.clear_of_road(place.origin,track.half_width+0.1): continue
+			put(place,Vector3(0,0.34,0),Vector3(0.14,0.68,0.14),Color("#ff6a1a"),true,true)
+			put(place,Vector3(0,0.54,0),Vector3(0.15,0.12,0.15),Color("#f4f2ea"),false,true)
+
+# Ultra-only low-poly grass/weed tufts tucked along barrier bases to break the straight wall seam.
+func build_ultra_tufts() -> void:
+	if track.boundaries!=null and track.boundaries.street: return
+	var poses: Array[Transform3D] = []
+	var tints: Array[Color] = []
+	var base_col: Color = track.verge_color if "verge_color" in track else Color("#6a824a")
+	var s := 0.0
+	while s<track.length_m:
+		for side: float in [-1.0,1.0]:
+			if not track.barrier_allowed(s,side) or track.recovery_gap(s,side) or track.tunnel_cover(s)>0.0: continue
+			if rng.randf()>0.42: continue
+			var wall_d: float = track.wall_at(s,side)
+			var lane := side*(wall_d-0.55)
+			var pos: Vector3 = track.verge_floor(s,lane)
+			if not track.on_dry_ground(pos) or track.in_pits(pos,4.0): continue
+			var h := rng.randf_range(0.22,0.44)
+			var w := rng.randf_range(0.32,0.65)
+			var yaw := rng.randf_range(0.0,TAU)
+			poses.append(Transform3D(Basis(Vector3.UP,yaw).scaled(Vector3(w,h,w)),pos+Vector3.UP*(h*0.35)))
+			var tone := rng.randf_range(0.84,1.12)
+			tints.append(Color(base_col.r*tone,base_col.g*tone,base_col.b*tone*0.92))
+		s += 9.5
+	if poses.is_empty(): return
+	var tuft := PrismMesh.new()
+	tuft.size = Vector3(1.0,1.0,0.85)
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = true
+	mat.roughness = 0.94
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	tuft.material = mat
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = tuft
+	mm.instance_count = poses.size()
+	for i in range(poses.size()):
+		mm.set_instance_transform(i,poses[i])
+		mm.set_instance_color(i,tints[i])
+	var item := MultiMeshInstance3D.new()
+	item.name = "BarrierTufts"
+	item.multimesh = mm
+	item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	item.visibility_range_end = 190.0
+	track.ultra_extras.add_child(item)

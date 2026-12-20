@@ -10,7 +10,7 @@ var mat := StandardMaterial3D.new()
 
 func _init(accent: Color) -> void:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = 441
+	rng.seed = accent.to_rgba32()
 	var colours := [accent,accent,Color("#262833"),Color("#284975"),Color("#d9dce2"),
 		Color("#b32925"),Color("#e97929"),Color("#424651")]
 	var image := Image.create(256,160,false,Image.FORMAT_RGB8)
@@ -23,6 +23,10 @@ func _init(accent: Color) -> void:
 			var y := 32+row*8
 			if col%32<2:
 				image.fill_rect(Rect2i(x,y,4,7),CONCRETE)
+				continue
+			var turnout := 0.84+0.12*sin(floorf(col/8.0)*2.4+accent.h*TAU+row*0.15)
+			if rng.randf()>turnout:
+				image.fill_rect(Rect2i(x,y+3,4,4),accent.darkened(0.32))
 				continue
 			var shirt: Color = colours[rng.randi_range(0,colours.size()-1)]
 			image.fill_rect(Rect2i(x,y+2,4,5),shirt.darkened(rng.randf_range(0,0.3)))
@@ -48,6 +52,7 @@ static func panel(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector
 # shelters the upper deck, leaving the lower terrace open to the sky.
 func build(track, label: String, start: float, end: float, lane: float, depth: float,
 		lower: float, fascia: Color, overhang := 2.0, roof_relief := 0.0, front_height := 1.9) -> void:
+	if track.venue!=null: fascia = fascia.lerp(track.venue.accent,0.20)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_material(mat)
@@ -97,6 +102,8 @@ func build(track, label: String, start: float, end: float, lane: float, depth: f
 			panel(st,last[8],row[8],d,last[4],CONCRETE)
 			# Roof rib at each structural bay.
 			panel(st,e,lip,row[7],e-UP*0.6,CONCRETE)
+			var joint := e.lerp(lip,0.36)
+			panel(st,d,joint,joint-UP*0.23,d-UP*0.28,fascia)
 			u = v
 		last = row
 	var item := MeshInstance3D.new()

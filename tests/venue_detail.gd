@@ -1,0 +1,86 @@
+extends SceneTree
+
+const Race := preload("res://src/race/race.gd")
+const Track := Race.Track
+var failures := 0
+var race: Race
+
+func _initialize() -> void:
+	run.call_deferred()
+
+func check(ok: bool, label: String) -> void:
+	if not ok:
+		failures += 1
+		push_error(race.profile.circuit+" "+label)
+
+func run() -> void:
+	var ids := Array(OS.get_cmdline_user_args())
+	var ultra := ids.has("--ultra")
+	ids.erase("--ultra")
+	if ids.is_empty(): ids = Race.COURSE_PATHS.keys()
+	race = preload("res://src/race/race.tscn").instantiate()
+	race.profile.persist = false
+	race.profile.file = "user://venue_test.cfg"
+	race.profile.circuit = ids[0]
+	race.profile.options.grid_size = 22
+	if ultra: race.profile.options.detail = Race.ULTRA
+	root.add_child(race)
+	race.set_spectate(true)
+	for id in ids:
+		if race.profile.circuit!=id: race.select_circuit(id,false)
+		race.start_session("race")
+		race.countdown = 0
+		race.grid_intro = 0
+		check(race.track.circuit_id==id and race.cars.size()==22 and race.driver_lines.size()==22,"grid")
+		print(id," grid ready ",race.cars.size())
+		while race.warmup.busy:
+			if race.world_frozen: race.menu_command("resume")
+			await process_frame
+		var first := race.cars[0].s
+		for tick in range(65):
+			if race.world_frozen: race.menu_command("resume")
+			await physics_frame
+		check(race.cars[0].s>first,"race start")
+		var track := race.track
+		var venue := track.venue
+		var roles := {}
+		for site in venue.sites:
+			roles[site.role] = roles.get(site.role,0)+1
+			var side := signf(site.lane)
+			check(absf(site.lane)>track.wall_at(site.s,side)+1.5,"wall clearance")
+			check(track.clear_of_road(site.position,track.half_width+1.0),"road clearance")
+			check(track.tunnel_cover(site.s)==0 and not track.in_pits(site.position,8.0),"tunnel or pit overlap")
+			check(not track.boundaries.at(site.s,side).protected_exit,"blocked exit")
+			check(track.on_dry_ground(site.position),"water overlap")
+		check(roles.has("post"),"marshal coverage")
+		check(roles.has("medical") and roles.has("crane") and roles.has("tow"),"recovery coverage")
+		check(roles.has("power") and roles.has("photo"),"support equipment")
+		check(track.boundaries.access_s<0 or venue.gates==2,"recovery gates")
+		check(track.scenery.drawn.size()>0 and track.garages!=null,"batched scenery and garages")
+		print(id," cars=",race.cars.size()," ",roles," shrubs=",venue.understory," gates=",venue.gates," failures=",failures)
+		if DisplayServer.get_name()!="headless":
+			paused = true
+			race.hud.hide()
+			race.guide.hide()
+			var crane: Dictionary = venue.sites[0]
+			var garage: Transform3D = track.garages.bay_frames[5]
+			var positions := [
+				[track.road(crane.s-19)+Vector3.UP*1.6,crane.position+Vector3.UP*2.2],
+				[garage*Vector3(-11,1.58,-4),garage*Vector3(1,2.3,1)]]
+			var stand := track.find_child("Grandstand*",true,false) as Node3D
+			if stand!=null:
+				positions.append([stand.global_transform*Vector3(-17,2.0,-13),stand.global_transform*Vector3(2,4,0)])
+			if venue.terrace_view!=Transform3D.IDENTITY:
+				positions.append([venue.terrace_view*Vector3(-19,0.4,-12),venue.terrace_view*Vector3(4,4,0)])
+			for shot in positions:
+				race.camera.look_at_from_position(shot[0],shot[1])
+				await RenderingServer.frame_post_draw
+				await RenderingServer.frame_post_draw
+				var img := root.get_texture().get_image()
+				img.resize(768,432)
+				print("VIEW:",Marshalls.raw_to_base64(img.save_jpg_to_buffer(0.9)))
+			paused = false
+	race.queue_free()
+	await process_frame
+	print("FAILURES ",failures)
+	quit(1 if failures else 0)

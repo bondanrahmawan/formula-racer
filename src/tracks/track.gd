@@ -169,9 +169,11 @@ var lit_start_lamps := -1
 var lamp_lit := StandardMaterial3D.new()
 var lamp_dark := StandardMaterial3D.new()
 var crowd_spots := PackedVector3Array()
-enum Pavement { NONE, ASPHALT, KERB }
+enum Pavement { NONE, ASPHALT, KERB, APRON, MARKING }
 const ROAD_SHADER := preload("res://src/tracks/road_surface.gdshader")
 const PavementProfile := preload("res://src/tracks/pavement_profile.gd")
+const VenueDetail := preload("res://src/tracks/venue_detail.gd")
+var venue: VenueDetail
 var pavement_profile: PavementProfile
 const CircuitLight := preload("res://src/tracks/circuit_light.gd")
 var illumination: CircuitLight
@@ -185,7 +187,12 @@ var ground_materials := {}
 const TREE_SHADER := preload("res://src/tracks/tree.gdshader")
 const WATER_SHADER := preload("res://src/tracks/water.gdshader")
 const HALO_SHADER := preload("res://src/tracks/halo.gdshader")
+const BOARD_SHADER := preload("res://src/tracks/sponsor_board.gdshader")
 var tree_material := ShaderMaterial.new()
+var board_material := ShaderMaterial.new()
+var flag_panel_material := StandardMaterial3D.new()
+var _last_flag_mode := -1
+var ultra_extras := Node3D.new()
 var batches := {}
 var materials := {}
 var box_materials := {}
@@ -213,6 +220,16 @@ func update_clouds() -> void:
 
 func _ready() -> void:
 	scenery = SceneryBatch.new()
+	board_material.shader = BOARD_SHADER
+	board_material.set_shader_parameter("wet",wet)
+	flag_panel_material.albedo_color = Color("#18d854")
+	flag_panel_material.emission_enabled = true
+	flag_panel_material.emission = Color("#18e05a")
+	flag_panel_material.emission_energy_multiplier = 1.6
+	flag_panel_material.roughness = 0.25
+	ultra_extras.name = "UltraExtras"
+	ultra_extras.visible = false
+	add_child(ultra_extras)
 	scenery.name = "Scenery"
 	add_child(scenery)
 	ground_meshes = Node3D.new()
@@ -249,6 +266,7 @@ func _build_layout_inputs() -> void:
 	build_elevation()
 	build_curb_reference()
 	if profile_edges!=null:
+		venue = VenueDetail.new(circuit_id)
 		pavement_profile = PavementProfile.new(self)
 		illumination = CircuitLight.new(self)
 		boundaries = Boundary.new(self)
@@ -1391,11 +1409,43 @@ func water_material(color: Color) -> ShaderMaterial:
 	water_materials.append(m)
 	return m
 
+func metal_material(color: Color, metallic := 0.55, roughness := 0.46) -> StandardMaterial3D:
+	var key := ["metal",color,metallic,roughness]
+	if not materials.has(key):
+		var m := StandardMaterial3D.new()
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		m.vertex_color_use_as_albedo = true
+		m.vertex_color_is_srgb = true
+		m.metallic = metallic
+		m.roughness = roughness
+		m.albedo_color = color.darkened(0.22) if wet else color
+		materials[key] = m
+	return materials[key]
+
+func glass_material(color: Color) -> StandardMaterial3D:
+	var key := ["glass",color]
+	if not materials.has(key):
+		var m := StandardMaterial3D.new()
+		m.cull_mode = BaseMaterial3D.CULL_BACK
+		m.vertex_color_use_as_albedo = true
+		m.vertex_color_is_srgb = true
+		m.metallic = 0.25
+		m.roughness = 0.16
+		m.albedo_color = color
+		materials[key] = m
+	return materials[key]
+
 func set_wet(value: bool) -> void:
 	wet = value
 	tree_material.set_shader_parameter("wet",wet)
-	for color: Color in materials:
-		paint(materials[color],color)
+	board_material.set_shader_parameter("wet",wet)
+	for key in materials:
+		if key is Color: paint(materials[key],key)
+		elif key is Array and key[0]=="metal":
+			var m: StandardMaterial3D = materials[key]
+			var c: Color = key[1]
+			m.albedo_color = c.darkened(0.22) if wet else c
+			m.roughness = minf(float(key[3]),0.28) if wet else float(key[3])
 	for color: Color in box_materials:
 		paint(box_materials[color],color)
 	_update_shared_box_materials()
@@ -1460,6 +1510,8 @@ func _draw_strip(s: float, end: float, start_pair: Vector2, end_pair: Vector2, h
 				m.set_shader_parameter("cloud_shadow",cloud_shadow)
 				m.set_shader_parameter("cloud_drift",cloud_drift)
 				m.set_shader_parameter("kerb",pavement==Pavement.KERB)
+				m.set_shader_parameter("apron",pavement==Pavement.APRON)
+				m.set_shader_parameter("marking",pavement==Pavement.MARKING)
 				m.set_shader_parameter("night",night)
 				pavement_materials[pavement] = m
 			surface.set_material(pavement_materials[pavement])
@@ -1539,7 +1591,7 @@ func batch_scenery() -> void:
 	if _pending_blocks:
 		gather_boxes(self)
 		_pending_blocks = false
-	if trackside_furniture:
+	if trackside_furniture or venue!=null:
 		Trackside.new(self).build()
 		if _pending_blocks:
 			gather_boxes(self)
@@ -1669,11 +1721,11 @@ func backdrop_texture() -> ImageTexture:
 		return backdrop_map
 	var image := Image.create(BACKDROP_SIZE,1,false,Image.FORMAT_RGBA8)
 	var smooth := FastNoiseLite.new()
-	smooth.seed = 7
+	smooth.seed = 7 if venue==null else venue.seed_value%65536
 	smooth.frequency = 0.035
 	smooth.fractal_octaves = 3
 	var ridges := FastNoiseLite.new()
-	ridges.seed = 11
+	ridges.seed = 11 if venue==null else venue.seed_value%32767
 	ridges.frequency = 0.05
 	ridges.fractal_type = FastNoiseLite.FRACTAL_RIDGED
 	ridges.fractal_octaves = 4
@@ -1881,18 +1933,19 @@ func build_edge(s: float, side: float) -> void:
 		var ground := cell.layers[k]
 		if ground!=Boundary.Ground.GRASS and (c>a+0.001 or d>b+0.001):
 			var paint := apron_paint(s,ground)
-			_draw_strip(s,s+STEP,Vector2(a,c)*side,Vector2(b,d)*side,0.009,paint,Pavement.NONE,Vector4.ZERO,false,true)
+			var kind := Pavement.NONE if paint==GRAVEL else Pavement.APRON
+			_draw_strip(s,s+STEP,Vector2(a,c)*side,Vector2(b,d)*side,0.009,paint,kind,Vector4.ZERO,false,true)
 		a = c
 		b = d
 	if cell.protected_exit:
 		var near := cell.wall if not cell.access else edge
 		var far := wall_at(s+STEP,side) if not cell.access else end_edge
-		_draw_strip(s,s+STEP,side*Vector2(near,cell.wall+3.8),side*Vector2(far,wall_at(s+STEP,side)+3.8),0.018,Color("#616267"),Pavement.NONE,Vector4.ZERO,false,true)
+		_draw_strip(s,s+STEP,side*Vector2(near,cell.wall+3.8),side*Vector2(far,wall_at(s+STEP,side)+3.8),0.018,Color("#616267"),Pavement.APRON,Vector4.ZERO,false,true)
 	if cell.escape and posmod(int(s/STEP),3)!=0:
 		var lane := edge+cell.width+1.0+2.3*cell.route
 		var end_lane := end_edge+cell.next_width+1.0+2.3*boundaries.at(s+STEP,side).route
 		if lane+0.2<cell.wall and end_lane+0.2<wall_at(s+STEP,side):
-			_draw_strip(s,s+STEP,side*Vector2(lane,lane+0.13),side*Vector2(end_lane,end_lane+0.13),0.022,Color("#eee9da"),Pavement.NONE,Vector4.ZERO,false,true)
+			_draw_strip(s,s+STEP,side*Vector2(lane,lane+0.13),side*Vector2(end_lane,end_lane+0.13),0.022,Color("#eee9da"),Pavement.MARKING,Vector4.ZERO,false,true)
 
 func kerb_paint(_stripe: int, paint: Color) -> Color:
 	return paint
@@ -1932,7 +1985,7 @@ func build_road() -> void:
 				_draw_strip(s,s+STEP,Vector2(0,mid),Vector2(0,mid),0.012,asphalt,Pavement.ASPHALT)
 				_draw_strip(s,s+STEP,Vector2(mid,a.x if side<0 else a.y),Vector2(mid,b.x if side<0 else b.y),0.012,asphalt,Pavement.ASPHALT)
 		for side in [-1.0, 1.0]:
-			ribbon(s,s+STEP,side*(half_width-0.18),side*half_width,0.022,stripe)
+			ribbon(s,s+STEP,side*(half_width-0.18),side*half_width,0.022,stripe,Pavement.MARKING)
 			if boundaries!=null:
 				build_edge(s,side)
 				if boundaries.at(s,side).apron: runoff_sides[i] = side
@@ -1950,9 +2003,9 @@ func build_road() -> void:
 	for i in range(-16,6):
 		var s := grid_station(i)
 		var lane := -2.4 if i%2==0 else 2.4
-		ribbon(s+1.9,s+2.05,lane-1.2,lane+1.2,0.028,chalk)
+		ribbon(s+1.9,s+2.05,lane-1.2,lane+1.2,0.028,chalk,Pavement.MARKING)
 		for side in [-1.0,1.0]:
-			ribbon(s+0.9,s+2.0,lane+side*1.2,lane+side*1.2+0.1,0.028,chalk)
+			ribbon(s+0.9,s+2.0,lane+side*1.2,lane+side*1.2+0.1,0.028,chalk,Pavement.MARKING)
 	build_pit_surface(chalk)
 	for k in range(24):
 		for row in range(2):
@@ -1961,7 +2014,7 @@ func build_road() -> void:
 			var color := chalk if (k+row)%2==0 else Color("#20232b")
 			var a := Vector2((k-12)*edge_at(s,x)/12.0,(k-11)*edge_at(s,x)/12.0)
 			var b := Vector2((k-12)*edge_at(s+0.7,x)/12.0,(k-11)*edge_at(s+0.7,x)/12.0)
-			_draw_strip(s,s+0.7,a,b,0.03,color,Pavement.NONE)
+			_draw_strip(s,s+0.7,a,b,0.03,color,Pavement.MARKING)
 	for surface: SurfaceTool in batches.values():
 		var strip := MeshInstance3D.new()
 		surface.index()
@@ -2180,7 +2233,7 @@ func build_pit_garages(accent: Color) -> void:
 		var side := across(s)*pit_side
 		var frame := Transform3D(Basis(side,Vector3.UP,side.cross(Vector3.UP)),road(s,(PIT_EDGE+0.65)*pit_side))
 		if illumination!=null: illumination.block(Transform3D(frame.basis,frame.origin+side*6),12,width,7.0)
-		garages.bay(frame,width,i,accent)
+		garages.bay(frame,width,i,accent,venue)
 		garages.stand(Transform3D(frame.basis,road(s,PIT_WALL*pit_side)),i,accent)
 	garages.finish()
 
@@ -2418,7 +2471,9 @@ func build_barriers() -> void:
 				for k in range(colours.size()):
 					var st := SurfaceTool.new()
 					st.begin(Mesh.PRIMITIVE_TRIANGLES)
-					st.set_material(material(colours[k]))
+					if k==3: st.set_material(metal_material(colours[k],0.58,0.44))
+					elif k==4: st.set_material(metal_material(colours[k],0.45,0.52))
+					else: st.set_material(material(colours[k]))
 					sb.append(st)
 				sector_belts[sector] = sb
 			var belts: Array = sector_belts[sector]
@@ -2439,7 +2494,14 @@ func build_barriers() -> void:
 				wall_face(face,a+rise,b+rise,a+rise+depth,b+rise+depth,Vector3.UP)
 				wall_face(belts[2],a+depth,b+depth,a+rise+depth,b+rise+depth,-toward,true)
 			elif tyres_at((s+end)*0.5):
-				wall_face(belts[0 if i%4<2 else 1],a,b,a+rise,b+rise,toward,true)
+				# Tyre stacks with vertical seam gaps and a proud dark rubber conveyor belt along the impact face.
+				var join := b.lerp(a,0.04)
+				var face: SurfaceTool = belts[0 if i%4<2 else 1]
+				wall_face(face,a,join,a+rise,join+rise,toward,true)
+				wall_face(belts[2],join,b,join+rise,b+rise,toward,true)
+				var belt_lo := Vector3.UP*0.52+toward*0.035
+				var belt_hi := Vector3.UP*1.04+toward*0.035
+				wall_face(belts[2],a+belt_lo,b+belt_lo,a+belt_hi,b+belt_hi,toward)
 				wall_face(belts[2],a+rise,b+rise,a+rise+depth,b+rise+depth,Vector3.UP)
 				wall_face(belts[2],a+depth,b+depth,a+rise+depth,b+rise+depth,-toward,true)
 			else:
@@ -2586,7 +2648,7 @@ func grandstand(s: float,lane: float,length_m: float,rows: int,accent: Color,cov
 	stand.name = "Grandstand"
 	stand.transform = Transform3D(Basis(outward,Vector3.UP,along),front)
 	add_child(stand,true)
-	stand.populate(length_m,rows,accent,covered,roundi(s*10.0+lane*31.0),scenery)
+	stand.populate(length_m,rows,accent,covered,roundi(s*10.0+lane*31.0),scenery,venue)
 	var min_x := INF
 	var max_x := -INF
 	var min_z := INF
@@ -2653,33 +2715,77 @@ func tree_excluded(s: float,side: float) -> bool:
 func build_start_bridge(caption: String) -> void:
 	var s := 63.0
 	if pavement_profile!=null: pavement_profile.spans.append(Vector2(s,3.0))
-	var ink := Color("#224843")
+	var ink := Color("#1f3b3a")
+	var steel := metal_material(Color("#5d6770"),0.58,0.44)
+	var trim := Color("#e6af51")
 	for side in [-1.0,1.0]:
-		block(Vector3(0.65,6.0,0.8),road(s,side*9.9)+Vector3.UP*3.0,ink)
-		block(Vector3(1.05,0.9,1.2),road(s,side*9.9)+Vector3.UP*0.45,Color("#c7c5ab"))
-	block(Vector3(20.5,1.3,1.0),road(s)+Vector3.UP*6.0,ink)
-	block(Vector3(20.5,0.12,1.04),road(s)+Vector3.UP*5.35,Color("#e6af51"))
+		# Concrete crash plinths at tower feet.
+		block(Vector3(1.15,0.95,1.45),road(s,side*9.9)+Vector3.UP*0.475,Color("#c4c2ac"))
+		# Twin open-truss vertical steel chords + cross braces per side.
+		for dz: float in [-0.42,0.42]:
+			var leg := block(Vector3(0.24,6.2,0.24),road(s,side*9.9)+Vector3(0,3.1,dz),Color("#5d6770"))
+			leg.material_override = steel
+		for y: float in [1.8,3.4,5.0]:
+			var tie := block(Vector3(0.20,0.14,0.86),road(s,side*9.9)+Vector3(0,y,0),Color("#5d6770"))
+			tie.material_override = steel
+	# Open-truss overhead chords and diagonal webbing above the fascia.
+	var top_chord := block(Vector3(20.6,0.22,1.05),road(s)+Vector3.UP*6.72,Color("#5d6770"))
+	top_chord.material_override = steel
+	var bot_chord := block(Vector3(20.6,0.20,1.05),road(s)+Vector3.UP*5.32,Color("#5d6770"))
+	bot_chord.material_override = steel
+	for k in range(-4,5):
+		var strut := block(Vector3(0.14,1.35,0.14),road(s,k*2.1)+Vector3(0,6.02,-0.45),Color("#5d6770"))
+		strut.material_override = steel
+	# Main circuit sponsor fascia beam + gold lower trim.
+	block(Vector3(20.2,1.18,0.86),road(s)+Vector3.UP*6.02,ink)
+	block(Vector3(20.4,0.12,0.96),road(s)+Vector3.UP*5.42,trim)
 	var title := Label3D.new()
 	title.text = caption
 	title.font_size = 60
 	title.pixel_size = 0.0105
 	title.outline_size = 0
 	title.modulate = Color("#fff4d3")
-	title.position = road(s)+Vector3(0,6.05,0.52)
+	title.position = road(s)+Vector3(0,6.05,0.48)
 	add_child(title)
-	# Five start lights hang under the beam, facing the grid.
-	lamp_dark.albedo_color = Color("#3a1d1b")
+	# Suspended FIA 5-pod start-light bar hanging under the gantry, facing the grid.
+	var bar := block(Vector3(6.6,0.18,0.22),road(s)+Vector3.UP*5.18-direction(s)*0.55,Color("#24292e"))
+	bar.material_override = steel
+	lamp_dark.albedo_color = Color("#2e1817")
 	lamp_lit.albedo_color = Color("#ff3b2f")
 	lamp_lit.emission_enabled = true
 	lamp_lit.emission = Color("#ff2a1c")
-	lamp_lit.emission_energy_multiplier = 2.2
+	lamp_lit.emission_energy_multiplier = 2.6
 	var ahead := direction(s)
 	for k in range(5):
-		var lamp := block(Vector3(0.78,0.78,0.30),road(s,(k-2)*1.25)+Vector3.UP*4.75-ahead*0.55,Color.BLACK)
+		var pod_pos := road(s,(k-2)*1.25)+Vector3.UP*4.68-ahead*0.55
+		var hood := block(Vector3(0.92,0.94,0.34),pod_pos+ahead*0.04,Color("#191d21"))
+		hood.rotation.y = atan2(-ahead.x,-ahead.z)
+		hood.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var lamp := block(Vector3(0.74,0.74,0.26),pod_pos,Color.BLACK)
 		lamp.rotation.y = atan2(-ahead.x,-ahead.z)
 		lamp.material_override = lamp_dark
 		lamp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		start_lamps.append(lamp)
+
+func set_ultra_scenery(on: bool) -> void:
+	ultra_extras.visible = on
+
+# Updates all FIA LED marshal light panels on the circuit in one material write.
+# mode: 0 green, 1 local yellow hazard, 2 safety car, 3 virtual safety car.
+func update_flag_panels(mode: int, clock: float) -> void:
+	if mode==0:
+		if _last_flag_mode!=0:
+			_last_flag_mode = 0
+			flag_panel_material.albedo_color = Color("#18c852")
+			flag_panel_material.emission = Color("#18e05a")
+			flag_panel_material.emission_energy_multiplier = 1.4 if night else 0.9
+		return
+	_last_flag_mode = mode
+	var blink := fmod(clock*3.2,1.0)<0.55
+	var col := Color("#ffd018") if mode==1 else (Color("#ff9a14") if mode==2 else (Color("#ffe64d") if blink else Color("#f4f6f8")))
+	flag_panel_material.albedo_color = col
+	flag_panel_material.emission = col
+	flag_panel_material.emission_energy_multiplier = (3.2 if night else 2.2) if blink else 0.35
 
 # Floodlight masts appear only at night. They are built the first time night is asked for, and
 # hidden by day, so a day session costs nothing. The race lights the scene; the masts show where

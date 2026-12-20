@@ -85,6 +85,7 @@ void fragment() {
 		float macro = mottling(ground_metres * 0.012 + vec2(3.7, 1.9));
 		tint = mix(vec3(0.87, 0.91, 0.92), vec3(1.07, 1.03, 0.96), cover);
 		tint *= mix(vec3(0.93, 0.95, 0.96), vec3(1.08, 1.02, 0.92), smoothstep(0.25, 0.78, macro));
+		if (!dune_sand) tint *= turf_color(ground_metres, ground_color.rgb, macro, cover - 0.5) / max(ground_color.rgb, vec3(0.01));
 		if (dune_sand) {
 			vec2 drift = vec2(ground_metres.x + ground_metres.y * 0.55, ground_metres.y);
 			float sand = mottling(drift * vec2(0.045, 0.018)) + 0.15 * mottling(cover_uv * 1.7);
@@ -98,11 +99,11 @@ void fragment() {
 			grain = 0.0;
 		}
 		if (mown) {
-			float band = UV.x / 9.0;
+			float band = UV.x / 6.8;
 			float soft = fwidth(band);
 			if (soft < 0.6) {
 				float stripe = smoothstep(0.5 - soft, 0.5 + soft, abs(fract(band) - 0.5) * 2.0);
-				tint *= mix(1.0, 1.045, stripe * (1.0 - smoothstep(0.2, 0.6, soft)));
+				tint *= mix(1.0, 1.067, smoothstep(0.20, 0.52, macro) * stripe * (1.0 - smoothstep(0.2, 0.6, soft)));
 			}
 		}
 		// Slopes take a darker, browner green than level ground.

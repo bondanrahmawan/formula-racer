@@ -13,6 +13,8 @@ uniform sampler2D paving : filter_nearest, repeat_enable;
 uniform float road_length = 0.0;
 uniform float venue_seed = 0.0;
 uniform bool kerb;
+uniform bool apron = false;
+uniform bool marking = false;
 uniform vec3 nearby_heads[4];
 uniform int lit_heads = 0;
 uniform sampler2D fixture_map : filter_linear, repeat_enable;
@@ -76,7 +78,7 @@ void fragment() {
 	}
 	float grain = 1.0;
 	float soil = 0.0;
-	float rubber;
+	float rubber = 0.0;
 	if (kerb) {
 		// Tyre rubber builds up only where the line runs over the kerb, mostly at the apex and
 		// exit, as streaks drawn out along the track. The paint elsewhere stays clean.
@@ -86,6 +88,13 @@ void fragment() {
 		float streak = mix(noise2(streak_uv), 0.5, smoothstep(0.3, 1.0, streak_fw));
 		float scuff = smoothstep(0.32, 0.75, streak * 0.8 + variation * 0.2);
 		rubber = contact * (0.06 + 0.39 * scuff);
+	} else if (apron) {
+		grain = 0.72;
+		rubber = 0.0;
+	} else if (marking) {
+		grain = 0.45;
+		float band = 1.0 - smoothstep(0.55, 1.55, distance_to_line);
+		rubber = (0.02 + 0.12 * UV2.y) * band * (0.7 + 0.4 * detail);
 	} else {
 		// A faint rubbered line all round the lap, darker with wheel paths where cars brake.
 		if (road_length > 0.0) {
@@ -135,7 +144,7 @@ void fragment() {
 	// The line dries first: within about 1.5 m of it the road shows the line's water.
 	float water = mix(line_wetness, wetness, smoothstep(1.5, 4.0, distance_to_line));
 	float fragments = 0.0;
-	if (lap_metres > 0.0 && !kerb) {
+	if (lap_metres > 0.0 && !kerb && !apron) {
 		vec2 grid = vec2(textureSize(evolution, 0));
 		vec2 coord = vec2(0.5 + UV.x / grid.x, UV.y / lap_metres + 0.5 / grid.y);
 		vec4 state = texture(evolution, coord);
@@ -143,12 +152,12 @@ void fragment() {
 		vec2 film = texture(residue, coord).rg;
 		float retained = film.g * 0.32 * (1.0 - water) * smoothstep(0.0, 0.35, wetness);
 		water = clamp(water + pool + retained - state.b, 0.0, 1.0);
-		soil = film.r * (0.42 + 0.58 * detail);
+		soil = film.r * (0.42 + 0.58 * detail) * (marking ? 0.55 : 1.0);
 		paint = mix(paint, vec3(0.39, 0.28, 0.17), soil);
-		rubber = min(0.72, rubber + state.r * (0.19 + 0.12 * detail));
+		rubber = min(0.72, rubber + state.r * (0.19 + 0.12 * detail) * (marking ? 0.65 : 1.0));
 		// Break up the edges of loose rubber and fade tiny specks in the distance.
 		float chips = smoothstep(0.55, 0.78, detail);
-		fragments = state.g * (0.14 + 0.62 * chips);
+		fragments = state.g * (0.14 + 0.62 * chips) * (marking ? 0.4 : 1.0);
 	}
 	float sheen = smoothstep(0.04, 1.0, water) * (0.85 + 0.3 * variation);
 	sheen = clamp(sheen, 0.0, 1.0);
@@ -183,10 +192,10 @@ void fragment() {
 	vec3 spill = board * fixture.g;
 	float shade = cloud_shadow > 0.001 ? (1.0 - cloud_shadow * cloud_cover_at(road_metres)) : 1.0;
 	float night_lift = night ? (0.77 + 0.67 * flood_pool) : 1.0;
-	// Water darkens the asphalt; painted kerbs darken less so they stay readable in the rain.
-	float soak = mix(1.0, kerb ? 0.88 : 0.76, sheen);
+	// Water darkens the asphalt; painted kerbs and lines darken less so they stay readable in the rain.
+	float soak = mix(1.0, (kerb || marking) ? 0.90 : 0.76, sheen);
 	ALBEDO = local_light(road_metres) * paint * (0.94 + 0.12 * variation + agg * 0.11) * (1.0 - rubber) * (1.0 - fragments) * soak * shade * night_lift;
-	ROUGHNESS = clamp(mix(0.88 + (grain - 1.0) * 0.14 - rubber * 0.28 - agg * 0.08, mix(0.13, 0.33, variation), sheen) + 0.16 * fragments, 0.08, 0.98);
+	ROUGHNESS = clamp(mix((marking ? 0.76 : 0.88) + (grain - 1.0) * 0.14 - rubber * 0.28 - agg * 0.08, mix(0.13, 0.33, variation), sheen) + 0.16 * fragments, 0.08, 0.98);
 	SPECULAR = mix(0.33, 0.78, sheen);
 	if (night) {
 		// Stretch reflected highlights toward the viewer on wet asphalt.
