@@ -98,6 +98,7 @@ func run() -> void:
 	race.pit_timer[0] = 1.7
 	race.events.service(race,0.35,0)
 	if rendered: await RenderingServer.frame_post_draw
+	check(not race.events.guns[0][0].playing,"muted pit service does not start wheel gun playback")
 	check(car.service_lift>0.1 and not car.spin_nodes[0].visible,"jack and remove wheel")
 	race.pit_timer[0] = 0.45
 	race.events.service(race,0.35,0)
@@ -127,9 +128,24 @@ func run() -> void:
 	check(paused and race.menu.visible,"cooldown can pause")
 	race.menu_command("resume")
 	check(not paused and not race.menu.visible,"cooldown resumes")
+	race.pit_phase[0] = Race.PIT_THROUGH
+	car.s = race.return_entry-race.track.length_m+race.track.pit_taper
+	race.return_input(0.016)
+	check(race.pit_phase[0]==Race.PIT_THROUGH,"cooldown keeps control during a drive through")
+	car.s = race.return_entry-race.track.length_m+race.track.pit_length()
+	race.return_input(0.016)
+	check(race.pit_phase[0]==0,"cooldown gives control back at pit exit")
 	car.s = race.return_entry-80
 	race.return_input(0.016)
-	check(race.pit_phase[0]==1,"return engages pit assist")
+	check(race.pit_phase[0]==0,"cooldown approach stays manual")
+	car.s = race.return_entry+race.track.pit_taper*0.7
+	car.linear_velocity = race.track.direction(car.s)*20.0
+	car.lane = 0.0
+	race.return_input(0.016)
+	check(race.pit_phase[0]==0,"cooldown stays manual on the straight")
+	car.lane = race.track.pit_lane_at(race.track.pit_taper*0.7)
+	race.return_input(0.016)
+	check(race.pit_phase[0]==1,"physical entry engages cooldown pit assist")
 	car.s = race.return_entry+race.box_of(0)
 	car.speed = 0
 	race.return_input(0.016)

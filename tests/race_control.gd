@@ -96,7 +96,8 @@ func circuit() -> void:
 	race.profile.options.engine = 0.0
 	race.profile.options.effects = 0.0
 	race.profile.options.music = 0.0
-	race.profile.options.laps = 3
+	race.profile.options.grid_size = 22
+	race.profile.options.laps = 5
 	race.apply_options()
 	race.set_weather(false)
 	race.start_rng.seed = 1
@@ -111,6 +112,7 @@ func circuit() -> void:
 	var control := race.control
 	race.start_session("race")
 	while race.countdown>0: await physics_frame
+	check(race.cars.size()==22,"22 cars on the grid")
 	await wait(2.0)
 	var player := race.cars[0]
 	# A mechanical retirement shows yellow flags but needs no safety car.
@@ -154,6 +156,25 @@ func circuit() -> void:
 	control.previous_s[1] = saved[1]
 	control.state = RaceControl.SAFETY_CAR
 	control.safety_car.visible = true
+	control.sc_s = FAR+lap_len+50.0
+	control.previous_s[1] = FAR
+	race.cars[1].s = FAR+0.5
+	pass_once(race,20.0)
+	check(control.return_due.has(Vector2i(0,1)),"illegal pass opens a return window")
+	var pass_speed := race.cars[0].speed
+	race.cars[0].speed = 20.0
+	race.cars[1].s = FAR+3.0
+	control.judge_passes()
+	race.cars[0].speed = pass_speed
+	check(control.return_due.is_empty(),"returning the position cancels the penalty")
+	race.cars[1].s = saved[1]
+	control.previous_s[1] = saved[1]
+	pass_once(race,20.0)
+	control.return_due[Vector2i(0,1)].deadline = race.elapsed
+	control.judge_passes()
+	check(race.clocks[0].penalty==p_before_lap+2.0*Race.PENALTY_SECONDS,"keeping an illegal gain costs a penalty")
+	race.cars[1].s = saved[1]
+	control.previous_s[1] = saved[1]
 	control.sc_s = FAR+lap_len
 	control.passed_sc.clear()
 	# Both advance one metre, with the lapped car already half a metre ahead.
@@ -169,6 +190,7 @@ func circuit() -> void:
 	race.cars[0].s = saved[0]
 	race.cars[1].s = saved[1]
 	control.reset()
+	check_rules(race)
 	# Debris on a straight far ahead of the field, in the paths of the player's front wheels.
 	var s := straight_after(track,track.LINE+1500.0)
 	put(race,s,0.0)
@@ -208,6 +230,13 @@ func circuit() -> void:
 	check(control.state==RaceControl.VSC and control.ending and race.message.contains("VSC ENDING"),"the VSC ends once the hazard is cleared")
 	await wait(RaceControl.VSC_ENDING+0.3)
 	check(control.state==RaceControl.GREEN and race.message.contains("GREEN"),"racing resumes after the VSC")
+	# Restart from the grid so the safety car can join at this pit exit.
+	race.start_session("race")
+	race.grid_intro = 0
+	while race.countdown>0: await physics_frame
+	await wait(2.0)
+	player = race.cars[0]
+	check(race.cars.size()==22,"22 cars before accident")
 	# The safety car, with the player out of the way so a rival leads.
 	player.visible = false
 	player.freeze = true
@@ -281,17 +310,25 @@ func circuit() -> void:
 	player.collision_mask = 0
 	for hazard in control.hazards: hazard.until = race.elapsed
 	await wait(0.1)
-	check(control.ending and race.message.contains("SAFETY CAR IN THIS LAP"),"the safety car comes in once the track is clear")
+	check(not control.ending,"clearing hazards alone does not release a split field")
+	control.ending = true
 	var entry := control.sc_s
 	while track.pit_approach(entry)<-110.0 or track.pit_approach(entry)>-100.0: entry += 2.0
 	control.sc_s = entry
 	for k in range(600):
-		if control.sc_gone: break
+		if control.sc_gone and not control.returning: break
 		await physics_frame
+	check(not control.beacon.visible,"amber lights go out during withdrawal")
 	check(control.sc_gone and not control.safety_car.visible and control.state==RaceControl.SAFETY_CAR,"the safety car leaves at the pit entry and no one passes until the line")
-	control.green_lap -= 1
-	await wait(0.1)
-	check(control.state==RaceControl.GREEN and race.message.contains("GREEN"),"racing resumes at the line")
+	# Isolate the line detector. safety_train.gd drives the complete restart.
+	var first := control.leader()
+	var station := race.cars[first].s
+	control.previous_s[first] = control.next_line(station)-0.5
+	race.cars[first].s = control.previous_s[first]+1.0
+	control.update_flags(DT)
+	race.cars[first].s = station
+	check(control.state==RaceControl.GREEN and not control.restart_lines.has(first),"racing resumes at the line")
+	control.reset()
 	# Stuck in the gravel: the player stops in a gravel trap and retires, under the VSC.
 	player.visible = true
 	player.freeze = false
@@ -314,6 +351,65 @@ func circuit() -> void:
 	check(race.clocks[0].retired=="beached" and race.clocks[0].recoveries==recoveries,"a car stopped in a gravel trap is stuck there and retires")
 	check(control.state==RaceControl.VSC,"a car stuck in the gravel brings out the virtual safety car")
 	check(race.message.contains("stuck in the gravel"),"the driver is told why the race ended")
+
+# Scripted snapshots keep the full grid and isolate decisions from the physics tick.
+func check_rules(race: Race) -> void:
+	var c := race.control
+	var first := c.leader()
+	var lead := race.cars[first]
+	var saved_lap := race.clocks[first].lap
+	var saved_s := race.cars[0].s
+	var saved_speed := race.cars[0].speed
+	var saved_pit := race.pit_phase[first]
+	var saved_penalty := race.clocks[0].penalty
+	c.deploy(RaceControl.SAFETY_CAR)
+	c.add_hazard(lead.s,0,20,"car")
+	c.add_hazard(lead.s+50,1,30,"car")
+	race.clocks[first].lap = race.race_laps
+	c.update_flags(DT)
+	check(not c.ending and c.hazards.size()==2,"last lap with two active hazards stays neutral")
+	c.vsc_delta = -0.95
+	race.cars[0].speed = 240
+	c.update_train(first,0.5)
+	check(c.vsc_penalised and race.clocks[0].penalty>saved_penalty,"catch-up speed delta applies to the driver")
+	race.cars[0].speed = saved_speed
+	race.clocks[0].penalty = saved_penalty
+	race.clocks[first].lap = saved_lap
+	c.reset()
+	# An engine failure on the line is more dangerous than a car off the road.
+	var stopped := race.cars[2]
+	var old_lane := stopped.lane
+	var old_speed := stopped.speed
+	stopped.speed = 0
+	stopped.lane = race.track.line_at(stopped.s)
+	c.add_hazard(stopped.s,stopped.lane,20,"car",2)
+	c.assess_stopped()
+	check(c.state==RaceControl.SAFETY_CAR,"a stopped car blocking the racing line escalates to a safety car")
+	stopped.speed = old_speed
+	stopped.lane = old_lane
+	c.reset()
+	c.deploy(RaceControl.SAFETY_CAR)
+	c.exiting = false
+	c.sc_s = lead.s+20
+	race.cars[0].s = lead.s-race.track.length_m-20
+	c.update_train(first,DT)
+	check(c.released.has(0) and not c.restricted(0,race.cars[0].s),"a lapped driver receives permission on a clear track")
+	race.cars[0].s = c.sc_s-race.track.length_m+14
+	c.update_train(first,DT)
+	check(c.released.is_empty() and c.restricted(0,race.cars[0].s),"permission ends once past the safety car")
+	race.cars[0].s = saved_s
+	c.sc_gone = true
+	race.pit_phase[first] = 1
+	c.previous_s.resize(race.cars.size())
+	for i in range(race.cars.size()): c.previous_s[i] = race.cars[i].s
+	var original := lead.s
+	c.previous_s[first] = Track.LINE+race.track.length_m-0.5
+	lead.s = c.previous_s[first]+1.0
+	c.update_flags(DT)
+	check(c.state==RaceControl.SAFETY_CAR,"leader crossing in pit lane cannot release the field")
+	lead.s = original
+	race.pit_phase[first] = saved_pit
+	c.reset()
 
 # Whether the car is in contact with the body this physics tick.
 func touches(car: Car, body: Object) -> bool:

@@ -13,6 +13,7 @@ const RUN_OUT := 150.0
 const RACE_LAPS := 8
 var race: Race
 var circuits: Array = Profile.CIRCUITS.keys()
+var entry_only := "--entry-only" in OS.get_cmdline_user_args()
 var index := -1
 var failures := 0
 var phase := ""
@@ -24,6 +25,7 @@ var lane_in_pit := 0.0
 var lane_outside := 0.0
 var fastest_in_lane := 0.0
 var contacts := 0
+var strikes := 0
 var stop_laps := []
 var wear_report := []
 const Tyres := Race.Tyres
@@ -32,6 +34,7 @@ func _initialize() -> void:
 	call_deferred("begin")
 
 func begin() -> void:
+	if not entry_only and not OS.get_cmdline_user_args().is_empty(): circuits = OS.get_cmdline_user_args()
 	race = preload("res://src/race/race.tscn").instantiate()
 	root.add_child(race)
 	# This suite checks that whole races run without recoveries, so the rivals' deliberate
@@ -39,6 +42,7 @@ func begin() -> void:
 	race.rival_mistakes = false
 	race.profile.persist = false
 	race.profile.options = Profile.DEFAULTS.duplicate()
+	race.profile.options.grid_size = 22
 	race.profile.keys = Profile.KEYS.duplicate()
 	race.profile.pads = Profile.PADS.duplicate()
 	race.profile.options.engine = 0.0
@@ -75,13 +79,57 @@ func press_menu(prefix: String) -> void:
 func next_circuit() -> void:
 	index += 1
 	if index>=circuits.size():
+		if not OS.get_cmdline_user_args().is_empty():
+			print("Pit passes finished with %d failures" % failures)
+			quit(1 if failures else 0)
+			return
 		start_long_race()
 		return
 	var id: String = circuits[index]
 	race.select_circuit(id,false)
 	print("== ",id)
+	check_entry(id)
+	if entry_only:
+		await process_frame
+		next_circuit()
+		return
 	check_layout(id)
 	begin_pass("plain")
+
+func check_entry(id: String) -> void:
+	race.start_session("race")
+	check(race.cars.size()==22,id+" entry checks use 22 cars")
+	var car := race.cars[0]
+	var track := race.track
+	var start := Track.LINE+track.pit_from
+	var side := track.pit_side
+	race.pit_called[0] = true
+	for d in [-150.0,-0.1,0.0,track.pit_taper*0.4,track.pit_taper+1.0]:
+		car.s = start+d
+		car.linear_velocity = track.direction(car.s)*30.0
+		car.lane = track.half_width*side
+		race.update_pit(0,0.016)
+	check(race.pit_phase[0]==0 and race.pit_called[0] and race.clocks[0].pit_entry_laps.is_empty(),id+" missed entry keeps the booking")
+	var at := track.pit_taper*0.8
+	car.s = start+track.length_m+at
+	car.linear_velocity = track.direction(car.s)*20.0
+	for out in [-Track.PIT_FAST,track.pit_divider(at)-0.1,track.paved_pit_side(car.s)+0.1]:
+		car.lane = out*side
+		race.update_pit(0,0.016)
+	check(race.pit_phase[0]==0,id+" the opposite side, divider exterior and runoff stay manual")
+	car.lane = track.pit_lane_at(at)
+	car.linear_velocity = -track.direction(car.s)*10.0
+	race.update_pit(0,0.016)
+	check(race.pit_phase[0]==0,id+" reverse travel stays manual")
+	car.linear_velocity *= -1.0
+	race.update_pit(0,0.016)
+	check(race.pit_phase[0]==1 and not race.pit_called[0],id+" next lap entry accepts the booking")
+	race.pit_phase[0] = 0
+	race.update_pit(0,0.016)
+	check(race.pit_phase[0]==Race.PIT_THROUGH,id+" unbooked entry skips service")
+	car.s = start+track.length_m+track.pit_length()
+	race.update_pit(0,0.016)
+	check(race.pit_phase[0]==0 and race.clocks[0].stops==0,id+" drive through releases control")
 
 # The pit lane follows the road through bends no tighter than it can, keeps its boxes on the
 # level part, and no scenery stands in it apart from the pit wall.
@@ -113,6 +161,8 @@ func check_layout(id: String) -> void:
 			var d := track.pit_progress(s)
 			if d<0.0 or d>span: continue
 			var centre := track.road(s)
+			# Roofs can overhang the lane without obstructing a car.
+			if world.y>centre.y+2.0: continue
 			var lane := (world-centre).dot(track.road(s,1)-centre)*track.pit_side
 			if lane>Track.PIT_WALL+0.4 and lane<Track.PIT_EDGE:
 				blocked.append("%s at %d m, %.1f m out" % [size,roundi(d),lane])
@@ -155,11 +205,29 @@ func axes(command: Vector3) -> void:
 		Input.parse_input_event(event)
 	Input.flush_buffered_events()
 
+# Approach on the racing line, brake for 120 km/h and steer through the opening.
+# Send these inputs through the controller bindings while the player has control.
+func entry_controls(car: Race.Car, d: float) -> Vector3:
+	var track := race.track
+	var look := clampf(car.speed*0.35,9.0,18.0)
+	var ahead := d+look
+	var lane := lerpf(track.line_at(car.s+look),track.pit_join*track.pit_side,smoothstep(-95.0,0.0,ahead))
+	if ahead>0.0:
+		lane = lerpf(track.pit_join,Track.PIT_FAST,smoothstep(0.0,minf(65.0,track.pit_taper),ahead))*track.pit_side
+	var target := car.to_local(track.road(car.s+look,lane))
+	var speed := minf(track.target_speed(car.s+look)*0.85,sqrt(33.33**2+22.0*maxf(0.0,-d-30.0)))
+	var pedal := (speed-car.speed)*0.4
+	return Vector3(car.aim_turn(atan2(-target.x,target.z)),clampf(pedal,0,1),clampf(-pedal,0,1))
+
 func step() -> void:
 	if phase=="" or race.track==null: return
 	ticks += 1
 	var player := race.cars[0]
-	axes(race.rival_input(player))
+	var approach := race.track.pit_approach(player.s)
+	if race.pit_called[0] and approach>Race.PIT_ENTRY_TRIGGER and approach<race.track.pit_taper:
+		axes(entry_controls(player,approach))
+	else:
+		axes(race.rival_input(player))
 	if phase=="race":
 		race_step()
 		return
@@ -173,6 +241,7 @@ func step() -> void:
 		player.launch_at(track.target_speed(from)*0.9)
 		race.clocks[0].last_legal = from
 		contacts = 0
+		strikes = 0
 		if phase=="stop":
 			player.wear.fill(0.6)
 			race.call_pit()
@@ -188,6 +257,9 @@ func step() -> void:
 		started = race.elapsed
 		return
 	var d := track.pit_approach(player.s)
+	if race.clocks[0].strikes>strikes:
+		strikes = race.clocks[0].strikes
+		print(phase," strike at ",d," m, lane ",player.lane," m, speed ",player.speed*3.6," km/h")
 	if race.pit_phase[0]==2 and is_nan(box_error): box_error = d-race.box_of(0)
 	if race.pit_phase[0]>0: lane_in_pit = maxf(lane_in_pit,player.lane*track.pit_side)
 	elif d<-1.0 or d>track.pit_length(): lane_outside = maxf(lane_outside,absf(player.lane))
@@ -228,6 +300,7 @@ func start_long_race() -> void:
 	ticks = 0
 	wear_report = []
 	race.start_session("race")
+	check(race.cars.size()==22,"22 cars in the long race")
 	stop_laps = []
 	for i in range(race.cars.size()): stop_laps.append([])
 

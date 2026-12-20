@@ -80,14 +80,18 @@ const SPHERE_SHADER := preload("res://src/tracks/sphere_display.gdshader")
 const FACADES := [Color("#e3d7c1"),Color("#cdbb98"),Color("#ece8df"),Color("#b4b0a8"),Color("#a98450"),
 	Color("#5d7d98"),Color("#4a7f66"),Color("#d39a84"),Color("#3f4a55")]
 # The Sphere, the Eiffel Tower of the Paris resort at half the real one's size, the Paris
-# resort's balloon sign, Bellagio Fountains lake and the High Roller wheel, in plan metres.
+# resort's balloon sign and the High Roller wheel, in plan metres.
 const SPHERE_AT := Vector2(-894.8,-942.8)
 const SPHERE_RADIUS := 78.5
 const SPHERE_HEIGHT := 112.0
 const EIFFEL_AT := Vector2(-922.2,390.7)
 const BALLOON_AT := Vector2(-872.4,496.9)
-const BELLAGIO_AT := Vector2(-1058.0,468.0)
 const HIGH_ROLLER_AT := Vector2(-1039.0,-291.0)
+# The shore of the Bellagio Fountains lake, 3.4 hectares, from OpenStreetMap, as x, z pairs in
+# plan metres. The game keeps LAKE_ROAD_GAP metres of it clear for the Strip's pavement and the
+# Bellagio Fountain Club.
+const LAKE_SHORE := [-931,540,-952,521,-978,482,-1005,449,-1020,433,-1041,414,-1061,383,-1088,350,-1106,327,-1123,309,-1129,311,-1147,342,-1136,367,-1152,377,-1166,406,-1178,428,-1185,468,-1178,475,-1162,481,-1164,503,-1150,510,-1137,531,-1123,519,-1106,536,-1119,549,-1094,549,-1084,549,-1049,568,-1009,578,-979,578,-960,574]
+const LAKE_ROAD_GAP := 32.0
 
 func build_layout() -> void:
 	# True north on the game plane, from fitting the map to its surveyed route.
@@ -117,6 +121,8 @@ func build_layout() -> void:
 	],40.0)
 	# The Grand Prix runs late at night under floodlights and the lights of the Strip.
 	night_race = true
+	# The city's own footbridges stand where the map has them (FOOTBRIDGES).
+	shared_footbridges = false
 	# The sprint ends after Turn 5.
 	sprint_finish = bends[4].y+50
 
@@ -178,6 +184,41 @@ func build_rolling_heights() -> void:
 				hill_heights[k] = minf(hill_heights[k],p.y-GROUND_BELOW+maxf(0.0,distance-clearance)*0.3)
 	apply_dem_hills()
 
+# The lake's outline in game metres, cut back from the road, and the height of its water: just
+# below the lowest ground on its shore.
+var lake := PackedVector2Array()
+var lake_level := 0.0
+func lay_lake() -> void:
+	var shore := PackedVector2Array()
+	for k in range(0,LAKE_SHORE.size(),2): shore.append(flat(plan_point(Vector2(LAKE_SHORE[k],LAKE_SHORE[k+1]))))
+	var street := PackedVector2Array()
+	for s in range(4300,4960,10): street.append(flat(road(LINE+s)))
+	for band in Geometry2D.offset_polyline(street,LAKE_ROAD_GAP,Geometry2D.JOIN_ROUND,Geometry2D.END_ROUND):
+		for piece in Geometry2D.clip_polygons(shore,band):
+			if absf(outline_area(piece))>absf(outline_area(lake)): lake = piece
+	lake_level = INF
+	for point in lake: lake_level = minf(lake_level,forest_floor(Vector3(point.x,0,point.y)).y)
+	lake_level -= 0.15
+	# The ground under the water and one grid square round it lies below the surface.
+	var box := Rect2(lake[0],Vector2.ZERO)
+	for point in lake: box = box.expand(point)
+	box = box.grow(grid_spacing)
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var at := hill_origin+Vector2(x,z)*grid_spacing
+			if not box.has_point(at): continue
+			var near := Geometry2D.is_point_in_polygon(at,lake)
+			for k in lake.size():
+				if near: break
+				near = at.distance_to(Geometry2D.get_closest_point_to_segment(at,lake[k],lake[(k+1)%lake.size()]))<grid_spacing*0.75
+			var i := z*hill_columns+x
+			if near: hill_heights[i] = minf(hill_heights[i],lake_level-0.3)
+
+static func outline_area(outline: PackedVector2Array) -> float:
+	var total := 0.0
+	for k in outline.size(): total += outline[k].cross(outline[(k+1)%outline.size()])
+	return total*0.5
+
 # The shared terrain blend, with the ground GROUND_BELOW under the elevation grid's heights.
 func apply_dem_hills() -> void:
 	var count := hill_heights.size()
@@ -211,6 +252,7 @@ func apply_dem_hills() -> void:
 			var dem_y := sample_dem(at/plan_scale)-GROUND_BELOW
 			var blended := lerpf(hill_heights[k],dem_y,w)
 			hill_heights[k] = minf(blended,ceiling[k])
+	lay_lake()
 
 # Paved escape roads beyond the heavy braking zones of Turn 1, Turn 5, Turn 12 and Turn 14.
 func has_outside_runoff(s: float) -> bool:
@@ -238,10 +280,10 @@ func runoff_color_at(s: float) -> Color:
 		return APRON_RED if stripe else APRON_SLATE
 	return APRON_SLATE
 
-# Reserve palms for resort approaches and keep the paddock and service lots clear.
+# Keep the paddock, the ground inside Turns 1 to 4 and the lake clear.
 func tree_allowed(location: Vector3) -> bool:
 	var p := flat(location)/plan_scale
-	if p.x> -750 or p.y< -1150 or p.y>790: return false
+	if p.x> -330 or p.y< -1150 or p.y>790: return false
 	if p.distance_to(SPHERE_AT)<275: return false
 	return not clear_of_road(location,105.0) and not in_building(flat(location),5.0)
 
@@ -425,6 +467,41 @@ func build_dressing() -> void:
 	dressing.mark_taken()
 	for item: Array in VIEWING:
 		dressing.crowd_line(LINE+item[0],LINE+item[1],item[2],rng,lot_open)
+		fill_viewing(dressing,LINE+item[0],LINE+item[1],item[2],rng)
+	preload("res://src/tracks/vegas_street.gd").new(self).build(dressing)
+
+# crowd_line() leaves out each VIEWING_BLOCK metres where its strip, 22 to 29 m out, is not wholly
+# free: beside the resort on Koval Lane before Turn 5, and in front of the grandstands before
+# Turn 7. Spectators stand there too, on whatever ground is free between the wall and what is
+# behind them, up to VIEWING_ROWS deep. Buildings are tested by their outlines: the boxes round
+# them that dressing keeps cover open pavement beside a building set at an angle. The strip ends
+# short of the grandstands, which start 30 m out.
+const VIEWING_BLOCK := 6.0
+const VIEWING_ROWS := 5
+func fill_viewing(dressing: Dressing, from: float, to: float, side: float, fans: RandomNumberGenerator) -> void:
+	var s := from
+	while s<to:
+		var middle := s+VIEWING_BLOCK*0.5
+		var strip := side*(BARRIER+8.5)
+		var place := dressing.frame(middle,strip)
+		if not dressing.allowed(middle,strip,place,Vector2(3.8,VIEWING_BLOCK*0.5)) or not lot_open(place.origin):
+			var at := s
+			while at<minf(s+VIEWING_BLOCK,to):
+				var lane := (BARRIER if runoff_at(at)==side else WALL)+2.2
+				var rows := 0
+				while lane<BARRIER+10.0 and rows<VIEWING_ROWS:
+					var spot := dressing.frame(at+fans.randf_range(-0.3,0.3),side*(lane+fans.randf_range(-0.2,0.2)))
+					lane += 1.4
+					if not clear_of_road(spot.origin,WALL+1.2) or in_building(flat(spot.origin),0.7): continue
+					rows += 1
+					if fans.randf()>0.7: continue
+					var look := Basis(Vector3.UP,PI*0.5+fans.randf_range(-0.4,0.4))
+					scenery.add(dressing.person,Transform3D(spot.basis*look.scaled(Vector3(1,fans.randf_range(0.9,1.08),1)),spot.origin),dressing.people,
+						GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,Dressing.SHIRTS[fans.randi_range(0,Dressing.SHIRTS.size()-1)],0.0,-1.0,true)
+					# No palm grows through them.
+					dressing.claim(Transform3D(Basis.IDENTITY,spot.origin),Vector2(0.4,0.4))
+				at += 1.1
+		s += VIEWING_BLOCK
 
 # Whether a hospitality deck's cross section, from its front point near to its back point far,
 # has room: behind the wall, clear of the other roads, the resorts and the pits.
@@ -433,6 +510,7 @@ func deck_fits(near: Vector3, far: Vector3) -> bool:
 		and not in_building(flat(far),2.0) and not in_pits(near,4.0) and not in_pits(far,4.0)
 
 const DECK_PIECE := 10.0
+const DECK_ROWS := 3
 func build_decks(dressing: Dressing, fans: RandomNumberGenerator) -> void:
 	var glass := night_material(Color("#2c3440"),Color("#ffd9a0"))
 	var paint := material(Color.WHITE)
@@ -469,18 +547,26 @@ func build_decks(dressing: Dressing, fans: RandomNumberGenerator) -> void:
 				scenery.add_box(Vector3(depth,height+0.5,length),Transform3D(basis,centre+Vector3.UP*(height*0.5-0.25)),paint,shade,true,Color("#3a3f4a"))
 				# The glazed front, lit at night, and the terrace rail along the roof's road edge.
 				scenery.add_box(Vector3(0.12,height*0.45,length),Transform3D(basis,centre+out*(-depth*0.5-0.06)+Vector3.UP*height*0.55),glass,shade)
-				scenery.add_box(Vector3(0.08,1.0,length),Transform3D(basis,centre+out*(-depth*0.5+0.1)+Vector3.UP*(height+0.5)),paint,shade,false,Color("#d4a017"))
-				# Guests along the terrace's front.
-				for row: float in [1.0,2.3]:
+				# The rail is open, a gold band at the roof's edge and a bar on top, so the guests show
+				# from the road below.
+				scenery.add_box(Vector3(0.16,0.35,length),Transform3D(basis,centre+out*(-depth*0.5)+Vector3.UP*(height+0.05)),paint,shade,false,Color("#d4a017"))
+				scenery.add_box(Vector3(0.07,0.07,length),Transform3D(basis,centre+out*(-depth*0.5+0.05)+Vector3.UP*(height+1.0)),paint,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,Color("#d4a017"))
+				# Guests at the rail, with each row behind a step higher.
+				for step in range(DECK_ROWS):
+					var back := 0.45+step*1.1
+					var rise := step*0.45
+					if step>0:
+						scenery.add_box(Vector3(1.1,rise,length),Transform3D(basis,centre+out*(-depth*0.5+back)+Vector3.UP*(height+rise*0.5)),paint,
+							GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,Color("#4a505c"))
 					var at := 0.4
 					while at<length-0.4:
-						if fans.randf()<0.6:
-							var origin := centre+out*(-depth*0.5+row)+ahead*(at-length*0.5)
-							origin.y = foot+height
+						if fans.randf()<0.8:
+							var origin := centre+out*(-depth*0.5+back)+ahead*(at-length*0.5)
+							origin.y = foot+height+rise
 							var look := Basis(Vector3.UP,PI*0.5+fans.randf_range(-0.4,0.4))
 							scenery.add(dressing.person,Transform3D(basis*look.scaled(Vector3(1,fans.randf_range(0.9,1.08),1)),origin),dressing.people,
 								GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,Dressing.SHIRTS[fans.randi_range(0,Dressing.SHIRTS.size()-1)],0.0,420.0,true)
-						at += 1.1
+						at += 0.95
 				# Keep trees and the dressing off the deck.
 				var outline := PackedVector2Array([flat(n0),flat(near),flat(far),flat(f0)])
 				var rect := Rect2(outline[0],Vector2.ZERO)
@@ -646,6 +732,11 @@ func build_guitar() -> void:
 	item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	scenery.add_child(item)
 
+# Where OpenStreetMap has a footbridge over the road, in lap metres: Sands Avenue, before Turn 12,
+# Treasure Island to the Venetian, both sides of Flamingo Road, Planet Hollywood to the
+# Cosmopolitan, and the CityCenter bridge at Turn 16. Each is drawn square to the road.
+const FOOTBRIDGES := [2459.0,3038.0,3440.0,4324.0,4445.0,5000.0,5179.0]
+
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var neon_red := night_material(Color("#d81b38"),Color("#ff2442"))
@@ -670,37 +761,48 @@ func build_landmarks() -> void:
 		scenery.add_box(Vector3(10.0,3.6,10.0),Transform3D(tb,tf+Vector3.UP*17.4),neon_cyan,flat_sh,false)
 		scenery.add_box(Vector3(10.6,0.75,10.6),Transform3D(tb,tf+Vector3.UP*19.7),neon_red,flat_sh,false)
 		scenery.add_box(Vector3(8.0,0.55,8.0),Transform3D(tb,tf+Vector3.UP*11.5),neon_red,flat_sh,false)
-	# 2. Bellagio Fountains: glowing blue lake basin & illuminated arched water jets beside the Strip.
-	var lake_at := forest_floor(plan_point(BELLAGIO_AT))
-	var strip_ahead := Vector3(0.636,0.0,0.772).normalized()
-	var strip_right := Vector3(-0.772,0.0,0.636).normalized()
-	var lake_basis := Basis(strip_right,Vector3.UP,strip_ahead)
-	var lake_w := 68.0
-	var lake_l := 204.0
-	scenery.add_box(Vector3(lake_w,0.45,lake_l),Transform3D(lake_basis,lake_at+Vector3.UP*0.18),water_glow,flat_sh,false)
-	# Low sandstone coping border around the lake promenade.
-	for side: float in [-1.0,1.0]:
-		scenery.add_box(Vector3(2.2,1.1,lake_l+2.4),Transform3D(lake_basis,lake_at+strip_right*(side*(lake_w*0.5+0.9))+Vector3.UP*0.5),paint,shade,true,Color("#d8cbb4"))
-		scenery.add_box(Vector3(lake_w+4.0,1.1,2.2),Transform3D(lake_basis,lake_at+strip_ahead*(side*(lake_l*0.5+0.9))+Vector3.UP*0.5),paint,shade,true,Color("#d8cbb4"))
-	# Choreographed vertical illuminated fountain plumes in three graceful arcs.
-	for j in range(25):
-		var u := (float(j)/24.0-0.5)*2.0
-		var z_off := u*(lake_l*0.42)
+	# 2. Bellagio Fountains: the lake inside its mapped shore, a stone coping, and lit water jets in
+	# a long arc facing the Strip, with a shorter row behind.
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for index in Geometry2D.triangulate_polygon(lake):
+		surface.set_normal(Vector3.UP)
+		surface.add_vertex(Vector3(lake[index].x,lake_level,lake[index].y))
+	var water := MeshInstance3D.new()
+	water.name = "BellagioLake"
+	water.mesh = surface.commit()
+	water.material_override = water_glow
+	water.cast_shadow = flat_sh
+	scenery.add_child(water)
+	for k in lake.size():
+		var a := lake[k]
+		var b := lake[(k+1)%lake.size()]
+		if a.distance_to(b)<0.5: continue
+		var run := Vector3(b.x-a.x,0,b.y-a.y).normalized()
+		scenery.add_box(Vector3(1.6,1.9,a.distance_to(b)+1.2),Transform3D(Basis(Vector3.UP.cross(run),Vector3.UP,run),
+			Vector3((a.x+b.x)*0.5,lake_level-0.15,(a.y+b.y)*0.5)),paint,shade,true,Color("#d8cbb4"))
+	var strip_ahead := direction(LINE+4600.0)
+	strip_ahead.y = 0.0
+	strip_ahead = strip_ahead.normalized()
+	var strip_right := across(LINE+4600.0)
+	strip_right.y = 0.0
+	strip_right = strip_right.normalized()
+	var jets_at := road(LINE+4600.0,78.0)
+	jets_at.y = lake_level
+	var jet_basis := Basis(strip_right,Vector3.UP,-strip_ahead)
+	for j in range(41):
+		var u := j/20.0-1.0
 		var arc := 1.0-u*u
-		var h := 5.0+22.0*arc+6.0*absf(sin(float(j)*1.35))
-		var x_off := -10.0+12.0*sin(u*PI)
-		var pos := lake_at+strip_right*x_off+strip_ahead*z_off+Vector3.UP*(h*0.5+0.35)
-		scenery.add_box(Vector3(0.65,h,0.65),Transform3D(lake_basis,pos),neon_cyan,flat_sh,false)
-		if j%3==0:
-			var sub_h := h*0.55
-			scenery.add_box(Vector3(0.85,sub_h,0.85),Transform3D(lake_basis,lake_at+strip_right*(x_off+14.0)+strip_ahead*z_off+Vector3.UP*(sub_h*0.5+0.35)),neon_gold,flat_sh,false)
-	var lake_poly := PackedVector2Array()
-	for corner: Vector2 in [Vector2(-lake_w*0.55,-lake_l*0.55),Vector2(lake_w*0.55,-lake_l*0.55),Vector2(lake_w*0.55,lake_l*0.55),Vector2(-lake_w*0.55,lake_l*0.55)]:
-		var wp := lake_at+strip_right*corner.x+strip_ahead*corner.y
-		lake_poly.append(flat(wp))
-	var lake_rect := Rect2(lake_poly[0],Vector2.ZERO)
-	for pt in lake_poly: lake_rect = lake_rect.expand(pt)
-	building_outlines.append(lake_poly)
+		var h := 6.0+26.0*arc+7.0*absf(sin(j*1.35))
+		var foot := jets_at+strip_ahead*u*105.0+strip_right*(16.0*arc)
+		if Geometry2D.is_point_in_polygon(flat(foot),lake):
+			scenery.add_box(Vector3(0.65,h,0.65),Transform3D(jet_basis,foot+Vector3.UP*h*0.5),neon_cyan,flat_sh,false)
+		foot += strip_right*18.0
+		if j%3==1 and Geometry2D.is_point_in_polygon(flat(foot),lake):
+			scenery.add_box(Vector3(0.85,h*0.55,0.85),Transform3D(jet_basis,foot+Vector3.UP*h*0.275),neon_gold,flat_sh,false)
+	building_outlines.append(lake)
+	var lake_rect := Rect2(lake[0],Vector2.ZERO)
+	for point in lake: lake_rect = lake_rect.expand(point)
 	building_rects.append(lake_rect)
 	# 3. High Roller: 167 m illuminated observation wheel rising behind the LINQ / Koval Lane.
 	var wheel_at := forest_floor(plan_point(HIGH_ROLLER_AT))
@@ -740,14 +842,10 @@ func build_landmarks() -> void:
 	var wheel_rect := Rect2(flat(wheel_at)-Vector2(40,40),Vector2(80,80))
 	building_outlines.append(PackedVector2Array([flat(wheel_at)+Vector2(-40,-40),flat(wheel_at)+Vector2(40,-40),flat(wheel_at)+Vector2(40,40),flat(wheel_at)+Vector2(-40,40)]))
 	building_rects.append(wheel_rect)
-	# 4. Illuminated neon overhead pedestrian/sponsor bridges across the Strip and Koval Lane.
-	for site: Array in [
-		[bends[4].x-490.0,neon_red],
-		[bends[11].y+85.0,neon_cyan],
-		[bends[13].x-110.0,neon_gold]
-	]:
-		var bs: float = site[0]
-		var trim_mat: StandardMaterial3D = site[1]
+	# 4. The footbridges over Sands Avenue, the Strip and the chicane, with lit trim.
+	for number in FOOTBRIDGES.size():
+		var bs: float = LINE+FOOTBRIDGES[number]
+		var trim_mat: StandardMaterial3D = [neon_cyan,neon_gold,neon_red][number%3]
 		var mid := road(bs)
 		var right := across(bs)
 		var along := direction(bs)

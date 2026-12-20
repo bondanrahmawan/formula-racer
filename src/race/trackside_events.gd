@@ -130,7 +130,7 @@ func choose_served(race) -> void:
 
 # A car's pit phase; for one driven on another computer, from where it stands.
 func phase_of(race, i: int, gap: float) -> int:
-	if not race.is_remote(i): return race.pit_phase[i]
+	if not race.is_remote(i): return 0 if race.pit_phase[i]==race.PIT_THROUGH else race.pit_phase[i]
 	var car = race.cars[i]
 	if absf(absf(car.lane)-race.track.PIT_BOX)>=1.5 or absf(gap)>=4.0: return 0
 	return 2 if car.speed<0.5 else 1
@@ -196,8 +196,8 @@ func service(race,dt: float,gain: float) -> void:
 				people[k].rotation.z = side*heading*0.34*deployed[i]
 				if k==3 and progress>fitted-0.37:
 					car.sidewall.albedo_color = race.Tyres.COLOURS[race.next_compound[i]]
-			if phase==2 and ((previous_service[i]<cue and progress>=cue) or (previous_service[i]<fitted and progress>=fitted)):
+			if phase==2 and gain>0.0 and DisplayServer.get_name()!="headless" and ((previous_service[i]<cue and progress>=cue) or (previous_service[i]<fitted and progress>=fitted)):
 				var gun: AudioStreamPlayer3D = guns[i][k]
-				gun.volume_db = linear_to_db(maxf(gain*0.65,0.00001))
+				gun.volume_db = linear_to_db(gain*0.65)
 				gun.play()
 		previous_service[i] = progress

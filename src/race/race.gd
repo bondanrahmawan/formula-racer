@@ -150,6 +150,8 @@ const RELEASE_GAP := 2.0
 const PIT_ROOM := 0.5
 const PIT_GAP := 8.0
 const PIT_FOLLOW_BRAKE := 6.0
+# Time for the proportional brake input to settle as the speed target levels off.
+const PIT_BRAKE_LEAD := 0.25
 const PIT_FOLLOW := 60.0
 const PIT_QUEUE := 5.2
 const PIT_YIELD := 2.5
@@ -174,7 +176,8 @@ const BEACHED_AFTER := 3.0
 const PIT_PLAN_WEAR := 0.72
 const PIT_MARGIN := [0.0,0.06,-0.04,0.10,0.0,-0.06]
 # Pit stops per car: phase 0 racing, 1 heading to the box, 2 stopped for tyres, 3 leaving.
-# A called stop is taken at the next pit entry. Tyre metres count distance on the current set.
+# A booking stays active until the driver enters or cancels.
+const PIT_THROUGH := 4
 var next_compound := PackedInt32Array()
 var pit_phase := PackedInt32Array()
 var remote_pitting: Dictionary = {}
@@ -1976,11 +1979,23 @@ func end_return() -> void:
 	pit_phase[0] = 0
 	finish_reveal = elapsed
 
+func player_entered_pits() -> bool:
+	var car := cars[0]
+	return track.inside_pit_entry(car.s,car.lane) and car.linear_velocity.dot(track.direction(car.s))>0.0
+
 func return_input(dt: float) -> Vector3:
 	var car := cars[0]
+	# The finish line can be crossed while driving through or leaving a box.
+	if pit_phase[0] in [3,PIT_THROUGH]:
+		update_pit(0,dt)
+		if pit_phase[0]!=0: return pit_input(0)
 	var remaining := return_entry-car.s
-	if remaining<150.0:
-		pit_phase[0] = 1
+	if pit_phase[0]==0:
+		if remaining < -track.pit_taper:
+			return_entry += track.length_m
+		elif remaining<=0.0 and player_entered_pits():
+			pit_phase[0] = 1
+	if pit_phase[0]==1:
 		if remaining+box_of(0)<1.5 and car.speed<2.0 or remaining+box_of(0)< -3.0:
 			end_return()
 			return Vector3(0,0,1)
@@ -3056,7 +3071,11 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 	if index<0: index = cars.find(car)
 	var ai := is_ai(index)
 	var traits := traits_for(index)
-	var held_back := control.no_passing(car.s)
+	var held_back := control.restricted(index,car.s)
+	# A live queue can crawl through a hairpin or be stationary at the start.
+	var in_queue := control.state==RaceControl.SAFETY_CAR and held_back
+	var pass_below := RaceControl.SLOW_CAR
+	if in_queue: pass_below = 0.0
 	var backwards := ai and car.speed<4.0 and car.global_basis.z.dot(track.direction(car.s))< -0.35
 	var unstable := absf(car.body_slip)>0.24 or backwards
 	var recovering := ai and (rejoining[index]!=0 or clocks[index].off_time>0.0 or unstable)
@@ -3106,7 +3125,8 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 		var other := cars[j]
 		var along := wrapf(other.s-car.s,-half_lap,half_lap)
 		if along<=rear_limit or along>150.0 or other==car or not other.visible: continue
-		var g := close_gap(car,other,along) if absf(along)<40.0 else along
+		# Opposite legs of a hairpin can be close in space and far apart along the queue.
+		var g := close_gap(car,other,along) if absf(along)<(12.0 if in_queue else 40.0) else along
 		ai_gaps[j] = g
 		ai_near.append(j)
 		if check_crowd and absf(g)<22.0: traffic += 1
@@ -3119,7 +3139,8 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 	# A car overlapping alongside bounds the lanes this car may use, so both leave a car's width.
 	var lowest := -track.line_limit
 	var highest := track.line_limit
-	var follow_width := lerpf(FOLLOW_APART,FOLLOW_APART_BENDS,clampf(path_turning(car)/0.3,0.0,1.0))
+	var turning := path_turning(car)
+	var follow_width := lerpf(FOLLOW_APART,FOLLOW_APART_BENDS,clampf(turning/0.3,0.0,1.0))
 	var room_beside := 3.4/sqrt(car.weather_grip)
 	ai_follow.clear()
 	for j in ai_near:
@@ -3136,17 +3157,26 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 		# 3.4 m centre to centre leaves room for both cars to swing out through a chicane, and
 		# more on a wet road where they slide. The other car counts where it is now or where its
 		# sideways speed takes it in 0.4 s, whichever is closer.
-		if absf(gap)<7.0 and absf(apart)<room_beside+0.2:
+		if absf(gap)<7.0:
 			var other_left := apart<0.0 if absf(apart)>0.1 else index>j
 			var drift := other.linear_velocity.dot(other.road_right)*0.4
-			if other_left: lowest = maxf(lowest,maxf(other.lane,other.lane+drift)+room_beside)
-			else: highest = minf(highest,minf(other.lane,other.lane+drift)-room_beside)
+			# Start leaving room before sideways momentum carries the cars together.
+			var approach := (car.linear_velocity.dot(car.road_right)*0.4-drift)*signf(apart)
+			if absf(apart)-maxf(0.0,approach)<room_beside+0.2:
+				if other_left: lowest = maxf(lowest,maxf(other.lane,other.lane+drift)+room_beside)
+				else: highest = minf(highest,minf(other.lane,other.lane+drift)-room_beside)
 		# Check the current lane first. Only sample the racing line if it could change the answer.
 		var blocked := false
 		if gap>0.0:
 			blocked = absf(apart)<follow_width or (gap>6.5 and absf(other.lane-line_for(index,other.s)-rival_bias[index])<follow_width)
+			# The inside line saves lateral separation times turn angle in
+			# metres. Leave that room before turning into a tight wet bend.
+			var converging := false
+			if turning>0.55 and line_wetness>0.05 and gap>Car.BODY_SIZE.z and gap<22.0 and pit_phase[j]==0:
+				var gain := absf(apart)*turning
+				converging = gap-gain<room_beside+Car.BODY_SIZE.z
 			# Under flags also follow nearby racing cars in other lanes.
-			if blocked or (held_back and gap<40.0 and other.speed>=RaceControl.SLOW_CAR and not clocks[j].out_of_race() and pit_phase[j]==0):
+			if blocked or converging or (held_back and not control.released.has(j) and gap<40.0 and other.speed>=pass_below and not clocks[j].out_of_race() and pit_phase[j]==0):
 				ai_follow.append(j)
 		# Keep the target while pulling alongside, even after clearing its lane.
 		if gap>0.0 and gap<nearest_ahead and (blocked or (j==passing[index] and absf(apart)<4.5)):
@@ -3169,15 +3199,15 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 	# Keep the normal traffic speed limits even while trying to recover.
 	if blocker>=0 and not recovering:
 		var other := cars[blocker]
-		var slow := other.speed<RaceControl.SLOW_CAR
+		var slow := (in_queue and control.stranded(blocker)) or other.speed<pass_below or (clocks[blocker].out_of_race() and other.speed<RaceControl.SLOW_CAR)
 		var committed := passing[index]==blocker
 		var closing := car.speed-other.speed
 		var close_enough := nearest_ahead<10.0+FOLLOW_TIME*car.speed
 		var willingness := traits.y-0.5-0.32*wear-0.42*heat
 		var attack: bool = closing>PASS_GAIN[skill]-0.48*willingness or (skill>0 and close_enough and closing> -1.5-2.0*willingness)
-		var pursue := attack or slow or (committed and closing>=-1.0)
+		var pursue := control.released.has(index) or attack or slow or (committed and closing>=-1.0)
 		var reach: float = PASS_RANGE[skill]+(0.0 if committed or slow else 7.0*willingness)
-		if nearest_ahead<reach and (not crowded or other.speed<5.0) and (not held_back or slow) and pursue:
+		if nearest_ahead<reach and (not crowded or other.speed<5.0 or control.released.has(index)) and (not held_back or slow) and pursue:
 			var apart := other.lane-car.lane
 			var side := inside
 			if side==0.0: side = -signf(apart) if absf(apart)>0.3 else (1.0 if other.lane<0 else -1.0)
@@ -3198,24 +3228,48 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 	# A car ahead in this car's path, now or where this car's line will be when it gets
 	# there: hold a speed from which this car can still stop behind it if it brakes. The gap
 	# is about 7 m centre to centre plus FOLLOW_TIME at speed, more in the rain and in a crowd.
+	if held_back and not control.catching_tail.has(index): target_speed = control.rival_speed(car.s,target_speed)
+	if in_queue and control.sc_gone:
+		# The leader can launch anywhere between pit entry and the line.
+		var to_line := control.next_line(car.s)-car.s
+		if to_line>65.0+skill*18.0+traits.y*20.0 and control.leader(true)==index:
+			target_speed = minf(target_speed,36.0)
 	var decel := FOLLOW_BRAKING*car.weather_grip
 	var reaction := decel*FOLLOW_TIME
 	var spacing := lerpf(6.0,(7.0+buffer)/car.weather_grip,clampf(car.speed/15.0,0.0,1.0))
+	if in_queue and not control.sc_gone:
+		spacing = maxf(spacing,10.0+3.0*smoothstep(0.55,1.5,path_turning(car)))
 	for j in ai_follow:
 		var other := cars[j]
 		var gap := ai_gaps[j]
 		var room := gap-spacing
+		if in_queue and other!=pass_target and not control.sc_gone and not clocks[j].out_of_race() and pit_phase[j]==0:
+			target_speed = minf(target_speed,other.speed+0.55*room)
 		var hold := maxf(0.0,sqrt(maxf(0.0,reaction*reaction+other.speed*other.speed+2.0*decel*room))-reaction)
 		# A stopped or crawling car with room beside it is driven around, not waited for.
 		if other==pass_target and gap>5.5: hold = maxf(hold,5.0)
 		target_speed = minf(target_speed,hold)
 	# Under the safety car: drive at a reduced pace to the queue and stay behind the car.
-	if held_back: target_speed = control.rival_speed(car.s,target_speed)
 	var to_safety_car := control.gap_to_safety_car(car)
 	if to_safety_car<150.0:
-		var room := to_safety_car-8.0
+		var room := to_safety_car-17.0
+		if not control.released.has(index):
+			target_speed = minf(target_speed,control.sc_speed+0.45*room)
+		else:
+			var side := -signf(control.sc_lane) if absf(control.sc_lane)>0.2 else 1.0
+			var lane := clampf(control.sc_lane+side*4.0,-track.line_limit,track.line_limit)
+			if to_safety_car<60.0 and absf(lane-control.sc_lane)>3.0 and lane_available(car,null,lane):
+				pass_lane = lane
+				if absf(car.lane-control.sc_lane)>2.9: room = INF
 		target_speed = minf(target_speed,maxf(0.0,sqrt(maxf(0.0,reaction*reaction+control.sc_speed*control.sc_speed+2.0*decel*room))-reaction))
 	var chosen := line_here
+	if (in_queue and not control.ending and to_safety_car>28.0 and to_safety_car<80.0
+			and not crowded and not overlap and not recovering and not braking_ahead
+			and inside==0.0 and nearest_ahead>22.0 and car.speed>18 and car.speed<42 and line_wetness<0.15):
+		var warm_lane := line_here+0.85*sin(elapsed*1.8+index)
+		if lane_available(car,null,warm_lane):
+			chosen = warm_lane
+			target_speed = minf(target_speed,control.sc_speed+6.0+3.0*sin(elapsed*1.8+index))
 	if not is_nan(pass_lane):
 		chosen = pass_lane
 		defend_until[index] = 0.0
@@ -3400,13 +3454,14 @@ func update_pit(i: int, dt: float) -> void:
 	var box := box_of(i)
 	match pit_phase[i]:
 		0:
-			if pit_called[i] and d>PIT_ENTRY_TRIGGER and d<10.0:
+			var enter := player_entered_pits() if player_drives(i) else pit_called[i] and d>PIT_ENTRY_TRIGGER and d<10.0
+			if enter:
+				pit_phase[i] = 1 if pit_called[i] else PIT_THROUGH
 				pit_called[i] = false
-				pit_phase[i] = 1
 				clocks[i].pit_entry_laps.append(clocks[i].lap)
 				reset_rival_focus(i)
 				end_mistake(i)
-				if i==0: notify_driver("Pit entry")
+				if i==0: notify_driver("Pit entry" if pit_phase[i]==1 else "Drive through · no stop booked")
 				elif has_player_radio(): radio.rival_pitting(i)
 		1:
 			# Stopped at the box once fully across in the box lane; a car still turning in creeps on
@@ -3443,7 +3498,7 @@ func update_pit(i: int, dt: float) -> void:
 			if pit_timer[i]<=0.0 and release_clear(i):
 				pit_phase[i] = 3
 				if i==0 and pit_timer[i]<-0.3: notify_driver("Released · held %.1f s for traffic" % -pit_timer[i])
-		3:
+		3, PIT_THROUGH:
 			if d>=track.pit_length()-1.0 or d<-1.0:
 				pit_phase[i] = 0
 				# Rejoin from this side of the road and drift back to the racing line.
@@ -3515,11 +3570,16 @@ func pit_input(i: int) -> Vector3:
 	if absf(d-box)<18.0 or turning_out: lookahead = clampf(2.5+car.speed*0.35,3.0,16.0)
 	var ahead := d+lookahead
 	var out := track.pit_lane_at(ahead)*side
+	if player_drives(i) and d>=0.0 and d<track.pit_taper:
+		# An early entrant is already outside the road. Don't steer back into traffic.
+		out = maxf(out,track.half_width+0.5)
 	if ahead<0.0:
 		# On the approach, follow the racing line, then move across to the pit lane's side of the road.
 		out = lerpf(line_for(i,car.s+lookahead)*side,track.pit_join,smoothstep(-100.0,-20.0,ahead))
-	# Brake on the approach so the car is at the limit where the taper ends.
-	var limit := sqrt(Track.PIT_SPEED*Track.PIT_SPEED+2.0*11.0*maxf(0.0,track.pit_taper-d))
+	# Reach the target before the line. A falling target at the line leaves
+	# the car above it while the proportional brake controller catches up.
+	var braking_room := maxf(0.0,track.pit_taper-d-Track.PIT_SPEED*PIT_BRAKE_LEAD)
+	var limit := sqrt(Track.PIT_SPEED*Track.PIT_SPEED+2.0*11.0*braking_room)
 	var into_box := false
 	var mine := car.lane*side
 	var width := Car.BODY_SIZE.x
@@ -3541,7 +3601,7 @@ func pit_input(i: int) -> Vector3:
 		if turning_out:
 			limit = minf(limit,7.0)
 			if ahead-box>=8.0: out = maxf(Track.PIT_FAST-0.4*(mine-Track.PIT_FAST),Track.PIT_FAST-0.3)
-		if d>span-track.pit_taper*0.4: limit = 90.0
+	if pit_phase[i] in [3,PIT_THROUGH] and d>span-track.pit_taper*0.4: limit = 90.0
 	if d>=track.pit_taper and d<=span-track.pit_taper*0.4: limit = minf(limit,Track.PIT_SPEED)
 	# Where the lane joins the road, also keep to a speed the bend allows on this line.
 	if d<track.pit_taper or d>span-track.pit_taper: limit = minf(limit,track.target_speed(car.s+lookahead)*0.9)
@@ -3581,6 +3641,13 @@ func pit_input(i: int) -> Vector3:
 		if gap>reach and merging_behind(j,d): continue
 		if into_box and gap>box-d+PIT_OVERRUN+Car.BODY_SIZE.z+0.3: continue
 		var apart := theirs-mine
+		# When a racing car blocks the route across, brake to tuck in behind
+		# it. Holding alongside all the way to the wall leaves no turn-in room.
+		if d<track.pit_taper and pit_phase[j]==0 and gap>0.0 and apart>=0.0 and theirs<out+room:
+			var closing := maxf(0.0,car.speed-other.speed)
+			var safe_gap := PIT_GAP+closing*0.5
+			limit = minf(limit,maxf(0.0,other.speed+gap-safe_gap))
+			if gap>=safe_gap: continue
 		if apart>=1.2 or (pit_phase[i]==3 and gap>0.0 and absf(apart)<1.2 and theirs>Track.PIT_FAST+1.5):
 			upper = minf(upper,theirs-room)
 			if gap>0.0: upper_ahead = minf(upper_ahead,theirs-room)
@@ -3612,6 +3679,14 @@ func pit_input(i: int) -> Vector3:
 		if gap<=0.0: continue
 		var merging := merging_behind(j,d)
 		var beside := clear or (gap>PIT_GAP and absf(theirs-out)>=room)
+		# A racing car can sweep across the entrance while the pitting car
+		# closes from behind. Check lateral clearance at the projected overlap.
+		if beside and d<track.pit_taper and pit_phase[j]==0 and gap>reach and car.speed>other.speed:
+			var time_to_overlap := (gap-reach)/(car.speed-other.speed)
+			if time_to_overlap<0.8:
+				var drift := other.linear_velocity.dot(other.road_right)-car.linear_velocity.dot(car.road_right)
+				if absf(theirs-mine)+signf(theirs-mine)*side*drift*time_to_overlap<room:
+					beside = false
 		if merging or not beside:
 			var v := maxf(0.0,other.speed)
 			limit = minf(limit,sqrt(maxf(0.0,v*v+2.0*PIT_FOLLOW_BRAKE*(gap-PIT_GAP))))
@@ -4214,7 +4289,6 @@ func update_progress(i: int,dt: float) -> void:
 	# From the velocity, which a car driven on another computer takes from the network too.
 	clock.top_speed = maxf(clock.top_speed,car.linear_velocity.dot(car.global_transform.basis.z))
 	if mode=="race":
-		if own and has_player_radio(): radio.observe(outside)
 		tyre_metres[i] += car.speed*dt
 		# A rival with a broken front wing or a flat tyre stops at the end of the lap, unless
 		# it is the last lap.
@@ -4228,6 +4302,7 @@ func update_progress(i: int,dt: float) -> void:
 		if not is_remote(i): update_pit(i,dt)
 		# A car making its stop is in the pit lane, not off the track.
 		if pit_phase[i]>0: outside = false
+		if own and has_player_radio(): radio.observe(outside)
 	record_passes(i,previous,dt)
 	if mode=="school":
 		school_progress(previous,outside,dt)
@@ -4543,7 +4618,8 @@ func _physics_process(dt: float) -> void:
 			message_until = finish_reveal
 			if mode=="race" and profile.options.cooldown_lap and clocks[0].retired.is_empty() and not online.shared_race() and online_setup.is_empty():
 				cooling_lap = true
-				return_entry = cars[0].s+track.length_m-track.pit_progress(cars[0].s)
+				return_entry = cars[0].s-track.pit_progress(cars[0].s)
+				if pit_phase[0]!=1: return_entry += track.length_m
 				cars[0].burn_per_metre = 0.0
 				finish_reveal = INF
 			stop_cheer()
@@ -4983,6 +5059,12 @@ func update_camera(dt: float, snap: bool) -> void:
 		camera.position = track.road(first+8.0-t*2.0,-5.6)+Vector3.UP*0.85
 		camera.look_at(track.road(first-13.0)+Vector3.UP*0.75)
 		return
+	if spectate and control.safety_car_out() and control.collected_at>=0 and elapsed-control.collected_at<4.0:
+		camera.near = 0.1
+		camera.fov = 58.0
+		camera.global_position = track.road(control.sc_s+13.0,4.0)+Vector3.UP*4.0
+		camera.look_at(track.road(control.sc_s-8.0)+Vector3.UP)
+		return
 	var nose := int(profile.options.camera)==1
 	# The view widens with speed, which makes speed easier to judge.
 	var rush := clampf((car.speed-18.0)/52.0,0.0,1.0)
@@ -5213,8 +5295,13 @@ func refresh_hud() -> void:
 		if clock.penalty>0: condition += "     PENALTY +%d S" % roundi(clock.penalty)
 		if pit_phase[0]==2 and pit_timer[0]<=0.0: condition += "     HOLD · CAR IN PIT LANE"
 		elif pit_phase[0]==2: condition += "     FIT %s%s %.1f S" % [Tyres.SHORT_NAMES[next_compound[0]]," + WING" if pit_wing[0] else "",pit_timer[0]]
-		elif pit_phase[0]>0: condition += "     PIT LANE 80 KM/H" if track.pit_approach(player.s)>=track.pit_taper*0.5 else "     PIT ENTRY"
-		elif pit_called[0]: condition += "     BOX "+Tyres.SHORT_NAMES[next_compound[0]]
+		elif pit_phase[0]>0: condition += "     PIT LANE 80 KM/H" if track.pit_approach(player.s)>=track.pit_taper else "     PIT ASSIST"
+		elif pit_called[0]:
+			condition += "     BOX "+Tyres.SHORT_NAMES[next_compound[0]]
+			var approach := track.pit_approach(player.s)
+			if approach>=-400.0 and approach<=track.pit_taper:
+				condition += "    PIT "+("RIGHT" if track.pit_side>0 else "LEFT")
+				if approach<0.0: condition += " %d m" % ceili(-approach)
 		elif (tread<0.45 or player.needs_repair() or (control.state!=RaceControl.GREEN and tread<0.70) or not tyre_suits(player.compound)) and clock.lap<race_laps: condition += "     %s  PIT" % profile.binding_name("pads" if hud.using_pad else "keys","pit")
 	var flag := control.flag_text(player) if mode=="race" or mode=="sprint" else ""
 	if not flag.is_empty() and clock.out_of_race(): flag = ""

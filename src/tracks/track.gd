@@ -1877,6 +1877,17 @@ func pit_lane_at(d: float) -> float:
 	elif d>span-pit_taper: lane = lerpf(PIT_FAST,pit_join,smoothstep(span-pit_taper,span,d))
 	return lane*pit_side
 
+func pit_divider(d: float) -> float:
+	return absf(pit_lane_at(d))-1.6
+
+# The painted divider starts on the racing surface. Only commit once the
+# centre of the car is beyond the road edge and inside the paved entrance.
+func inside_pit_entry(s: float, lane: float) -> bool:
+	var d := pit_approach(s)
+	if d<0.0 or d>pit_taper: return false
+	var out := lane*pit_side
+	return out>half_width and out>pit_divider(d) and out<=paved_pit_side(s)
+
 # Paved width from the centreline out on the pit lane's side at station s, in metres; 0 away
 # from the pit lane.
 func paved_pit_side(s: float) -> float:
@@ -1973,7 +1984,7 @@ func build_pit_lines(chalk: Color) -> void:
 			var e := minf(d+1.0,part.y)
 			var corners: Array[Vector3] = []
 			for at: float in [d,e]:
-				var lane := absf(pit_lane_at(at))-1.6
+				var lane := pit_divider(at)
 				var s := LINE+pit_from+at
 				corners.append(road(s,(lane-0.1)*pit_side))
 				corners.append(road(s,(lane+0.1)*pit_side))
