@@ -107,7 +107,19 @@ func circuit() -> void:
 	race.select_circuit("monza",false)
 	await physics_frame
 	var track := race.track
-	var gravel := track.runoff_sides.size()-track.runoff_sides.count(0.0)
+	var gravel := 0
+	var trap := -1.0
+	var trap_lane := 0.0
+	for i in range(track.runoff_sides.size()):
+		var s := i*Track.STEP
+		var side := track.runoff_at(s)
+		if side==0: continue
+		var area := track.boundaries.at(s,side)
+		if area.layers.z!=Track.Boundary.Ground.DEEP: continue
+		gravel += 1
+		if trap<0 and area.ends.z-area.ends.y>4.0:
+			trap = s+Track.STEP*2
+			trap_lane = side*(area.ends.y+area.ends.z)*0.5
 	check(not track.runoff_paved and gravel>20,"monza has gravel traps (%d m)" % roundi(gravel*Track.STEP))
 	var control := race.control
 	race.start_session("race")
@@ -246,6 +258,7 @@ func circuit() -> void:
 	race.pit_called[4] = false
 	race.cars[5].retire("accident")
 	await wait(0.1)
+	check(control.return_due.is_empty(),"no green-flag pass carried into deployment")
 	var behind := true
 	for i in range(1,race.cars.size()):
 		if race.cars[i].visible and not race.clocks[i].out_of_race() and race.cars[i].s>=control.sc_s: behind = false
@@ -334,11 +347,9 @@ func circuit() -> void:
 	player.freeze = false
 	player.collision_layer = 2
 	player.collision_mask = 3
-	var trap := track.LINE+track.pit_to+60.0
-	while track.runoff_at(trap)==0.0: trap += Track.STEP
-	trap += Track.STEP*2
-	var side := track.runoff_at(trap)
-	put(race,trap,side*12.0)
+	check(trap>=0,"Monza has a deep gravel area wide enough for a stopped car")
+	if trap<0: return
+	put(race,trap,trap_lane)
 	var recoveries := race.clocks[0].recoveries
 	await wait(0.5)
 	check(race.clocks[0].beached>0.0,"the stopped car has started the gravel timer")
@@ -388,6 +399,9 @@ func check_rules(race: Race) -> void:
 	stopped.speed = old_speed
 	stopped.lane = old_lane
 	c.reset()
+	check_duration(race,first)
+	var saved_laps := race.race_laps
+	race.race_laps = 12
 	c.deploy(RaceControl.SAFETY_CAR)
 	c.exiting = false
 	c.sc_s = lead.s+20
@@ -409,7 +423,61 @@ func check_rules(race: Race) -> void:
 	check(c.state==RaceControl.SAFETY_CAR,"leader crossing in pit lane cannot release the field")
 	lead.s = original
 	race.pit_phase[first] = saved_pit
+	race.race_laps = saved_laps
 	c.reset()
+
+# Exercise both race-length boundaries and the last safe approach with a split grid.
+func check_duration(race: Race, first: int) -> void:
+	var c := race.control
+	var lead := race.cars[first]
+	var original := lead.s
+	var saved_s := race.cars[0].s
+	var saved_laps := race.race_laps
+	var length := race.track.length_m
+	var saved_time := race.elapsed
+	race.elapsed = 60.0
+	for laps in [5,6,8,10,11,20,21]:
+		race.race_laps = laps
+		lead.s = Track.LINE+50.0
+		c.deploy(RaceControl.SAFETY_CAR)
+		c.exiting = false
+		c.sc_s = lead.s+20.0
+		race.cars[0].s = lead.s-length-20.0
+		c.update_train(first,DT)
+		check(c.released.has(0)==(laps>10),"unlapping eligibility for %d laps" % laps)
+		c.reset()
+		c.deploy(RaceControl.SAFETY_CAR)
+		c.exiting = false
+		var earliest := 2 if laps>=21 else 1
+		var latest := 1 if laps<=5 else (3 if laps>=21 else 2)
+		var approach := Track.LINE+race.track.pit_from-350.0
+		c.sc_s = approach+length
+		lead.s = c.sc_s-90.0
+		c.update_train(first,DT)
+		check(c.ending==(latest==1),"split queue on the first approach in %d laps" % laps)
+		c.ending = false
+		c.sc_s = approach+length*latest
+		lead.s = c.sc_s-90.0
+		c.update_train(first,DT)
+		check(c.ending,"last allowed return despite a straggler in %d laps" % laps)
+		c.add_hazard(lead.s,0,40,"car")
+		c.update_train(first,DT)
+		check(not c.ending,"an uncleared incident overrides the limit in %d laps" % laps)
+		c.reset()
+		lead.s = Track.LINE+50.0
+		c.deploy(RaceControl.SAFETY_CAR)
+		c.exiting = false
+		c.sc_s = approach+length
+		lead.s = c.sc_s-20.0
+		race.cars[0].s = saved_s
+		c.ready_since = race.elapsed-31.0
+		c.update_train(first,DT)
+		check(c.ending==(earliest==1),"earliest return in %d laps" % laps)
+		c.reset()
+	race.elapsed = saved_time
+	lead.s = original
+	race.cars[0].s = saved_s
+	race.race_laps = saved_laps
 
 # Whether the car is in contact with the body this physics tick.
 func touches(car: Car, body: Object) -> bool:

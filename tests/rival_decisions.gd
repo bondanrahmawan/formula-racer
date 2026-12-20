@@ -27,10 +27,11 @@ func run() -> void:
 	root.add_child(race)
 	race.profile.persist = false
 	race.profile.options = Race.Profile.DEFAULTS.duplicate()
-	race.profile.options.grid_size = 6
+	race.profile.options.grid_size = 22
 	race.apply_options()
 	race.select_circuit("monza",false)
 	race.start_session("race")
+	check(race.cars.size()==22,"22 cars on grid")
 	race.rival_mistakes = false
 	for car in race.cars: car.visible = false
 	var driver := race.cars[0]
@@ -90,6 +91,7 @@ func run() -> void:
 
 func check_pit_strategy() -> void:
 	race.start_session("race")
+	check(race.cars.size()==22,"22 cars on grid")
 	race.set_weather(false)
 	race.control.state = RaceControl.GREEN
 	race.race_laps = 9
@@ -142,6 +144,7 @@ func check_pit_strategy() -> void:
 func check_drivers() -> void:
 	race.profile.options.rival_skill = 1
 	race.start_session("race")
+	check(race.cars.size()==22,"22 cars on grid")
 	race.countdown = 0
 	race.set_weather(false)
 	for car in race.cars: car.visible = false
@@ -214,9 +217,9 @@ func check_drivers() -> void:
 	race.line_wetness = 0
 	race.driver_plans[1] = saved
 	race.driver_ids[1] = first
-	place(1,100,race.track.half_width+1.0,8)
+	place(1,100,race.track.edge_at(100,1)+1.0,8)
 	race.clocks[1].off_time = 0.2
-	place(0,42,race.track.line_limit,72)
+	place(0,42,race.track.limits_at(42).y,72)
 	for frame in range(30): race.rival_input(rival)
 	check(race.clear_time[1]==0 and race.rejoining[1]==1 and race.passing[1]<0,"off-track driver yields to fast traffic 58 m behind")
 	race.cars[0].visible = false
@@ -239,5 +242,6 @@ func check_drivers() -> void:
 	rival.aids.stability = false
 	var previous_seed := race.mistake_rng.seed
 	race.start_session("race")
+	check(race.cars.size()==22,"22 cars on grid")
 	check(rival.aids.traction and rival.aids.stability and race.rejoining[1]==0,"restart clears the slide and restores the driver aids")
 	check(previous_seed!=race.mistake_rng.seed,"offline restarts vary the mistake sequence")

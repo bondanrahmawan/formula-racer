@@ -33,5 +33,5 @@ void fragment() {
 	alpha *= 1.0 - smoothstep(fade_near, fade_far, length(VERTEX));
 	// Vertex colours are used as they are, as the earlier StandardMaterial did.
 	ALBEDO = COLOR.rgb;
-	ALPHA = alpha;
+	ALPHA = alpha * 0.58;
 }

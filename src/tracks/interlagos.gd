@@ -170,7 +170,7 @@ func build_road() -> void:
 		var side := outside_of(Vector2(bend.y-36.0,bend.y))
 		var s := floorf((bend.y-32.0)/STEP)*STEP
 		while s<=bend.y+5.0:
-			ribbon(s,s+STEP,side*(half_width+CarModel.CURB_WIDTH),side*(half_width+CarModel.CURB_WIDTH+0.28),
+			ribbon(s,s+STEP,side*(half_width+kerb_width(s,side)),side*(half_width+kerb_width(s,side)+0.28),
 				0.024,Color("#296aa1"),Pavement.KERB)
 			s += STEP
 	super.build_road()

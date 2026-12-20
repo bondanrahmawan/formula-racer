@@ -133,6 +133,7 @@ func frame(s: float, lane: float) -> Transform3D:
 func allowed(s: float, lane: float, place: Transform3D, half: Vector2) -> bool:
 	var side := signf(lane)
 	if not track.barrier_allowed(s,side) or track.in_landmark_zone(s,side): return false
+	if track.boundaries!=null and track.boundaries.at(s,side).protected_exit: return false
 	if track.tunnel_cover(s)>0.0: return false
 	if not track.clear_of_road(place.origin,absf(lane)-1.5): return false
 	if track.in_pits(place.origin,8.0) or not track.on_dry_ground(place.origin): return false
@@ -151,7 +152,7 @@ func build_marshal_posts() -> void:
 	for k in range(count):
 		var s: float = track.LINE+120.0+k*MARSHAL_SPACING
 		for side: float in [1.0 if k%2==0 else -1.0,-1.0 if k%2==0 else 1.0]:
-			var lane: float = side*(track.BARRIER+3.4)
+			var lane: float = side*(track.wall_at(s,side)+3.4)
 			var place := frame(s,lane)
 			if not allowed(s,lane,place,Vector2(1.6,1.8)): continue
 			claim(place,Vector2(1.6,1.8))
@@ -168,7 +169,7 @@ func build_boards(bend: Vector2, outside: float, index: int) -> void:
 	var scheme: Array = BOARDS[(index*3+int(bend.x))%BOARDS.size()]
 	var s := bend.x-140.0
 	while s<bend.y+30.0:
-		var lane: float = outside*(track.BARRIER+1.5)
+		var lane: float = outside*(track.wall_at(s,outside)+1.5)
 		var place := frame(s,lane)
 		if allowed(s,lane,place,Vector2(0.4,4.4)):
 			claim(place,Vector2(0.4,4.4))
@@ -183,10 +184,10 @@ func build_fence(bend: Vector2, outside: float) -> void:
 	var runs := fence_runs
 	var s := bend.x-40.0
 	while s<bend.y+40.0:
-		var lane: float = outside*(track.BARRIER+0.9)
+		var lane: float = outside*(track.wall_at(s,outside)+0.9)
 		var a: Vector3 = track.verge_floor(s,lane)
-		var b: Vector3 = track.verge_floor(s+4.0,lane)
-		if track.barrier_allowed(s,outside) and track.barrier_allowed(s+4.0,outside) and track.clear_of_road((a+b)*0.5,absf(lane)-1.2) and not track.in_pits(a,4.0):
+		var b: Vector3 = track.verge_floor(s+4.0,outside*(track.wall_at(s+4.0,outside)+0.9))
+		if not track.recovery_gap(s,outside) and not track.recovery_gap(s+4,outside) and track.barrier_allowed(s,outside) and track.barrier_allowed(s+4.0,outside) and track.clear_of_road((a+b)*0.5,absf(lane)-1.2) and not track.in_pits(a,4.0):
 			runs.append([a,b,-track.across(s)*outside])
 		s += 4.0
 
@@ -197,6 +198,7 @@ func build_camera_tower(bend: Vector2, outside: float) -> void:
 	var place := frame(s,lane)
 	if not allowed(s,lane,place,Vector2(1.4,1.4)): return
 	claim(place,Vector2(1.4,1.4))
+	track.camera_towers[s] = place*Vector3(-1.25,7.9,0)
 	var steel := Color("#7d868b")
 	for x: float in [-0.9,0.9]:
 		for z: float in [-0.9,0.9]:
@@ -349,6 +351,7 @@ func build_footbridges() -> void:
 			s += 25.0
 
 func build_footbridge(s: float) -> void:
+	if track.pavement_profile!=null: track.pavement_profile.spans.append(Vector2(s,2.0))
 	var ahead: Vector3 = track.direction(s)
 	var yaw := atan2(-ahead.x,-ahead.z)
 	var top: float = maxf(track.road(s,-19.0).y,track.road(s,19.0).y)+7.2
@@ -359,6 +362,14 @@ func build_footbridge(s: float) -> void:
 	deck.name = "Footbridge"
 	var band: MeshInstance3D = track.block(Vector3(40.1,0.45,2.9),middle+Vector3.UP*0.1,BOARDS[int(s)%BOARDS.size()][0])
 	band.rotation.y = yaw
+	# Use the existing span as a distance reference only when it is on the approach.
+	for entry: float in track.brake_references:
+		var metres := fposmod(entry-s,track.length_m)
+		if metres<75.0 or metres>225.0: continue
+		var marker: Node3D = track.sign_at(s,0.0,str(roundi(metres)),2.1,1.1,true)
+		marker.position = middle+deck.basis.z*1.57-Vector3.UP*1.65
+		marker.get_child(1).visible = false
+		break
 	for edge: float in [-1.3,1.3]:
 		var rail: MeshInstance3D = track.block(Vector3(40,1.0,0.08),middle+Vector3.UP*1.0,Color("#b8bdc0"))
 		rail.rotation.y = yaw

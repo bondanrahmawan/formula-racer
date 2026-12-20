@@ -73,7 +73,9 @@ const OPTIONS := {
 	"frame_limit":["Frame limit","VSync waits for the display. 30 and 60 FPS cap the frame rate; Unlimited does not."],
 	"fps_counter":["Frame counter","Frames per second, with the average and slowest frame time over the last two seconds."],
 	"wall_clock":["Clock","The time of day on this computer, in the top-right corner in races and menus."],
-	"camera_shake":["Camera shake","Feel bumps, impacts and tyre vibration. The onboard view also moves with braking and cornering."],
+	"camera":["Driving view","Cycle views while driving with the Change camera control."],
+	"field_of_view":["Field of view","Vertical angle in degrees. Lower values enlarge distant details. Applies to all driving views."],
+	"camera_shake":["Camera shake","Feel bumps, impacts and tyre vibration. The cockpit view also moves with braking and cornering."],
 	"name_tags":["Rival name tags","Rival names float over the cars near you in a race."],
 	"ghost":["Time Trial ghost","A see-through car drives the lap you are chasing: your personal best, or the session's best lap until you have one."],
 }
@@ -96,7 +98,7 @@ const SETTINGS_CATEGORIES := {
 	"graphics": {
 		"title":"Graphics",
 		"hint":"Graphics quality, fullscreen, frame limit and camera shake.",
-		"options":["detail","fullscreen","frame_limit","camera_shake"],
+		"options":["detail","fullscreen","frame_limit","camera","field_of_view","camera_shake"],
 	},
 	"hud": {
 		"title":"HUD",
@@ -1786,6 +1788,8 @@ func option_values(key: String) -> Array:
 		"time_of_day": return range(Profile.TIME_NAMES.size())
 		"rival_skill": return range(Profile.SKILL_NAMES.size())
 		"racing_line": return range(Profile.LINE_NAMES.size())
+		"camera": return range(4)
+		"field_of_view": return range(45,86)
 		"frame_limit": return range(Profile.FRAME_NAMES.size())
 		"detail": return range(Profile.DETAIL_NAMES.size())
 		"sensitivity": return [0.5,0.75,1.0,1.25,1.5]
@@ -1805,6 +1809,8 @@ func shown_value(key: String) -> String:
 		"rival_skill": return str(Profile.SKILL_NAMES[int(val)])
 		"fullscreen","steering_aid","traction_aid","abs","stability_aid","aero_aid","vibration","camera_shake","name_tags","ghost","fps_counter","wall_clock","formation","manual_launch","cooldown_lap","qualifying": return "On" if val else "Off"
 		"hybrid": return "2026 hybrid" if val else "Engine only"
+		"camera": return ["Chase","Nose","Cockpit","T-cam"][int(val)]
+		"field_of_view": return str(val)+" degrees"
 		"frame_limit": return str(Profile.FRAME_NAMES[int(val)])
 		"radio_volume","effects","engine","dead_zone","music": return "%d%%" % roundi(float(val)*100)
 		"radio_frequency": return str(Profile.RADIO_FREQUENCY_NAMES[int(val)])

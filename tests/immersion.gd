@@ -45,8 +45,13 @@ func run() -> void:
 	effects.update_car(car)
 	check(car.flat_spot[0]==0 and not effects.dust.has(car),"sideways scrub alone produces no lock smoke or flat spot")
 	car.spin[0] = 0
+	car.wheel_slide[0] = 0
+	effects.hold[car][0] = 0
+	car.wheel_normal[0] = Vector3.UP
+	car.wheel_contact[0].z += 0.7
 	car.update_tread(0.25)
 	effects.update_car(car)
+	check(effects.mark_pool_counts.has(1),"a locked tyre marks the road independently of the slide threshold")
 	check(car.flat_spot[0]>0 and effects.dust[car].emitting and effects.dust[car].global_position.x==1,"locked tyre smokes at its contact patch")
 	car.spin[0] = 40/Car.WHEEL_RADIUS
 	car.update_tread(0.1)
@@ -106,8 +111,9 @@ func run() -> void:
 	var race = preload("res://src/race/race.tscn").instantiate()
 	race.profile.file = "user://immersion_test.cfg"
 	race.profile.persist = false
+	race.profile.options.grid_size = 22
 	root.add_child(race)
-	race.profile.options.camera = 1
+	race.profile.options.camera = 2
 	race.profile.options.camera_shake = true
 	race.countdown = 0
 	race.grid_intro = 0

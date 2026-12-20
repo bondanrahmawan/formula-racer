@@ -68,7 +68,7 @@ func build_mapped_layout(points: Array, corner_ranges: Array, lap_metres: float)
 	for k in range(points.size()): survey.append(fposmod(point_station(path,k,raw_length),length_m))
 	survey.sort()
 	spread_survey_bends(count,survey)
-	smooth_centreline(count)
+	smooth_centreline(count,survey)
 	relax_tight_bends(count)
 	adjust_centreline(count)
 	# A circuit's own adjustment may bend a leg tighter again.
@@ -150,14 +150,25 @@ func spread_survey_bends(count: int, survey: PackedFloat32Array) -> void:
 				keep[j] = maxf(keep[j],1.0-smoothstep(KEEP_FADE*0.5,float(KEEP_FADE),absf(k)))
 	for i in range(count): centres[i] = centres[i].lerp(source[i],keep[i])
 
-func smooth_centreline(count: int) -> void:
+func smooth_centreline(count: int, survey: PackedFloat32Array) -> void:
+	# Preserve changes of radius in tightly surveyed chicanes and apexes.
+	var preserve := PackedFloat32Array()
+	preserve.resize(count)
+	for j in range(survey.size()):
+		var gap := fposmod(survey[(j+1)%survey.size()]-survey[j],length_m)
+		if gap>24: continue
+		for k in range(-8,9):
+			var index := posmod(roundi((survey[j]+gap*0.5)/STEP)+k,count)
+			var weight := (1.0-smoothstep(8.0,24.0,gap))*(1.0-smoothstep(2.0,8.0,absf(k)))
+			preserve[index] = maxf(preserve[index],weight)
 	# The map trace bends at its survey points. Binomial passes spread each bend over
 	# about 6 metres either side, so curvature and rival target speeds change gradually.
 	for attempt in range(SMOOTHING_PASSES):
 		var source := centres.duplicate()
 		for i in range(count):
-			centres[i] = (source[posmod(i-2,count)]+source[posmod(i-1,count)]*4+source[i]*6
+			var filtered := (source[posmod(i-2,count)]+source[posmod(i-1,count)]*4+source[i]*6
 				+source[(i+1)%count]*4+source[(i+2)%count])/16.0
+			centres[i] = filtered.lerp(source[i],0.55*preserve[i])
 
 func relax_tight_bends(count: int) -> void:
 	# A centreline radius below the road and curb half width folds the inside edge
@@ -248,19 +259,23 @@ func has_curb(station: float) -> bool:
 
 
 func build_corner_boards(corner_ranges: Array, braking_corners: Array) -> void:
-	reflector_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	reflector_material.albedo_color = Color("#f2cf76")
+	# Short street approaches use compact plates. Long straights get an earlier reference.
+	var compact := circuit_id in ["monaco","singapore","baku","jeddah","las_vegas"]
+	var long_run := circuit_id in ["monza","spa","bahrain","shanghai","mexico","baku","las_vegas","abu_dhabi","austin","sepang","jeddah"]
 	for i in range(corner_ranges.size()):
 		var entry := bends[i].x
-		var approach := direction(entry-12)
-		var turn := direction(entry+18)
-		var side := -1.0 if Vector2(approach.x,approach.z).cross(Vector2(turn.x,turn.z))>0 else 1.0
+		var side := outside_of(bends[i])
 		if braking_corners.has(i):
-			for distance: int in [150,100,50]:
+			brake_references.append(entry)
+			var approach := fposmod(entry-bends[i-1].y,length_m)
+			var first := 200 if long_run and approach>350.0 else 150
+			if circuit_id=="monaco": first = 100
+			for distance in range(first,0,-50):
+				if distance>50 and distance+8>approach: continue
 				var station := entry-distance
 				var lane := cue_lane(station,side)
 				if lane==0.0: continue
-				sign_at(station,lane,str(distance),3.0,1.5,true)
+				sign_at(station,lane,str(distance),1.65 if compact else 2.05,0.95 if compact else 1.15,true)
 			var lane := cue_lane(entry-20,side)
 			if lane!=0.0:
 				var panel := sign_at(entry-20,lane,"",1.35,0.76)
@@ -268,56 +283,12 @@ func build_corner_boards(corner_ranges: Array, braking_corners: Array) -> void:
 				var strip := block(Vector3(0.98,0.09,0.05),Vector3.ZERO,Color("#eee4cc"))
 				strip.reparent(panel,false)
 				strip.position = Vector3(0,1.22,0.13)
-			for offset: int in [65,40,15]:
-				var station := entry-offset
-				var marker_lane := cue_lane(station,side)
-				if marker_lane==0.0: continue
-				var post := block(Vector3(0.18,0.72,0.14),road(station,marker_lane)+Vector3.UP*0.36,Color("#384451"))
-				var reflector := block(Vector3(0.22,0.18,0.16),post.position+Vector3.UP*0.22,Color.WHITE)
-				reflector.material_override = reflector_material
-		board_near(entry+3,side,str(corner_ranges[i][2]),10,1.6)
-	board_near(sprint_finish,-1.0,"SPRINT",4.8,1.4)
-
-# A name board beside station s, preferring the given side. On packed street circuits another
-# leg of the road can run within reach of the board, so the whole plate must clear every part
-# of the road; failing that it moves along the road a little, or is left out.
-func board_near(s: float, side: float, caption: String, width: float, height: float) -> Node3D:
-	for shift: float in [0.0,-8.0,8.0,-16.0,16.0]:
-		var lane := board_lane(s+shift,side,width)
-		if lane!=0.0: return sign_at(s+shift,lane,caption,width,height)
-	return null
-
-# The lane, nearest the preferred side, where a board width metres wide stands clear of the
-# road and the pit lane; 0 where none does.
-func board_lane(s: float, side: float, width: float) -> float:
-	var margin := board_margin()
-	var nearest := margin+width*0.5+0.5
-	for preferred: float in [side,-side]:
-		if preferred*pit_side>0 and paved_pit_side(s)>0: continue
-		for reach: float in [16.0,nearest,20.0,24.0]:
-			if reach<nearest: continue
-			var lane := preferred*reach
-			var clear := true
-			for k in range(5):
-				var point := road(s,lane+(k/4.0-0.5)*width)
-				if not clear_of_road(point,margin) or in_pits(point,1.0):
-					clear = false
-					break
-			if clear: return lane
-	return 0.0
-
-# How near any part of a name board may come to a centreline, in metres: past the curb.
-func board_margin() -> float:
-	return half_width+1.5
-
-var reflector_material := StandardMaterial3D.new()
 
 func cue_lane(s: float,side: float) -> float:
 	var first := -pit_side if paved_pit_side(s)>0.0 else side
 	for preferred: float in [first,-first]:
-		var lane := preferred*12.0
-		if lane*pit_side>0 and paved_pit_side(s)>0: continue
-		# The 150/100/50 boards are 3 m wide: both plate edges must clear the road too.
-		if clear_of_road(road(s,lane),half_width+2.0) and clear_of_road(road(s,lane-1.5),half_width+1.5) \
-				and clear_of_road(road(s,lane+1.5),half_width+1.5): return lane
+		if preferred*pit_side>0 and paved_pit_side(s)>0: continue
+		var lane := preferred*clampf(wall_at(s,preferred)+1.15,half_width+2.3,12.0)
+		if clear_of_road(road(s,lane),half_width+2.2) and clear_of_road(road(s,lane-1.05),half_width+1.0) \
+				and clear_of_road(road(s,lane+1.05),half_width+1.0): return lane
 	return 0.0

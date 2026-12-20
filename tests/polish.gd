@@ -57,8 +57,10 @@ func begin() -> void:
 	race = preload("res://src/race/race.tscn").instantiate()
 	race.profile.file = "user://polish_disposable_%d.cfg" % Time.get_ticks_usec()
 	race.profile.persist = false
+	race.profile.options.grid_size = 22
 	root.add_child(race)
 	race.profile.options = Profile.DEFAULTS.duplicate()
+	race.profile.options.grid_size = 22
 	race.profile.keys = Profile.KEYS.duplicate()
 	race.profile.pads = Profile.PADS.duplicate()
 	race.profile.best_laps.clear()
@@ -200,6 +202,8 @@ func check_menu_pages() -> void:
 		menu.find_row(category).pressed.emit()
 		var title: String = options_by_category[category]
 		check(buttons().has(title),"Settings offers "+title)
+		if category=="graphics":
+			check(buttons().has("Driving view    Chase") and buttons().has("Field of view    65 degrees"),"Graphics offers both camera settings")
 		menu.back()
 	race.menu.show_page("driver")
 	check(race.menu.column.get_children().any(func(item: Node) -> bool: return item is LineEdit),"the Driver page takes a name")
@@ -213,7 +217,7 @@ func check_menu_pages() -> void:
 	race.profile.options.team = 2
 	race.apply_options()
 	check(race.cars[0].paint_material.albedo_color==Color(Profile.Teams.BASE[2]),"the selected team supplies the player's car")
-	check(race.team_ids.count(2)==1,"rivals represent other teams")
+	check(race.cars.size()==22 and race.team_ids.count(2)==2,"the full grid includes one teammate")
 	race.profile.driver_name = "Ana"
 
 # Quick Race and its options are adjacent. Choice rows step both ways in place and Back
@@ -292,7 +296,7 @@ func lights_step() -> void:
 	if since==25:
 		print("Reaction ",snappedf(race.reaction,0.01)," s")
 		check(race.reaction>=0.29 and race.reaction<0.35 and race.message.begins_with("Reaction"),"the reaction time from lights out to throttle is shown")
-	fastest_fov = maxf(fastest_fov,race.fov_now)
+	fastest_fov = maxf(fastest_fov,race.camera.fov)
 	fastest_speed = maxf(fastest_speed,race.cars[0].speed)
 	for tag in race.name_tags:
 		if tag.visible: tags_seen = true
@@ -319,11 +323,7 @@ func lights_step() -> void:
 	if since==365:
 		check(race.start_reported and race.message.begins_with("Start"),"the places gained or lost at the start are shown")
 	if since==720:
-		# The chase view is 65 degrees at rest and widens by up to 10 degrees with speed; it eases
-		# toward its target, so it may trail the top speed by a little.
-		var wanted_fov := 65.0+10.0*clampf((fastest_speed-18.0)/52.0,0.0,1.0)
-		print("Widest view ",snappedf(fastest_fov,0.1)," degrees at up to ",snappedf(fastest_speed*3.6,1)," km/h (",snappedf(wanted_fov,0.1)," expected)")
-		check(fastest_speed>30.0 and fastest_fov>66.5 and absf(fastest_fov-wanted_fov)<1.0,"the view widens with speed")
+		check(fastest_speed>30.0 and is_equal_approx(fastest_fov,float(race.profile.options.field_of_view)),"the driving view keeps its selected field of view at speed")
 		check(tags_seen,"rival names float over nearby cars")
 		race.profile.options.name_tags = false
 		race.update_tags()

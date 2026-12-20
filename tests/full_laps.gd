@@ -13,6 +13,8 @@ var index := -1
 var ticks := 0
 var failures := 0
 var widest_lane := 0.0
+var beyond_edge := 0.0
+var count := 22
 var widest_at := ""
 var seen_recoveries := []
 var top_speed := 0.0
@@ -37,7 +39,6 @@ func begin() -> void:
 	# "worn" runs every car on 60% worn tyres with fuel for eight laps, the hardest condition.
 	# "rain" runs on a wet track.
 	var chosen: Array = []
-	var count := 6
 	var skill := 1
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("skill="): skill = int(argument.trim_prefix("skill="))
@@ -99,6 +100,7 @@ func next_circuit() -> void:
 	print("Tightest centreline radius ",snappedf(narrowest,0.1)," m at station ",where)
 	check(narrowest>=race.track.half_width+1.05,"%s inside road and curb edges do not fold" % id)
 	race.start_session("race")
+	check(race.cars.size()==count,"%s grid has %d cars" % [id,count])
 	for car in race.cars:
 		car.car_contacts = 0
 		if worn:
@@ -108,6 +110,7 @@ func next_circuit() -> void:
 	passes = 0
 	ticks = 0
 	widest_lane = 0
+	beyond_edge = 0
 	seen_recoveries.resize(race.cars.size())
 	seen_recoveries.fill(0)
 	top_speed = 0
@@ -132,6 +135,7 @@ func step() -> void:
 	axis(JOY_AXIS_TRIGGER_LEFT,command.z)
 	Input.flush_buffered_events()
 	var id: String = circuits[index]
+	if ticks%1200==0: print(id," elapsed seconds ",ticks/60.0," player station ",race.cars[0].s)
 	if ticks==60*12:
 		opening_contacts = 0
 		for car in race.cars: opening_contacts += car.car_contacts
@@ -147,6 +151,7 @@ func step() -> void:
 		order = now
 	for i in range(race.cars.size()):
 		var car := race.cars[i]
+		beyond_edge = maxf(beyond_edge,absf(car.lane)-race.track.edge_at(car.s,car.lane)-race.track.kerb_width(car.s,car.lane))
 		if absf(car.lane)>widest_lane:
 			widest_lane = absf(car.lane)
 			widest_at = "%s at station %d" % [race.driver_name(i),roundi(fposmod(car.s,race.track.length_m))]
@@ -186,7 +191,7 @@ func report(id: String, done: bool) -> void:
 	var recoveries := 0
 	for clock in race.clocks: recoveries += clock.recoveries
 	check(recoveries==0,"%s no car needs a recovery" % id)
-	check(widest_lane<race.track.half_width+1.1,"%s every car stays on the road or curb" % id)
+	check(beyond_edge<0.05,"%s every car stays on the road or curb" % id)
 	check(top_gear>=5,"%s cars reach fifth gear or higher" % id)
 	if id=="spa":
 		check(highest-lowest>70,"%s player climbs the mapped height range" % id)

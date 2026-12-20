@@ -10,14 +10,13 @@ const Woodland := preload("res://src/tracks/woodland.gd")
 # A concrete wall with a catch fence and boards behind the barrier, on one side from one station
 # to another.
 func wall_run(from: float, to: float, side: float) -> void:
-	var lane: float = side*(track.BARRIER+1.4)
 	var runs := []
 	var s := from
 	var piece := 0
 	while s<to:
-		var a: Vector3 = track.verge_floor(s,lane)
-		var b: Vector3 = track.verge_floor(s+4.0,lane)
-		if track.barrier_allowed(s,side) and track.clear_of_road((a+b)*0.5,track.BARRIER-1.0):
+		var a: Vector3 = track.verge_floor(s,side*(track.wall_at(s,side)+1.4))
+		var b: Vector3 = track.verge_floor(s+4.0,side*(track.wall_at(s+4,side)+1.4))
+		if track.barrier_allowed(s,side) and not track.recovery_gap(s,side) and track.clear_of_road((a+b)*0.5,track.BARRIER-1.0):
 			var along := (b-a).normalized()
 			var basis := Basis(Vector3.UP.cross(along).normalized(),Vector3.UP,along)
 			var middle := (a+b)*0.5

@@ -27,7 +27,7 @@ func check_race() -> void:
 	race.profile.persist = false
 	race.profile.circuit = "monza"
 	root.add_child(race)
-	race.profile.options.grid_size = 6
+	race.profile.options.grid_size = 22
 	race.set_spectate(true)
 	race.rival_mistakes = false
 	race.session_wind = Vector3(3,0,0)
@@ -45,7 +45,7 @@ func check_race() -> void:
 		await physics_frame
 		if car.surface_grip[0]!=1 or car.surface_grip[1]!=1: changed = true
 		if car.wind!=race.track.wind and car.wind==race.cars[1].wind: gust = true
-	check(changed and race.cars.size()==6,"six-car traffic changes actual wheel grip")
+	check(changed and race.cars.size()==22,"22-car traffic changes actual wheel grip")
 	check(gust and race.track.wind==race.session_wind,"gust reaches cars without changing the baseline wind")
 	check(Evolution.wind_at(Vector3.ZERO,8.0)==Vector3.ZERO and Evolution.wind_at(race.track.wind,16.0)==race.track.wind,"calm air and gaps between gusts")
 	check(car.wheel_station(race.track.direction(car.s)*1.2)>car.s+1.0,"forward offset follows the lap")
@@ -64,7 +64,7 @@ func check_race() -> void:
 	check(map.sample_at(s,3).g<marbles.g,"cars sweep a second line clean")
 	var deepest := 0.0
 	for row in range(map.rows):
-		var edge := map.sample_at(row/map.rows_per_metre,map.half_width-1.5)
+		var edge := map.sample_at(row/map.rows_per_metre,map.row_edges[row].y-1.5)
 		deepest = maxf(deepest,Evolution.water(edge,0.4,0.4))
 	check(deepest>0.6,"puddles reach standing water while the road is damp")
 	for n in range(10): map.cross_row(20,-3,0.5,0.8,45)
@@ -96,6 +96,7 @@ class SampleCourse:
 	var half_width := 7.0
 	var length_m := 160.0
 	var pavement_materials := {}
+	func edge_at(_s: float, _side: float) -> float: return half_width
 	func road(_s: float) -> Vector3: return Vector3.ZERO
 	func bank_at(_s: float) -> float: return 0.0
 

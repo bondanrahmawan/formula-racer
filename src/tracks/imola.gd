@@ -127,10 +127,8 @@ func runoff_color_at(s: float) -> Color:
 	return GRAVEL
 
 # Retain the existing kerb mesh, contact width and single pavement batch.
-func ribbon(s: float, end: float, left: float, right: float, height: float, color: Color, pavement := Pavement.NONE) -> void:
-	if pavement==Pavement.KERB:
-		color = TRICOLORE[posmod(roundi(s/STEP),3)]
-	super.ribbon(s,end,left,right,height,color,pavement)
+func kerb_paint(stripe: int, _paint: Color) -> Color:
+	return TRICOLORE[posmod(stripe,3)]
 
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)

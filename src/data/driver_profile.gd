@@ -6,7 +6,7 @@ const Teams := preload("res://src/data/team_grid.gd")
 const FILE := "user://driver.cfg"
 const Tyres := preload("res://src/car/tyres.gd")
 const CarSetup := preload("res://src/car/car_setup.gd")
-const DEFAULTS := {"sensitivity":1.0,"dead_zone":0.12,"engine":0.8,"radio_volume":0.8,"radio_frequency":1,"effects":0.8,"detail":1,"fullscreen":false,"steering_aid":true,"traction_aid":true,"abs":true,"stability_aid":true,"rival_skill":1,"laps":3,"start_tyre":Tyres.SOFT,"qualifying":false,"formation":false,"manual_launch":false,"cooldown_lap":false,"vibration":true,"camera":0,"weather":0,"time_of_day":0,"racing_line":2,"camera_shake":true,"name_tags":true,"ghost":true,"music":0.4,"team":0,"grid_size":11,"fps_counter":false,"wall_clock":true,"frame_limit":0,"aero_aid":true,"hybrid":false}
+const DEFAULTS := {"sensitivity":1.0,"dead_zone":0.12,"engine":0.8,"radio_volume":0.8,"radio_frequency":1,"effects":0.8,"detail":1,"fullscreen":false,"steering_aid":true,"traction_aid":true,"abs":true,"stability_aid":true,"rival_skill":1,"laps":3,"start_tyre":Tyres.SOFT,"qualifying":false,"formation":false,"manual_launch":false,"cooldown_lap":false,"vibration":true,"camera":0,"field_of_view":65,"weather":0,"time_of_day":0,"racing_line":2,"camera_shake":true,"name_tags":true,"ghost":true,"music":0.4,"team":0,"grid_size":11,"fps_counter":false,"wall_clock":true,"frame_limit":0,"aero_aid":true,"hybrid":false}
 const KEYS := {"gas":KEY_W,"brake":KEY_S,"left":KEY_A,"right":KEY_D,"restart":KEY_R,"recover":KEY_F,"camera":KEY_C,"pit":KEY_P,"radio":KEY_T,"ers_mode":KEY_M,"boost":KEY_SPACE,"override":KEY_E,"aero":KEY_Q}
 # Throttle and brake ignore this much of their travel above where they rest (pedals.gd).
 const PEDAL_DEAD_ZONE := 0.15
@@ -250,7 +250,8 @@ func load_driver() -> void:
 			"rival_skill": options[key] = clampi(value,0,SKILL_NAMES.size()-1)
 			"start_tyre": options[key] = clampi(value,Tyres.SOFT,Tyres.WET)
 			"laps": if LAP_CHOICES.has(value): options[key] = value
-			"camera": options[key] = clampi(value,0,1)
+			"camera": options[key] = clampi(value,0,3)
+			"field_of_view": options[key] = clampi(value,45,85)
 			"weather": options[key] = clampi(value,0,WEATHER_NAMES.size()-1)
 			"time_of_day": options[key] = clampi(value,0,TIME_NAMES.size()-1)
 			"racing_line": options[key] = clampi(value,0,LINE_NAMES.size()-1)

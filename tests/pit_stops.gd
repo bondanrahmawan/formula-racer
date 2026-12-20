@@ -107,7 +107,7 @@ func check_entry(id: String) -> void:
 	for d in [-150.0,-0.1,0.0,track.pit_taper*0.4,track.pit_taper+1.0]:
 		car.s = start+d
 		car.linear_velocity = track.direction(car.s)*30.0
-		car.lane = track.half_width*side
+		car.lane = track.edge_at(car.s,side)*side
 		race.update_pit(0,0.016)
 	check(race.pit_phase[0]==0 and race.pit_called[0] and race.clocks[0].pit_entry_laps.is_empty(),id+" missed entry keeps the booking")
 	var at := track.pit_taper*0.8

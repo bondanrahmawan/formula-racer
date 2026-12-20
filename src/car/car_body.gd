@@ -50,6 +50,18 @@ static func team_look(team: int) -> Array:
 		team_looks[team] = [carbon_mat,stripe_mat]
 	return team_looks[team]
 
+# Keep each mesh's indexing scheme consistent. Ultra indexes all faces at commit.
+static func detailed_box(size: Vector3, at: Vector3, surface: SurfaceTool) -> void:
+	box(surface,size,at)
+
+static func steering_wheel(carbon: SurfaceTool, stripe: SurfaceTool, body: SurfaceTool, wheel_box: Callable) -> void:
+	wheel_box.call(Vector3(0.22,0.095,0.035),Vector3(0,0.80,0.315),carbon)
+	for side: float in [-1.0,1.0]:
+		wheel_box.call(Vector3(0.045,0.13,0.055),Vector3(side*0.123,0.80,0.31),carbon)
+		wheel_box.call(Vector3(0.014,0.014,0.008),Vector3(side*0.085,0.831,0.296),stripe)
+		wheel_box.call(Vector3(0.014,0.014,0.008),Vector3(side*0.085,0.808,0.296),body)
+		wheel_box.call(Vector3(0.008,0.058,0.012),Vector3(side*0.057,0.807,0.294),carbon)
+
 static func get_mesh(team := 0) -> ArrayMesh:
 	if detailed: return get_detailed_mesh(team)
 	if team_meshes.has(team): return team_meshes[team]
@@ -83,13 +95,16 @@ static func get_mesh(team := 0) -> ArrayMesh:
 		box_part(Vector3(0.06,0.40,0.14),Vector3(side*0.34,0.62,-1.66),carbon)
 	box_part(Vector3(1.81,0.10,0.42),Vector3(0,0.25,1.8)-FRONT_WING_AT,nose_carbon)
 	box_part(Vector3(trim.x,0.16,0.46),Vector3(0,1.03,-1.67)-REAR_WING_AT,tail_stripe if rear_pattern[2]=="X" else tail_paint)
-	box_part(Vector3(0.63,0.19,0.66),Vector3(0,0.77,0.06),carbon)
+	# Leave a sightline over the tub from visor height.
+	box_part(Vector3(0.57,0.045,0.69),Vector3(0,0.77,0.07),carbon)
+	steering_wheel(carbon,stripe,body,box_part)
 	# Airbox intake opening above the driver's head.
 	box_part(Vector3(0.24,0.15,0.10),Vector3(0,0.92,-0.27),carbon)
 	# Cockpit halo: central front pillar and curved twin hoop arms.
-	strut_part(Vector3(0,0.76,0.46),Vector3(0,0.99,0.28),0.042,carbon)
+	strut_part(Vector3(0,0.76,0.46),Vector3(0,0.99,0.34),0.032,carbon)
 	for side: float in [-1.0,1.0]:
-		strut_part(Vector3(0,0.99,0.28),Vector3(side*0.25,0.98,0.06),0.044,carbon)
+		strut_part(Vector3(0,0.99,0.34),Vector3(side*0.255,1.035,0.31),0.036,carbon)
+		strut_part(Vector3(side*0.255,1.035,0.31),Vector3(side*0.25,0.98,0.06),0.036,carbon)
 		strut_part(Vector3(side*0.25,0.98,0.06),Vector3(side*0.28,0.82,-0.22),0.044,carbon)
 		# Wing mirror stalk and housing.
 		strut_part(Vector3(side*0.31,0.68,0.34),Vector3(side*0.46,0.75,0.35),0.022,carbon)
@@ -220,10 +235,10 @@ static func get_detailed_mesh(team: int) -> ArrayMesh:
 			ends.append(PackedVector3Array([head+out*0.12+Vector3(0,-0.015,0),head+out*0.168+Vector3(0,-0.015,0),
 				head+out*0.168+Vector3(0,0.05,0),head+out*0.12+Vector3(0,0.05,0)]))
 		block(carbon,ends[0],ends[1])
-	box(carbon,Vector3(0.20,0.08,0.025),Vector3(0,0.775,0.235))
+	steering_wheel(carbon,stripe,body,detailed_box)
 	# The halo, from bars held by clips: a pillar ahead of the driver and a hoop round the cockpit.
 	var crown_at := Vector3(0,0.965,0.33)
-	bar(carbon,Vector3(0,0.72,0.47),crown_at,0.022)
+	bar(carbon,Vector3(0,0.72,0.47),crown_at,0.017)
 	box(carbon,Vector3(0.05,0.05,0.05),crown_at)
 
 	var pod_z := [0.42,-0.30,-0.75,-1.25]
@@ -232,7 +247,7 @@ static func get_detailed_mesh(team: int) -> ArrayMesh:
 	var pod_out := [0.29+shape.y*0.60,0.29+shape.y*0.60,0.29+shape.y*0.30,0.30]
 	var pod_bevel := [0.07,0.07,0.04,0.03]
 	for side: float in [-1.0,1.0]:
-		var bend := Vector3(side*0.19,0.985,0.20)
+		var bend := Vector3(side*0.245,1.035,0.31)
 		var corner := Vector3(side*0.26,0.975,0.02)
 		bar(carbon,crown_at,bend,0.022)
 		bar(carbon,bend,corner,0.022)

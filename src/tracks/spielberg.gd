@@ -145,17 +145,9 @@ func runoff_color_at(s: float) -> Color:
 		return APRON_BLUE
 	return apron_color(s)
 
-# Only the last two corners have split runoff. Keep the two surfaces in
-# the existing road batches, with no extra collision meshes.
-func ribbon(s: float, end: float, left: float, right: float, height: float, color: Color, pavement := Pavement.NONE) -> void:
-	if color==GRAVEL and left<0 and s>=bends[8].x:
-		var inner := -half_width-CarModel.CURB_WIDTH
-		var edge := inner-EXIT_GRAVEL
-		super.ribbon(s,end,edge,inner,height,GRAVEL)
-		super.ribbon(s,end,left,edge,height,apron_color(s))
-		super.ribbon(s,end,-half_width-0.12,-half_width,0.026,Color("#71bada"))
-		return
-	super.ribbon(s,end,left,right,height,color,pavement)
+func apron_paint(s: float, ground: int) -> Color:
+	if ground==Boundary.Ground.PAINT and s>=bends[8].x: return apron_color(s)
+	return super.apron_paint(s,ground)
 
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+220 or s>length_m-260 or in_landmark_zone(s,side)

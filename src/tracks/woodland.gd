@@ -138,6 +138,7 @@ func plant(count: int, mix: Dictionary) -> void:
 			if kind=="bush":
 				track.scenery.add(models[kind],pose,material,shadows,tint,0.0,BUSH_REACH,extra,CELL)
 				continue
+			if track.pavement_profile!=null: track.pavement_profile.canopy(at,height)
 			track.scenery.add(models[kind],pose,material,shadows,tint,0.0,NEAR_REACH,extra,CELL)
 			var far: Color = species.foliage*tint
 			track.scenery.add(stand_in,pose,material,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,far,NEAR_REACH,0.0,extra,CELL)
@@ -180,6 +181,7 @@ func plant_row(row: Array) -> void:
 		if species=="poplar": w = h*0.16
 		var pose := Transform3D(Basis.from_scale(Vector3(w,h,w)),base-Vector3.UP*0.22)
 		var tint := Color("#96ad87") if not hedge else Color("#c8ca97")
+		if not hedge and track.pavement_profile!=null: track.pavement_profile.canopy(at,h)
 		track.scenery.add(models[species],pose,material,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
 			tint,0.0,BUSH_REACH if hedge else 0.0,hedge,CELL)
 

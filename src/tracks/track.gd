@@ -1,11 +1,30 @@
 extends Node3D
 
 # Coordinates are measured in metres along the road and to the driver's right.
-# Half the road's width, in metres. A circuit may set its own with set_road_width() before it lays
-# out its centreline; the racing line, banking, curbs, pit join and walls follow it.
+# Maximum half width for scenery clearance and fixed-width layouts.
 const DEFAULT_HALF_WIDTH := CarModel.DEFAULT_HALF_WIDTH
 var half_width := DEFAULT_HALF_WIDTH
-# The racing line keeps the car centre this far from the centreline: 1.3 m inside the road edge.
+const RoadProfile := preload("res://src/tracks/road_profile.gd")
+var profile_edges: RoadProfile
+const Boundary := preload("res://src/tracks/track_boundaries.gd")
+var boundaries: Boundary
+var kerb_faces := PackedVector3Array()
+const LINE_MARGIN := 1.3
+
+func edge_at(s: float, side: float) -> float:
+	if profile_edges==null: return half_width
+	var pair := profile_edges.at(s)
+	return -pair.x if side<0 else pair.y
+
+func limits_at(s: float) -> Vector2:
+	if profile_edges==null: return Vector2(-line_limit,line_limit)
+	return profile_edges.at(s)+Vector2(LINE_MARGIN,-LINE_MARGIN)
+
+func clamp_lane(s: float, lane: float) -> float:
+	var limits := limits_at(s)
+	return clampf(lane,limits.x,limits.y)
+
+# Upper bound for fixed-width layouts.
 var line_limit := DEFAULT_HALF_WIDTH-1.3
 # Banking tilts the road and curbs about their low edge, out to the curb's outer edge.
 var bank_reach := DEFAULT_HALF_WIDTH+CarModel.CURB_WIDTH
@@ -152,6 +171,8 @@ var lamp_dark := StandardMaterial3D.new()
 var crowd_spots := PackedVector3Array()
 enum Pavement { NONE, ASPHALT, KERB }
 const ROAD_SHADER := preload("res://src/tracks/road_surface.gdshader")
+const PavementProfile := preload("res://src/tracks/pavement_profile.gd")
+var pavement_profile: PavementProfile
 var pavement_materials := {}
 var mast_heads: Array[Vector3] = []
 var wet_lights: Array[OmniLight3D] = []
@@ -217,11 +238,17 @@ func build_steps() -> Dictionary[String, Callable]:
 
 func _build_layout_inputs() -> void:
 	build_layout()
+	if RoadProfile.FEATURES.has(circuit_id):
+		profile_edges = RoadProfile.new(self)
+		pit_join = minf(pit_join,minf(edge_at(LINE+pit_from,pit_side),edge_at(LINE+pit_to,pit_side))-LINE_MARGIN)
 	bucket_road()
 	set_air(usual_temp_c,Vector3.ZERO)
 	build_bank_into()
 	build_elevation()
 	build_curb_reference()
+	if profile_edges!=null:
+		pavement_profile = PavementProfile.new(self)
+		boundaries = Boundary.new(self)
 
 func _build_track_line() -> void:
 	build_racing_line()
@@ -265,6 +292,9 @@ func build_racing_line() -> void:
 	var nz := PackedFloat32Array()
 	# Keep each displaced coordinate and its offset in double precision. The right-hand
 	# neighbour's centre and offset are still added separately, in the original order.
+	var bounds := PackedVector2Array()
+	bounds.resize(n)
+	for i in range(n): bounds[i] = limits_at(i*STEP)
 	var point_x := PackedFloat64Array()
 	var point_z := PackedFloat64Array()
 	var offset_x := PackedFloat64Array()
@@ -302,7 +332,7 @@ func build_racing_line() -> void:
 				var normal_z := nz[i]
 				var target := (mx-x)*normal_x+(mz-z)*normal_z
 				var offset := line[i]
-				line[i] = clampf(offset+(target-offset)*0.7,-line_limit,line_limit)
+				line[i] = clampf(offset+(target-offset)*0.7,bounds[i].x,bounds[i].y)
 				# Later stations in this sweep see this station's rounded Float32 offset.
 				var rounded := line[i]
 				var dx := normal_x*rounded
@@ -340,7 +370,7 @@ func styled_line(width: float, apex_shift: float) -> PackedFloat32Array:
 	var result := PackedFloat32Array()
 	result.resize(line.size())
 	for i in range(line.size()):
-		result[i] = clampf(line_at(i*STEP-apex_shift)*width,-line_limit,line_limit)
+		result[i] = clamp_lane(i*STEP,line_at(i*STEP-apex_shift)*width)
 	return result
 
 # A driver's own line and speed plan, as [offsets, plan]. braking is the share of the car's
@@ -1159,12 +1189,20 @@ func has_curb(station: float) -> bool:
 	var s := fposmod(station,length_m)
 	return (s>=156 and s<224) or (s>=264 and s<326) or (s>460 and curb_reference[floori(s/STEP)]<20)
 
-func curb_at(station: float) -> bool:
+# Leave a flat crossing where the pit lane merges through a bend.
+func curb_at(station: float, lane := 0.0) -> bool:
+	if boundaries!=null:
+		if lane==0.0: return boundaries.at(station,-1).kind!=0 or boundaries.at(station,1).kind!=0
+		return boundaries.at(station,lane).kind!=0
 	var segment := floorf(fposmod(station,length_m)/STEP)*STEP
-	return has_curb(segment)
+	if not has_curb(segment): return false
+	if lane*pit_side<=0: return true
+	var d := pit_progress(segment+STEP*0.5)
+	return d>pit_length() or (d>=pit_taper and d<=pit_length()-pit_taper)
 
 func curb_at_contact(point: Vector3, station: float) -> bool:
-	return curb_at(progress(point,station))
+	var at := progress(point,station)
+	return curb_at(at,(point-road(at)).dot(across(at)))
 
 func target_speed(s: float) -> float:
 	return sample(speed_limits,s)
@@ -1174,7 +1212,17 @@ func road(s: float, lane := 0.0) -> Vector3:
 	var i := int(t)
 	var h := lerp_angle(headings[i], headings[i+1], t-i)
 	var point := centres[i].lerp(centres[i+1], t-i) + Vector3(cos(h), 0, sin(h)) * lane
-	if not banks.is_empty():
+	if profile_edges!=null:
+		# Blend the two cross-section heights, including their centre lift.
+		# Taking the absolute value after interpolation cuts a dip at a bank reversal.
+		if pavement_profile!=null: point.y += lerpf(pavement_profile.lift[i],pavement_profile.lift[i+1],t-i)
+		var slopes := profile_edges.slopes
+		var crown := profile_edges.crown
+		var slope := lerpf(slopes[i],slopes[i+1],t-i)
+		var rise := lerpf(absf(slopes[i]),absf(slopes[i+1]),t-i)
+		point.y += slope*clampf(lane,-bank_reach,bank_reach)+rise*bank_reach
+		point.y += lerpf(crown[i],crown[i+1],t-i)*maxf(bank_reach-absf(lane),0.0)
+	elif not banks.is_empty():
 		var slope := tan(lerpf(banks[i%banks.size()],banks[(i+1)%banks.size()],t-i))
 		point.y += slope*clampf(lane,-bank_reach,bank_reach)+absf(slope)*bank_reach
 	return point
@@ -1365,7 +1413,17 @@ func set_wetness(off_line: float, on_line: float) -> void:
 		m.set_shader_parameter("line_wetness",line_wetness)
 	if (wetness>0.3)!=wet: set_wet(wetness>0.3)
 
+# Keep edge markings and kerbs at their authored distance from the white line.
+func paint_lane(s: float, lane: float) -> float:
+	if absf(lane)>half_width+CarModel.CURB_WIDTH+0.5: return lane
+	return lane+signf(lane)*(edge_at(s,lane)-half_width)*smoothstep(half_width-2.0,half_width-0.4,absf(lane))
+
 func ribbon(s: float, end: float, left: float, right: float, height: float, color: Color, pavement := Pavement.NONE) -> void:
+	if profile_edges!=null and (pavement!=Pavement.NONE or absf(absf(left)-half_width)<=1.4 or absf(absf(right)-half_width)<=1.4):
+		var start_pair := Vector2(paint_lane(s,left),paint_lane(s,right))
+		var end_pair := Vector2(paint_lane(end,left),paint_lane(end,right))
+		_draw_strip(s,end,start_pair,end_pair,height,color,pavement)
+		return
 	# On a banked road, wide strips are drawn in pieces that match the collision strips,
 	# only where this segment actually tilts.
 	if not banks.is_empty() and right-left>bank_reach*0.5+0.01 and (absf(bank_at(s))>0.0005 or absf(bank_at(end))>0.0005):
@@ -1373,6 +1431,11 @@ func ribbon(s: float, end: float, left: float, right: float, height: float, colo
 		for k in range(pieces):
 			ribbon(s,end,lerpf(left,right,float(k)/pieces),lerpf(left,right,float(k+1)/pieces),height,color,pavement)
 		return
+	_draw_strip(s,end,Vector2(left,right),Vector2(left,right),height,color,pavement)
+
+func _draw_strip(s: float, end: float, start_pair: Vector2, end_pair: Vector2, height: float, color: Color, pavement: int, heights := Vector4.ZERO, kerb_mesh := false, apron := false) -> void:
+	var left := start_pair.x
+	var right := start_pair.y
 	var sector := floori(fposmod(s,maxf(length_m,1.0))/220.0)
 	var base_key: Variant = color if pavement==Pavement.NONE else pavement
 	var key := [base_key,sector]
@@ -1385,6 +1448,10 @@ func ribbon(s: float, end: float, left: float, right: float, height: float, colo
 			if not pavement_materials.has(pavement):
 				var m := ShaderMaterial.new()
 				m.shader = ROAD_SHADER
+				if pavement_profile!=null:
+					m.set_shader_parameter("paving",pavement_profile.texture)
+					m.set_shader_parameter("road_length",length_m)
+					m.set_shader_parameter("venue_seed",pavement_profile.seed_offset)
 				m.set_shader_parameter("wetness",wetness)
 				m.set_shader_parameter("line_wetness",line_wetness)
 				m.set_shader_parameter("cloud_shadow",cloud_shadow)
@@ -1398,8 +1465,19 @@ func ribbon(s: float, end: float, left: float, right: float, height: float, colo
 	var lift := Vector3.UP * height
 	var a := road(s,left) + lift
 	var b := road(s,right) + lift
-	var c := road(end,left) + lift
-	var d := road(end,right) + lift
+	var c := road(end,end_pair.x) + lift
+	var d := road(end,end_pair.y) + lift
+	if apron:
+		a = verge_floor(s,left)+lift
+		b = verge_floor(s,right)+lift
+		c = verge_floor(end,end_pair.x)+lift
+		d = verge_floor(end,end_pair.y)+lift
+	if kerb_mesh:
+		a.y += heights.x
+		b.y += heights.y
+		c.y += heights.z
+		d.y += heights.w
+		kerb_faces.append_array(PackedVector3Array([a-lift,c-lift,b-lift,b-lift,c-lift,d-lift]))
 	# Banked road faces tilt; a flat one keeps a straight-up normal.
 	var normal := Vector3.UP
 	var reverse_faces := false
@@ -1413,7 +1491,7 @@ func ribbon(s: float, end: float, left: float, right: float, height: float, colo
 	if pavement!=Pavement.NONE:
 		var entry := wear_at(s)
 		var exit := wear_at(end)
-		var lanes := [left,right,left,right,right,left]
+		var lanes := [left,right,end_pair.x,right,end_pair.y,end_pair.x]
 		var order := [0,2,1,3,5,4] if reverse_faces else [0,1,2,3,4,5]
 		for j: int in order:
 			var at_end := j==2 or j>=4
@@ -1476,6 +1554,8 @@ func plant_ground_cover() -> void:
 # street circuit lined by its own town leaves them out.
 const Trackside := preload("res://src/tracks/trackside.gd")
 const Town := preload("res://src/tracks/town.gd")
+var camera_towers := {}
+var brake_references: Array[float] = []
 var trackside_furniture := true
 # Whether trackside.gd adds its own footbridges; a circuit that maps its real ones turns this off.
 var shared_footbridges := true
@@ -1758,6 +1838,72 @@ func tunnel_cover(_s: float) -> float:
 func asphalt_color(_s: float) -> Color:
 	return Color("#494b50")
 
+func kerb_width(s: float, side: float) -> float:
+	if boundaries!=null: return boundaries.kerb_width(s,side)
+	return CarModel.CURB_WIDTH if curb_at(s,side) else 0.0
+
+func wall_at(s: float, side: float) -> float:
+	return boundaries.wall_at(s,side) if boundaries!=null else BARRIER
+
+func build_edge(s: float, side: float) -> void:
+	var cell := boundaries.at(s,side)
+	var edge := edge_at(s,side)
+	var end_edge := edge_at(s+STEP,side)
+	if cell.kind!=Boundary.Kerb.NONE:
+		var divisions := 4 if cell.kind==Boundary.Kerb.RIBBED else 1
+		for segment in range(divisions):
+			var t := float(segment)/divisions
+			var u := float(segment+1)/divisions
+			var near := lerpf(edge,end_edge,t)
+			var far := lerpf(edge,end_edge,u)
+			var w := lerpf(cell.width,cell.next_width,t)
+			var v := lerpf(cell.width,cell.next_width,u)
+			var stripe := floori((s+t*STEP)/(2.0 if divisions>1 else 3.0))
+			var paint := curb_light if stripe%2==0 else curb_dark
+			paint = kerb_paint(stripe,paint)
+			for k in range(4):
+				var pair := Vector2(k,k+1)*(0.25*side)
+				var start := Vector2.ONE*(near*side)+pair*w
+				var end := Vector2.ONE*(far*side)+pair*v
+				var heights := Vector4(cell.height(k,t),cell.height(k+1,t),cell.height(k,u),cell.height(k+1,u))
+				var colour := Color("#f5c323") if cell.kind==Boundary.Kerb.SAUSAGE and k>=2 else paint
+				_draw_strip(s+t*STEP,s+u*STEP,start,end,0.014,colour,Pavement.KERB,heights,true)
+	var a := edge+cell.width
+	var b := end_edge+cell.next_width
+	for k in range(4):
+		var c := cell.ends[k]
+		var d := cell.next_ends[k]
+		var ground := cell.layers[k]
+		if ground!=Boundary.Ground.GRASS and (c>a+0.001 or d>b+0.001):
+			var paint := apron_paint(s,ground)
+			_draw_strip(s,s+STEP,Vector2(a,c)*side,Vector2(b,d)*side,0.009,paint,Pavement.NONE,Vector4.ZERO,false,true)
+		a = c
+		b = d
+	if cell.protected_exit:
+		var near := cell.wall if not cell.access else edge
+		var far := wall_at(s+STEP,side) if not cell.access else end_edge
+		_draw_strip(s,s+STEP,side*Vector2(near,cell.wall+3.8),side*Vector2(far,wall_at(s+STEP,side)+3.8),0.018,Color("#616267"),Pavement.NONE,Vector4.ZERO,false,true)
+	if cell.escape and posmod(int(s/STEP),3)!=0:
+		var lane := edge+cell.width+1.0+2.3*cell.route
+		var end_lane := end_edge+cell.next_width+1.0+2.3*boundaries.at(s+STEP,side).route
+		if lane+0.2<cell.wall and end_lane+0.2<wall_at(s+STEP,side):
+			_draw_strip(s,s+STEP,side*Vector2(lane,lane+0.13),side*Vector2(end_lane,end_lane+0.13),0.022,Color("#eee9da"),Pavement.NONE,Vector4.ZERO,false,true)
+
+func kerb_paint(_stripe: int, paint: Color) -> Color:
+	return paint
+
+func apron_paint(s: float, ground: int) -> Color:
+	match ground:
+		Boundary.Ground.TURF: return Color("#427448")
+		Boundary.Ground.PAINT:
+			var colour := runoff_color_at(s)
+			return Color("#638d86") if colour==GRAVEL else colour
+		Boundary.Ground.ASPHALT: return Color("#555657")
+		Boundary.Ground.DIRTY: return Color("#686663")
+		Boundary.Ground.CONCRETE: return Color("#888783")
+		Boundary.Ground.DRAIN: return Color("#393d3d")
+	return GRAVEL
+
 func build_road() -> void:
 	var chalk := Color("#f2f0d8")
 	var segments := centres.size()-1
@@ -1766,13 +1912,29 @@ func build_road() -> void:
 	runoff_sides.fill(0.0)
 	for i in range(segments):
 		var s := i * STEP
-		ribbon(s,s+STEP,-half_width,half_width,0.012,asphalt_color(s+STEP*0.5),Pavement.ASPHALT)
+		var asphalt := asphalt_color(s+STEP*0.5)
+		var stripe := chalk
+		if pavement_profile!=null:
+			asphalt = pavement_profile.tint(asphalt,i)
+			stripe = pavement_profile.stripe(i,chalk,asphalt)
+		if profile_edges==null:
+			ribbon(s,s+STEP,-half_width,half_width,0.012,asphalt,Pavement.ASPHALT)
+		else:
+			var a := profile_edges.edges[i]
+			var b := profile_edges.edges[i+1]
+			for side: float in [-1.0,1.0]:
+				var mid := side*bank_reach*0.5
+				_draw_strip(s,s+STEP,Vector2(0,mid),Vector2(0,mid),0.012,asphalt,Pavement.ASPHALT)
+				_draw_strip(s,s+STEP,Vector2(mid,a.x if side<0 else a.y),Vector2(mid,b.x if side<0 else b.y),0.012,asphalt,Pavement.ASPHALT)
 		for side in [-1.0, 1.0]:
-			ribbon(s,s+STEP,side*(half_width-0.18),side*half_width,0.022,chalk)
-			if has_curb(s):
+			ribbon(s,s+STEP,side*(half_width-0.18),side*half_width,0.022,stripe)
+			if boundaries!=null:
+				build_edge(s,side)
+				if boundaries.at(s,side).apron: runoff_sides[i] = side
+			elif curb_at(s,side):
 				var curb := curb_light if i % 4 < 2 else curb_dark
 				ribbon(s,s+STEP,side*half_width,side*(half_width+CarModel.CURB_WIDTH),0.024,curb,Pavement.KERB)
-		if has_outside_runoff(s):
+		if boundaries==null and has_outside_runoff(s):
 			# Runoff lies outside the local bend: left of a right-hander, right of a left-hander.
 			var turn := angle_difference(headings[posmod(i-4,segments)],headings[(i+4)%segments])
 			if absf(turn)>0.02:
@@ -1786,14 +1948,15 @@ func build_road() -> void:
 		ribbon(s+1.9,s+2.05,lane-1.2,lane+1.2,0.028,chalk)
 		for side in [-1.0,1.0]:
 			ribbon(s+0.9,s+2.0,lane+side*1.2,lane+side*1.2+0.1,0.028,chalk)
-	ribbon(sprint_finish,sprint_finish+0.35,-half_width,half_width,0.027,Color("#dfac60"))
 	build_pit_surface(chalk)
 	for k in range(24):
 		for row in range(2):
 			var s := LINE + row*0.7
-			var x := -half_width + k*half_width/12.0
+			var x := (k-12)*half_width/12.0
 			var color := chalk if (k+row)%2==0 else Color("#20232b")
-			ribbon(s,s+0.7,x,x+half_width/12.0,0.03,color)
+			var a := Vector2((k-12)*edge_at(s,x)/12.0,(k-11)*edge_at(s,x)/12.0)
+			var b := Vector2((k-12)*edge_at(s+0.7,x)/12.0,(k-11)*edge_at(s+0.7,x)/12.0)
+			_draw_strip(s,s+0.7,a,b,0.03,color,Pavement.NONE)
 	for surface: SurfaceTool in batches.values():
 		var strip := MeshInstance3D.new()
 		surface.index()
@@ -1801,15 +1964,20 @@ func build_road() -> void:
 		road_meshes.add_child(strip)
 	batches.clear()
 	build_pit_wall()
-	var start := -1
-	for i in range(centres.size()):
-		var station := roundi(i*STEP)
-		if i<centres.size()-1 and has_curb(station):
-			if start<0: start = station
-		elif start>=0:
-			curb_collision(start,station,-1.0)
-			curb_collision(start,station,1.0)
-			start = -1
+	build_access()
+	if boundaries!=null:
+		if not kerb_faces.is_empty(): install_kerbs(kerb_faces)
+		kerb_faces = PackedVector3Array()
+		return
+	for side: float in [-1.0,1.0]:
+		var start := -1
+		for i in range(centres.size()):
+			var station := roundi(i*STEP)
+			if i<centres.size()-1 and curb_at(station,side):
+				if start<0: start = station
+			elif start>=0:
+				curb_collision(start,station,side)
+				start = -1
 
 # The run-off side at station s: -1 left, 1 right, 0 none.
 func runoff_at(s: float) -> float:
@@ -1886,7 +2054,7 @@ func inside_pit_entry(s: float, lane: float) -> bool:
 	var d := pit_approach(s)
 	if d<0.0 or d>pit_taper: return false
 	var out := lane*pit_side
-	return out>half_width and out>pit_divider(d) and out<=paved_pit_side(s)
+	return out>edge_at(s,pit_side) and out>pit_divider(d) and out<=paved_pit_side(s)
 
 # Paved width from the centreline out on the pit lane's side at station s, in metres; 0 away
 # from the pit lane.
@@ -1897,7 +2065,8 @@ func paved_pit_side(s: float) -> float:
 
 # A strip on the pit lane's side between lanes a and b, measured out from the centreline.
 func pit_ribbon(s: float, end: float, a: float, b: float, height: float, color: Color) -> void:
-	ribbon(s,end,minf(a*pit_side,b*pit_side),maxf(a*pit_side,b*pit_side),height,color)
+	var pair := Vector2(minf(a*pit_side,b*pit_side),maxf(a*pit_side,b*pit_side))
+	_draw_strip(s,end,pair,pair,height,color,Pavement.NONE)
 
 # Metres into the pit lane of car i's box.
 static func grid_station(slot: int) -> float:
@@ -1915,9 +2084,9 @@ func build_pit_surface(chalk: Color) -> void:
 		var s := LINE+pit_from+d
 		var edge := paved_pit_side(s)
 		var next_edge := paved_pit_side(s+STEP) if d+STEP<=span else edge
-		var a := road(s,half_width*pit_side)
+		var a := road(s,edge_at(s,pit_side)*pit_side)
 		var b := road(s,edge*pit_side)
-		var c := road(s+STEP,half_width*pit_side)
+		var c := road(s+STEP,edge_at(s+STEP,pit_side)*pit_side)
 		var e := road(s+STEP,next_edge*pit_side)
 		if not batches.has(tarmac):
 			var surface := SurfaceTool.new()
@@ -1933,7 +2102,7 @@ func build_pit_surface(chalk: Color) -> void:
 			pit_ribbon(s,s+STEP,PIT_WALL+0.45,PIT_WALL+0.6,0.02,chalk)
 			pit_ribbon(s,s+STEP,PIT_EDGE-0.15,PIT_EDGE,0.02,chalk)
 			if k%4==0: pit_ribbon(s,s+STEP,PIT_BOX-1.65,PIT_BOX-1.48,0.026,chalk)
-		elif edge>half_width+0.45 and next_edge>half_width+0.45:
+		elif edge>edge_at(s,pit_side)+0.45 and next_edge>edge_at(s+STEP,pit_side)+0.45:
 			var border_key := [chalk,floori(fposmod(s,maxf(length_m,1.0))/220.0)]
 			if not batches.has(border_key):
 				var bsurf := SurfaceTool.new()
@@ -2194,12 +2363,35 @@ func tyres_at(_s: float) -> bool:
 const ARMCO := Color("#8b9296")
 const ARMCO_POST := Color("#5f666b")
 
-# Barriers along both sides of the lap, BARRIER metres out. Where tyres_at says so it is a tyre
-# wall: a striped belt on the face toward the road and dark tyres on top; elsewhere it is a steel
-# guardrail of two rails on posts, its rails' face where the tyre wall's would be, and the same
-# to the cars. A barrier is left out beside the pit lane, and wherever it would come within
-# BARRIER-1.2 metres of the centreline of another part of the road, such as the inside of a
-# hairpin or a nearby straight, so it never stands on a road.
+# Both the visible face and the impact mesh use the same wall endpoints.
+func recovery_gap(s: float, side: float) -> bool:
+	return boundaries!=null and boundaries.at(s,side).access
+
+# The offset rear wall protects the marshal and the access lane from a
+# direct impact, leaving a route around its ends for recovery vehicles.
+func build_access() -> void:
+	if boundaries==null or boundaries.access_s<0: return
+	var side := boundaries.access_side
+	var panels := SurfaceTool.new()
+	panels.begin(Mesh.PRIMITIVE_TRIANGLES)
+	panels.set_material(material(Color("#db762e")))
+	var runs := []
+	var rise := Vector3.UP*1.15
+	for k in range(-6,10,2):
+		var s := boundaries.access_s+k
+		var a := verge_floor(s,side*(wall_at(s,side)+3.8))
+		var b := verge_floor(s+STEP,side*(wall_at(s+STEP,side)+3.8))
+		var inward := -across(s)*side
+		wall_face(panels,a,b,a+rise,b+rise,inward,true)
+		wall_face(panels,b,a,b+rise,a+rise,-inward,true)
+		runs.append([a+rise,b+rise,inward])
+	var shield := MeshInstance3D.new()
+	shield.name = "RecoveryShield"
+	shield.mesh = panels.commit()
+	add_child(shield)
+	make_barrier(shield,true)
+	build_catch_fence(runs,2.4)
+
 func build_barriers() -> void:
 	var colours := [Color("#c8423a"),Color("#ebe6d8"),Color("#26272b"),ARMCO,ARMCO_POST]
 	var sector_belts := {}
@@ -2209,8 +2401,9 @@ func build_barriers() -> void:
 			var s := i*STEP
 			var end := mini(i+2,centres.size()-1)*STEP
 			if not barrier_allowed(s,side) or not barrier_allowed(end,side): continue
-			var a := verge_floor(s,side*BARRIER)+Vector3.DOWN*0.4
-			var b := verge_floor(end,side*BARRIER)+Vector3.DOWN*0.4
+			if recovery_gap(s,side): continue
+			var a := verge_floor(s,side*wall_at(s,side))+Vector3.DOWN*0.4
+			var b := verge_floor(end,side*wall_at(end,side))+Vector3.DOWN*0.4
 			if not (clear_of_road(a,BARRIER-1.2) and clear_of_road(b,BARRIER-1.2)): continue
 			var sector := floori(s/220.0)
 			if not sector_belts.has(sector):
@@ -2225,7 +2418,19 @@ func build_barriers() -> void:
 			var rise := Vector3.UP*(BARRIER_HEIGHT+0.4)
 			var toward: Vector3 = -across((s+end)*0.5)*side
 			var depth: Vector3 = -toward*0.7
-			if tyres_at((s+end)*0.5):
+			if boundaries!=null:
+				var keep := 0.72 if boundaries.at(s,side).escape else (0.84 if tyres_at((s+end)*0.5) else 1.0)
+				boundaries.at(s,side).wall_keep = keep
+				boundaries.at(s+STEP,side).wall_keep = keep
+			if boundaries!=null and boundaries.at(s,side).escape:
+				# Stacked energy-absorbing blocks, with a recessed black joint.
+				var join := b.lerp(a,0.024)
+				var face: SurfaceTool = belts[0 if i%8<4 else 1]
+				wall_face(face,a,join,a+rise,join+rise,toward,true)
+				wall_face(belts[2],join,b,join+rise,b+rise,toward)
+				wall_face(face,a+rise,b+rise,a+rise+depth,b+rise+depth,Vector3.UP)
+				wall_face(belts[2],a+depth,b+depth,a+rise+depth,b+rise+depth,-toward,true)
+			elif tyres_at((s+end)*0.5):
 				wall_face(belts[0 if i%4<2 else 1],a,b,a+rise,b+rise,toward,true)
 				wall_face(belts[2],a+rise,b+rise,a+rise+depth,b+rise+depth,Vector3.UP)
 				wall_face(belts[2],a+depth,b+depth,a+rise+depth,b+rise+depth,-toward,true)
@@ -2290,13 +2495,17 @@ func curb_collision(start: int, end: int, side: float) -> void:
 		var near_h := 0.0 if s==start else 0.04
 		var far_h := 0.0 if s+2==end else 0.04
 		for strip in range(2):
-			var left := side*(half_width+strip*0.52)
-			var right := side*(half_width+(strip+1)*0.52)
+			var left := side*(edge_at(s,side)+strip*CarModel.CURB_WIDTH*0.5)
+			var right := left+side*CarModel.CURB_WIDTH*0.5
+			var shift := side*(edge_at(s+STEP,side)-edge_at(s,side))
 			var a := road(s,left)+Vector3.UP*(near_h if strip==1 else 0.001)
 			var b := road(s,right)+Vector3.UP*(near_h if strip==0 else 0.001)
-			var c := road(s+2,left)+Vector3.UP*(far_h if strip==1 else 0.001)
-			var d := road(s+2,right)+Vector3.UP*(far_h if strip==0 else 0.001)
+			var c := road(s+2,left+shift)+Vector3.UP*(far_h if strip==1 else 0.001)
+			var d := road(s+2,right+shift)+Vector3.UP*(far_h if strip==0 else 0.001)
 			triangles.append_array(PackedVector3Array([a,c,b,b,c,d] if side>0 else [a,b,c,b,d,c]))
+	install_kerbs(triangles)
+
+func install_kerbs(triangles: PackedVector3Array) -> void:
 	var mesh := ConcavePolygonShape3D.new()
 	mesh.backface_collision = true
 	mesh.set_faces(triangles)
@@ -2325,12 +2534,6 @@ func sign_at(s: float, lane: float, caption: String, width: float, height: float
 	label.outline_size = 0
 	plate.add_child(label)
 	label.position.z = 0.12
-	if braking:
-		var bars := clampi(roundi(float(caption)/50.0),1,3)
-		for i in range(bars):
-			var marker := block(Vector3(0.17,0.15,0.05),Vector3.ZERO,Color("#18212b"))
-			marker.reparent(plate,false)
-			marker.position = Vector3(width*0.39,-0.34+i*0.23,0.12)
 	return sign_root
 
 # The pit lane limit as a road-sign roundel, red ring on white, where the limit starts.
@@ -2438,6 +2641,7 @@ func tree_excluded(s: float,side: float) -> bool:
 
 func build_start_bridge(caption: String) -> void:
 	var s := 63.0
+	if pavement_profile!=null: pavement_profile.spans.append(Vector2(s,3.0))
 	var ink := Color("#224843")
 	for side in [-1.0,1.0]:
 		block(Vector3(0.65,6.0,0.8),road(s,side*9.9)+Vector3.UP*3.0,ink)

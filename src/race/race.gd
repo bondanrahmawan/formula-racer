@@ -79,8 +79,7 @@ var sun := DirectionalLight3D.new()
 var rumble := Vector2.ZERO
 var rumble_sent := Vector2.ZERO
 var rumble_age := 0
-# The nose camera sits above the front of the cockpit and looks along the car.
-const NOSE_EYE := Vector3(0,1.03,0.22)
+const DrivingView := preload("res://src/race/driving_view.gd")
 const GRID_SHOT := 1.65
 var grid_intro := 0.0
 var bay := preload("res://src/race/showroom_bay.gd").new()
@@ -457,9 +456,7 @@ const Telemetry := preload("res://src/race/telemetry.gd")
 var telemetry := Telemetry.new()
 var telemetry_reference := {}
 # Camera: the view widens with speed; curbs, grass and impacts shake it.
-var fov_now := 65.0
-var cam_roll := 0.0
-var cam_surge := 0.0
+var chase_up := Vector3.UP
 var head_offset := Vector3.ZERO
 var engine_phase := 0.0
 var flat_phase := 0.0
@@ -1526,7 +1523,7 @@ func update_wind() -> void:
 	var speed := maxf(0.0,car.speed-car.wind.dot(car.global_transform.basis.z))
 	var rush := smoothstep(10.0,78.0,speed)
 	var upper := smoothstep(46.0,82.0,speed)
-	var gain := float(profile.options.effects)*(1.0 if int(profile.options.camera)==1 else 0.72)
+	var gain := float(profile.options.effects)*(1.0 if int(profile.options.camera)!=DrivingView.Mount.CHASE else 0.72)
 	var contact := 0.0
 	for wheel in range(4):
 		if car.wheel_grounded[wheel]:
@@ -1675,6 +1672,7 @@ func reset_grid() -> void:
 		for material: ShaderMaterial in track.pavement_materials.values():
 			material.set_shader_parameter("lap_metres",0.0)
 			material.set_shader_parameter("evolution",null)
+			material.set_shader_parameter("residue",null)
 	for car in car_pool:
 		car.surface_map = surface_map
 		car.wind = track.wind
@@ -1819,6 +1817,8 @@ func reset_grid() -> void:
 		car.set_active_aero(hybrid_cars)
 		var lap_fuel := track.hybrid_fuel_per_lap(track.speed_limits) if hybrid_cars else FUEL_PER_LAP_KG
 		car.curb_at_contact = track.curb_at_contact
+		car.road_profile = track.profile_edges
+		car.boundaries = track.boundaries
 		if mode=="race":
 			var compound := int(profile.options.start_tyre) if i==0 and not spectate else Tyres.SOFT
 			if i>0 and i%3==0 and race_laps>Tyres.estimated_laps(Tyres.SOFT): compound = Tyres.HARD
@@ -1949,7 +1949,7 @@ func drive_formation(dt: float) -> void:
 		car.drive(command.x,command.y,command.z,dt)
 		car.burn_per_metre = fuel_rate
 		effects.update_car(car,camera.global_position)
-		if DisplayServer.get_name()!="headless": car.update_audio(track.has_curb(car.s),dt,int(profile.options.camera)==1,camera.global_position)
+		if DisplayServer.get_name()!="headless": car.update_audio(track.curb_at(car.s,car.lane),dt,int(profile.options.camera)!=DrivingView.Mount.CHASE,camera.global_position)
 	update_wind()
 	if cars[0].s>=start_station(0)+track.length_m-3.0: end_formation()
 
@@ -2418,7 +2418,7 @@ func update_rumble() -> void:
 
 func toggle_camera() -> void:
 	grid_intro = 0.0
-	profile.options.camera = 1-int(profile.options.camera)
+	profile.options.camera = (int(profile.options.camera)+1)%DrivingView.Mount.size()
 	profile.save_driver()
 	update_camera(1.0,true)
 
@@ -2518,8 +2518,11 @@ func update_surface(dt: float) -> void:
 			var lane := car.lane+offset.dot(car.road_right)
 			var depth := car.wheel_water[w]
 			if remote:
-				depth = Evolution.water(surface_map.sample_at(station,lane),car.water_at(lane),wetness)
-			surface_map.cross_row(posmod(row,surface_map.rows),lane,0.3 if remote else car.wheel_slide[w],depth,car.speed)
+				depth = Evolution.water(surface_map.sample_at(station,lane),car.water_at(lane),wetness,surface_map.residue_at(station,lane).g)
+			var braking := 0.0 if remote else car.brake_pedal*smoothstep(1.0,18.0,-car.long_accel)
+			var spin := 0.0 if remote or w<2 else smoothstep(0.12,0.75,car.slip_ratios[w])
+			surface_map.cross_row(posmod(row,surface_map.rows),lane,0.3 if remote else car.wheel_slide[w],
+				depth,car.speed,braking,spin,0.0 if remote else car.debris[w])
 	surface_map.advance(dt,wet,wetness)
 
 # Broad drying rates remain the forecast for strategy and the driving guide.
@@ -2930,6 +2933,7 @@ func menu_command(action: String) -> void:
 			live_effects.append(control)
 			# Spectating, the replay follows the car watched (the crash replay, the car that hit).
 			var follow := (crash_car if action=="replay_crash" else watch_car) if spectate else 0
+			replay.driving_fov = float(profile.options.field_of_view)
 			replay.play(track,cars,"crash" if action=="replay_crash" else "last",live_effects,[effects,control],follow)
 		"home": open_home()
 		"quit": get_tree().quit()
@@ -3137,8 +3141,13 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 	var overlap := false
 	var conflict := false
 	# A car overlapping alongside bounds the lanes this car may use, so both leave a car's width.
-	var lowest := -track.line_limit
-	var highest := track.line_limit
+	var lookahead := clampf(5+car.speed*0.37,6,30)
+	var here_limits := track.limits_at(car.s)
+	var ahead_limits := track.limits_at(car.s+lookahead)
+	var road_min := maxf(here_limits.x,ahead_limits.x)
+	var road_max := minf(here_limits.y,ahead_limits.y)
+	var lowest := road_min
+	var highest := road_max
 	var turning := path_turning(car)
 	var follow_width := lerpf(FOLLOW_APART,FOLLOW_APART_BENDS,clampf(turning/0.3,0.0,1.0))
 	var room_beside := 3.4/sqrt(car.weather_grip)
@@ -3216,7 +3225,7 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 				side = -inside
 			if committed: side = pass_side[index]
 			for attempt in [side,-side]:
-				var lane := clampf(other.lane+attempt*room_beside,-track.line_limit,track.line_limit)
+				var lane := clampf(other.lane+attempt*room_beside,road_min,road_max)
 				if absf(lane-other.lane)>2.8 and lane_available(car,other,lane):
 					pass_lane = lane
 					pass_target = other
@@ -3257,7 +3266,7 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 			target_speed = minf(target_speed,control.sc_speed+0.45*room)
 		else:
 			var side := -signf(control.sc_lane) if absf(control.sc_lane)>0.2 else 1.0
-			var lane := clampf(control.sc_lane+side*4.0,-track.line_limit,track.line_limit)
+			var lane := clampf(control.sc_lane+side*4.0,road_min,road_max)
 			if to_safety_car<60.0 and absf(lane-control.sc_lane)>3.0 and lane_available(car,null,lane):
 				pass_lane = lane
 				if absf(car.lane-control.sc_lane)>2.9: room = INF
@@ -3281,7 +3290,7 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 		else:
 			defend_until[index] = 0.0
 	elif threatened and inside!=0.0 and braking_ahead and defended[index]!=clocks[index].lap:
-		var lane := clampf(inside*4.5,-track.line_limit,track.line_limit)
+		var lane := clampf(inside*4.5,road_min,road_max)
 		if lane_available(car,null,lane):
 			chosen = lane
 			cover_lane[index] = lane
@@ -3290,8 +3299,8 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 	if recovering:
 		# Stay on the same side while traffic passes. Aim just inside the
 		# edge once clear, then blend back to the normal line.
-		var edge := signf(car.lane)*track.line_limit
-		if absf(car.lane)>track.line_limit:
+		var edge := here_limits.x if car.lane<0 else here_limits.y
+		if absf(car.lane)>absf(edge):
 			chosen = car.lane if clear_time[index]<0.35 else edge
 		else:
 			chosen = car.lane
@@ -3299,7 +3308,6 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 		rival_bias[index] = chosen-line_here
 	else:
 		rival_bias[index] = move_toward(rival_bias[index],chosen-line_here,dt*(3.0+traits.y-0.5))
-	var lookahead := clampf(5+car.speed*0.37,6,30)
 	var line_ahead := line_for(index,car.s+lookahead)
 	if lowest>highest:
 		# Squeezed between two cars: hold the middle and drop back.
@@ -3312,7 +3320,7 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 	# Leave room for the sideways motion already carrying the car toward the verge.
 	var outward_speed := car.linear_velocity.dot(car.road_right)*signf(car.lane)
 	var predicted_lane := absf(car.lane)+maxf(outward_speed,0.0)*0.6
-	var overshoot := maxf(predicted_lane-track.line_limit,0.0)
+	var overshoot := maxf(predicted_lane-(road_max if car.lane>=0 else -road_min),0.0)
 	aim_lane = clampf(aim_lane-signf(car.lane)*overshoot,lowest,highest)
 	if mistake_kind[index]==LATE_BRAKE and not overlap and blocker<0 and inside!=0.0:
 		# A rushed turn-in clips less of the inside. Fade the error after the apex.
@@ -3320,8 +3328,8 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 		aim_lane = clampf(aim_lane-inside*1.25*(1.0-smoothstep(0.0,40.0,distance)),lowest,highest)
 	if recovering:
 		aim_lane = chosen
-		if absf(car.lane)<=track.line_limit: aim_lane = clampf(chosen,lowest,highest)
-	var aim := track.road(car.s+lookahead,aim_lane if recovering else clampf(aim_lane,-track.line_limit,track.line_limit))
+		if car.lane>=here_limits.x and car.lane<=here_limits.y: aim_lane = clampf(chosen,lowest,highest)
+	var aim := track.road(car.s+lookahead,aim_lane if recovering else clampf(aim_lane,road_min,road_max))
 	var local := car.to_local(aim)
 	var error := atan2(-local.x,local.z)
 	var pedal := driver_pedal[index] if index<driver_pedal.size() else 0.40
@@ -3572,7 +3580,7 @@ func pit_input(i: int) -> Vector3:
 	var out := track.pit_lane_at(ahead)*side
 	if player_drives(i) and d>=0.0 and d<track.pit_taper:
 		# An early entrant is already outside the road. Don't steer back into traffic.
-		out = maxf(out,track.half_width+0.5)
+		out = maxf(out,track.edge_at(car.s+lookahead,side)+0.5)
 	if ahead<0.0:
 		# On the approach, follow the racing line, then move across to the pit lane's side of the road.
 		out = lerpf(line_for(i,car.s+lookahead)*side,track.pit_join,smoothstep(-100.0,-20.0,ahead))
@@ -4034,7 +4042,8 @@ func retire_car(i: int) -> void:
 func retired_input(i: int) -> Vector3:
 	var car := cars[i]
 	var lookahead := clampf(5+car.speed*0.37,6,30)
-	var aim := track.road(car.s+lookahead,signf(car.lane if absf(car.lane)>0.5 else 1.0)*(track.half_width+4.0))
+	var side := signf(car.lane if absf(car.lane)>0.5 else 1.0)
+	var aim := track.road(car.s+lookahead,side*(track.edge_at(car.s+lookahead,side)+4.0))
 	var local := car.to_local(aim)
 	return Vector3(car.aim_turn(atan2(-local.x,local.z)),0.0,clampf(car.speed*0.05,0.25,0.7))
 
@@ -4270,7 +4279,7 @@ func update_progress(i: int,dt: float) -> void:
 	car.pit_side = track.pit_side
 	car.road_right = right
 	car.road_half_width = track.half_width
-	car.curb_beside = track.curb_at(car.s)
+	car.curb_beside = track.curb_at(car.s,car.lane)
 	car.runoff_side = track.runoff_at(car.s)
 	car.runoff_paved = track.runoff_paved_at(car.s)
 	car.aero_zone = track.aero_zone_at(car.s) and straight_mode_allowed(i)
@@ -4280,7 +4289,7 @@ func update_progress(i: int,dt: float) -> void:
 	car.line_lane = track.line_at(car.s)
 	car.road_c = track.air_temp_c+ROAD_SUN*(1.0-wetness)*(0.0 if night else 1.0)
 	var planar := Vector2(car.position.x-centre.x,car.position.z-centre.z)
-	var legal_edge := track.half_width+(Car.CURB_WIDTH if car.curb_beside else 0.0)
+	var legal_edge := track.edge_at(car.s,car.lane)+track.kerb_width(car.s,car.lane)
 	var outside := planar.length_squared()>(legal_edge+0.01)*(legal_edge+0.01)
 	if not car.retired.is_empty() and clock.retired.is_empty() and clock.finished_at<0 and countdown<=0:
 		retire_car(i)
@@ -4327,14 +4336,15 @@ func update_progress(i: int,dt: float) -> void:
 	# A car stopped in a gravel trap in a race is stuck there and retires.
 	var in_gravel := 0
 	for w in range(4):
-		if car.wheel_grounded[w] and car.wheel_surface[w]==Car.GRAVEL: in_gravel += 1
+		if car.wheel_grounded[w] and car.wheel_surface[w]==Car.GRAVEL and (car.boundaries==null or car.deep_gravel[w]): in_gravel += 1
 	var stuck := (mode=="race" or mode=="sprint") and in_gravel>=2 and not is_remote(i)
 	if stuck and car.linear_velocity.length_squared()<1.0:
 		clock.beached += dt
 		if clock.beached>BEACHED_AFTER: car.retire("beached")
 	else: clock.beached = 0.0
 	var stopped := clock.off_time>2.0 and car.linear_velocity.length()<2.0 and not stuck
-	var beyond := planar.length_squared()>(Track.BARRIER+5.0)*(Track.BARRIER+5.0)
+	var recovery_limit := maxf(Track.BARRIER,track.wall_at(car.s,car.lane))+5.0
+	var beyond := planar.length_squared()>recovery_limit*recovery_limit
 	var shortcut := not own and clock.off_time>0 and car.s-clock.last_legal>clock.off_travel+9.0
 	var fallen := car.position.y<track.verge_floor(car.s,car.lane).y-1.0 and pit_phase[i]==0
 	var overdue := not own and (stopped or clock.off_time>8.0)
@@ -4551,7 +4561,7 @@ func _physics_process(dt: float) -> void:
 			if car.player_audio:
 				var under_roof := 1.0-smoothstep(10.0,12.0,absf(car.lane))
 				car.set_tunnel_echo(track.tunnel_cover(car.s)*under_roof)
-			car.update_audio(track.has_curb(car.s),dt,int(profile.options.camera)==1,camera.global_position)
+			car.update_audio(track.curb_at(car.s,car.lane),dt,int(profile.options.camera)!=DrivingView.Mount.CHASE,camera.global_position)
 	if countdown<=0 and surface_map!=null: update_surface(dt)
 	events.service(self,dt,float(profile.options.effects))
 	update_crowd(dt)
@@ -4561,7 +4571,7 @@ func _physics_process(dt: float) -> void:
 	var flag_car := ordered_grid()[0] if spectate and mode=="race" and not finished else 0
 	if (mode=="race" and clocks[flag_car].lap>=race_laps or mode=="sprint") and (finished or fposmod(finish_s-cars[flag_car].s,track.length_m)<160):
 		events.flag.visible = true
-		events.flag.position = track.road(finish_s,-track.half_width-2.4)
+		events.flag.position = track.road(finish_s,-track.edge_at(finish_s,-1)-2.4)
 		events.flag.rotation.y = atan2(-track.direction(finish_s).x,-track.direction(finish_s).z)+0.4*sin(elapsed*6.0)
 	flat_phase = fmod(flat_phase+TAU*dt*cars[watch_car].flat_hz,TAU)
 	update_rumble()
@@ -5031,13 +5041,13 @@ func camera_shake(dt: float) -> Vector3:
 	var rough := 0.0
 	for i in range(4):
 		if not car.wheel_grounded[i]: continue
-		if car.wheel_surface[i]==Car.CURB: rough += 0.010
+		if car.wheel_surface[i]==Car.CURB: rough += 0.010*car.kerb_roughness[i]
 		elif car.wheel_surface[i]==Car.GRASS: rough += 0.018
 		elif car.wheel_surface[i]==Car.GRAVEL: rough += 0.030
 	var amount := rough*clampf(car.speed/25.0,0.0,1.0)+car.impact*0.14
 	var vibration := Vector3.ZERO
 	vibration.y = 0.024*car.bump+0.009*car.flat_strength*sin(flat_phase)
-	if int(profile.options.camera)==1:
+	if int(profile.options.camera)!=DrivingView.Mount.CHASE:
 		# Keep the visible vibration below the display refresh rate.
 		engine_phase = fmod(engine_phase+TAU*dt*(9.0+car.rpm*0.0008),TAU)
 		vibration.y += 0.0014*sin(engine_phase)+0.002*sin(shake_time*83.0)*clampf(car.speed/70.0,0.0,1.0)
@@ -5065,44 +5075,26 @@ func update_camera(dt: float, snap: bool) -> void:
 		camera.global_position = track.road(control.sc_s+13.0,4.0)+Vector3.UP*4.0
 		camera.look_at(track.road(control.sc_s-8.0)+Vector3.UP)
 		return
-	var nose := int(profile.options.camera)==1
-	# The view widens with speed, which makes speed easier to judge.
-	var rush := clampf((car.speed-18.0)/52.0,0.0,1.0)
-	var wanted := 72.0+rush*7.0 if nose else 65.0+rush*10.0
-	fov_now = wanted if snap else lerpf(fov_now,wanted,1.0-exp(-3.0*dt))
-	camera.fov = fov_now
+	var mount := int(profile.options.camera)
+	camera.fov = float(profile.options.field_of_view)
 	shake_offset = Vector3.ZERO if snap else camera_shake(dt)
-	if nose:
-		if snap or not profile.options.camera_shake or countdown>0:
-			head_offset = Vector3.ZERO
-		else:
-			var lean := Vector3(-car.lateral_accel*0.0013,0,-car.long_accel*0.0016).limit_length(0.063)
-			head_offset = head_offset.lerp(lean,1.0-exp(-9.0*dt))
-		var eye := pose*(NOSE_EYE+head_offset)
-		camera.near = 0.05
-		camera.global_position = eye
-		camera.look_at(eye+pose.basis.z*10.0-pose.basis.y*0.45,pose.basis.y)
-		camera.global_position += camera.global_transform.basis*shake_offset
-		camera_direction = Vector3(pose.basis.z.x,0,pose.basis.z.z).normalized()
+	if mount==DrivingView.Mount.COCKPIT and not snap and profile.options.camera_shake and countdown<=0:
+		var lean := Vector3(-car.lateral_accel*0.0007,0,-car.long_accel*0.0008).limit_length(0.018)
+		head_offset = head_offset.lerp(lean,1.0-exp(-9.0*dt))
+	else:
+		head_offset = Vector3.ZERO
+	if mount!=DrivingView.Mount.CHASE:
+		camera_direction = pose.basis.z
+		DrivingView.onboard(camera,pose,mount,head_offset+Vector3.UP*car.service_lift,shake_offset)
 		return
-	camera.near = 0.35
+	# Follow the grade and a fraction of the banking without rolling with every wheel strike.
 	var heading := pose.basis.z
-	heading.y = 0
-	if heading.length_squared()>0.1:
-		var blend := 1.0 if snap else 1.0-exp(-8.0*dt)
-		camera_direction = camera_direction.lerp(heading.normalized(),blend).normalized()
-	var target_roll := clampf(-car.lateral_accel*0.0012,-0.028,0.028)
-	var target_surge := clampf(car.long_accel*0.012,-0.22,0.22)
-	var feel_blend := 1.0 if snap else 1.0-exp(-6.0*dt)
-	cam_roll = lerpf(cam_roll,target_roll,feel_blend)
-	cam_surge = lerpf(cam_surge,target_surge,feel_blend)
-	var chase_dist := 7.6+cam_surge
-	var chase_height := 3.1-cam_surge*0.18
-	camera.global_position = pose.origin-camera_direction*chase_dist+Vector3.UP*chase_height
-	camera.look_at(pose.origin+camera_direction*10.0+Vector3.UP*0.75)
-	if absf(cam_roll)>0.0005:
-		camera.rotate_object_local(Vector3.BACK,cam_roll)
-	camera.global_position += camera.global_transform.basis*shake_offset
+	heading.y = clampf(heading.y,-0.28,0.28)
+	var blend := 1.0 if snap else 1.0-exp(-10.0*dt)
+	camera_direction = camera_direction.lerp(heading.normalized(),blend).normalized()
+	chase_up = chase_up.lerp(Vector3.UP.lerp(pose.basis.y,0.35),blend).normalized()
+	DrivingView.chase(camera,pose.origin,camera_direction,chase_up)
+	camera.global_position += camera.global_basis*shake_offset*0.65
 
 # The car the camera moves to from the one watched, step places on in the running order,
 # skipping cars off the track.
@@ -5364,7 +5356,7 @@ func replay_finished() -> void:
 func update_lens(car: Car) -> void:
 	var rush := smoothstep(42.0,86.0,car.speed)
 	var rain_amount := smoothstep(0.0,1.0,sky_wetness)
-	var nose := int(profile.options.camera)==1
+	var nose := int(profile.options.camera)!=DrivingView.Mount.CHASE
 	var spray := 0.0
 	if nose and wetness>0.04:
 		for i in range(cars.size()):

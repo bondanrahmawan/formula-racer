@@ -186,6 +186,13 @@ const WAKE_BALANCE := 0.4
 const DEFAULT_HALF_WIDTH := 8.5
 const CURB_WIDTH := 1.05
 var road_half_width := DEFAULT_HALF_WIDTH
+const RoadProfile := preload("res://src/tracks/road_profile.gd")
+var road_profile: RoadProfile
+const Boundary := preload("res://src/tracks/track_boundaries.gd")
+var boundaries: Boundary
+var kerb_roughness := PackedFloat32Array([0,0,0,0])
+var deep_gravel := [false,false,false,false]
+var riding_ridge := [false,false,false,false]
 const CURB_GRIP := 0.95
 const GRASS_GRIP := 0.62
 const GRASS_DRAG := 0.18
@@ -1090,6 +1097,9 @@ func place(at: Vector3, ahead: Vector3, station: float, offset: float, up := Vec
 	reset_physics_interpolation()
 	s = station
 	surface_grip.fill(1.0)
+	kerb_roughness.fill(0.0)
+	deep_gravel.fill(false)
+	riding_ridge.fill(false)
 	last_surface_s.fill(INF)
 	lane = offset
 	home_lane = offset
@@ -1199,6 +1209,42 @@ func update_tread(dt: float) -> void:
 		if strength>flat_strength:
 			flat_strength = strength
 			flat_hz = absf(spin[i])/TAU
+
+# Use the same cross section as the triangles under each individual contact.
+func boundary_contact(i: int, station: float, signed_lane: float, edge: float, water: float, load_n: float) -> void:
+	var cell := boundaries.at(station,signed_lane)
+	var t := fposmod(station,boundaries.step)/boundaries.step
+	var distance := absf(signed_lane)
+	var width := lerpf(cell.width,cell.next_width,t)
+	if distance<=edge+width:
+		wheel_surface[i] = CURB
+		kerb_roughness[i] = Boundary.RUMBLE[cell.kind]
+		surface_grip[i] = (1.025-0.04*kerb_roughness[i])*(1.0-0.23*water)
+		# Only a fast strike on the high outer ridge can harm the floor.
+		if cell.kind==Boundary.Kerb.SAUSAGE and absf((distance-edge)/width-0.75)<0.1 and cell.height(3,t)>0.065:
+			if not riding_ridge[i] and speed>22:
+				floor_damage = minf(1.0,floor_damage+0.055*smoothstep(22.0,55.0,speed))
+			riding_ridge[i] = true
+			return
+		riding_ridge[i] = false
+		return
+	riding_ridge[i] = false
+	var layer := cell.surface(distance,t)
+	match layer:
+		Boundary.Ground.SHALLOW, Boundary.Ground.DEEP:
+			deep_gravel[i] = layer==Boundary.Ground.DEEP
+			wheel_surface[i] = GRAVEL
+			_rolling_resistance[i] += load_n*(GRAVEL_DRAG if deep_gravel[i] else 0.29)
+			surface_grip[i] = 0.94 if deep_gravel[i] else 1.18
+		Boundary.Ground.GRASS, Boundary.Ground.TURF:
+			wheel_surface[i] = GRASS
+			var turf := layer==Boundary.Ground.TURF
+			_rolling_resistance[i] += load_n*(0.075 if turf else GRASS_DRAG)
+			surface_grip[i] = lerpf(1.22,0.63,water) if turf else lerpf(1.0,0.53,water)
+		Boundary.Ground.PAINT: surface_grip[i] = lerpf(0.95,0.62,water)
+		Boundary.Ground.DIRTY: surface_grip[i] = lerpf(0.85,0.69,water)
+		Boundary.Ground.CONCRETE: surface_grip[i] = lerpf(0.96,0.83,water)
+		Boundary.Ground.DRAIN: surface_grip[i] = lerpf(0.83,0.52,water)
 
 func water_at(signed_lane: float) -> float:
 	return lerpf(line_wetness,wetness,smoothstep(LINE_DRY_NEAR,LINE_DRY_FAR,absf(signed_lane-line_lane)))
@@ -1347,6 +1393,11 @@ static func dose(before: float, size: float, curve: Vector2) -> float:
 # (car space). Hits on the nose and tail break the wings, then the suspension; hits on the
 # side bend the nearest wheel's suspension, can cut its tyre, or break the floor and cooling.
 func take_hit(at: Vector3, push: Vector3, before: float, size: float, other: Object) -> void:
+	# Soft barriers dissipate part of the impact before it reaches the car.
+	if boundaries!=null and other is StaticBody3D and other.is_in_group(BARRIER_GROUP) and absf(lane)>boundaries.wall_at(s,lane)-3.5:
+		var keep := boundaries.at(s,lane).wall_keep
+		before *= keep
+		size *= keep
 	last_hit = size
 	last_hit_at = global_transform*at
 	if not retired.is_empty(): return
@@ -1706,32 +1757,41 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		var across_road := road_right if road_right!=Vector3.ZERO else -left
 		var signed_lane := lane+(_contacts[i]-body_pose.origin).dot(across_road)
 		var wheel_lane := absf(signed_lane)
+		var station := wheel_station(_contacts[i]-body_pose.origin)
+		var boundary := road_half_width
+		if road_profile!=null:
+			var edges := road_profile.at(station)
+			boundary = -edges.x if signed_lane<0 else edges.y
 		var on_curb := curb_beside
-		if wheel_lane>road_half_width and wheel_lane<=road_half_width+CURB_WIDTH and curb_at_contact.is_valid():
+		if boundaries==null and wheel_lane>boundary and wheel_lane<=boundary+CURB_WIDTH and curb_at_contact.is_valid():
 			on_curb = curb_at_contact.call(_contacts[i],s)
 		_rolling_resistance[i] = (ROLLING_RESISTANCE+(PUNCTURE_DRAG if punctured[i] else 0.0))*loads[i]
-		wheel_surface[i] = 0
-		if signed_lane*pit_side>road_half_width and signed_lane*pit_side<paved_pit_side:
-			pass
-		elif wheel_lane>(road_half_width+CURB_WIDTH) and runoff_side!=0.0 and signf(signed_lane)==runoff_side:
+		wheel_surface[i] = ROAD
+		var water := water_at(signed_lane)
+		surface_grip[i] = 1.0
+		kerb_roughness[i] = 0.0
+		deep_gravel[i] = false
+		if wheel_lane<=boundary or (signed_lane*pit_side>boundary and signed_lane*pit_side<paved_pit_side):
+			riding_ridge[i] = false
+		elif boundaries!=null:
+			boundary_contact(i,station,signed_lane,boundary,water,loads[i])
+		elif wheel_lane>(boundary+CURB_WIDTH) and runoff_side!=0.0 and signf(signed_lane)==runoff_side:
 			# Paved run-off drives like road; a gravel trap slows the car hard.
 			if not runoff_paved:
 				_rolling_resistance[i] += GRAVEL_DRAG*loads[i]
 				wheel_surface[i] = GRAVEL
-		elif wheel_lane>(road_half_width+CURB_WIDTH) or (wheel_lane>road_half_width and not on_curb):
+		elif wheel_lane>(boundary+CURB_WIDTH) or (wheel_lane>boundary and not on_curb):
 			# Where no curb lines the road, the grass starts at the road's edge.
 			_rolling_resistance[i] += GRASS_DRAG*loads[i]
 			wheel_surface[i] = 2
-		elif wheel_lane>road_half_width:
+		elif wheel_lane>boundary:
 			wheel_surface[i] = 1
 		var sensitivity := clampf(1.0-LOAD_SENSITIVITY*(loads[i]/NOMINAL_LOAD-1.0),0.6,1.2)
-		# Water: off the rubbered line the road holds more of it while it dries.
-		var water := water_at(signed_lane)
-		surface_grip[i] = 1.0
-		if surface_map!=null and wheel_surface[i]==ROAD and wheel_lane<=road_half_width:
-			var patch := surface_map.sample_at(wheel_station(_contacts[i]-body_pose.origin),signed_lane)
-			water = Evolution.water(patch,water,wetness)
-			surface_grip[i] = Evolution.grip(patch,water)
+		if surface_map!=null and wheel_surface[i]==ROAD and wheel_lane<=boundary:
+			var patch := surface_map.sample_at(station,signed_lane)
+			var film := surface_map.residue_at(station,signed_lane) if wetness>0.0 or surface_map.has_dirt else Color.BLACK
+			water = Evolution.water(patch,water,wetness,film.g)
+			surface_grip[i] = Evolution.grip(patch,water,film.r)
 		wheel_water[i] = water
 		_peak_grip[i] = GRIP*tread_grip(i,water)*SURFACE_GRIP[wheel_surface[i]]*sensitivity*loads[i]*(REAR_GRIP_BIAS if i>=2 else 1.0)
 		# Contact speed and load stay fixed while wheel spin changes over the substeps.
@@ -2151,14 +2211,17 @@ func update_audio(curbed_section := false, dt := 0.016667, nose_view := false, l
 		if tire_voice.stream_paused: tire_voice.stream_paused = false
 		tire_voice.volume_db = linear_to_db(maxf(0.00001,tyre_mix*clampf(speed/14.0,0,1)*effects_gain))
 	var wheels := 0
-	if curbed_section and speed>3.0 and effects_gain>0:
+	var rumble := 0.0
+	if (curbed_section or boundaries!=null) and speed>3.0 and effects_gain>0:
 		for i in range(4):
-			if wheel_grounded[i] and wheel_surface[i]==1: wheels += 1
+			if wheel_grounded[i] and wheel_surface[i]==CURB:
+				wheels += 1
+				rumble = maxf(rumble,kerb_roughness[i] if boundaries!=null else 1.0)
 	if wheels==0:
 		if curb_voice.playing: curb_voice.stop()
 		return
-	curb_voice.pitch_scale = speed/40.0
-	var strength := (0.08+0.04*wheels)*smoothstep(3.0,32.0,speed)
+	curb_voice.pitch_scale = speed/40.0*(0.8+0.2*rumble)
+	var strength := rumble*(0.08+0.04*wheels)*smoothstep(3.0,32.0,speed)
 	curb_voice.volume_db = linear_to_db(strength*effects_gain)
 	if not curb_voice.playing: curb_voice.play()
 

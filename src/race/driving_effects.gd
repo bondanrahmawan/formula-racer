@@ -400,24 +400,26 @@ func update_car(car: Car,view := Vector3.INF, remote := false) -> void:
 				var lane := car.lane+offset.dot(car.road_right)
 				var depth := car.water_at(lane)
 				if car.surface_map!=null and absf(lane)<=car.road_half_width:
-					depth = Car.Evolution.water(car.surface_map.sample_at(car.wheel_station(offset),lane),depth,car.wetness)
+					var station := car.wheel_station(offset)
+					depth = Car.Evolution.water(car.surface_map.sample_at(station,lane),depth,car.wetness,car.surface_map.residue_at(station,lane).g)
 				water += 0.25*depth
 		var on_road: bool = not remote and car.visible and car.wheel_grounded[i] and car.wheel_surface[i]<2
+		var locked := on_road and car.locked_wheel(i)
 		if on_road:
 			water += car.wheel_water[i]*0.25
 			if car.spring[i]<=0.09: compressed = true
-			if car.speed>18.0 and car.wheel_water[i]<0.25 and car.locked_wheel(i): smoke_wheel = i
+			if locked and car.speed>18.0 and car.wheel_water[i]<0.25: smoke_wheel = i
 		if car.wheel_grounded[i] and car.speed>4:
 			if car.wheel_surface[i]==2: grass += 1
 			elif car.wheel_surface[i]==3: gravel += 1
 			elif car.wheel_surface[i]==1: curb += 1
 		var point: Vector3 = car.wheel_contact[i]
-		if car.wheel_slide[i]>MARK_SLIP and (car.speed>3 or absf(car.slip_ratios[i])>0.3): held[i] = MARK_HOLD
+		if locked or (car.wheel_slide[i]>MARK_SLIP and (car.speed>3 or absf(car.slip_ratios[i])>0.3)): held[i] = MARK_HOLD
 		elif held[i]>0: held[i] -= 1
 		if on_road and held[i]>0 and car.wheel_water[i]<0.25:
 			var previous: Vector3 = points[i]
 			if not is_nan(previous.x):
-				add_mark(previous,point,car.wheel_normal[i],car.wheel_slide[i]-MARK_SLIP)
+				add_mark(previous,point,car.wheel_normal[i],1.0 if locked else car.wheel_slide[i]-MARK_SLIP)
 			points[i] = point
 		else:
 			points[i] = Vector3(NAN,0,0)

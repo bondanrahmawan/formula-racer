@@ -8,10 +8,7 @@ extends Node
 # themselves, which the replay camera does not see and cannot hear; so a race still running,
 # say rivals finishing after the player, runs on while the replay plays.
 #
-# It follows the player's car through one of three views, changed with Left and Right: TV
-# cameras beside the road, every CAMERA_SPACING metres on alternate sides, each watching the car
-# come up to it, zooming to keep it a steady size, until the car is PASSED metres past; a chase
-# view; and an onboard view. Holding Down plays it at SLOW speed; Enter or Escape ends it.
+# Left and Right cycle TV and driving views. Holding Down plays at SLOW speed.
 
 signal finished
 const Car := preload("res://src/car/car.gd")
@@ -21,12 +18,13 @@ const WINDOW := 30.0
 const CRASH_BEFORE := 8.0
 const CRASH_AFTER := 4.0
 const SLOW := 0.25
-const CAMERA_SPACING := 170.0
-const CAMERA_HEIGHT := 6.5
-const PASSED := 50.0
+const DrivingView := preload("res://src/race/driving_view.gd")
+var driving_fov := 65.0
+var stations_tv := PackedFloat32Array()
+var positions_tv := PackedVector3Array()
 # In the TV view the followed car fills about this many metres of the picture across.
 const FRAMING := 14.0
-const VIEWS := ["TV CAMERA","CHASE","ONBOARD"]
+const VIEWS := ["TV CAMERA","CHASE","T-CAM","COCKPIT","NOSE"]
 # While a replay plays, the live cars and their effects are drawn only on this render layer,
 # which the replay camera leaves out.
 const LIVE_LAYER := 1 << 19
@@ -239,6 +237,7 @@ func play(on_track, with_cars: Array, which := "last", also_hidden: Array = [], 
 		reel_start = (ring_head-ring_count+reel_cap)%reel_cap
 	if reel_count<2: return
 	track = on_track
+	if track!=null: place_cameras()
 	cars = with_cars
 	for car in cars:
 		var body: Node3D = car.replay_body()
@@ -340,17 +339,17 @@ func show_frame(t: float) -> void:
 		puppets[i].visible = a.shown[i]
 		puppets[i].pose(a.looks[i],b.looks[i],share)
 	var pose: Transform3D = puppets[focus].global_transform
-	match VIEWS[view]:
-		"CHASE":
-			camera.fov = 70.0
-			camera.position = pose*Vector3(0,2.1,-6.8)
-			camera.look_at(pose*Vector3(0,0.9,4.0),pose.basis.y)
-		"ONBOARD":
-			camera.fov = 78.0
-			camera.position = pose*Vector3(0,1.1,0.35)
-			camera.look_at(pose*Vector3(0,1.0,20.0),pose.basis.y)
-		_:
-			aim(pose.origin,lerpf(a.stations[focus],b.stations[focus],share))
+	if view==0:
+		var station: float = a.stations[focus]
+		var travel := wrapf(b.stations[focus]-station,-track.length_m*0.5,track.length_m*0.5)
+		aim(pose.origin,station+travel*share)
+	else:
+		camera.fov = driving_fov
+		if view==1:
+			DrivingView.chase(camera,pose.origin,pose.basis.z,pose.basis.y)
+		else:
+			var mount := DrivingView.Mount.T_CAM if view==2 else (DrivingView.Mount.COCKPIT if view==3 else DrivingView.Mount.NOSE)
+			DrivingView.onboard(camera,pose,mount)
 
 	if cars[focus] is Car:
 		var cue: Vector4 = a.audio[focus].lerp(b.audio[focus],share)
@@ -372,24 +371,47 @@ func mix_audio(car: Car, cue: Vector4, at: Vector3, shown: bool) -> void:
 		hit.play()
 	last_impact = cue.w
 
-# The camera the car at station s is coming up to, beside the road on alternate sides.
-func camera_index(s: float) -> int:
-	return floori((s+PASSED)/CAMERA_SPACING)+1
+# Anchor shots on the platforms built with the scenery. Fill long gaps with
+# lower trackside shots. Keep the camera inside the walls through tunnels.
+func place_cameras() -> void:
+	stations_tv.clear()
+	positions_tv.clear()
+	var anchors: Array = track.camera_towers.keys()
+	if "bends" in track:
+		for bend: Vector2 in track.bends:
+			var apex := (bend.x+bend.y)*0.5
+			if not anchors.has(apex): anchors.append(apex)
+	if anchors.is_empty(): anchors.append(0.0)
+	anchors.sort()
+	for i in range(anchors.size()):
+		var s: float = anchors[i]
+		var gap: float = (anchors[i+1] if i+1<anchors.size() else anchors[0]+track.length_m)-s
+		var count := maxi(1,ceili(gap/180.0))
+		for k in range(count):
+			var at := s+gap*k/count
+			stations_tv.append(at)
+			if k==0 and track.camera_towers.has(s):
+				positions_tv.append(track.camera_towers[s])
+				continue
+			var side: float = track.outside_of(Vector2(at-32,at+32))
+			if track.paved_pit_side(at)>0: side = -track.pit_side
+			var distance := minf(track.wall_at(at,side)-0.45,track.half_width+5.0)
+			var height := 4.7 if k==0 else 3.2
+			if track.tunnel_cover(at)>0.0:
+				height = 2.6
+				distance = track.half_width
+			positions_tv.append(track.road(at,side*distance)+Vector3.UP*height)
 
-func camera_spot(index: int) -> Vector3:
-	var s: float = index*CAMERA_SPACING
-	var side := 1.0 if index%2==0 else -1.0
-	var lane: float = side*(track.BARRIER+8.0)
-	if not track.clear_of_road(track.road(s,lane),track.BARRIER-1.0): lane = side*(track.half_width+3.0)
-	var ground: Vector3 = track.road(s,lane)
-	if absf(lane)>track.half_width+4.0: ground.y = maxf(ground.y,track.forest_floor(ground).y)
-	return ground+Vector3.UP*CAMERA_HEIGHT
+func camera_index(s: float) -> int:
+	var at := wrapf(s-32.0,stations_tv[0],stations_tv[0]+track.length_m)
+	return stations_tv.bsearch(at)%stations_tv.size()
 
 func aim(target: Vector3, s: float) -> void:
 	var index := camera_index(s)
 	if index!=current_camera:
 		current_camera = index
-		camera.position = camera_spot(index)
+		camera.near = 0.15
+		camera.position = positions_tv[index]
 	var gap := maxf(camera.position.distance_to(target),1.0)
 	camera.fov = clampf(rad_to_deg(2.0*atan(FRAMING*0.5/gap)),6.0,62.0)
 	camera.look_at(target+Vector3.UP*0.5)

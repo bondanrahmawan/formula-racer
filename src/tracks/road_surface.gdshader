@@ -7,6 +7,10 @@ uniform float line_wetness = 0.0;
 // Linear data, one texel per lane metre. Only the longitudinal axis wraps.
 uniform sampler2D evolution : filter_linear, repeat_enable;
 uniform float lap_metres = 0.0;
+uniform sampler2D residue : filter_linear, repeat_enable;
+uniform sampler2D paving : filter_nearest, repeat_enable;
+uniform float road_length = 0.0;
+uniform float venue_seed = 0.0;
 uniform bool kerb;
 uniform bool night = false;
 // Cloud shadows drifting over the road, matching the ground's (trackside_ground.gdshader).
@@ -48,6 +52,15 @@ float noise2(vec2 p) {
 	return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y);
 }
 
+// Same order as the mixes in pavement_profile.gd.
+const float GRAIN[7] = float[7](0.76,1.15,1.02,1.42,0.73,0.62,1.14);
+const float WEAR[7] = float[7](0.12,0.85,0.73,0.46,0.32,0.54,0.96);
+
+float box_mask(vec2 p, vec2 half_size, float noise) {
+	vec2 d = abs(p) - half_size;
+	return 1.0 - smoothstep(-0.015, 0.022, max(d.x, d.y) + (noise - 0.5) * 0.055);
+}
+
 void fragment() {
 	float variation = noise2(UV * vec2(0.8, 0.16));
 	vec2 detail_uv = UV * vec2(5.0, 1.6);
@@ -58,6 +71,8 @@ void fragment() {
 	if (!OUTPUT_IS_SRGB) {
 		paint = pow(paint, vec3(2.2));
 	}
+	float grain = 1.0;
+	float soil = 0.0;
 	float rubber;
 	if (kerb) {
 		// Tyre rubber builds up only where the line runs over the kerb, mostly at the apex and
@@ -70,6 +85,45 @@ void fragment() {
 		rubber = contact * (0.06 + 0.39 * scuff);
 	} else {
 		// A faint rubbered line all round the lap, darker with wheel paths where cars brake.
+		if (road_length > 0.0) {
+			vec4 spec = texture(paving, vec2(0.5, UV.y / road_length));
+			int kind = int(round(spec.b * 6.0));
+			float wear = WEAR[kind];
+			grain = GRAIN[kind];
+			float edge = (UV.x < 0.0 ? spec.r : spec.g) * 16.0 - abs(UV.x);
+			float near = 1.0 - smoothstep(38.0, 115.0, length(VERTEX));
+			float stain = (1.0 - smoothstep(0.15, 1.6, edge)) * (0.06 + 0.19 * variation);
+			paint *= mix(vec3(1.0), vec3(0.86, 0.69, 0.51), stain);
+			paint *= 1.0 - spec.a * 0.08;
+			if (near > 0.001) {
+				// Fixed in road coordinates, independent of the weather and session clock.
+				vec2 p = UV + vec2(0.0, venue_seed);
+				float cell = floor(p.y / 23.0);
+				float pick = hash_cell(vec2(cell, venue_seed));
+				float along = mod(p.y, 23.0) - 11.5;
+				float across = p.x - (pick - 0.5) * 10.0;
+				float patch = box_mask(vec2(across, along), vec2(0.74, 1.7 + 2.0 * pick), variation);
+				float tar = 0.0;
+				if (pick < wear * 0.68) tar += patch * 0.22;
+				float pass = 3.3 + 0.95 * fract(venue_seed * 0.073);
+				float joint = abs(mod(p.x + venue_seed * 0.13 + (variation - 0.5) * 0.06, pass) - 0.5 * pass);
+				tar += (0.045 + 0.18 * wear) * (0.52 + variation) * (1.0 - smoothstep(0.01, 0.045, joint));
+				if (kind == 5) tar += 0.32 * (1.0 - smoothstep(0.01, 0.05, abs(mod(p.y, 5.0) - 2.5)));
+				float crack = abs(across - 1.4 - 0.5 * (variation - 0.5) - 0.09 * (detail - 0.5));
+				tar += wear * 0.48 * (1.0 - smoothstep(0.012, 0.045, crack)) * (1.0 - smoothstep(2.0, 5.0, abs(along)));
+				// Recessed metal grates and remnants of public-road centre markings.
+				float cover = box_mask(vec2(edge - 0.49, along + 6.0), vec2(0.23, 0.34), 0.5);
+				if (kind == 2 || kind == 6 || pick < 0.16) {
+					tar += cover * (0.42 + 0.23 * cos(p.y * 68.0));
+				}
+				if (kind == 2) {
+					float old = box_mask(vec2(p.x - 0.35, mod(p.y, 9.0) - 4.5), vec2(0.06, 1.6), detail);
+					paint += vec3(0.085 * old * variation * near);
+				}
+				float oil = step(0.72, pick) * (1.0 - smoothstep(0.05, 0.72, length(vec2(across, (along - 5.0) * 0.46)) + 0.34 * variation));
+				paint *= 1.0 - near * (tar + oil * 0.27 * wear);
+			}
+		}
 		float width = 1.35 + variation * 0.75;
 		float band = 1.0 - smoothstep(0.55, width, distance_to_line);
 		float wheel_paths = 1.0 - smoothstep(0.10, 0.48, abs(distance_to_line - 0.78));
@@ -83,7 +137,11 @@ void fragment() {
 		vec2 coord = vec2(0.5 + UV.x / grid.x, UV.y / lap_metres + 0.5 / grid.y);
 		vec4 state = texture(evolution, coord);
 		float pool = state.a * 0.36 * smoothstep(0.0, 0.48, wetness);
-		water = clamp(water + pool - state.b, 0.0, 1.0);
+		vec2 film = texture(residue, coord).rg;
+		float retained = film.g * 0.32 * (1.0 - water) * smoothstep(0.0, 0.35, wetness);
+		water = clamp(water + pool + retained - state.b, 0.0, 1.0);
+		soil = film.r * (0.42 + 0.58 * detail);
+		paint = mix(paint, vec3(0.39, 0.28, 0.17), soil);
 		rubber = min(0.72, rubber + state.r * (0.19 + 0.12 * detail));
 		// Break up the edges of loose rubber and fade tiny specks in the distance.
 		float chips = smoothstep(0.55, 0.78, detail);
@@ -99,7 +157,7 @@ void fragment() {
 	float agg = 0.0;
 	if (agg_fade > 0.01 && !kerb) {
 		float a0 = (mottling(agg_uv) * 0.65 + mottling(agg_uv * 2.3 + 4.1) * 0.35) - 0.5;
-		agg = a0 * agg_fade;
+		agg = a0 * agg_fade * grain;
 		// Subtle screen-space normal perturbation from smooth metre-scale + aggregate height.
 		float h = (detail - 0.5) * 0.45 + agg * 0.55;
 		vec3 dpdx = dFdx(VERTEX);
@@ -125,7 +183,7 @@ void fragment() {
 	// Water darkens the asphalt; painted kerbs darken less so they stay readable in the rain.
 	float soak = mix(1.0, kerb ? 0.88 : 0.76, sheen);
 	ALBEDO = paint * (0.94 + 0.12 * variation + agg * 0.11) * (1.0 - rubber) * (1.0 - fragments) * soak * shade * night_lift;
-	ROUGHNESS = clamp(mix(0.88 - rubber * 0.28 - agg * 0.08, mix(0.13, 0.33, variation), sheen) + 0.16 * fragments, 0.08, 0.98);
+	ROUGHNESS = clamp(mix(0.88 + (grain - 1.0) * 0.14 - rubber * 0.28 - agg * 0.08, mix(0.13, 0.33, variation), sheen) + 0.16 * fragments, 0.08, 0.98);
 	SPECULAR = mix(0.33, 0.78, sheen);
 	if (night && flood_pool > 0.01) {
 		EMISSION = vec3(0.055, 0.047, 0.036) * flood_pool * (0.35 + 0.65 * sheen) * (1.0 - 0.35 * rubber);

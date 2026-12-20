@@ -87,7 +87,18 @@ var exiting := false
 var returning := false
 var collected_at := -1.0
 var ready_since := -1.0
-var start_station := 0.0
+var first_restart_line := 0.0
+
+# Count the lap ending at the first timing line after deployment, excluding the grid start.
+func return_lap() -> int:
+	return 1+roundi((next_line(sc_s)-first_restart_line)/length_m())
+
+func earliest_return() -> int:
+	return 2 if race.race_laps>=21 else 1
+
+func latest_return() -> int:
+	return 1 if race.race_laps<=5 else earliest_return()+1
+
 var restart_lines := {}
 var return_due := {}
 var stopped_since := {}
@@ -296,7 +307,7 @@ func car_retired(i: int) -> void:
 	var first := leader()
 	var last_lap: bool = first<0 or race.clocks[first].lap>=race.race_laps
 	if last_lap: return
-	if reason=="accident" and absf(car.lane)<=race.track.half_width+2.0: deploy(SAFETY_CAR)
+	if reason=="accident" and absf(car.lane)<=race.track.edge_at(car.s,car.lane)+2.0: deploy(SAFETY_CAR)
 	elif reason in ["beached","accident"]: deploy(VSC)
 
 # Allow a mechanical retirement time to pull off before judging obstruction.
@@ -304,7 +315,7 @@ func assess_stopped() -> void:
 	if race.mode!="race" or hazards.is_empty() or state==SAFETY_CAR: return
 	var blocked := 0
 	for hazard in hazards:
-		if hazard.car<0 or absf(hazard.lane)>race.track.half_width: continue
+		if hazard.car<0 or absf(hazard.lane)>race.track.edge_at(hazard.s,hazard.lane): continue
 		var car: Car = race.cars[hazard.car]
 		if not car.visible or car.speed>2.0 or race.elapsed-race.clocks[hazard.car].retired_at<2.0: continue
 		blocked += 1
@@ -376,10 +387,10 @@ func place_flag(hazard: Dictionary) -> void:
 		crew.visible = left<10.0
 		if crew.visible:
 			var side := 1.0 if hazard.lane>=0 else -1.0
-			var distance := track.half_width+2.0+minf(4.0,absf(left-5.0))
+			var distance := track.edge_at(hazard.s-3.0,side)+2.0+minf(4.0,absf(left-5.0))
 			crew.position = track.road(hazard.s-3.0,side*distance)+Vector3.UP*0.04
 			crew.rotation.y = race.elapsed*0.8
-	flag.position = track.road(at,-track.half_width-2.6)
+	flag.position = track.road(at,-track.edge_at(at,-1)-2.6)
 	var ahead := track.direction(at)
 	flag.rotation.y = atan2(-ahead.x,-ahead.z)+0.5*sin(race.elapsed*7.0)
 
@@ -390,6 +401,9 @@ func deploy(kind: int) -> void:
 			sc_entering = false
 			return
 		clear_train()
+		# Car positions for this tick were driven under the previous flag.
+		# Record the completed order after every car has updated its progress.
+		if state==GREEN: previous_s.clear()
 		vsc_delta = VSC_DELTA_START
 		vsc_penalised = false
 		state = SAFETY_CAR
@@ -412,7 +426,8 @@ func deploy(kind: int) -> void:
 func send_out_safety_car() -> void:
 	var first := maxi(0,leader())
 	var track: Track = race.track
-	start_station = race.cars[first].s
+	var start_station: float = race.cars[first].s
+	first_restart_line = next_line(maxf(Track.LINE,start_station))
 	var exit_s := Track.LINE+track.pit_to
 	sc_s = start_station+fposmod(exit_s-start_station,length_m())-track.pit_taper
 	if sc_s<start_station+20.0: sc_s += length_m()
@@ -500,7 +515,7 @@ func sc_traffic_limit() -> float:
 		if absf(car.lane-line)>=SC_PATH: continue
 		var chosen := NAN
 		for lane in [car.lane+SC_PASS_LANE,car.lane-SC_PASS_LANE]:
-			if absf(lane)<=track.line_limit and (is_nan(chosen) or absf(lane-line)<absf(chosen-line)): chosen = lane
+			if absf(lane)<=track.edge_at(car.s,lane)-Track.LINE_MARGIN and (is_nan(chosen) or absf(lane-line)<absf(chosen-line)): chosen = lane
 		if is_nan(chosen): continue
 		nearest_slow = along
 		offset = chosen-line
@@ -535,7 +550,7 @@ func move_safety_car(dt: float) -> void:
 	var braking_rate := 15.0 if traffic<=wanted or sc_entering else SC_BRAKE*1.1
 	sc_speed = move_toward(sc_speed,wanted,(SC_ACCEL if wanted>sc_speed else braking_rate)*dt)
 	sc_s += sc_speed*dt
-	var lane := clampf(track.line_at(sc_s)+sc_offset,-track.line_limit,track.line_limit)
+	var lane := track.clamp_lane(sc_s,track.line_at(sc_s)+sc_offset)
 	if ending:
 		# It comes in at the pit entry: across to the pit lane's side, then off the circuit.
 		var d := track.pit_approach(sc_s)
@@ -659,9 +674,16 @@ func update_train(first: int, dt: float) -> void:
 		catching_tail.clear()
 		if not sc_entering: ending = false
 		return
-	if ending or exiting or collected_at<0: return
+	if ending or exiting: return
+	var approach: float = race.track.pit_approach(sc_s)
+	var lap := return_lap()
+	var last_window: bool = lap>=latest_return() or race.clocks[first].lap==race.race_laps-1
+	# Leave a clear stretch for the lights-out signal before steering towards the pits.
+	# On the last available approach, stragglers cannot delay another lap.
+	var due: bool = last_window and approach>=-500.0 and approach<=-160.0
+	if collected_at<0 and not due: return
 	# Only release lapped traffic trapped in the train, on a clear course.
-	if not wave_done and race.clocks[first].lap<race.race_laps-1:
+	if race.race_laps>10 and not wave_done and not last_window and race.clocks[first].lap<race.race_laps-1:
 		wave_done = true
 		wave_until = now+30.0
 		for i in range(race.cars.size()):
@@ -681,12 +703,14 @@ func update_train(first: int, dt: float) -> void:
 	for i in catching_tail.keys():
 		if not eligible(i) or now>=catch_until or stranded(i) or at_tail(i):
 			catching_tail.erase(i)
-	if not catching_tail.is_empty(): return
-	if not released.is_empty() or gap>60.0 or race.clocks[first].lap>=race.race_laps: return
-	# Complete a lap under control and leave enough warning before the pit turn.
-	if next_line(sc_s)<start_station+length_m() or race.track.pit_approach(sc_s)>-160.0: return
-	if ready_since<0: ready_since = now
-	if now-ready_since<30.0 and not field_together(): return
+	if race.clocks[first].lap>=race.race_laps or approach> -160.0: return
+	if due:
+		released.clear()
+		catching_tail.clear()
+	else:
+		if lap<earliest_return() or gap>60.0 or not released.is_empty() or not catching_tail.is_empty(): return
+		if ready_since<0: ready_since = now
+		if now-ready_since<30.0 and not field_together(): return
 	ending = true
 	race.notify_driver("SAFETY CAR IN THIS LAP")
 
@@ -814,7 +838,7 @@ func add_debris(at: Vector3, car: Car) -> void:
 		var along := rng.randf_range(0.5,6.0)
 		var spot_s := s+along
 		var spot_lane := lane+rng.randf_range(-1.2,1.2)+heading.dot(track.across(s))*along*0.3
-		var ground := track.road(spot_s,spot_lane) if absf(spot_lane)<track.half_width+1.1 else track.verge_floor(spot_s,spot_lane)
+		var ground := track.road(spot_s,spot_lane) if absf(spot_lane)<track.edge_at(spot_s,spot_lane)+1.1 else track.verge_floor(spot_s,spot_lane)
 		var piece := MeshInstance3D.new()
 		var mesh := BoxMesh.new()
 		mesh.size = Vector3(rng.randf_range(0.25,0.6),0.03,rng.randf_range(0.15,0.35))
@@ -826,7 +850,7 @@ func add_debris(at: Vector3, car: Car) -> void:
 		add_child(piece)
 		pieces.append(piece)
 	debris.append({"pieces":pieces,"until":race.elapsed+DEBRIS_CLEAR,"struck":{}})
-	if racing_session() and absf(lane)<track.half_width+1.1:
+	if racing_session() and absf(lane)<track.edge_at(s,lane)+1.1:
 		add_hazard(s,lane,DEBRIS_CLEAR,"debris")
 
 func update_debris(elapsed: float) -> void:

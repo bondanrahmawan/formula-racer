@@ -1,6 +1,7 @@
 extends SceneTree
 
 const Race := preload("res://src/race/race.gd")
+const Track := Race.Track
 const Car := preload("res://src/car/car.gd")
 const Guide := preload("res://src/race/racing_guide.gd")
 const DT := 1.0/60.0
@@ -22,11 +23,12 @@ func run() -> void:
 	race.profile.persist = false
 	race.profile.options = race.profile.DEFAULTS.duplicate()
 	race.profile.pads = race.profile.PADS.duplicate()
-	race.profile.options.grid_size = 2
+	race.profile.options.grid_size = 22
 	race.apply_options()
 	race.select_circuit("monaco",false)
 	race.set_weather(false)
 	race.start_session("race")
+	check(race.cars.size()==22,"22 cars on grid")
 	race.set_physics_process(false)
 	race.countdown = 0
 	var dust := race.effects.dust
@@ -37,6 +39,7 @@ func run() -> void:
 	controls()
 	aids()
 	guide()
+	surface_response()
 	print("FAILURES ",failures)
 	quit(1 if failures else 0)
 
@@ -45,11 +48,11 @@ func boundaries() -> void:
 	var car := race.cars[0]
 	for curb in [false,true]:
 		var station := track.LINE+track.pit_to+20.0
-		while station<track.length_m and not (track.has_curb(station-4)==curb and track.has_curb(station)==curb and track.has_curb(station+4)==curb):
+		var side := -track.pit_side
+		while station<track.length_m and not (track.curb_at(station-4,side)==curb and track.curb_at(station,side)==curb and track.curb_at(station+4,side)==curb):
 			station += track.STEP
 		check(station<track.length_m,"found Monaco test section")
-		var side := -track.pit_side
-		var edge := track.half_width+(Car.CURB_WIDTH if curb else 0.0)
+		var edge := track.edge_at(station,side)+track.kerb_width(station,side)
 		for delta in [-0.15,0.15]:
 			race.countdown = 0
 			var lane: float = side*(edge+delta)
@@ -59,13 +62,16 @@ func boundaries() -> void:
 			race.update_progress(0,DT)
 			check(race.clocks[0].was_outside==(delta>0),"Monaco lap limit at %.2f m with curb %s" % [edge,curb])
 		race.countdown = 1.0
-		var lane := side*(track.half_width-0.35)
+		var lane := side*(track.edge_at(station,side)-0.35)
 		car.place(track.road(station,lane),track.direction(station),station,lane,track.surface_up(station))
 		for tick in range(12):
 			await physics_frame
 			race.update_progress(0,DT)
 			car.drive(0,0,1,DT)
-		check(car.wheel_surface.count(Car.ROAD)==2 and car.wheel_surface.count(Car.CURB if curb else Car.GRASS)==2,"Monaco wheels straddling road edge with curb %s" % curb)
+		if curb:
+			check(car.wheel_surface.count(Car.ROAD)==2 and car.wheel_surface.count(Car.CURB)==2,"Monaco wheels straddling a kerb")
+		else:
+			check(car.wheel_surface.count(Car.ROAD)==4 and car.surface_grip.count(1.0)==2,"two wheels on concrete beside Monaco asphalt")
 
 func air() -> void:
 	var follower := race.cars[0]
@@ -207,3 +213,58 @@ func guide() -> void:
 	race.update_weather(Race.DRY_LINE)
 	check(is_equal_approx(race.sun.light_energy,clear_light),"dry daylight returns")
 	check(race.player_plan==dry and track.car_setup==usual,"drying restores the dry guide and preserves the rival setup")
+
+# Exercise individual contacts on real Monza profiles after the driving checks.
+func surface_response() -> void:
+	race.select_circuit("monza",false)
+	race.start_session("race")
+	check(race.cars.size()==22,"surface checks on a 22-car grid")
+	var car := race.cars[0]
+	var track := race.track
+	var samples := {}
+	var ridge := Vector2.ZERO
+	var absorber := Vector2.ZERO
+	for side: float in [-1,1]:
+		for i in range(track.centres.size()-1):
+			var station := (i+0.5)*Track.STEP
+			var cell := track.boundaries.at(station,side)
+			var edge := track.edge_at(station,side)
+			var width := track.kerb_width(station,side)
+			if cell.kind==Track.Boundary.Kerb.SAUSAGE and cell.height(3,0.5)>0.09:
+				ridge = Vector2(station,side*(edge+0.75*width))
+			if cell.wall_keep<0.8:
+				absorber = Vector2(station,side*(cell.wall-1.5))
+			var start := edge+width
+			for k in range(4):
+				var end := (cell.ends[k]+cell.next_ends[k])*0.5
+				if end-start>0.1:
+					var distance := (start+end)*0.5
+					samples[cell.surface(distance,0.5)] = Vector2(station,side*distance)
+				start = end
+	var drag := {}
+	for layer: int in samples:
+		var spot: Vector2 = samples[layer]
+		var edge := track.edge_at(spot.x,spot.y)
+		car._rolling_resistance[0] = 0
+		car.surface_grip[0] = 1
+		car.boundary_contact(0,spot.x,spot.y,edge,0,3000)
+		var dry := car.surface_grip[0]
+		drag[layer] = car._rolling_resistance[0]
+		if layer in [Track.Boundary.Ground.SHALLOW,Track.Boundary.Ground.DEEP]:
+			check(car.wheel_surface[0]==Car.GRAVEL and car.deep_gravel[0]==(layer==Track.Boundary.Ground.DEEP),"only deep gravel can strand a car")
+		if layer in [Track.Boundary.Ground.GRASS,Track.Boundary.Ground.TURF,Track.Boundary.Ground.PAINT]:
+			car.boundary_contact(0,spot.x,spot.y,edge,1,3000)
+			check(car.surface_grip[0]<dry,"wet surface reduces grip on layer "+str(layer))
+	check(drag.get(Track.Boundary.Ground.DEEP,0)>drag.get(Track.Boundary.Ground.SHALLOW,INF),"deep gravel slows more than shallow")
+	check(ridge!=Vector2.ZERO and absorber!=Vector2.ZERO,"anti-cut ridge and absorbing wall on Monza")
+	var edge := track.edge_at(ridge.x,ridge.y)
+	car.speed = 50
+	car.boundary_contact(0,ridge.x,ridge.y,edge,0,3000)
+	var hit := car.floor_damage
+	car.boundary_contact(0,ridge.x,ridge.y,edge,0,3000)
+	check(hit>0 and hit==car.floor_damage,"one floor damage event per fast ridge crossing")
+	car.s = absorber.x
+	car.lane = absorber.y
+	var wall := track.get_node("TyreWalls").get_child(0)
+	car.take_hit(Vector3.ZERO,Vector3.BACK,0,10,wall)
+	check(car.last_hit>0 and car.last_hit<10,"absorbing wall reduces damage impulse")

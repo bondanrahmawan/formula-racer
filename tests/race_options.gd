@@ -207,8 +207,10 @@ func begin() -> void:
 	race = preload("res://src/race/race.tscn").instantiate()
 	race.profile.file = "user://race_options_disposable_%d.cfg" % Time.get_ticks_usec()
 	race.profile.persist = false
+	race.profile.options.grid_size = 22
 	root.add_child(race)
 	race.profile.options = Profile.DEFAULTS.duplicate()
+	race.profile.options.grid_size = 22
 	race.profile.keys = Profile.KEYS.duplicate()
 	race.profile.pads = Profile.PADS.duplicate()
 	race.apply_options()
@@ -267,7 +269,19 @@ func begin() -> void:
 	race.toggle_camera()
 	check(race.profile.options.camera==1 and race.camera.global_position.distance_to(race.cars[0].global_position)<1.5,"the camera button switches to the nose view")
 	race.toggle_camera()
-	check(race.profile.options.camera==0 and race.camera.global_position.distance_to(race.cars[0].global_position)>5,"pressing it again returns to the chase view")
+	check(race.profile.options.camera==2,"the next view is inside the cockpit")
+	race.toggle_camera()
+	check(race.profile.options.camera==3,"the next view is above the helmet")
+	race.toggle_camera()
+	check(race.profile.options.camera==0 and race.camera.global_position.distance_to(race.cars[0].global_position)>5,"the fourth press returns to the chase view")
+	race.menu.step_option("field_of_view")
+	race.update_camera(1.0,true)
+	check(race.camera.fov==66 and race.menu.shown_value("field_of_view")=="66 degrees","the menu changes the fixed driving angle")
+	race.menu.step_option("field_of_view",-1)
+	if OS.get_cmdline_user_args().has("settings_only"):
+		print("Settings failures ",failures)
+		quit(1 if failures else 0)
+		return
 	physics_frame.connect(step)
 
 func quick_race_summary() -> String:
@@ -305,7 +319,7 @@ func step() -> void:
 			print("Qualifying ",race.menu.summary)
 			print(race.menu.report)
 			check(own>0,"a clean flying lap sets a qualifying time")
-			check(race.grid_order.size()==race.cars.size() and race.cars.size()==11,"qualifying orders all eleven drivers")
+			check(race.grid_order.size()==race.cars.size() and race.cars.size()==22,"qualifying orders all 22 drivers")
 			check(race.menu.find_row("start_race")!=null,"the qualifying result offers Start race")
 			var place := race.grid_order.find(0)
 			race.menu_command("start_race")

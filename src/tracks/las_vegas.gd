@@ -487,7 +487,7 @@ func fill_viewing(dressing: Dressing, from: float, to: float, side: float, fans:
 		if not dressing.allowed(middle,strip,place,Vector2(3.8,VIEWING_BLOCK*0.5)) or not lot_open(place.origin):
 			var at := s
 			while at<minf(s+VIEWING_BLOCK,to):
-				var lane := (BARRIER if runoff_at(at)==side else WALL)+2.2
+				var lane := wall_at(at,side)+2.2
 				var rows := 0
 				while lane<BARRIER+10.0 and rows<VIEWING_ROWS:
 					var spot := dressing.frame(at+fans.randf_range(-0.3,0.3),side*(lane+fans.randf_range(-0.2,0.2)))

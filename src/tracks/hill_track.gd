@@ -196,11 +196,29 @@ func build_ground() -> void:
 		# Collision spans both tires and the runoff. The road paint sits just above it.
 		# A banked road bends to level at the curb edge, so the surface is split there, and in
 		# narrow strips across the road: where the bank eases in, each step's surface twists.
-		var banked := not banks.is_empty() and (absf(bank_at(s))>0.0005 or absf(bank_at(s+STEP))>0.0005)
+		var banked := profile_edges!=null or not banks.is_empty() and (absf(bank_at(s))>0.0005 or absf(bank_at(s+STEP))>0.0005)
 		var lanes := [-left_verge,right_verge]
 		if banked:
 			lanes = [-left_verge,-bank_reach,-bank_reach*0.5,0.0,bank_reach*0.5,bank_reach,right_verge]
 		for k in range(lanes.size()-1):
+			# The recessed channel replaces the road collision under its strip.
+			if boundaries!=null and (k==1 or k==4):
+				var sign_side := -1.0 if k==1 else 1.0
+				var section := boundaries.at(s,sign_side)
+				if section.kind==Boundary.Kerb.RECESSED:
+					var edge := edge_at(s,sign_side)
+					var end_edge := edge_at(s+STEP,sign_side)
+					var a := road(s,sign_side*edge)
+					var b := road(s+STEP,sign_side*end_edge)
+					var c := road(s,sign_side*bank_reach*0.5)
+					var d := road(s+STEP,sign_side*bank_reach*0.5)
+					faces.append_array(PackedVector3Array([c,d,a,a,d,b]))
+					a = road(s,sign_side*(edge+section.width))
+					b = road(s+STEP,sign_side*(end_edge+section.next_width))
+					c = road(s,sign_side*bank_reach)
+					d = road(s+STEP,sign_side*bank_reach)
+					faces.append_array(PackedVector3Array([a,b,c,c,b,d]))
+					continue
 			var left := road(s,lanes[k])
 			var right := road(s,lanes[k+1])
 			var next_left := road(s+STEP,lanes[k])
@@ -213,8 +231,8 @@ func build_ground() -> void:
 				next_right = road(s+STEP,bank_start(s+STEP,1))
 			faces.append_array(PackedVector3Array([left,next_left,right,right,next_left,next_right]))
 		for side in [-1,1]:
-			var inner := road(s,side*half_width)+Vector3.DOWN*0.015
-			var end_inner := road(s+STEP,side*half_width)+Vector3.DOWN*0.015
+			var inner := road(s,side*edge_at(s,side))+Vector3.DOWN*0.015
+			var end_inner := road(s+STEP,side*edge_at(s+STEP,side))+Vector3.DOWN*0.015
 			var reach: float = left_verge if side<0 else right_verge
 			var verge := road(s,side*reach)
 			var end_reach := reach
@@ -433,12 +451,12 @@ func build_concrete_walls(wall_lane: float, fence_height := 0.0) -> void:
 			var s := i*STEP
 			if side*pit_side>0 and pit_approach(s)>=-8 and pit_approach(s)<pit_length()+8: continue
 			var end := mini(i+2,segments)*STEP
-			var lane := wall_lane
-			if runoff_sides[i]==side or runoff_sides[mini(i+1,segments-1)]==side: lane = BARRIER
+			if recovery_gap(s,side): continue
+			var lane := wall_at(s,side) if boundaries!=null else wall_lane
 			var a := verge_floor(s,side*lane)
-			var b := verge_floor(end,side*lane)
+			var b := verge_floor(end,side*(wall_at(end,side) if boundaries!=null else wall_lane))
 			var mid := (a+b)*0.5
-			if not clear_of_road(mid,lane-1.2): continue
+			if not clear_of_road(mid,wall_lane-1.2): continue
 			var key := Vector2i(floori(mid.x/CHUNK),floori(mid.z/CHUNK))
 			if not surfaces.has(key):
 				var st := SurfaceTool.new()
@@ -583,9 +601,17 @@ const BANK_STRIPS := 4
 
 # Use the same cross section on both sides of a mesh join at pit entry and exit.
 func bank_start(s: float, side: float) -> float:
-	if side!=pit_side: return VERGE
-	var d := pit_approach(s)
-	return lerpf(PIT_EDGE+2.0,VERGE,smoothstep(0.0,32.0,maxf(-d,d-pit_length())))
+	var start := VERGE
+	if side==pit_side:
+		var d := pit_approach(s)
+		start = lerpf(PIT_EDGE+2.0,VERGE,smoothstep(0.0,32.0,maxf(-d,d-pit_length())))
+	if boundaries!=null:
+		var cell := boundaries.at(s,side)
+		if cell.apron or cell.protected_exit:
+			start = maxf(start,cell.wall+(3.8 if cell.protected_exit else 0.0))
+	if embankment_reaches.size()==2:
+		start = minf(start,embankment_reach_at(s,side))
+	return start
 
 func bank_point(s: float, side: float, start: float, width: float, fraction: float) -> Vector3:
 	var point := road(s,side*lerpf(start,width,fraction))
@@ -647,6 +673,24 @@ func build_embankment_reaches() -> void:
 					for j in range(-spread,spread+1): value += source[posmod(i+j,count)]
 					value /= spread*2+1
 				reach[i] = value
+		# At switchbacks an embankment can cross the next leg and form a
+		# second collision surface above its asphalt. Stop before that kerb.
+		for i in range(count-1):
+			var s := i*STEP
+			var start := bank_reach
+			var margin := bank_reach+0.9
+			var span := reach[i]-start
+			for k in range(1,ceili(span/4.0)+1):
+				var offset := minf(span,k*4.0)
+				if not clear_of_road(road(s,side*(start+offset)),margin):
+					reach[i] = start+maxf(0.0,offset-4.0)
+					break
+		# Limit the change in reach at neighbouring stations without widening it.
+		for direction_step in [-1,1]:
+			for k in range(count+24):
+				var i := posmod(k*int(direction_step),count-1)
+				reach[i] = minf(reach[i],reach[posmod(i-direction_step,count-1)]+STEP)
+		reach[count-1] = reach[0]
 		embankment_reaches.append(reach)
 
 # How far from the centreline the embankment reaches at station s on a side (-1 left, 1 right).

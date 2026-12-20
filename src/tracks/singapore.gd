@@ -327,8 +327,8 @@ func build_ground() -> void:
 			faces.append_array(PackedVector3Array([road(s,-DECK_EDGE),road(end,-DECK_EDGE),road(s,DECK_EDGE),
 				road(s,DECK_EDGE),road(end,-DECK_EDGE),road(end,DECK_EDGE)]))
 			for side: float in [-1.0,1.0]:
-				var inner := road(s,side*half_width)+Vector3.DOWN*0.015
-				var end_inner := road(end,side*half_width)+Vector3.DOWN*0.015
+				var inner := road(s,side*edge_at(s,side))+Vector3.DOWN*0.015
+				var end_inner := road(end,side*edge_at(end,side))+Vector3.DOWN*0.015
 				var edge := road(s,side*DECK_EDGE)
 				var end_edge := road(end,side*DECK_EDGE)
 				add_quad(deck,inner,edge,end_inner,end_edge)

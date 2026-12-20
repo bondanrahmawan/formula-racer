@@ -107,9 +107,11 @@ func replay_after_finish() -> void:
 
 func run() -> void:
 	race = load("res://src/race/race.tscn").instantiate()
+	race.profile.options.grid_size = 22
 	root.add_child(race)
 	race.profile.persist = false
 	race.profile.options = Profile.DEFAULTS.duplicate()
+	race.profile.options.grid_size = 22
 	race.profile.keys = Profile.KEYS.duplicate()
 	race.profile.pads = Profile.PADS.duplicate()
 	race.profile.options.engine = 0.0
@@ -120,6 +122,7 @@ func run() -> void:
 	race.select_circuit("monza",false)
 	race.start_rng.seed = 1
 	race.start_session("race")
+	check(race.cars.size()==22,"replay records 22 cars")
 	while race.countdown>0: await physics_frame
 	check(root.get_viewport().get_camera_3d()==race.camera and not race.replay.listener.is_current(),"the live race is heard from the race camera, not the replay's silent listener")
 	race.open_pause()
@@ -173,19 +176,22 @@ func run() -> void:
 	tap("ui_right")
 	await process_frame
 	var onboard: Vector3 = camera.global_position-race.replay.puppets[0].global_position
-	check(race.replay.VIEWS[race.replay.view]=="ONBOARD" and onboard.length()<1.6 and (-camera.global_transform.basis.z).dot(race.replay.puppets[0].global_transform.basis.z)>0.95,"and again to an onboard view looking ahead (%.1f m)" % onboard.length())
+	check(race.replay.VIEWS[race.replay.view]=="T-CAM" and onboard.length()<1.6 and (-camera.global_transform.basis.z).dot(race.replay.puppets[0].global_transform.basis.z)>0.95,"and again to an onboard view looking ahead (%.1f m)" % onboard.length())
 	tap("ui_left")
 	tap("ui_left")
 	await process_frame
 	check(race.replay.view==0,"Left goes back to the TV cameras")
 	var before := race.replay.clock
-	var started := Time.get_ticks_usec()
+	# The engine clock also works with fixed-rate headless frames.
+	var playback_time := 0.0
 	Input.action_press("ui_down")
-	for frame in range(20): await process_frame
-	var rate := (race.replay.clock-before)/maxf((Time.get_ticks_usec()-started)/1e6,0.001)
+	for frame in range(20):
+		playback_time += race.replay.get_process_delta_time()
+		await process_frame
+	var rate := (race.replay.clock-before)/maxf(playback_time,0.001)
 	Input.action_release("ui_down")
 	print("slow motion rate %.2f" % rate)
-	check(rate<0.4 and rate>0.0,"holding Down plays the replay slowly")
+	check(absf(rate-race.replay.SLOW)<0.01,"holding Down plays the replay slowly")
 	var cancel := InputEventAction.new()
 	cancel.action = "ui_cancel"
 	cancel.pressed = true

@@ -97,6 +97,7 @@ func build_layout() -> void:
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 22.0
 	set_road_width(HALF)
+	runoff_paved = true
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	# Approximate heights, in metres above the sea, at lap distances anchored to the corners: the
 	# climb from Sainte Devote to Casino Square, the descent through Mirabeau to a level terrace
@@ -324,10 +325,6 @@ func adjust_centreline(count: int) -> void:
 			for i in range(count):
 				push[i] = (source[posmod(i-1,count)]+source[i]*2+source[(i+1)%count])/4.0
 		for i in range(count): centres[i] = original[i]+push[i]
-
-# Name boards stand behind the steel rails, never between them and a neighbouring street.
-func board_margin() -> float:
-	return half_width+RAIL_OFFSET+0.8
 
 # The escape road on the outside of Sainte Devote.
 func has_outside_runoff(s: float) -> bool:
@@ -605,8 +602,9 @@ func build_rails() -> void:
 			var s := i*STEP
 			if side*pit_side>0 and pit_approach(s)>=-8 and pit_approach(s)<pit_length()+8: continue
 			var end := mini(i+2,segments)*STEP
-			var a := road(s,side*lane)
-			var b := road(end,side*lane)
+			if recovery_gap(s,side): continue
+			var a := verge_floor(s,side*wall_at(s,side))
+			var b := verge_floor(end,side*wall_at(end,side))
 			# The hairpin and harbour switchbacks bring separate streets close together.
 			if not clear_of_road((a+b)*0.5,lane-1.2): continue
 			if side<0:

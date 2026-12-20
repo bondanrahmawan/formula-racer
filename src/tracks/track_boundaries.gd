@@ -1,0 +1,253 @@
+extends RefCounted
+
+# All distances are metres from the centreline except kerb widths and heights.
+# The corner numbers index each circuit's BENDS (some entries group an entire chicane).
+enum Kerb { NONE, FLAT, BEVEL, RIBBED, RAISED, STEPPED, SAUSAGE, RECESSED, EXIT }
+enum Ground { GRASS, TURF, PAINT, ASPHALT, DIRTY, CONCRETE, SHALLOW, DEEP, DRAIN }
+const WIDTH := [0.0,0.74,0.86,0.94,0.92,1.04,1.08,0.96,1.34]
+const RUMBLE := [0.0,0.12,0.58,1.35,1.18,1.42,1.9,0.88,0.38]
+# Five cross-section samples, inner edge to outer edge. The narrow tall
+# ridge of an anti-cut kerb is on its outer half.
+const HEIGHTS := [
+	[0,0,0,0,0], [0,0,0,0,0], [0,12,24,12,0], [0,14,24,19,0],
+	[0,25,54,42,0], [0,17,18,50,0], [0,12,24,96,0],
+	[0,-8,-16,-6,0], [0,6,10,7,0]
+]
+# Authored estimates: usual apex, special apexes, paved escape/bypass bends,
+# turf exits, straight wall offset, maximum apron reach, service access bend.
+const VENUES := {
+	"monza": [Kerb.BEVEL,{1:Kerb.STEPPED,3:Kerb.SAUSAGE,7:Kerb.RIBBED},[1,3,7],[4,5],16.4,19.3,4],
+	"spa": [Kerb.RIBBED,{1:Kerb.RAISED,2:Kerb.FLAT,3:Kerb.BEVEL,13:Kerb.STEPPED},[4,13],[8,10],16.8,20.0,6],
+	"suzuka": [Kerb.RIBBED,{4:Kerb.STEPPED,6:Kerb.BEVEL,9:Kerb.SAUSAGE},[9],[2,7],16.3,18.4,6],
+	"imola": [Kerb.RAISED,{1:Kerb.STEPPED,2:Kerb.RIBBED,6:Kerb.SAUSAGE},[1,6],[3,4],16.1,18.2,3],
+	"interlagos": [Kerb.BEVEL,{1:Kerb.STEPPED,6:Kerb.RAISED,9:Kerb.RIBBED},[1,3],[4,9],16.2,18.5,3],
+	"silverstone": [Kerb.FLAT,{4:Kerb.RAISED,10:Kerb.RIBBED,11:Kerb.STEPPED,14:Kerb.RAISED},[3,14],[9,12],17.1,20.0,6],
+	"monaco": [Kerb.FLAT,{1:Kerb.BEVEL,6:Kerb.RAISED,10:Kerb.STEPPED,13:Kerb.SAUSAGE},[1,10],[],9.4,11.4,10],
+	"zandvoort": [Kerb.RIBBED,{1:Kerb.RAISED,3:Kerb.FLAT,10:Kerb.STEPPED},[10],[6],16.0,18.1,8],
+	"mexico": [Kerb.BEVEL,{2:Kerb.SAUSAGE,5:Kerb.STEPPED,13:Kerb.FLAT},[1,4,12],[7,10],16.7,19.0,4],
+	"bahrain": [Kerb.RIBBED,{1:Kerb.RAISED,8:Kerb.BEVEL,10:Kerb.STEPPED},[1,4,10],[12],17.2,20.0,4],
+	"jeddah": [Kerb.FLAT,{1:Kerb.STEPPED,13:Kerb.BEVEL,22:Kerb.RIBBED},[1,13,27],[],11.4,16.9,13],
+	"spielberg": [Kerb.RIBBED,{1:Kerb.STEPPED,3:Kerb.RAISED,9:Kerb.BEVEL,10:Kerb.BEVEL},[1,3],[],16.8,19.8,4],
+	"austin": [Kerb.BEVEL,{1:Kerb.FLAT,5:Kerb.RIBBED,15:Kerb.RAISED,19:Kerb.STEPPED},[1,11,12],[8,19],17.2,20.2,11],
+	"hungaroring": [Kerb.RIBBED,{1:Kerb.BEVEL,6:Kerb.SAUSAGE,7:Kerb.STEPPED},[1,6],[4,11],16.0,18.2,2],
+	"barcelona": [Kerb.BEVEL,{1:Kerb.RAISED,5:Kerb.RIBBED,10:Kerb.STEPPED},[1,10],[3,9,12],16.9,19.6,10],
+	"montreal": [Kerb.RAISED,{3:Kerb.STEPPED,8:Kerb.RIBBED,13:Kerb.SAUSAGE,14:Kerb.BEVEL},[1,3,8,13],[7],12.0,16.5,10],
+	"melbourne": [Kerb.BEVEL,{1:Kerb.RAISED,6:Kerb.FLAT,9:Kerb.RIBBED},[1,3,11],[5,9],12.0,16.6,3],
+	"las_vegas": [Kerb.FLAT,{1:Kerb.RAISED,7:Kerb.BEVEL,15:Kerb.STEPPED},[1,5,14],[],12.0,16.8,5],
+	"baku": [Kerb.FLAT,{3:Kerb.BEVEL,8:Kerb.RAISED,15:Kerb.STEPPED},[1,3,15],[],9.4,16.4,3],
+	"singapore": [Kerb.RAISED,{1:Kerb.STEPPED,5:Kerb.FLAT,13:Kerb.BEVEL},[1,7,14],[],12.0,16.5,7],
+	"abu_dhabi": [Kerb.BEVEL,{5:Kerb.RAISED,6:Kerb.STEPPED,9:Kerb.FLAT},[5,6,9],[11,14],17.0,19.6,5],
+	"shanghai": [Kerb.BEVEL,{3:Kerb.RECESSED,6:Kerb.RAISED,14:Kerb.STEPPED},[6,14],[8,13],17.1,19.8,6],
+	"portimao": [Kerb.RIBBED,{1:Kerb.BEVEL,5:Kerb.RAISED,11:Kerb.STEPPED},[1,5],[8,14],16.6,19.4,5],
+	"sepang": [Kerb.BEVEL,{1:Kerb.RIBBED,9:Kerb.RAISED,15:Kerb.STEPPED},[1,4,15],[6,13],17.0,20.1,4],
+	"miami": [Kerb.FLAT,{1:Kerb.BEVEL,14:Kerb.STEPPED,15:Kerb.RAISED},[1,11,17],[6],12.0,16.6,11],
+}
+
+class Section:
+	var kind := Kerb.NONE
+	var width := 0.0
+	var wall := 0.0
+	var corner := 0
+	var route := 0.0
+	var wall_keep := 1.0
+	var escape := false
+	var access := false
+	var protected_exit := false
+	var apron := false
+	# Ordered bands from the kerb outward. At a change of material the
+	# common endpoints are shared by the mesh and the wheel query.
+	var ends := Vector4.ZERO
+	var layers := Vector4i.ZERO
+	var next_ends := Vector4.ZERO
+	var next_width := 0.0
+	var start_scale := 1.0
+	var end_scale := 1.0
+
+	func surface(lane: float, t: float) -> int:
+		if access or (protected_exit and lane>=wall): return Ground.ASPHALT
+		for i in range(4):
+			if lane<lerpf(ends[i],next_ends[i],t): return layers[i]
+		return Ground.GRASS
+
+	func height(column: int, fraction: float) -> float:
+		var amplitude := lerpf(start_scale,end_scale,fraction)
+		if kind==Kerb.RIBBED:
+			amplitude *= 0.48+0.52*absf(cos(fraction*TAU))
+		return HEIGHTS[kind][column]*0.001*amplitude
+
+var left: Array[Section] = []
+var right: Array[Section] = []
+var step: float
+var length_m: float
+var street: bool
+var access_s := -1.0
+var access_side := 0.0
+
+func at(s: float, side: float) -> Section:
+	var i := int(fposmod(s,length_m)/step)%left.size()
+	return left[i] if side<0 else right[i]
+
+func kerb_width(s: float, side: float) -> float:
+	var cell := at(s,side)
+	return lerpf(cell.width,cell.next_width,fposmod(s,step)/step)
+
+func wall_at(s: float, side: float) -> float:
+	var t := fposmod(s,length_m)/step
+	var i := int(t)%left.size()
+	var row := left if side<0 else right
+	return lerpf(row[i].wall,row[(i+1)%row.size()].wall,t-floorf(t))
+
+func _init(course) -> void:
+	var spec: Array = VENUES[course.circuit_id]
+	length_m = course.length_m
+	step = course.STEP
+	street = spec[4]<14.0
+	var n: int = course.centres.size()-1
+	for i in range(n):
+		left.append(Section.new())
+		right.append(Section.new())
+	for j in range(course.bends.size()):
+		var bend: Vector2 = course.bends[j]
+		var span := fposmod(bend.y-bend.x,length_m)
+		var previous := 0.0
+		for k in range(-9,ceili((span+30)/step)):
+			var i := posmod(roundi(bend.x/step)+k,n)
+			var s := i*step
+			var d := k*step
+			var turn: float = course.turn_ahead(s-12.0,26.0)
+			if absf(turn)<0.018:
+				if previous==0: turn = course.turn_ahead(bend.x,clampf(span,12,38))
+				else: turn = previous
+			previous = turn
+			var inside := signf(turn)
+			if inside==0: continue
+			var apex := at(s,inside)
+			var exit_strip := at(s,-inside)
+			var number := j+1
+			var join: float = course.pit_progress(s+step*0.5)
+			var merge: bool = join<course.pit_taper or (join>course.pit_length()-course.pit_taper and join<=course.pit_length())
+			if d>=-3 and d<span and (not merge or inside!=course.pit_side) and absf(turn)>0.025:
+				apex.kind = spec[1].get(number,spec[0])
+				apex.corner = number
+			if d>span*0.54 and d<span+18 and (not merge or -inside!=course.pit_side) and exit_strip.kind==Kerb.NONE:
+				exit_strip.kind = Kerb.EXIT if not street else Kerb.FLAT
+				exit_strip.corner = number
+			if -inside==course.pit_side and join<=course.pit_length(): continue
+			exit_strip.corner = number
+			exit_strip.apron = course.has_outside_runoff(s) or number in spec[3]
+			# Flare the wall before the braking zone and taper it back after the exit.
+			if exit_strip.apron:
+				var fan := smoothstep(-18.0,12.0,d)*(1.0-smoothstep(span*0.6,span+30.0,d))
+				exit_strip.wall = maxf(exit_strip.wall,lerpf(spec[4],spec[5],0.35+0.65*fan))
+	# Keep an escape lane on the approach side even as a chicane changes
+	# direction. Its painted guide bends back towards the circuit on exit.
+	for number: int in spec[2]:
+		var bend: Vector2 = course.bends[number-1]
+		var span := fposmod(bend.y-bend.x,length_m)
+		var turn: float = course.turn_ahead(bend.x,minf(span,36.0))
+		var side := -signf(turn)
+		if side==0: continue
+		var end := minf(span+14.0,104.0)
+		for k in range(-14,ceili(end/step)):
+			var s := fposmod(roundi(bend.x/step)*step+k*step,length_m)
+			if side==course.pit_side and course.pit_progress(s+step*0.5)<=course.pit_length(): continue
+			var cell := at(s,side)
+			var d := k*step
+			cell.escape = true
+			cell.apron = true
+			cell.corner = number
+			cell.route = smoothstep(-28.0,8.0,d)*(1.0-smoothstep(end*0.45,end,d))
+			cell.wall = maxf(cell.wall,lerpf(spec[4],spec[5],0.4+0.6*cell.route))
+	for side: float in [-1.0,1.0]:
+		var row := left if side<0 else right
+		for i in range(n):
+			var cell := row[i]
+			var s := i*step
+			var edge: float = course.edge_at(s,side)
+			cell.width = minf(WIDTH[cell.kind],course.bank_reach-edge)
+			cell.wall = maxf(cell.wall,spec[4]+(edge-course.half_width)*0.42)
+		# Limit the angle of the wall as it opens into an escape road.
+		for direction: int in [-1,1]:
+			for k in range(n+30):
+				var i := posmod(k*direction,n)
+				row[i].wall = maxf(row[i].wall,row[posmod(i-direction,n)].wall-0.36)
+		for i in range(n):
+			var cell := row[i]
+			var s := i*step
+			var next := row[(i+1)%n]
+			cell.next_width = minf(WIDTH[cell.kind],course.bank_reach-course.edge_at(s+step,side))
+			if row[posmod(i-1,n)].kind!=cell.kind: cell.start_scale = 0.0
+			if next.kind!=cell.kind: cell.end_scale = 0.0
+			_layers(course,s,side,cell,spec)
+		for i in range(n):
+			var cell := row[i]
+			var next := row[(i+1)%n]
+			if next.kind==cell.kind and next.layers==cell.layers:
+				cell.next_ends = next.ends
+			else:
+				var inner: float = course.edge_at((i+1)*step,side)+cell.next_width
+				var shift: float = inner-course.edge_at(i*step,side)-cell.width
+				var end := maxf(inner,next.wall-0.23)
+				cell.next_ends = Vector4(minf(end,cell.ends.x+shift),minf(end,cell.ends.y+shift),end,next.wall)
+	_find_access(course,course.bends[spec[6]-1].x)
+
+func _layers(course, s: float, side: float, cell: Section, spec: Array) -> void:
+	var inner: float = course.edge_at(s,side)+cell.width
+	var outer := cell.wall
+	cell.ends = Vector4.ONE*inner
+	if side==course.pit_side and course.pit_progress(s+step*0.5)<=course.pit_length(): return
+	if not cell.apron and (not street or course.circuit_id=="melbourne"): return
+	var first := Ground.CONCRETE if street else Ground.GRASS
+	var middle := Ground.ASPHALT
+	var last := Ground.DIRTY
+	var border := 0.32 if street else 0.65
+	var split := lerpf(inner,outer,0.73)
+	if not cell.apron:
+		middle = Ground.CONCRETE
+	elif cell.escape:
+		first = Ground.ASPHALT
+		middle = Ground.ASPHALT
+		split = minf(outer,inner+1.8+3.2*cell.route)
+	elif not course.runoff_paved_at(s) and course.has_outside_runoff(s):
+		middle = Ground.SHALLOW
+		last = Ground.DEEP
+		split = inner+2.1
+	else:
+		first = Ground.PAINT
+		middle = Ground.PAINT
+	if cell.corner in spec[3] and cell.kind==Kerb.EXIT and not cell.escape:
+		first = Ground.TURF
+		border = 0.8
+	if course.circuit_id=="spielberg" and cell.corner in [9,10] and side<0 and not course.runoff_paved_at(s):
+		# FIA 2024 event layout, 2.5 m of gravel then a painted apron.
+		first = Ground.SHALLOW
+		middle = Ground.SHALLOW
+		last = Ground.PAINT
+		border = 0.0
+		split = inner+course.EXIT_GRAVEL
+	var drain := maxf(inner,outer-0.23)
+	var lip := minf(inner+border,drain)
+	cell.ends = Vector4(lip,clampf(split,lip,drain),drain,maxf(inner,outer))
+	cell.layers = Vector4i(first,middle,last,Ground.DRAIN)
+
+func _find_access(course, start: float) -> void:
+	# A protected opening on a straight, with an overlapping wall behind it.
+	for k in range(16,ceili(length_m/4)):
+		var s := floorf(fposmod(start-k*4,length_m)/4)*4
+		if s<20 or s>length_m-24: continue
+		if absf(course.turn_ahead(s-16,36))>0.045: continue
+		for side: float in [-1.0,1.0]:
+			var clear := true
+			for offset in range(-16,21,4):
+				var cell := at(s+offset,side)
+				if cell.apron or cell.kind!=Kerb.NONE or course.tunnel_cover(s+offset)>0 or not course.barrier_allowed(s+offset,side) or not course.clear_of_road(course.road(s+offset,side*(cell.wall+4.0)),cell.wall+2.0):
+					clear = false
+					break
+			if not clear: continue
+			access_s = s
+			access_side = side
+			for offset in range(-12,16,2):
+				var cell := at(s+offset,side)
+				cell.protected_exit = true
+				cell.access = offset>=0 and offset<4
+			return

@@ -155,7 +155,7 @@ func build_road() -> void:
 func blue_line(start: float, end: float, side: float) -> void:
 	var s := floorf(start/STEP)*STEP
 	while s<end:
-		var edge := half_width+CarModel.CURB_WIDTH if has_curb(s) else half_width
+		var edge := half_width+kerb_width(s,side)
 		ribbon(s,s+STEP,side*edge,side*(edge+0.32),0.024,Color("#2269a7"),Pavement.KERB)
 		s += STEP
 
