@@ -65,7 +65,7 @@ func check_save() -> void:
 	saved.season_points[11] = 25
 	saved.season_places[11][0] = 1
 	saved.championship_history = [[{"round":1,"circuit":Profile.SEASON[0],"team":3,"start":22,"finish":4,"stops":0,
-		"penalty":0.0,"points":12,"total":12,"previous":-1,"leader":14,"podium":[14,12,21],"driver_of_the_day_team":14}]]
+		"penalty":0.0,"points":12,"total":12,"previous":-1,"leader":14,"podium":[14,12,21],"driver_of_the_day_team":14,"teams":[[3,37,1,1],[1,18,0,1]],"drivers":[[14,25,1,1],[3,12,0,0]]}]]
 	saved.save_driver()
 	saved.flush_io()
 	var loaded := Profile.new()
@@ -75,6 +75,9 @@ func check_save() -> void:
 		and loaded.season_points==saved.season_points and loaded.season_places==saved.season_places,"a 22-car championship survives a reload")
 	var row: Dictionary = loaded.championship_history[0][0] if not loaded.championship_history.is_empty() and not loaded.championship_history[0].is_empty() else {}
 	check(row.get("leader")==14 and row.get("podium")==[14,12,21] and row.get("driver_of_the_day_team")==14,"second drivers stay in the saved history")
+	check(row.get("teams")==[[3,37,1,1],[1,18,0,1]] and row.get("drivers")==[[14,25,1,1],[3,12,0,0]],"a saved season keeps its team and driver standings")
+	var bad := [[],[[3,37,1]],[[11,37,1,1]],[[3,37,1,1],[3,18,0,1]],[[3,-1,0,0]],[[3,"37",1,1]],"teams"]
+	check(bad.all(func(rows: Variant) -> bool: return not Profile.valid_standings(rows,11)),"damaged team standings are refused")
 
 func check_menu() -> void:
 	check(race.menu.option_values("grid_size")==[11,22],"the field is 11 or 22 cars")
@@ -147,6 +150,92 @@ func check_season() -> void:
 	var labels := race.menu.find_children("*","Label",true,false).map(func(label: Label) -> String: return label.text)
 	check(labels.has("Hamilton") and labels.has("Teams"),"standings list both drivers and the teams' table")
 	check(race.season_report().contains("\nTeams\nPos\tTeam\tPoints"),"the finale report has the teams' table")
+	check(table[0]==[profile.season_teams[21],25,1,1] and table[1]==[profile.season_teams[20],18,0,1],"each team has its points, wins and podiums")
+	check(row.teams==table,"a round saves the teams' standings")
+	check(labels.has("Wins") and labels.count("Podiums")==2,"the teams' table shows wins and podiums")
+	var outlook := ["Drivers' title: earliest at round 14, "+Profile.CIRCUITS[Profile.SEASON[13]],"Constructors' title: earliest at round 14, "+Profile.CIRCUITS[Profile.SEASON[13]]]
+	check(outlook.all(func(line: String) -> bool: return labels.has(line)),"the standings name the earliest round for each title")
+	race.start_session("race")
+	race.championship = true
+	race.awarded = true
+	race.current_round = 1
+	race.update_results()
+	check(race.menu.report.contains("Championship after round 1 of %d\n%s\n" % [Profile.SEASON.size(),"\n".join(outlook)]),"the results after a round name them too")
+	race.championship = false
+	check(race.menu.title_line("Drivers'",{"won":true,"rank":1,"rounds":0})=="Drivers' title won with 24 rounds left"
+		and race.menu.title_line("Constructors'",{"won":false,"rank":3,"rounds":0})=="Constructors' title out of reach, best possible P3","a title won or out of reach is said so")
+	check_team_projection()
 	profile.season_round = Profile.SEASON.size()
 	race.score_round(Profile.SEASON.size(),range(22),false)
 	check(Teams.valid(profile.pit_order,11),"next season's pit boxes list each team once")
+	check_team_champion()
+
+# In a round, the HUD projects the player's team from both its cars.
+func check_team_projection() -> void:
+	var profile := race.profile
+	var order: Array[int] = []
+	order.assign(range(22))
+	race.start_session("race")
+	# Round 1 gave the player's team nothing. A win now ties it with Cadillac, which won round 1;
+	# the latest finish decides.
+	var lines := race.projected_championship(order).split("\n")
+	check(lines.size()==4 and lines[2]=="TEAM P1 · 25 PTS" and lines[3]=="TIED WITH CADILLAC","the projection adds the player's team")
+	order.reverse()
+	order.erase(0)
+	order.insert(1,0)
+	lines = race.projected_championship(order).split("\n")
+	print(lines)
+	var points := profile.season_points.duplicate()
+	var places := profile.season_places.duplicate(true)
+	Profile.add_round_points(points,places,order,[])
+	var table := Profile.rank_teams(profile.season_teams,points,places,order)
+	var place := 0
+	while table[place][0]!=3: place += 1
+	check(place>0 and lines[2]=="TEAM P%d · 18 PTS" % (place+1) and lines[3]=="%d BEHIND %s" % [table[place-1][1]-18,Teams.NAMES[table[place-1][0]].to_upper()],"a second place leaves the team behind the next one up")
+	var one_each := profile.season_teams
+	order.assign(range(11))
+	profile.season_teams = one_each.slice(0,11)
+	var all_points := profile.season_points
+	var all_places := profile.season_places
+	profile.season_points = all_points.slice(0,11)
+	profile.season_places = Profile.new_places(11)
+	check(race.projected_championship(order).count("\n")==1,"a field of 11 projects drivers only")
+	profile.season_teams = one_each
+	profile.season_points = all_points
+	profile.season_places = all_places
+	# The longest lines fit the panel.
+	var label: Label = race.hud.gap_label
+	var widest := 0.0
+	for team: String in Teams.NAMES: widest = maxf(widest,label.get_theme_font("font").get_string_size("888 AHEAD OF "+team.to_upper(),HORIZONTAL_ALIGNMENT_LEFT,-1,16).x)
+	check(label.position.x+widest<=race.hud.gap_panel.position.x+race.hud.gap_panel.size.x,"the longest team line fits the gap panel (%.0f px)" % widest)
+	race.hud.show_gaps("1\n2\n3\n4\n5\n6")
+	check(race.hud.gap_panel.position.y+race.hud.gap_panel.size.y<=race.hud.map.position.y,"six lines end above the map")
+	race.menu_command("home")
+
+# After the last round the finale, its report, the standings and the history name the constructors' champion.
+func check_team_champion() -> void:
+	var profile := race.profile
+	var rounds: Array = profile.championship_history[-1]
+	var table := profile.team_standings()
+	var champion: String = Teams.NAMES[table[0][0]]
+	check(rounds[-1].teams==table and not rounds[0].has("teams"),"only the latest round keeps the teams' standings")
+	check(rounds[-1].drivers==profile.driver_standings() and rounds[-1].drivers.size()==22 and not rounds[0].has("drivers"),"it keeps every driver's final standing")
+	race.set_finale_report()
+	var own := 0
+	while table[own][0]!=3: own += 1
+	var places := "You P%d, %d points   ·   Ferrari P%d, %d points" % [profile.standings().find(0)+1,profile.season_points[0],own+1,table[own][1]]
+	check(race.menu.summary.begins_with(places+"\nChampion "),"the finale's headline opens with both final places")
+	check(race.menu.summary.contains("\nConstructors' champion %s   ·   %d points" % [champion,table[0][1]]),"the finale's headline names the constructors' champion")
+	race.start_finale()
+	check(race.podium.subtitle.text.ends_with("\nConstructors' champion "+champion),"the finale podium names the constructors' champion")
+	race.podium.stop()
+	for page: String in ["standings","history"]:
+		race.menu.history_index = profile.championship_history.size()-1
+		race.menu.show_page(page)
+		var labels := race.menu.find_children("*","Label",true,false).map(func(label: Label) -> String: return label.text)
+		check(labels.any(func(text: String) -> bool: return text.begins_with("Constructors' champion   "+champion)) and labels.has("Teams"),"%s shows the constructors' champion and the teams" % page)
+		check(labels.any(func(text: String) -> bool: return text.ends_with(places)),"%s shows both final places" % page)
+	profile.reset_season()
+	race.menu.history_index = 0
+	race.menu.show_page("history")
+	check(race.menu.find_children("*","Label",true,false).any(func(label: Label) -> bool: return label.text=="Teams") and race.menu.find_children("*","Label",true,false).any(func(label: Label) -> bool: return label.text=="Drivers"),"both final standings stay in history after a new season starts")

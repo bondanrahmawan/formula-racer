@@ -304,6 +304,9 @@ func load_driver() -> void:
 				var award_team: Variant = row.get("driver_of_the_day_team",-1)
 				if not _valid_race_int(award_team,-1,Teams.MOST-1) or (award_team==row.team and row.finish<=0):
 					row.erase("driver_of_the_day_team")
+				# The teams' and drivers' standings, kept on a season's latest round only.
+				if row.has("teams") and not valid_standings(row.teams,Teams.NAMES.size()): row.erase("teams")
+				if row.has("drivers") and not valid_standings(row.drivers,Teams.MOST): row.erase("drivers")
 				rows.append(row)
 			championship_history.append(rows)
 	running_details.clear()
@@ -904,20 +907,110 @@ static func add_round_points(points: Array, places: Array, order: Array, out: Ar
 static func points_table(cars: int) -> Array:
 	return FULL_FIELD_POINTS if cars>Teams.NAMES.size() else POINTS
 
-# The season's teams in championship order as [team, points]: both cars' points together, then
-# their wins, second places and so on, then the car that finished the latest round higher.
+# Whether the season has a constructors' championship: only a field with both cars of every team.
+func has_team_championship() -> bool:
+	return season_teams.size()>Teams.NAMES.size()
+
+# The season's teams in championship order as [team, points, wins, podiums].
 func team_standings() -> Array:
+	return rank_teams(season_teams,season_points,season_places,season_last_order)
+
+# The season's drivers in championship order as [driver number, points, wins, podiums].
+func driver_standings() -> Array:
+	var ids := Teams.driver_ids(season_teams)
+	return standings().map(func(i: int) -> Array:
+		return [ids[i],int(season_points[i]),int(season_places[i][0]),_podiums(season_places[i])])
+
+# Teams ranked by both cars' points together, then their wins, second places and so on, then the
+# car that finished the latest round (order) higher.
+static func rank_teams(teams: Array, points: Array, places: Array, order: Array) -> Array:
+	var table := _team_totals(teams,points,places,order)
+	table.sort_custom(_ahead)
+	return table.map(func(row: Dictionary) -> Array: return [row.team,row.points,row.places[0],_podiums(row.places)])
+
+static func _podiums(places: Array) -> int:
+	var count := 0
+	for place in range(mini(3,places.size())): count += int(places[place])
+	return count
+
+# Each team's points and places from its cars together; last is its place in the latest round.
+static func _team_totals(teams: Array, points: Array, places: Array, order: Array) -> Array:
 	var totals := {}
-	for i: int in season_last_order:
-		var team: int = season_teams[i]
-		if not totals.has(team): totals[team] = {"team":team,"points":0,"places":new_places(season_teams.size())[0],"last":totals.size()}
-		totals[team].points += int(season_points[i])
-		for place in range(season_teams.size()): totals[team].places[place] += int(season_places[i][place])
-	var table := totals.values()
-	table.sort_custom(func(x: Dictionary,y: Dictionary) -> bool:
-		if x.points!=y.points: return x.points>y.points
-		for place in range(season_teams.size()):
-			if x.places[place]!=y.places[place]: return x.places[place]>y.places[place]
-		return x.last<y.last
-	)
-	return table.map(func(row: Dictionary) -> Array: return [row.team,row.points])
+	for i: int in order:
+		var team: int = teams[i]
+		if not totals.has(team):
+			var none := []
+			none.resize(teams.size())
+			none.fill(0)
+			totals[team] = {"team":team,"points":0,"places":none,"last":totals.size()}
+		totals[team].points += int(points[i])
+		for place in range(teams.size()): totals[team].places[place] += int(places[i][place])
+	return totals.values()
+
+# Whether x is ahead of y in a championship: points, then wins, second places and so on, then
+# the latest round.
+static func _ahead(x: Dictionary, y: Dictionary) -> bool:
+	if x.points!=y.points: return x.points>y.points
+	for place in range(x.places.size()):
+		if x.places[place]!=y.places[place]: return x.places[place]>y.places[place]
+	return x.last<y.last
+
+# Rounds of the season not scored yet.
+func rounds_left() -> int:
+	return SEASON.size()-season_round+1 if season_round>0 else 0
+
+# The player's chances in the drivers' and the constructors' championship; see title_outlook.
+func driver_outlook() -> Dictionary:
+	var entries := []
+	for i in range(season_points.size()):
+		entries.append({"points":int(season_points[i]),"places":season_places[i],"last":season_last_order.find(i)})
+	return title_outlook(entries,0,points_table(season_points.size()).slice(0,1),rounds_left())
+
+func team_outlook() -> Dictionary:
+	var entries := _team_totals(season_teams,season_points,season_places,season_last_order)
+	var own := 0
+	while entries[own].team!=season_teams[0]: own += 1
+	return title_outlook(entries,own,points_table(season_points.size()).slice(0,2),rounds_left())
+
+# What entries[own] can still reach with this many rounds left, when the best round brings the
+# awards of the first places, one for each car. A retired car scores nothing, so at the extremes one
+# side takes every best round and the other none. won: no rival can pass any more. rank: the best
+# place still possible. rounds: the fewest further rounds that can settle the title, 0 when it
+# is won already or out of reach.
+static func title_outlook(entries: Array, own: int, awards: Array, left: int) -> Dictionary:
+	var rivals := entries.duplicate()
+	var player: Dictionary = rivals.pop_at(own)
+	var rank := 1
+	var best := _after_best_rounds(player,awards,left,-10)
+	for rival: Dictionary in rivals: if _ahead(rival,best): rank += 1
+	var result := {"won":_settled(player,rivals,awards,left),"rank":rank,"rounds":0}
+	if result.won or rank>1: return result
+	for count in range(1,left+1):
+		if _settled(_after_best_rounds(player,awards,count,-10),rivals,awards,left-count):
+			result.rounds = count
+			break
+	return result
+
+# Whether the player stays ahead of every rival that takes all the rounds left.
+static func _settled(player: Dictionary, rivals: Array, awards: Array, left: int) -> bool:
+	return rivals.all(func(rival: Dictionary) -> bool: return not _ahead(_after_best_rounds(rival,awards,left,-20),player))
+
+# An entry after this many best rounds. last then holds latest, lower for whoever wins later.
+static func _after_best_rounds(entry: Dictionary, awards: Array, count: int, latest: int) -> Dictionary:
+	if count==0: return entry
+	var result := {"points":entry.points,"places":entry.places.duplicate(),"last":latest}
+	for place in range(awards.size()):
+		result.points += int(awards[place])*count
+		result.places[place] += count
+	return result
+
+# Whether a saved round's standings are rows of [team or driver number, points, wins, podiums],
+# each number once and below limit.
+static func valid_standings(rows: Variant, limit: int) -> bool:
+	if not rows is Array or rows.is_empty() or rows.size()>limit: return false
+	var seen := {}
+	for row: Variant in rows:
+		if not row is Array or row.size()!=4 or not row.all(func(value: Variant) -> bool: return value is int and value>=0): return false
+		if row[0]>=limit or seen.has(row[0]): return false
+		seen[row[0]] = true
+	return true

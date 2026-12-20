@@ -308,6 +308,11 @@ func play(entries: Array, view: Camera3D, heading: String, note: String, cheer_s
 	title.position.y = 5.0 if finale else 4.85
 	subtitle.font_size = 64 if finale else 80
 	subtitle.position.y = 4.4 if finale else 4.2
+	# A second line, for the constructors' champion, takes smaller type to stay clear of the tag.
+	if finale and note.contains("\n"):
+		title.position.y = 5.1
+		subtitle.font_size = 48
+		subtitle.position.y = 4.48
 	camera = view
 	title.text = heading.to_upper()
 	subtitle.text = note

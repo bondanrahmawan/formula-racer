@@ -1552,7 +1552,16 @@ func draw_history() -> void:
 		text_row("Season %d   ·   No rounds recorded yet" % (history_index+1),20,CREAM)
 	else:
 		var last: Dictionary = rounds[-1]
-		text_row("Season %d   ·   %s   ·   %d points" % [history_index+1,Profile.Teams.NAMES[last.team],last.total],22,GOLD)
+		# Rounds saved before they were kept have no standings, and seasons of one car a team have
+		# none for teams.
+		var teams: Array = last.get("teams",[])
+		var drivers: Array = last.get("drivers",[])
+		var complete: bool = last.round==Profile.SEASON.size()
+		var heading := "%s   ·   %d points" % [Profile.Teams.NAMES[last.team],last.total]
+		if complete and not drivers.is_empty(): heading = places_text(drivers,teams,last.team)
+		text_row("Season %d   ·   %s" % [history_index+1,heading],22,GOLD)
+		if complete and not drivers.is_empty(): text_row("Champion   %s   ·   %d points" % [race_driver(drivers[0][0],last.team),drivers[0][1]],20,GOLD)
+		if complete and not teams.is_empty(): text_row("Constructors' champion   %s   ·   %d points" % [Profile.Teams.NAMES[teams[0][0]],teams[0][1]],20,GOLD)
 		if rounds[0].round>1: text_row("Results recorded from round %d." % rounds[0].round,16,CREAM)
 		var awards := season_awards_report(rounds)
 		if not awards.is_empty(): text_row(awards,17,CREAM)
@@ -1567,6 +1576,9 @@ func draw_history() -> void:
 				"%.0f s"%row.penalty if row.penalty>=0 else "—",row.points,row.total,race_driver(row.leader,row.team)]
 			if not awards.is_empty(): line += "\t"+round_award_recipient(row)
 			lines.append(line)
+		var after := "" if complete else " after round %d" % last.round
+		if not drivers.is_empty(): lines.append_array(["","Drivers"+after,ranking_table("Driver",drivers,race_driver.bind(last.team))])
+		if not teams.is_empty(): lines.append_array(["","Teams"+after,team_table(teams)])
 		draw_report("\n".join(lines))
 		for row: Dictionary in rounds:
 			if row.previous>=0 and row.previous!=row.leader:
@@ -1595,13 +1607,45 @@ func round_award_recipient(row: Dictionary) -> String:
 func race_driver(id: int, player_team: int) -> String:
 	return profile.shown_name() if id==player_team else Profile.Teams.driver(id)
 
-# The teams' championship, for a field with both cars of every team.
-func team_table() -> String:
-	var rows := PackedStringArray(["Pos\tTeam\tPoints\tGap"])
-	var table := profile.team_standings()
+# The constructors' championship as a table, from rows of [team, points, wins, podiums] in order.
+func team_table(table: Array) -> String:
+	return ranking_table("Team",table,func(team: int) -> String: return Profile.Teams.NAMES[team])
+
+# A championship as a table, from rows of [number, points, wins, podiums] in order; named gives
+# the name for a number.
+func ranking_table(heading: String, table: Array, named: Callable) -> String:
+	var rows := PackedStringArray(["Pos\t%s\tPoints\tGap\tWins\tPodiums" % heading])
 	for place in range(table.size()):
-		rows.append("%d\t%s\t%d\t%s" % [place+1,Profile.Teams.NAMES[table[place][0]],table[place][1],"—" if place==0 else "-%d" % (table[0][1]-table[place][1])])
+		var row: Array = table[place]
+		rows.append("%d\t%s\t%d\t%s\t%d\t%d" % [place+1,named.call(row[0]),row[1],"—" if place==0 else "-%d" % (table[0][1]-row[1]),row[2],row[3]])
 	return "\n".join(rows)
+
+# What the player can still reach in each championship, one line for each; once the season has
+# ended, the final places.
+func title_lines() -> PackedStringArray:
+	if profile.season_round==0: return PackedStringArray([final_places()])
+	var lines := PackedStringArray([title_line("Drivers'",profile.driver_outlook())])
+	if profile.has_team_championship(): lines.append(title_line("Constructors'",profile.team_outlook()))
+	return lines
+
+func title_line(title: String, outlook: Dictionary) -> String:
+	var left := profile.rounds_left()
+	if outlook.won: return "%s title won with %d %s left" % [title,left,"round" if left==1 else "rounds"]
+	if outlook.rank>1: return "%s title out of reach, best possible P%d" % [title,outlook.rank]
+	var round: int = profile.season_round+outlook.rounds-1
+	return "%s title: earliest at round %d, %s" % [title,round,Profile.CIRCUITS[Profile.SEASON[round-1]]]
+
+func final_places() -> String:
+	return places_text(profile.driver_standings(),profile.team_standings() if profile.has_team_championship() else [],profile.season_teams[0])
+
+# The player's place in the drivers' standings and, where there are any, their team's in the teams'.
+func places_text(drivers: Array, teams: Array, team: int) -> String:
+	var parts := PackedStringArray()
+	for entry: Array in [["You",drivers],[Profile.Teams.NAMES[team],teams]]:
+		for place in range(entry[1].size()):
+			var row: Array = entry[1][place]
+			if row[0]==team: parts.append("%s P%d, %d %s" % [entry[0],place+1,row[1],"point" if row[1]==1 else "points"])
+	return "   ·   ".join(parts)
 
 # Rounds scored in the championship in progress, or in the last one once it has ended; 0 when
 # there is nothing to show.
@@ -1624,6 +1668,8 @@ func draw_standings() -> void:
 	if profile.season_round>0: caption += "   ·   Next   %s" % Profile.CIRCUITS[Profile.SEASON[profile.season_round-1]]
 	else: caption = "Final standings   ·   Champion   %s" % standings_name(table[0])
 	text_row(caption,20,GOLD)
+	if profile.season_round==0 and profile.has_team_championship():
+		text_row("Constructors' champion   %s" % Profile.Teams.NAMES[profile.team_standings()[0][0]],20,GOLD)
 	if not profile.championship_history.is_empty():
 		var awards := season_awards_report(profile.championship_history[-1])
 		if not awards.is_empty(): text_row(awards,17,CREAM)
@@ -1637,11 +1683,13 @@ func draw_standings() -> void:
 		var podiums := 0
 		for k in range(mini(3,places.size())): podiums += int(places[k])
 		lines.append("%d\t%s\t%s\t%d\t%s\t%d\t%d" % [place+1,standings_name(i)+("   ·   you" if i==0 and profile.driver_name!="" else ""),Profile.Teams.NAMES[int(profile.season_teams[i])],points,"—" if place==0 else "-%d" % (leader-points),int(places[0]) if places.size()>0 else 0,podiums])
-	if table.size()>Profile.Teams.NAMES.size(): lines.append_array(["","Teams",team_table()])
+	if profile.has_team_championship(): lines.append_array(["","Teams",team_table(profile.team_standings())])
 	draw_report("\n".join(lines))
 	var own := table.find(0)+1
 	if own>1:
 		text_row("You are P%d, %d %s behind the leader." % [own,leader-int(profile.season_points[0]),"point" if leader-int(profile.season_points[0])==1 else "points"],16,CREAM)
+	# Under the tables, where the page opens: a full field scrolls down to its first button.
+	for line: String in title_lines(): text_row(line,17,CREAM)
 	if not profile.championship_history.is_empty(): button("Championship history   ›",open_history,"history")
 	button("Back",back,"back")
 

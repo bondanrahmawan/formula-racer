@@ -1316,10 +1316,16 @@ func play_finale() -> void:
 func set_finale_report() -> void:
 	menu.season_report = season_report()
 	var table := standings()
+	if profile.has_team_championship():
+		# The player's two final places first, then the two champions.
+		var teams := profile.team_standings()
+		menu.summary = "%s\nChampion %s   ·   %d points\nConstructors' champion %s   ·   %d points" % [menu.final_places(),
+			driver_name(table[0]),int(profile.season_points[table[0]]),Teams.NAMES[teams[0][0]],teams[0][1]]
+		return
 	menu.summary = "Champion %s   ·   %d points" % [driver_name(table[0]),int(profile.season_points[table[0]])]
 	if table[0]!=0: menu.summary += "    ·    You P%d, %d points" % [table.find(0)+1,int(profile.season_points[0])]
 
-# The season's top three by the final standings, with their points, and the champion named.
+# The season's top three by the final standings, with their points, and both champions named.
 func start_finale() -> void:
 	finale_due = false
 	var entries := []
@@ -1327,6 +1333,7 @@ func start_finale() -> void:
 		if entries.size()==3: break
 		entries.append({"team":int(profile.season_teams[i]),"name":driver_name(i),"points":int(profile.season_points[i])})
 	var note := "%d rounds   ·   Champion %s" % [Profile.SEASON.size(),entries[0].name]
+	if profile.has_team_championship(): note += "\nConstructors' champion %s" % Teams.NAMES[profile.team_standings()[0][0]]
 	podium.play(entries,camera,"Championship",note,crowd_stream,float(profile.options.effects),true)
 
 # After the race podium come the race results, which offer the finale after the last round;
@@ -1391,10 +1398,10 @@ func season_report() -> String:
 		var podiums := 0
 		for k in range(mini(3,finishes.size())): podiums += int(finishes[k])
 		rows.append("%d\t%s\t%d\t%d\t%d" % [place+1,driver_name(i),int(profile.season_points[i]),int(finishes[0]) if not finishes.is_empty() else 0,podiums])
-	if table.size()>Teams.NAMES.size():
+	if profile.has_team_championship():
 		rows.append("")
 		rows.append("Teams")
-		rows.append(menu.team_table())
+		rows.append(menu.team_table(profile.team_standings()))
 	rows.append("")
 	rows.append("Round podiums")
 	rows.append("Round\tCircuit\tP1\tP2\tP3")
@@ -4172,7 +4179,12 @@ func score_round(round: int, finish_order: Array, retired: bool, out := [], deta
 		if (retired and i==0) or out.has(i): continue
 		podium_ids.append(ids[i])
 	if profile.championship_history.is_empty(): profile.championship_history.append([])
-	profile.championship_history[-1].append({
+	var rounds: Array = profile.championship_history[-1]
+	# Only the season's latest round keeps the standings, which are totals.
+	if not rounds.is_empty():
+		rounds[-1].erase("teams")
+		rounds[-1].erase("drivers")
+	rounds.append({
 		"round":round, "circuit":Profile.SEASON[round-1], "team":profile.season_teams[0],
 		"start":details.get("start",-1), "finish":0 if retired or out.has(0) else order.find(0)+1,
 		"stops":details.get("stops",-1), "penalty":details.get("penalty",-1.0),
@@ -4180,6 +4192,8 @@ func score_round(round: int, finish_order: Array, retired: bool, out := [], deta
 		"previous":previous_leader, "leader":ids[standings()[0]],
 		"podium":podium_ids, "driver_of_the_day_team":details.get("driver_of_the_day_team",-1)
 	})
+	rounds[-1].drivers = profile.driver_standings()
+	if profile.has_team_championship(): rounds[-1].teams = profile.team_standings()
 	finalize_player_race(details.get("player_result",{}),order,retired or out.has(0),retirement)
 	profile.running_details.clear()
 	if round>=Profile.SEASON.size():
@@ -4989,6 +5003,7 @@ func update_results() -> void:
 			menu.finale_ready = season_complete()
 			rows.append("")
 			rows.append("Championship after round %d of %d" % [current_round,Profile.SEASON.size()])
+			rows.append_array(menu.title_lines())
 			var table := standings()
 			for place in range(table.size()):
 				var points: int = profile.season_points[table[place]]
@@ -4996,6 +5011,7 @@ func update_results() -> void:
 			if profile.season_round==0:
 				rows.append("")
 				rows.append("Champion    "+driver_name(table[0]))
+				if profile.has_team_championship(): rows.append("Constructors' champion    "+Teams.NAMES[profile.team_standings()[0][0]])
 			else:
 				menu.season_next = Profile.CIRCUITS[Profile.SEASON[profile.season_round-1]]
 		else:
@@ -5317,9 +5333,19 @@ func projected_championship(order: Array[int]) -> String:
 	var table := Profile.rank_drivers(points,places,finish)
 	var rank := table.find(0)
 	var rival := table[rank-1 if rank>0 else 1]
-	var gap := absi(points[rival]-points[0])
-	var margin := "TIED WITH" if gap==0 else ("%d %s" % [gap,"BEHIND" if rank>0 else "AHEAD OF"])
-	return "PROJECTED P%d · %d PTS\n%s %s" % [rank+1,points[0],margin,driver_name(rival).to_upper()]
+	var text := "PROJECTED P%d · %d PTS\n%s %s" % [rank+1,points[0],projected_margin(points[0]-points[rival],rank),driver_name(rival).to_upper()]
+	if not profile.has_team_championship(): return text
+	var teams := Profile.rank_teams(profile.season_teams,points,places,finish)
+	var team_rank := 0
+	while teams[team_rank][0]!=profile.season_teams[0]: team_rank += 1
+	var rival_team: Array = teams[team_rank-1 if team_rank>0 else 1]
+	var team_points: int = teams[team_rank][1]
+	return text+"\nTEAM P%d · %d PTS\n%s %s" % [team_rank+1,team_points,projected_margin(team_points-rival_team[1],team_rank),Teams.NAMES[rival_team[0]].to_upper()]
+
+# The projected points lead over the nearest rival, from a place counted from 0.
+static func projected_margin(lead: int, rank: int) -> String:
+	if lead==0: return "TIED WITH"
+	return "%d %s" % [absi(lead),"BEHIND" if rank>0 else "AHEAD OF"]
 
 func refresh_hud() -> void:
 	if clocks.is_empty() or not hud.visible: return
