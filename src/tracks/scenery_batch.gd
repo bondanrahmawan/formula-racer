@@ -14,7 +14,7 @@ const MEDIUM_REACH := 1000.0
 # A box standing on the ground darkens toward its foot, where the ground and its neighbours hide
 # the sky: BASE_SHADE of its colour at the foot. A low box darkens over its whole height, a box
 # taller than TALL over its lowest quarter.
-const BASE_SHADE := 0.72
+const BASE_SHADE := 0.65
 const TALL := 4.0
 
 # Unit cubes: a box piece is one of these scaled to the box's size. Boxes that stand on the

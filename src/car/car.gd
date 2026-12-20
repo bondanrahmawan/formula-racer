@@ -3,6 +3,7 @@ extends RigidBody3D
 # A raycast car: each wheel has its own spring and damper, and a tyre whose grip
 # rises to a peak and then falls gently as it slides. Braking or accelerating while
 # cornering shares one grip limit. Car space: +Z is forward, +X is the car's left.
+const Evolution := preload("res://src/tracks/track_evolution.gd")
 const Tyres := preload("res://src/car/tyres.gd")
 const Body := preload("res://src/car/car_body.gd")
 const Sound := preload("res://src/car/motor_sound.gd")
@@ -379,6 +380,8 @@ var tunnel_active := false
 var audio_culled := false
 var wheel_ray := PhysicsRayQueryParameters3D.new()
 var car_contacts := 0
+# The chassis collision box in metres: width, height, length.
+const BODY_SIZE := Vector3(1.87,0.42,4.2)
 signal touched(other: Node)
 # Any contact, with the closing speed in m/s; the race throws sparks from the harder ones.
 signal struck(other: Node, closing: float)
@@ -421,6 +424,9 @@ var line_lane := 0.0
 var road_c := 30.0
 # Each tyre's temperature in Ã‚Â°C, and the water each wheel ran in on the last tick.
 var tyre_temp := PackedFloat32Array([70,70,70,70])
+var surface_map: Evolution
+var surface_grip := PackedFloat32Array([1,1,1,1])
+var last_surface_s := PackedFloat64Array([INF,INF,INF,INF])
 var wheel_water := PackedFloat32Array([0,0,0,0])
 # Share of sea-level air density at the circuit; downforce and air drag scale with it.
 var air_density := 1.0
@@ -459,7 +465,20 @@ var last_shift_up := true
 var rain_flash := 0.0
 # Brake heat from 0 (cold) to 1: it builds with braking power and cools over a few seconds, and
 # above GLOW_HEAT the discs glow orange.
+# Zero transmits no torque. The driver can hold intermediate engagement on a pedal.
+var clutch := 1.0
+var launch_rpm := 0.0
+var brake_wear := 0.0
+var brake_warning := 0
 var brake_heat := 0.0
+# Per-tyre severity from 0 to 1. Only loose debris rolls off on asphalt.
+var flat_spot := PackedFloat32Array([0,0,0,0])
+var debris := PackedFloat32Array([0,0,0,0])
+# Peak suspension compression speed mapped to a short pulse for camera and controller.
+var bump := 0.0
+var flat_strength := 0.0
+var flat_hz := 0.0
+var grit := 0.0
 var discs := StandardMaterial3D.new()
 const HEAT_RATE := 0.012
 const COOLING := 0.7
@@ -522,14 +541,14 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 	angular_damp = 0.0
 	var chassis := CollisionShape3D.new()
 	var collider := BoxShape3D.new()
-	collider.size = Vector3(1.87,0.42,4.2)
+	collider.size = BODY_SIZE
 	chassis.shape = collider
 	chassis.position.y = 0.47
 	add_child(chassis)
 	var body := paint_material
 	body.albedo_color = paint
-	body.metallic = 0.34
-	body.roughness = 0.20
+	body.metallic = 0.26
+	body.roughness = 0.18
 	body.clearcoat_enabled = true
 	body.clearcoat = 0.85
 	body.clearcoat_roughness = 0.16
@@ -741,6 +760,11 @@ func ers_working() -> bool:
 
 # Sets the fuel load and the burn and wear rates for a session, on new tyres.
 func prepare(fuel_kg: float, burn: float, wear_rate: float, starting_compound := Tyres.SOFT) -> void:
+	brake_heat = 0.0
+	brake_wear = 0.0
+	brake_warning = 0
+	clutch = 1.0
+	launch_rpm = 0.0
 	fuel = fuel_kg
 	fuel_used = 0.0
 	burn_per_metre = burn
@@ -881,7 +905,8 @@ static func wear_loss(amount: float) -> float:
 # Share of the grip the speed plans assume that the tyres have now, averaged over the four:
 # the road's water for this compound, temperature and wear.
 func tyre_grip() -> float:
-	return weather_grip/plan_grip*temperature_keep()*(1.0-(wear_loss(wear[0])+wear_loss(wear[1])+wear_loss(wear[2])+wear_loss(wear[3]))*0.25)
+	var surface := (surface_grip[0]+surface_grip[1]+surface_grip[2]+surface_grip[3])*0.25
+	return surface*weather_grip/plan_grip*temperature_keep()*(1.0-(wear_loss(wear[0])+wear_loss(wear[1])+wear_loss(wear[2])+wear_loss(wear[3]))*0.25)
 
 # Share of grip the four tyres' temperatures leave, averaged.
 func temperature_keep() -> float:
@@ -918,6 +943,11 @@ func fit_new_tyres(new_compound: int) -> void:
 	compound = new_compound
 	sidewall.albedo_color = Tyres.COLOURS[compound]
 	wear.fill(0.0)
+	flat_spot.fill(0.0)
+	debris.fill(0.0)
+	flat_strength = 0.0
+	flat_hz = 0.0
+	grit = 0.0
 	tyre_temp.fill(Tyres.fitted_temperature(compound))
 	weather_grip = Tyres.road_grip(compound,line_wetness)
 	punctured = [false,false,false,false]
@@ -967,6 +997,7 @@ func damage_text() -> String:
 	for i in range(4):
 		if punctured[i]: parts.append("PUNCTURE "+corners[i])
 		elif suspension[i]>=0.05: parts.append("SUSPENSION %s %d%%" % [corners[i],roundi(suspension[i]*100.0)])
+	if brake_wear>=0.35: parts.append("BRAKE WEAR %d%%" % roundi(brake_wear*100))
 	if engine_heat>0.0: parts.append("ENGINE HOT %d%%" % roundi(engine_heat*100.0))
 	elif cooling>=0.05: parts.append("COOLING %d%%" % roundi(cooling*100.0))
 	if ers_fault>=ERS_LIMP: parts.append("ERS FAILED")
@@ -1030,12 +1061,36 @@ static func build_rim_mesh(disc_mat: StandardMaterial3D, alloy_mat: StandardMate
 	return mesh
 
 # up is the road surface's upward direction, so a car set down on a banked bend sits level with it.
+# Move the visuals only. Physics stays on its four suspension contacts.
+var service_lift := 0.0
+
+func jack_up(height: float) -> void:
+	var delta := height-service_lift
+	service_lift = height
+	for piece in [shell,front_wing_part,rear_wing_part,rear_lamp,exhaust_flash]:
+		piece.position.y += delta
+	for i in range(4):
+		wheel_nodes[i].position.y = MOUNTS[i].y-spring[i]+height
+		if i<2: update_wishbones(i)
+
+func lower_car() -> void:
+	if service_lift==0: return
+	jack_up(0.0)
+	for spinner in spin_nodes:
+		spinner.position = Vector3.ZERO
+		spinner.visible = true
+
 func place(at: Vector3, ahead: Vector3, station: float, offset: float, up := Vector3.UP) -> void:
+	lower_car()
+	clutch = 1.0
+	launch_rpm = 0.0
 	transform = Transform3D(Basis.looking_at(ahead,up,true),at+up*0.01)
 	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
 	reset_physics_interpolation()
 	s = station
+	surface_grip.fill(1.0)
+	last_surface_s.fill(INF)
 	lane = offset
 	home_lane = offset
 	speed = 0.0
@@ -1062,6 +1117,9 @@ func place(at: Vector3, ahead: Vector3, station: float, offset: float, up := Vec
 	wake = 0.0
 	brake_pedal = 0.0
 	long_accel = 0.0
+	bump = 0.0
+	flat_strength = 0.0
+	grit = 0.0
 	lateral_accel = 0.0
 	last_velocity = Vector3.ZERO
 	clear_hits()
@@ -1106,8 +1164,51 @@ static func tyre_force(slip_ratio: float, slip_tan: float, peak: float) -> Vecto
 	var total := peak*share
 	return Vector3(total*sx/combined,-total*sy/combined,combined)
 
+# Friction discs lose authority at the extremes. Regeneration bypasses the discs.
+func brake_efficiency() -> float:
+	return (0.94+0.06*smoothstep(0.0,0.18,brake_heat)-0.22*smoothstep(0.76,1.0,brake_heat))*(1.0-0.35*brake_wear)
+
+# Repeated overheating damages the discs. Cooling arrests further damage.
+func stress_brakes(dt: float) -> void:
+	if brake_heat>0.82 and brake_pedal>0.1 and speed>8.0:
+		brake_wear = minf(1.0,brake_wear+smoothstep(0.82,1.0,brake_heat)*dt/24.0)
+	if brake_wear>=1.0: retire("brakes")
+
+# Use wheel rotation along the tyre, so a sideways slide cannot count as a lock.
+func locked_wheel(i: int) -> bool:
+	return wheel_grounded[i] and wheel_surface[i]<GRASS and brake_pedal>0.05 and absf(_long_speed[i])>8.0 and absf(spin[i])*WHEEL_RADIUS<absf(_long_speed[i])*0.15
+
+func update_tread(dt: float) -> void:
+	flat_strength = 0.0
+	flat_hz = 0.0
+	grit = 0.0
+	for i in range(4):
+		if not wheel_grounded[i]: continue
+		var roll := absf(spin[i])*WHEEL_RADIUS
+		var distance := absf(_long_speed[i])*dt
+		if wheel_surface[i]>=GRASS:
+			var gravel := wheel_surface[i]==GRAVEL
+			debris[i] = move_toward(debris[i],1.0 if gravel else 0.65,distance/6.0)
+			grit = maxf(grit,1.0 if gravel else 0.32)
+		else:
+			debris[i] = maxf(0.0,debris[i]-roll*dt/55.0)
+			if locked_wheel(i):
+				flat_spot[i] = minf(1.0,flat_spot[i]+distance*(1.0-wheel_water[i])/38.0)
+		grit = maxf(grit,debris[i]*0.55)
+		var strength := flat_spot[i]*smoothstep(1.0,16.0,roll)
+		if strength>flat_strength:
+			flat_strength = strength
+			flat_hz = absf(spin[i])/TAU
+
+func water_at(signed_lane: float) -> float:
+	return lerpf(line_wetness,wetness,smoothstep(LINE_DRY_NEAR,LINE_DRY_FAR,absf(signed_lane-line_lane)))
+
+# Longitudinal offset from the car centre, projected along the track tangent.
+func wheel_station(offset: Vector3) -> float:
+	return s+offset.x*road_right.z-offset.z*road_right.x
+
 func tread_grip(i: int, water: float) -> float:
-	return Tyres.road_grip(compound,water)*Tyres.aquaplane_keep(compound,water,speed)*Tyres.temperature_keep(compound,tyre_temp[i])*(1.0-wear_loss(wear[i]))*wheel_keep(i)
+	return Tyres.road_grip(compound,water)*Tyres.aquaplane_keep(compound,water,speed)*Tyres.temperature_keep(compound,tyre_temp[i])*(1.0-wear_loss(wear[i]))*wheel_keep(i)*(1.0-0.14*debris[i]-0.04*flat_spot[i])*surface_grip[i]
 
 # Horizontal cornering acceleration the tyres allow at the current speed, in m/s². On a banked
 # road (the wheels' average contact normal leans) the slope carries part of the turn and adds
@@ -1361,6 +1462,7 @@ func show_state(state: Dictionary) -> void:
 	rpm = state.rpm
 	gear = state.gear
 	gas = state.throttle
+	delivered_load = gas
 	brake_pedal = state.brake
 	wheel_angle = state.steer
 	var shown: PackedFloat32Array = state.look
@@ -1525,6 +1627,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		_contacts[i] = hit.position
 		_normals[i] = hit.normal
 		_spring_lengths[i] = maxf(0.0,mount.distance_to(hit.position)-WHEEL_RADIUS)
+	bump = maxf(0.0,bump-dt*9.0)
 	# Spring, damper, bump stop and anti-roll bar loads.
 	for i in range(4):
 		loads[i] = 0.0
@@ -1532,6 +1635,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		var rate := FRONT_SPRING if i<2 else REAR_SPRING
 		var length := _spring_lengths[i]
 		var closing := (spring[i]-length)/dt
+		bump = maxf(bump,smoothstep(0.35,2.6,closing))
 		var force := rate*(SPRING_LENGTH-length)+closing*(BUMP_DAMPING if closing>0 else REBOUND_DAMPING)
 		if length<BUMP_STOP_LENGTH: force += BUMP_STOP_RATE*(BUMP_STOP_LENGTH-length)
 		loads[i] = force
@@ -1622,7 +1726,12 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 			wheel_surface[i] = 1
 		var sensitivity := clampf(1.0-LOAD_SENSITIVITY*(loads[i]/NOMINAL_LOAD-1.0),0.6,1.2)
 		# Water: off the rubbered line the road holds more of it while it dries.
-		var water := lerpf(line_wetness,wetness,smoothstep(LINE_DRY_NEAR,LINE_DRY_FAR,absf(signed_lane-line_lane)))
+		var water := water_at(signed_lane)
+		surface_grip[i] = 1.0
+		if surface_map!=null and wheel_surface[i]==ROAD and wheel_lane<=road_half_width:
+			var patch := surface_map.sample_at(wheel_station(_contacts[i]-body_pose.origin),signed_lane)
+			water = Evolution.water(patch,water,wetness)
+			surface_grip[i] = Evolution.grip(patch,water)
 		wheel_water[i] = water
 		_peak_grip[i] = GRIP*tread_grip(i,water)*SURFACE_GRIP[wheel_surface[i]]*sensitivity*loads[i]*(REAR_GRIP_BIAS if i>=2 else 1.0)
 		# Contact speed and load stay fixed while wheel spin changes over the substeps.
@@ -1641,21 +1750,23 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 	# Whether the MGU-K deploys (1), clips (-1) or does neither (0) when flat out this tick.
 	var choice := ers_choice(dt) if power_unit else 0
 	# Rear brake torque the pedal asks for, both wheels together.
+	var efficiency := brake_efficiency()
+	var disc_work := 0.0
 	var rear_request := pedal*brake_torque*(1.0-brake_front)
 	var front_brake := pedal*brake_torque*brake_front*0.5
 	var abs_enabled: bool = aids.abs
 	var traction_enabled: bool = aids.traction
 	for step in range(steps):
 		var wheel_rpm := (spin[2]+spin[3])*0.5*60.0/TAU
-		rpm = maxf(IDLE_RPM,wheel_rpm*ratio)
+		rpm = maxf(maxf(IDLE_RPM,launch_rpm),wheel_rpm*ratio)
 		delivered_load = 0.0 if shift_timer>0 or dry else command*traction_cut
-		var full_ice := engine_torque(rpm)*ice_scale*(1.0-COOLING_TORQUE*cooling)
+		var full_ice := engine_torque(rpm)*ice_scale*(1.0-COOLING_TORQUE*cooling)*(1.0-0.35*engine_heat)
 		var engine_out := delivered_load*full_ice
 		var crank_omega := rpm*TAU/60.0
 		var engine_drag := (1.0-command)*(30.0+rpm*0.004) if wheel_rpm*ratio>IDLE_RPM else 0.0
 		var k := 0.0
 		var regen_now := 0.0
-		if ers_working():
+		if clutch>=1.0 and ers_working():
 			# One MGU-K call a substep, at the crankshaft, so traction control trims its torque
 			# with the engine's. Braking: brake-by-wire asks it for the rear axle's share of the
 			# pedal, less when anti-lock releases a rear wheel. Flat out: it drives, filling part
@@ -1699,7 +1810,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		if pedal>0.0: regen_share += minf(1.0,regen_brake/(pedal*brake_torque))/steps
 		ice_power += engine_out*crank_omega/steps
 		var torque := engine_out+k-engine_drag
-		var axle_torque := torque*ratio*DRIVELINE_EFFICIENCY
+		var axle_torque := torque*ratio*DRIVELINE_EFFICIENCY*clutch
 		var lock := clampf(DIFF_LOCKING*(spin[2]-spin[3])*0.5,-absf(axle_torque)*0.4-60.0,absf(axle_torque)*0.4+60.0)
 		var rear_slide := 0.0
 		var rear_brake := maxf(0.0,rear_request*0.5-regen_brake*0.5)
@@ -1708,8 +1819,9 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 			if i>=2:
 				drive_torque = axle_torque*0.5+(-lock if i==2 else lock)
 			var friction := front_brake if i<2 else rear_brake
-			var brake := friction+_corrective_brakes[i]
+			var brake := (friction+_corrective_brakes[i])*efficiency
 			if abs_enabled and slip_ratios[i]<-PEAK_SLIP_RATIO*1.3: brake *= abs_release()
+			disc_work += brake*absf(spin[i])*h
 			if not _grounded[i]:
 				var inertia := WHEEL_INERTIA if i<2 else rear_inertia
 				spin[i] = move_toward(spin[i]+h*drive_torque/inertia,0.0,h*(brake+5.0)/inertia)
@@ -1747,7 +1859,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		if not _grounded[i]: continue
 		if i<2 and wheel_surface[i]<GRASS:
 			var lateral := absf(_side_speed[i])/maxf(absf(_long_speed[i]),SLIP_REFERENCE_SPEED)
-			scrub = maxf(scrub,smoothstep(0.55,1.14,lateral/tan(PEAK_SLIP_ANGLE)))
+			scrub = maxf(scrub,smoothstep(0.40,1.05,lateral/tan(PEAK_SLIP_ANGLE))*smoothstep(2.0,12.0,speed))
 		var along := _sum_long_force[i]/steps
 		var across := _sum_side_force[i]/steps
 		across = clampf(across,-corner_mass*absf(_side_speed[i])/dt,corner_mass*absf(_side_speed[i])/dt)
@@ -1763,11 +1875,19 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		wheel_grounded[i] = _grounded[i]
 		wheel_contact[i] = _contacts[i]
 		wheel_normal[i] = _normals[i]
-		if not _grounded[i]: wheel_slide[i] = 0
+		if not _grounded[i]:
+			wheel_slide[i] = 0
+			surface_grip[i] = 1.0
 	# Fuel burns with distance and throttle; the hybrid's engine burns it by the work it does.
 	# Tyres wear with distance, much faster when sliding.
 	var travelled := velocity.length()*dt
-	weather_grip = Tyres.road_grip(compound,line_wetness)
+	var road_water := line_wetness
+	if surface_map!=null and wetness>0.0:
+		var total := 0.0
+		for i in range(4): total += wheel_water[i] if _grounded[i] else line_wetness
+		road_water = total*0.25
+	weather_grip = Tyres.road_grip(compound,road_water)
+	update_tread(dt)
 	heat_tyres(_grounded,dt)
 	if burn_per_metre>0:
 		var burnt := travelled*burn_per_metre*(0.35+0.65*throttle)
@@ -1797,7 +1917,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		turned[i] = fposmod(turned[i]+spin[i]*dt,TAU)
 		spin_nodes[i].rotation.x = turned[i]
 	# Only the friction brakes heat up; the MGU-K's share of the braking does not.
-	brake_heat = clampf(brake_heat+(brake_pedal*(1.0-regen_share)*absf(speed)*HEAT_RATE-brake_heat*COOLING)*dt,0.0,1.0)
+	brake_heat = clampf(brake_heat+disc_work*WHEEL_RADIUS/BRAKE_TORQUE*HEAT_RATE-brake_heat*COOLING*(0.18+0.012*absf(speed))*dt,0.0,1.0)
 	# Material and lamp changes go to the renderer, so they are made only when the value changes.
 	var glow := 3.0*smoothstep(GLOW_HEAT,1.0,brake_heat)
 	if discs.emission_energy_multiplier!=glow: discs.emission_energy_multiplier = glow
@@ -2022,7 +2142,7 @@ func update_audio(curbed_section := false, dt := 0.016667, nose_view := false, l
 	held_gas = gas if gas>held_gas else move_toward(held_gas,gas,dt*2.5)
 	var tyre_mix := slipped*0.16
 	if player_audio:
-		tyre_mix = maxf(tyre_mix,front_scrub*(0.24 if nose_view else 0.14))
+		tyre_mix = maxf(tyre_mix,sqrt(front_scrub)*(0.24 if nose_view else 0.14))
 		tire_voice.pitch_scale = 0.84+front_scrub*0.34
 	var tire_quiet := (slipped <= 0.14 and (not player_audio or front_scrub <= 0.05)) or speed <= 0.5 or effects_gain <= 0.0
 	if tire_quiet:

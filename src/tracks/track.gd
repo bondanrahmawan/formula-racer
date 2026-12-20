@@ -111,7 +111,9 @@ const PIT_SPEED := 22.2
 const BARRIER := 17.0
 const BARRIER_HEIGHT := 0.9
 const BARRIER_GROUP := &"barrier"
-const PIT_BOX_GAP := 10.0
+# Metres between pit boxes where the lane is long enough: room for a car to pass the car in the
+# box before its own and still turn fully into its box, and to leave without touching the next.
+const PIT_BOX_GAP := 13.0
 # Tyre rubber on the grey pit box floors: where the tyres stand, and the streaks leaving.
 const PIT_STAIN := Color("#53575b")
 const PIT_STREAK := Color("#5d6165")
@@ -133,8 +135,8 @@ var speed_limits := PackedFloat32Array()
 var runoff_sides := PackedFloat32Array()
 var runoff_paved := false
 # Curb colours alternating along each bend (default white and red-orange).
-var curb_light := Color("#f2f0d8")
-var curb_dark := Color("#e66c4e")
+var curb_light := Color("#efeee5")
+var curb_dark := Color("#d84b39")
 # Lateral offset of the racing line from the centreline, positive to the right, in metres.
 var line := PackedFloat32Array()
 var line_curvature := PackedFloat32Array()
@@ -1754,7 +1756,7 @@ func tunnel_cover(_s: float) -> float:
 	return 0.0
 
 func asphalt_color(_s: float) -> Color:
-	return Color("#454953")
+	return Color("#494b50")
 
 func build_road() -> void:
 	var chalk := Color("#f2f0d8")

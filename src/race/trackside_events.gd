@@ -143,6 +143,7 @@ func service(race,dt: float,gain: float) -> void:
 	choose_served(race)
 	for i in range(crews.size()):
 		var crew := crews[i]
+		if i<race.cars.size() and race.cars[i].service_lift>0: race.cars[i].lower_car()
 		if i>=race.cars.size() or not race.cars[i].visible:
 			crew.visible = false
 			continue
@@ -173,10 +174,28 @@ func service(race,dt: float,gain: float) -> void:
 			people[k].position = waiting.lerp(Vector3(station.x,0,station.z),deployed[i])
 		if race.is_remote(i): continue
 		var progress: float = race.pit_total[i]-race.pit_timer[i] if phase==2 else 0.0
+		if working:
+			var lift := smoothstep(0.1,0.37,progress)*smoothstep(0.02,0.30,float(race.pit_timer[i]))
+			car.jack_up(0.105*lift)
+			for k in range(4,6):
+				people[k].rotation.x = (1 if k==4 else -1)*heading*lift*0.28
+		else:
+			for person in people: person.rotation = Vector3.ZERO
 		# Each wheel gun undoes a nut, then does up the new one; a slow wheel's second burst is late.
 		for k in range(4):
 			var cue := 0.40+k*0.12
 			var fitted: float = cue+1.22+(race.pit_delay[i] if k==race.pit_slow_wheel[i] else 0.0)
+			if working:
+				var pull := smoothstep(cue,cue+0.30,progress)
+				var push := smoothstep(fitted-0.36,fitted,progress)
+				var side := 1.0 if k%2==0 else -1.0
+				var wheel: Node3D = car.spin_nodes[k]
+				wheel.position.x = side*0.68*(pull-push)
+				wheel.visible = progress<cue+0.31 or progress>fitted-0.37
+				people[k].position += crew.global_basis.inverse()*car.global_basis.x*wheel.position.x
+				people[k].rotation.z = side*heading*0.34*deployed[i]
+				if k==3 and progress>fitted-0.37:
+					car.sidewall.albedo_color = race.Tyres.COLOURS[race.next_compound[i]]
 			if phase==2 and ((previous_service[i]<cue and progress>=cue) or (previous_service[i]<fitted and progress>=fitted)):
 				var gun: AudioStreamPlayer3D = guns[i][k]
 				gun.volume_db = linear_to_db(maxf(gain*0.65,0.00001))

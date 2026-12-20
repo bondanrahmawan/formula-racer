@@ -24,4 +24,5 @@ If a command fails or approval is denied, tell the owner immediately which step 
 ## Owner Hardware Profile
 
 - **Primary test machine:** Acer Swift 3 SF314 — 8th-gen Intel Core i5 hard-capped at **1.6 GHz**, **20 GB RAM**, dedicated **NVIDIA GeForce MX150**.
-- **Performance priority:** Single-thread CPU overhead (draw calls, scene nodes, per-frame physics/collision broadphase) is the primary bottleneck; keep 720p 6-car racing at 60 fps.
+- **Performance priority:** Keep 22-car racing at 60 FPS at 720p. Single-thread CPU overhead from draw calls, scene nodes and per-frame physics and collision detection is the primary bottleneck.
+- **Validation:** Use the full 22-car grid for race simulations, AI, track evolution and performance tests. Verify the actual car count and report any checks that require a smaller or isolated setup.

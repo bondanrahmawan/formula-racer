@@ -5,6 +5,7 @@ shader_type canvas_item;
 // speed: 0..1, a dark vignette that closes in a little at high speed.
 // mist: 0..1, rain haze at the edges in the chase view.
 // drops: 0..1, raindrops sitting on the lens at the edges in the nose view.
+uniform float airflow = 0.0;
 uniform float speed = 0.0;
 uniform float mist = 0.0;
 uniform float drops = 0.0;
@@ -38,8 +39,11 @@ void fragment() {
 		vec2 centre = 0.25 + 0.5 * vec2(hash(cell + 7.1), hash(cell + 3.7));
 		float radius = 0.12 + 0.18 * hash(cell + 1.9);
 		float life = fract(TIME * (0.18 + 0.2 * seed) + seed * 13.0);
+		vec2 flow = normalize(vec2(p.x * 0.6, -1.0));
+		centre += flow * (life - 0.5) * 0.48 * airflow;
+		radius *= 1.0 - 0.23 * airflow;
 		float present = smoothstep(0.0, 0.08, life) * (1.0 - smoothstep(0.55, 1.0, life)) * step(0.45, seed);
-		float d = length((f - centre) * vec2(1.8, 1.0)) / radius;
+		float d = length((f - centre) * vec2(1.8, 1.0 - 0.48 * airflow)) / radius;
 		float body = 1.0 - smoothstep(0.75, 1.0, d);
 		float rim = body * smoothstep(0.45, 0.95, d);
 		float glint = 1.0 - smoothstep(0.0, 0.32, length((f - centre) * vec2(1.8, 1.0) / radius - vec2(-0.32, -0.36)));

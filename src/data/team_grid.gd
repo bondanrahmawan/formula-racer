@@ -35,6 +35,24 @@ const STYLE := [
 	Vector4(1.00,-4.0,0.98,0.40), Vector4(0.95,6.0,1.03,0.48)
 ]
 
+# Fictional driving traits by driver ID, independent of grid order and difficulty.
+# Braking confidence, aggression, consistency and wet skill, each from 0 to 1.
+# First drivers in team order, then their teammates.
+const TRAITS := [
+	Vector4(0.62,0.56,0.78,0.74), Vector4(0.72,0.68,0.69,0.60),
+	Vector4(0.86,0.88,0.72,0.88), Vector4(0.78,0.70,0.55,0.63),
+	Vector4(0.44,0.35,0.76,0.56), Vector4(0.64,0.81,0.37,0.47),
+	Vector4(0.69,0.58,0.91,0.80), Vector4(0.53,0.73,0.48,0.57),
+	Vector4(0.42,0.43,0.74,0.67), Vector4(0.47,0.51,0.62,0.46),
+	Vector4(0.39,0.38,0.67,0.42),
+	Vector4(0.53,0.45,0.87,0.52), Vector4(0.58,0.76,0.42,0.76),
+	Vector4(0.49,0.64,0.45,0.39), Vector4(0.61,0.53,0.82,0.92),
+	Vector4(0.67,0.49,0.84,0.70), Vector4(0.73,0.84,0.28,0.36),
+	Vector4(0.37,0.47,0.34,0.71), Vector4(0.59,0.66,0.53,0.51),
+	Vector4(0.41,0.54,0.58,0.58), Vector4(0.68,0.79,0.33,0.44),
+	Vector4(0.35,0.29,0.89,0.55)
+]
+
 # The teams of a field, the player's first: one car each, then the second cars in the same order,
 # so the player's team-mate leads those.
 static func entrants(player: int, count: int) -> Array:

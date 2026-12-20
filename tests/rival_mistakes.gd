@@ -90,6 +90,8 @@ func first_chicane(kind: int, water := 0.0) -> Dictionary:
 	player.freeze = true
 	player.collision_layer = 0
 	player.collision_mask = 0
+	# Isolate the selected error from the random draws of a fresh race.
+	race.mistake_rng.seed = 404
 	race.forced_mistake = kind
 	var rival := race.cars[1]
 	var finish: float = race.track.bends[0].y+150.0
@@ -122,6 +124,7 @@ func forced_mistakes() -> void:
 	var wet_spin: Dictionary = await first_chicane(Race.EXIT_SLIDE,1.0)
 	print("in the rain: clean %s; too much throttle on the exit %s" % [wet_clean,wet_spin])
 	check(wet_spin.made==1 and wet_spin.slide>wet_clean.slide+0.05,"too much throttle out of a wet bend slides the car")
+	check(wet_spin.recoveries==0 and wet_spin.time<wet_clean.time+4.0,"driver catches the wet slide without a reset")
 	race.set_weather(false)
 
 func qualifying() -> void:

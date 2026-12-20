@@ -303,6 +303,12 @@ func circuit() -> void:
 	var side := track.runoff_at(trap)
 	put(race,trap,side*12.0)
 	var recoveries := race.clocks[0].recoveries
+	await wait(0.5)
+	check(race.clocks[0].beached>0.0,"the stopped car has started the gravel timer")
+	player.linear_velocity = player.global_transform.basis.x*4.0
+	race.update_progress(0,DT)
+	check(race.clocks[0].beached==0.0,"sliding sideways resets the gravel timer")
+	player.linear_velocity = Vector3.ZERO
 	await wait(Race.BEACHED_AFTER+1.0)
 	print("gravel at station %d: player surfaces %s, retired '%s'" % [roundi(trap),player.wheel_surface,race.clocks[0].retired])
 	check(race.clocks[0].retired=="beached" and race.clocks[0].recoveries==recoveries,"a car stopped in a gravel trap is stuck there and retires")

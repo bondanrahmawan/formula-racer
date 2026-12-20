@@ -54,7 +54,7 @@ void sky() {
 		float top = scene.r * BACKDROP_PEAK;
 		float shade = daylight ? 1.0 : 0.08;
 		// Distance fades the scenery toward the horizon's own colour.
-		float haze = mix(0.82, 0.28, scene.a);
+		float haze = mix(0.86, 0.24, scene.a);
 		vec3 tint = scene.g > 0.8 ? city_tint.rgb : land_tint.rgb;
 		if (scene.g > 0.5 && scene.g < 0.8 && elevation > top - 0.011 - 0.04 * top) {
 			tint = vec3(0.90, 0.92, 0.95);

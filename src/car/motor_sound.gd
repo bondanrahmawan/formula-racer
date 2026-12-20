@@ -122,6 +122,32 @@ static func road_sample() -> AudioStreamWAV:
 		raw[i] = chassis*2.8+(tread-chassis)*0.8
 	return loop_from(raw,fade,0.9)
 
+# Short, irregular stone strikes with a ringing metal tail.
+static func gravel_sample() -> AudioStreamWAV:
+	var samples := PackedFloat32Array()
+	samples.resize(RATE+400)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 714
+	for n in range(78):
+		var start := rng.randi_range(0,RATE-1)
+		var freq := rng.randf_range(480,3300)
+		var level := rng.randf_range(0.12,0.8)
+		for j in range(400):
+			var t := float(j)/RATE
+			samples[start+j] += level*exp(-t*260)*(sin(TAU*freq*t)+rng.randf_range(-0.55,0.55))
+	return loop_from(samples,400,0.72)
+
+# One low thump per revolution, at ten revolutions per second before pitch scaling.
+static func flat_sample() -> AudioStreamWAV:
+	var data := PackedByteArray()
+	var count := int(RATE/10.0)
+	data.resize(count*2)
+	for j in range(count):
+		var t := float(j)/RATE
+		var wave := sin(TAU*86*t)+0.38*sin(TAU*231*t)
+		data.encode_s16(2*j,roundi(wave*exp(-t*104)*22000))
+	return clip_from(data,true)
+
 # At the reference speed of 40 m/s the wheel crosses twenty curb ridges per second.
 static func curb_sample() -> AudioStreamWAV:
 	var data := PackedByteArray()

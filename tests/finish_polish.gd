@@ -66,6 +66,7 @@ func fresh_profile() -> void:
 	race.profile.last_season = ""
 	race.profile.best_laps.clear()
 	race.profile.best_traces.clear()
+	race.profile.player_race_history.clear()
 	race.apply_options()
 
 func begin() -> void:
@@ -284,6 +285,11 @@ func check_timing() -> void:
 	check(clock.lap_times.size()==2 and absf(clock.lap_times[0]-40.0)<0.01,"each completed lap time is kept")
 	check(absf(clock.best_sectors[0]-14.0)<0.01 and absf(clock.best_sectors[1]-14.0)<0.01 and absf(clock.best_sectors[2]-12.0)<0.01,"sectors split the lap at 35% and 70%")
 	check(absf(clock.ideal_lap()-40.0)<0.01 and absf(clock.fastest_lap()-40.0)<0.01,"the ideal and fastest laps add up")
+	clock.lap_times[0] = 38.0
+	clock.lap_clean[0] = false
+	check(clock.fastest_lap()==40.0,"a quicker invalid lap cannot replace a clean lap")
+	clock.lap_clean[1] = false
+	check(clock.fastest_lap()==0.0,"no fastest lap when all laps are invalid")
 
 func check_tables() -> void:
 	race.mode = "trial"
@@ -313,6 +319,7 @@ func check_tables() -> void:
 	for i in range(race.cars.size()):
 		race.clocks[i].finished_at = 100.0+i*2.5
 		race.clocks[i].lap_times = PackedFloat32Array([100.0+i*2.5])
+		race.clocks[i].lap_clean.append(i==0)
 	race.clocks[2].lap_times = PackedFloat32Array([98.0])
 	race.clocks[4].penalty = 5.0
 	race.elapsed = 120.0
@@ -331,6 +338,17 @@ func check_tables() -> void:
 	race.clocks[1].finished_at = 102.5
 	race.update_results()
 	check(race.menu.summary_row.text.begins_with("P2 of "),"a later finisher ahead on corrected time updates the visible headline")
+	race.hand_to_remote(2)
+	var report: Dictionary = JSON.parse_string(JSON.stringify(race.timing(0)))
+	race.apply_timing(2,report)
+	check(race.clocks[2].fastest_lap()==100.0,"a remote clean lap qualifies for fastest lap")
+	report.erase("clean")
+	race.apply_timing(2,report)
+	check(race.clocks[2].fastest_lap()==0.0,"missing remote validity cannot reuse an earlier clean flag")
+	race.hand_to_ai(2)
+	race.clocks[0].lap_clean[0] = false
+	race.update_results()
+	check(not race.menu.report.contains("fastest lap"),"results omit the award when nobody drove a clean lap")
 	race.menu_command("home")
 
 func check_settings() -> void:

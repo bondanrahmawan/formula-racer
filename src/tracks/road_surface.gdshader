@@ -4,6 +4,9 @@ render_mode cull_disabled;
 // Water on the road, 0 dry to 1 standing water, away from the rubbered line and on it.
 uniform float wetness = 0.0;
 uniform float line_wetness = 0.0;
+// Linear data, one texel per lane metre. Only the longitudinal axis wraps.
+uniform sampler2D evolution : filter_linear, repeat_enable;
+uniform float lap_metres = 0.0;
 uniform bool kerb;
 uniform bool night = false;
 // Cloud shadows drifting over the road, matching the ground's (trackside_ground.gdshader).
@@ -63,18 +66,30 @@ void fragment() {
 		vec2 streak_uv = UV * vec2(6.0, 0.35);
 		float streak_fw = max(fwidth(streak_uv.x), fwidth(streak_uv.y));
 		float streak = mix(noise2(streak_uv), 0.5, smoothstep(0.3, 1.0, streak_fw));
-		float scuff = smoothstep(0.30, 0.78, streak * 0.7 + variation * 0.3);
-		rubber = contact * (0.10 + 0.30 * scuff);
+		float scuff = smoothstep(0.32, 0.75, streak * 0.8 + variation * 0.2);
+		rubber = contact * (0.06 + 0.39 * scuff);
 	} else {
 		// A faint rubbered line all round the lap, darker with wheel paths where cars brake.
 		float width = 1.35 + variation * 0.75;
 		float band = 1.0 - smoothstep(0.55, width, distance_to_line);
-		float wheel_paths = 1.0 - smoothstep(0.09, 0.55, abs(distance_to_line - 0.78));
-		rubber = ((0.06 + 0.21 * UV2.y) * band + (0.03 + 0.15 * UV2.y) * wheel_paths) * (0.74 + 0.42 * detail);
+		float wheel_paths = 1.0 - smoothstep(0.10, 0.48, abs(distance_to_line - 0.78));
+		rubber = ((0.045 + 0.24 * UV2.y) * band + (0.025 + 0.18 * UV2.y) * wheel_paths) * (0.74 + 0.42 * detail);
 	}
 	// The line dries first: within about 1.5 m of it the road shows the line's water.
 	float water = mix(line_wetness, wetness, smoothstep(1.5, 4.0, distance_to_line));
-	float sheen = smoothstep(0.05, 0.6, water) * (0.85 + 0.3 * variation);
+	float fragments = 0.0;
+	if (lap_metres > 0.0 && !kerb) {
+		vec2 grid = vec2(textureSize(evolution, 0));
+		vec2 coord = vec2(0.5 + UV.x / grid.x, UV.y / lap_metres + 0.5 / grid.y);
+		vec4 state = texture(evolution, coord);
+		float pool = state.a * 0.36 * smoothstep(0.0, 0.48, wetness);
+		water = clamp(water + pool - state.b, 0.0, 1.0);
+		rubber = min(0.72, rubber + state.r * (0.19 + 0.12 * detail));
+		// Break up the edges of loose rubber and fade tiny specks in the distance.
+		float chips = smoothstep(0.55, 0.78, detail);
+		fragments = state.g * (0.14 + 0.62 * chips);
+	}
+	float sheen = smoothstep(0.04, 1.0, water) * (0.85 + 0.3 * variation);
 	sheen = clamp(sheen, 0.0, 1.0);
 	// Fine anti-aliased asphalt aggregate grain + subtle normal micro-bump for speed cue and sparkle.
 	vec2 agg_uv = road_metres * 14.0;
@@ -99,18 +114,18 @@ void fragment() {
 	// At night, periodic warm floodlight pools along the track match MAST_SPACING (46 m).
 	float flood_pool = 0.0;
 	if (night) {
-		float phase = (UV.y - 11.0) * (6.2831853 / 46.0);
-		float along = 0.5 + 0.5 * cos(phase);
-		// Alternating left/right mast bias across the road width.
-		float side_bias = clamp(1.0 - abs(UV.x - sin(phase * 0.5) * 5.0) * 0.035, 0.65, 1.0);
+		// The first regular mast is on the left. Squaring keeps a peak on both sides.
+		float mast_side = cos((UV.y - 11.0) * (3.14159265 / 46.0));
+		float along = mast_side * mast_side;
+		float side_bias = clamp(1.0 - abs(UV.x + mast_side * 5.0) * 0.035, 0.65, 1.0);
 		flood_pool = pow(along, 1.6) * side_bias;
 	}
 	float shade = cloud_shadow > 0.001 ? (1.0 - cloud_shadow * cloud_cover_at(road_metres)) : 1.0;
 	float night_lift = night ? (0.84 + 0.34 * flood_pool) : 1.0;
 	// Water darkens the asphalt; painted kerbs darken less so they stay readable in the rain.
 	float soak = mix(1.0, kerb ? 0.88 : 0.76, sheen);
-	ALBEDO = paint * (0.96 + 0.08 * variation + agg * 0.11) * (1.0 - rubber) * soak * shade * night_lift;
-	ROUGHNESS = clamp(mix(0.88 - rubber * 0.19 - agg * 0.08, mix(0.13, 0.33, variation), sheen), 0.08, 0.98);
+	ALBEDO = paint * (0.94 + 0.12 * variation + agg * 0.11) * (1.0 - rubber) * (1.0 - fragments) * soak * shade * night_lift;
+	ROUGHNESS = clamp(mix(0.88 - rubber * 0.28 - agg * 0.08, mix(0.13, 0.33, variation), sheen) + 0.16 * fragments, 0.08, 0.98);
 	SPECULAR = mix(0.33, 0.78, sheen);
 	if (night && flood_pool > 0.01) {
 		EMISSION = vec3(0.055, 0.047, 0.036) * flood_pool * (0.35 + 0.65 * sheen) * (1.0 - 0.35 * rubber);

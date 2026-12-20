@@ -46,6 +46,9 @@ const OPTIONS := {
 	"grid_size":["Cars including you","Cars in a Quick Race, sprint or new championship, yours included: 11, one from each team, or 22, two from each team. A championship in progress keeps the field and team it started with; continuing it after a change offers a new one."],
 	"start_tyre":["Starting tyres","The tyres for the start of a race or championship round. Hards start with 4% less grip and wear at half the soft rate."],
 	"laps":["Race laps","Laps in a Quick Race and in each championship round."],
+	"formation":["Formation lap","Offline race. Warm the tyres and brakes before lining up. Recover skips the lap."],
+	"manual_launch":["Manual clutch","Offline race. Hold the brake as a clutch and rev. Release at lights out. Ease off the throttle to limit wheelspin."],
+	"cooldown_lap":["Cooldown lap","Offline race. Drive back to pit entry after the flag. Recover skips the return."],
 	"qualifying":["Qualifying","Qualify first to set the grid for a Quick Race or championship round."],
 	"weather":["Weather","Random brings rain to about one session in three. Changing can start or stop the rain during a race. The driving school is always dry."],
 	"time_of_day":["Time of day","Circuit follows the circuit's usual time. Day and Night apply to every circuit. Night changes no grip."],
@@ -70,7 +73,7 @@ const OPTIONS := {
 	"frame_limit":["Frame limit","VSync waits for the display. 30 and 60 FPS cap the frame rate; Unlimited does not."],
 	"fps_counter":["Frame counter","Frames per second, with the average and slowest frame time over the last two seconds."],
 	"wall_clock":["Clock","The time of day on this computer, in the top-right corner in races and menus."],
-	"camera_shake":["Camera shake","Curbs, grass and impacts shake the camera."],
+	"camera_shake":["Camera shake","Feel bumps, impacts and tyre vibration. The onboard view also moves with braking and cornering."],
 	"name_tags":["Rival name tags","Rival names float over the cars near you in a race."],
 	"ghost":["Time Trial ghost","A see-through car drives the lap you are chasing: your personal best, or the session's best lap until you have one."],
 }
@@ -1220,7 +1223,7 @@ func build_race_options() -> void:
 		text_row(season_round_caption(),19,GOLD)
 		text_row("These settings also apply to free play.",16,CREAM)
 	if not round_options_open() or profile.season_round==0: option("grid_size")
-	for key in ["start_tyre","laps","qualifying","weather","time_of_day","rival_skill","hybrid"]: option(key)
+	for key in ["start_tyre","laps","qualifying","weather","time_of_day","rival_skill","hybrid","formation","manual_launch","cooldown_lap"]: option(key)
 	button("Back",back,"back")
 
 func build_settings() -> void:
@@ -1789,7 +1792,7 @@ func option_values(key: String) -> Array:
 		"dead_zone": return [0.05,0.12,0.20,0.30]
 		"engine","radio_volume","effects","music": return [0.0,0.2,0.4,0.6,0.8,1.0]
 		"radio_frequency": return range(Profile.RADIO_FREQUENCY_NAMES.size())
-		"steering_aid","traction_aid","abs","stability_aid","aero_aid","vibration","camera_shake","name_tags","ghost","wall_clock","qualifying": return [true,false]
+		"steering_aid","traction_aid","abs","stability_aid","aero_aid","vibration","camera_shake","name_tags","ghost","wall_clock","formation","manual_launch","cooldown_lap","qualifying": return [true,false]
 		"hybrid": return [false,true]
 		"fullscreen","fps_counter": return [false,true]
 	return []
@@ -1800,7 +1803,7 @@ func shown_value(key: String) -> String:
 		"start_tyre": return Profile.Tyres.description(int(val))
 		"detail": return str(Profile.DETAIL_NAMES[int(val)])
 		"rival_skill": return str(Profile.SKILL_NAMES[int(val)])
-		"fullscreen","steering_aid","traction_aid","abs","stability_aid","aero_aid","vibration","camera_shake","name_tags","ghost","fps_counter","wall_clock","qualifying": return "On" if val else "Off"
+		"fullscreen","steering_aid","traction_aid","abs","stability_aid","aero_aid","vibration","camera_shake","name_tags","ghost","fps_counter","wall_clock","formation","manual_launch","cooldown_lap","qualifying": return "On" if val else "Off"
 		"hybrid": return "2026 hybrid" if val else "Engine only"
 		"frame_limit": return str(Profile.FRAME_NAMES[int(val)])
 		"radio_volume","effects","engine","dead_zone","music": return "%d%%" % roundi(float(val)*100)

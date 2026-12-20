@@ -1,7 +1,7 @@
 extends RefCounted
 
 const GATES := 20
-const RETIRE_REASONS := {"accident":"accident damage","suspension":"broken suspension","engine":"engine failure","ERS":"ERS failure","beached":"stuck in the gravel"}
+const RETIRE_REASONS := {"accident":"accident damage","suspension":"broken suspension","brakes":"brake failure","engine":"engine failure","ERS":"ERS failure","beached":"stuck in the gravel"}
 var lap := 0
 var next_gate := 0
 var last_legal := 0.0
@@ -105,16 +105,19 @@ func advance(previous: float, current: float, line: float, length_m: float, time
 	valid = true
 	return true
 
-# The fastest completed lap, clean or not; 0 when none.
 # Average speed over the completed laps, in metres a second; 0 before the first.
 func average_speed(length_m: float) -> float:
 	var driven := 0.0
 	for t in lap_times: driven += t
 	return lap_times.size()*length_m/driven if driven>0 else 0.0
 
+# Only confirmed clean laps qualify for fastest lap.
 func fastest_lap() -> float:
 	var best := 0.0
-	for t in lap_times:
+	for i in range(mini(lap_times.size(),lap_clean.size())):
+		if not lap_clean[i]: continue
+		var t := lap_times[i]
+		if t<=0.0: continue
 		if best<=0 or t<best: best = t
 	return best
 

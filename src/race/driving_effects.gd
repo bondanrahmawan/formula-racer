@@ -28,8 +28,8 @@ var dust := {}
 var spray := {}
 var puff_mesh: QuadMesh
 var puff_fade: GradientTexture1D
-# On a wet road the tyres leave no rubber and the grass throws no dust; the cars throw spray.
-var wet := false
+# Probe the centre skid under the floor only when suspension travel suggests contact.
+var plank_ray := PhysicsRayQueryParameters3D.create(Vector3.ZERO,Vector3.DOWN,1)
 # Sparks and debris come from small pools used in turn; bursts counts every burst thrown.
 const BURST_POOL := 6
 var sparks: Array[GPUParticles3D] = []
@@ -372,7 +372,14 @@ static func make_puff_mesh() -> QuadMesh:
 	cloud.material = look
 	return cloud
 
-func update_car(car: Car,view := Vector3.INF) -> void:
+func plank_contact(car: Car) -> Vector3:
+	var pose := car.global_transform
+	plank_ray.from = pose*Vector3(0,0.32,-0.8)
+	plank_ray.to = pose*Vector3(0,0.08,-0.8)
+	var hit := car.get_world_3d().direct_space_state.intersect_ray(plank_ray)
+	return Vector3.INF if hit.is_empty() else hit.position
+
+func update_car(car: Car,view := Vector3.INF, remote := false) -> void:
 	if not last_points.has(car):
 		last_points[car] = [Vector3(NAN,0,0),Vector3(NAN,0,0),Vector3(NAN,0,0),Vector3(NAN,0,0)]
 		hold[car] = [0,0,0,0]
@@ -381,8 +388,25 @@ func update_car(car: Car,view := Vector3.INF) -> void:
 	var grass := 0
 	var curb := 0
 	var gravel := 0
+	var water := 0.0
+	var smoke_wheel := -1
+	var compressed := false
 	for i in range(4):
-		var on_road: bool = car.visible and car.wheel_grounded[i] and car.wheel_surface[i]<2
+		# Remote snapshots carry wheel height but no contact or surface data.
+		if remote and car.visible and car.wetness>0.04:
+			var wheel := car.wheel_nodes[i].position
+			if wheel.y>Car.MOUNTS[i].y-Car.SPRING_LENGTH+0.001:
+				var offset := car.global_basis*wheel
+				var lane := car.lane+offset.dot(car.road_right)
+				var depth := car.water_at(lane)
+				if car.surface_map!=null and absf(lane)<=car.road_half_width:
+					depth = Car.Evolution.water(car.surface_map.sample_at(car.wheel_station(offset),lane),depth,car.wetness)
+				water += 0.25*depth
+		var on_road: bool = not remote and car.visible and car.wheel_grounded[i] and car.wheel_surface[i]<2
+		if on_road:
+			water += car.wheel_water[i]*0.25
+			if car.spring[i]<=0.09: compressed = true
+			if car.speed>18.0 and car.wheel_water[i]<0.25 and car.locked_wheel(i): smoke_wheel = i
 		if car.wheel_grounded[i] and car.speed>4:
 			if car.wheel_surface[i]==2: grass += 1
 			elif car.wheel_surface[i]==3: gravel += 1
@@ -390,7 +414,7 @@ func update_car(car: Car,view := Vector3.INF) -> void:
 		var point: Vector3 = car.wheel_contact[i]
 		if car.wheel_slide[i]>MARK_SLIP and (car.speed>3 or absf(car.slip_ratios[i])>0.3): held[i] = MARK_HOLD
 		elif held[i]>0: held[i] -= 1
-		if on_road and held[i]>0 and not wet:
+		if on_road and held[i]>0 and car.wheel_water[i]<0.25:
 			var previous: Vector3 = points[i]
 			if not is_nan(previous.x):
 				add_mark(previous,point,car.wheel_normal[i],car.wheel_slide[i]-MARK_SLIP)
@@ -398,24 +422,20 @@ func update_car(car: Car,view := Vector3.INF) -> void:
 		else:
 			points[i] = Vector3(NAN,0,0)
 	var far_from_view := view.is_finite() and not car.player_audio and car.global_position.distance_squared_to(view)>220.0*220.0
-	var lockup := false
-	if not wet and car.brake_pedal>0.55 and car.speed>18.0:
-		for i in range(4):
-			if car.wheel_grounded[i] and car.wheel_surface[i]<2 and car.wheel_slide[i]>MARK_SLIP*1.15:
-				lockup = true
-				break
-	if car.visible and not far_from_view and curb>0 and car.speed>44.0:
+	if car.visible and not far_from_view and compressed and car.speed>44.0:
 		var now_ms := Time.get_ticks_msec()
-		if now_ms-int(floor_spark_at.get(car,0))>380:
-			floor_spark_at[car] = now_ms
-			floor_sparks(car.global_transform*Vector3(0,0.08,-0.8),car.linear_velocity)
-	var stirring := car.visible and not far_from_view and (gravel>0 or (not wet and (grass>0 or lockup or (curb>0 and car.speed>15))))
+		if now_ms-int(floor_spark_at.get(car,-400))>380:
+			var contact := plank_contact(car)
+			if contact.is_finite():
+				floor_spark_at[car] = now_ms
+				floor_sparks(contact,car.linear_velocity)
+	var stirring := car.visible and not far_from_view and (gravel>0 or smoke_wheel>=0 or (car.wetness<0.3 and (grass>0 or (curb>0 and car.speed>15))))
 	if stirring or dust.has(car):
 		var puff := dust_for(car)
 		if stirring:
 			puff.visible = true
-			if lockup and grass==0 and gravel==0:
-				puff.global_position = car.global_transform*Vector3(0,0.14,1.05)
+			if smoke_wheel>=0 and grass==0 and gravel==0:
+				puff.global_position = car.wheel_contact[smoke_wheel]+car.wheel_normal[smoke_wheel]*0.08
 				motion(puff).color = Color(0.86,0.87,0.90,clampf(car.speed/42.0,0.32,0.72))
 			else:
 				puff.global_position = car.global_transform*Vector3(0,0.1,-1.4)
@@ -428,7 +448,7 @@ func update_car(car: Car,view := Vector3.INF) -> void:
 		elif far_from_view:
 			puff.visible = false
 		puff.emitting = stirring
-	var throwing := car.visible and not far_from_view and wet and car.speed>10
+	var throwing := car.visible and not far_from_view and water>0.04 and car.speed>10
 	if throwing or spray.has(car):
 		var cloud := spray_for(car)
 		if throwing:
@@ -441,7 +461,7 @@ func update_car(car: Car,view := Vector3.INF) -> void:
 				var offset := car.to_local(view)
 				var overlap := (1.0-smoothstep(0.9,3.6,absf(offset.x)))*(1.0-smoothstep(2.5,5.0,absf(offset.y)))
 				density += 0.44*overlap*smoothstep(1.0,6.0,-offset.z)*(1.0-smoothstep(20.0,55.0,-offset.z))
-			motion(cloud).color = Color(0.82,0.85,0.88,density*smoothstep(9.0,48.0,car.speed))
+			motion(cloud).color = Color(0.82,0.85,0.88,density*smoothstep(9.0,48.0,car.speed)*smoothstep(0.04,0.65,water))
 		elif far_from_view:
 			cloud.visible = false
 		cloud.emitting = throwing

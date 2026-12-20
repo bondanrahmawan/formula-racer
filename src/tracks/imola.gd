@@ -173,6 +173,7 @@ func build_landmarks() -> void:
 	if clear_of_road(mid-right*half_span,12.0) and clear_of_road(mid+right*half_span,12.0):
 		for bside: float in [-1.0,1.0]:
 			var foot := forest_floor(mid+right*bside*half_span)
+			landmark_spots.append(foot)
 			var ph := maxf(2.0,deck_y+1.4-foot.y)
 			scenery.add_box(Vector3(1.6,ph,2.4),Transform3D(bbasis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#c7c4bc"))
 		var span_len := half_span*2.0+1.6

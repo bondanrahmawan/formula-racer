@@ -93,6 +93,32 @@ func run() -> void:
 	race.start_session("race")
 	race.championship = true
 	race.menu.championship = true
+	var order: Array[int] = []
+	order.assign(range(race.cars.size()))
+	var before: Array = profile.season_places.duplicate(true)
+	var projection := race.projected_championship(order)
+	check(projection.contains("PROJECTED P1 · 32 PTS") and projection.contains("TIED"),"equal points and places use the projected finishing order")
+	for i in order:
+		race.cars[i].s = 1000.0-100.0*i
+		race.cars[i].speed = 50.0
+	race.clocks[0].penalty = 5.0
+	check(race.projected_championship(order).contains("PROJECTED P2 · 27 PTS"),"live penalties can reverse the projected championship")
+	race.clocks[0].penalty = 0.0
+	race.elapsed = 10.0
+	race.countdown = 0.0
+	race.hud.visible = true
+	race.refresh_hud()
+	check(race.hud.gap_label.text.contains("PROJECTED P"),"the championship HUD shows the projection alongside race gaps")
+	race.championship = false
+	race.refresh_hud()
+	check(not race.hud.gap_label.text.contains("PROJECTED"),"quick race keeps the ordinary gap panel")
+	race.championship = true
+	race.clocks[2].retired = "engine"
+	order.erase(2)
+	order.append(2)
+	check(race.projected_championship(order).contains("PROJECTED P1 · 32 PTS"),"a retired championship leader earns no points")
+	race.clocks[2].retired = ""
+	check(profile.season_points[0]==22 and profile.season_places==before,"projections leave championship scores unchanged")
 	race.open_pause()
 	check(Array(race.menu.captions()).any(func(caption: String) -> bool: return caption.begins_with("Championship standings")),"the pause menu of a championship round offers the standings")
 	press("Championship standings")

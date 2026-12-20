@@ -34,6 +34,7 @@ func run() -> void:
 	tactics()
 	closing_gap()
 	previous_lap()
+	penalty_calls()
 	stale_calls()
 	off_track_order()
 	tyre_heat()
@@ -191,6 +192,22 @@ func start_lap(lap: int, rival_gap: float) -> void:
 	var line := Track.LINE+(lap-1)*race.track.length_m+5.0
 	place_for_tactics(0,line)
 	place_for_tactics(1,line+rival_gap)
+
+func penalty_calls() -> void:
+	start_lap(5,-150.0)
+	race.clocks[0].penalty = 5.0
+	radio.lap_objective(true)
+	check(radio.pending_calls.get("lap",{}).get("message","").contains("another 2.1"),"final lap asks for enough lead to cover a penalty")
+	place_for_tactics(1,race.cars[0].s-200.0)
+	check(radio.call_current("lap") and radio.pending_calls.lap.message.contains("another 1.1"),"delayed advice uses the latest gap")
+	race.clocks[1].penalty = 5.0
+	check(not radio.call_current("lap"),"equal penalties cancel a pending target")
+	start_lap(5,-150.0)
+	race.add_penalty(0,"track limits")
+	check(radio.pending_calls.get("lap",{}).get("message","").contains("another 2.1"),"a penalty during the final lap triggers an updated target")
+	start_lap(5,150.0)
+	race.clocks[1].penalty = 5.0
+	check(radio.gap_report(true).contains("Stay within 5.0"),"a rival's penalty can remove the need to pass")
 
 func previous_lap() -> void:
 	start_lap(3,-800.0)

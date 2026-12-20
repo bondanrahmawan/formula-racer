@@ -135,7 +135,42 @@ func speak(text: String, volume: int) -> void:
 		if volume>0: DisplayServer.tts_speak(text,voice,volume,1.0,1.0,0,true)
 		else: DisplayServer.tts_stop()
 
+var next_incident := 0.0
+var engine_warned := false
+var wet_warned := false
+
+func mechanical_warning(car) -> void:
+	if car.engine_heat>=0.35 and not engine_warned:
+		engine_warned = true
+		queue_call("engine_temp","Engine overheating. Lift early and reduce throttle.",PRIORITY_URGENT,8)
+	var stage := 2 if car.brake_wear>=0.75 else (1 if car.brake_wear>=0.35 else 0)
+	if stage>car.brake_warning:
+		car.brake_warning = stage
+		queue_call("disc_wear","Brakes critical. Coast before braking." if stage==2 else "Brake wear rising. Lift earlier to cool the discs.",PRIORITY_URGENT,8)
+
+func read_road(ahead: int) -> void:
+	var car = race.cars[0]
+	var pooling: bool = car.wheel_water[0]>0.6 or car.wheel_water[1]>0.6
+	if pooling and race.line_wetness<0.55 and not wet_warned:
+		wet_warned = true
+		queue_call("pool","Standing water off line. Stay on the dry path.",PRIORITY_STRATEGY,5)
+	if ahead<0 or radio_time<next_incident: return
+	var rival = race.cars[ahead]
+	var gap: float = rival.s-car.s
+	if gap<=0 or gap>100 or race.pit_phase[ahead]!=0: return
+	var note := ""
+	if race.clocks[ahead].off_time>0.15: note = " ran wide. Watch the rejoin."
+	elif absf(rival.body_slip)>0.18: note = " sliding ahead. Leave room."
+	elif rival.brake_heat>0.85 and rival.brake_pedal>0.3: note = " braking hard ahead. Look for the exit."
+	elif rival.average_wear()>car.average_wear()+0.28: note = " has older tyres. Set up the exit."
+	if note!="":
+		next_incident = radio_time+20
+		queue_call("opening",race.driver_name(ahead)+note,PRIORITY_STRATEGY,3)
+
 func reset() -> void:
+	next_incident = 0.0
+	engine_warned = false
+	wet_warned = false
 	dismiss()
 	pending_calls.clear()
 	radio_time = 0.0
@@ -334,6 +369,12 @@ func call_current(key: String) -> bool:
 		"gap_behind": return is_neighbour(gap_rivals.y,false)
 		"position": return race.ordered_grid().find(0)+1==position_stable
 		"lap":
+			if pending_calls[key].get("penalty",false):
+				if race.control.state!=Flags.GREEN or not is_neighbour(lap_rival,lap_rival_ahead): return false
+				var target := penalty_target(lap_rival,lap_rival_ahead)
+				if target.is_empty(): return false
+				pending_calls[key].message = ("Final lap. " if race.clocks[0].lap==race.race_laps else "")+target
+				return true
 			if lap_rival<0 or is_neighbour(lap_rival,lap_rival_ahead): return true
 			if race.clocks[0].lap!=race.race_laps: return false
 			# The final lap is still worth calling without the rival.
@@ -405,6 +446,7 @@ func sample_tactics() -> void:
 	var grid: Array = race.ordered_grid()
 	var index := grid.find(0)
 	var rivals := Vector2i(nearest_running_neighbour(grid,index,-1),nearest_running_neighbour(grid,index,1))
+	read_road(rivals.x)
 	var suppress_position := radio_time<next_pit_battle or rival_still_pitting(recent_pit_rival)
 	if suppress_position:
 		position_seen = 0
@@ -760,7 +802,26 @@ func lap_crossed() -> void:
 	lap_conditions = conditions()
 	lap_ok = race.pit_phase[0]==0 and race.control.state==Flags.GREEN
 	var energy_called := energy_call()
-	if frequency()>0 and not energy_called: lap_objective(clean_lap)
+	if frequency()>0 and (not energy_called or clock.lap==race.race_laps): lap_objective(clean_lap)
+
+func penalty_changed() -> void:
+	if frequency()==0 or race.control.state!=Flags.GREEN or race.pit_phase[0]!=0 or race.clocks[0].out_of_race(): return
+	var grid: Array = race.ordered_grid()
+	var spot := grid.find(0)
+	queue_penalty_target(running_neighbour(grid,spot-1),running_neighbour(grid,spot+1))
+
+func queue_penalty_target(ahead: int, behind: int) -> bool:
+	for rival in [behind,ahead]:
+		if rival<0: continue
+		var target := penalty_target(rival,rival==ahead)
+		if target.is_empty(): continue
+		lap_rival = rival
+		lap_rival_ahead = rival==ahead
+		var final: bool = race.clocks[0].lap==race.race_laps
+		queue_call("lap",("Final lap. " if final else "")+target,PRIORITY_STRATEGY,10.0)
+		if pending_calls.has("lap"): pending_calls.lap.penalty = true
+		return true
+	return false
 
 func lap_objective(clean_lap: bool) -> void:
 	var clock = race.clocks[0]
@@ -776,6 +837,7 @@ func lap_objective(clean_lap: bool) -> void:
 	var ahead := running_neighbour(grid,spot-1)
 	var behind := running_neighbour(grid,spot+1)
 	var goal := ""
+	if queue_penalty_target(ahead,behind): return
 	if behind>=0 and absf(signed_gap(behind))<1.5:
 		goal = "Keep %s behind you." % race.driver_name(behind)
 		lap_rival = behind
@@ -833,20 +895,34 @@ func caution_note() -> String:
 	if unit==null or unit.mode==PowerUnit.Mode.HARVEST: return ""
 	return " Harvest mode, fill the store."
 
-func signed_gap(i: int, physical := false) -> float:
-	var player = race.cars[0]
+func signed_gap(i: int, physical := false, from_car := 0) -> float:
+	var player = race.cars[from_car]
 	var rival = race.cars[i]
 	var distance: float = rival.s-player.s
 	if physical:
 		var length: float = race.track.length_m
 		distance = wrapf(distance,-length*0.5,length*0.5)
 	var ahead := distance>=0.0
-	var leader := i if ahead else 0
-	var follower := 0 if ahead else i
+	var leader := i if ahead else from_car
+	var follower := from_car if ahead else i
 	var station: float = race.cars[leader].s-absf(distance)
 	var then: float = race.time_at(race.passes[leader],station,race.GAP_BIN)
 	var seconds: float = race.elapsed-then if is_finite(then) and then>0 else absf(distance)/maxf(8.0,race.cars[follower].speed)
 	return seconds if ahead else -seconds
+
+func penalty_target(i: int, ahead: bool) -> String:
+	var difference: float = race.clocks[0].penalty-race.clocks[i].penalty
+	if difference==0 or absf(race.cars[i].s-race.cars[0].s)>=race.track.length_m*0.5: return ""
+	var gap := absf(signed_gap(i))
+	var name: String = race.driver_name(i)
+	if not ahead and difference>0:
+		if gap<=difference:
+			return "Penalties cost us %.1f seconds. Gain another %.1f seconds on %s." % [difference,difference-gap+0.1,name]
+		return "%.1f seconds clear of %s after penalties." % [gap-difference,name]
+	if ahead and difference<0:
+		if gap< -difference: return "Stay within %.1f seconds of %s to beat them on penalties." % [-difference,name]
+		return "Close by %.1f seconds to beat %s on penalties." % [gap+difference+0.1,name]
+	return ""
 
 func gap_report(ahead: bool) -> String:
 	var grid: Array = race.ordered_grid()
@@ -857,6 +933,8 @@ func gap_report(ahead: bool) -> String:
 	if race.clocks[rival].out_of_race(): return "Car ahead has finished." if ahead else "No running car behind."
 	var gap := absf(signed_gap(rival))
 	var report := "%s, %.1f seconds %s." % [race.driver_name(rival),gap,"ahead" if ahead else "behind"]
+	var target := penalty_target(rival,ahead)
+	if not target.is_empty(): return report+" "+target
 	var mark: float = minf(race.cars[0].s,race.cars[rival].s)-race.track.length_m*0.25
 	var t0: float = race.time_at(race.passes[0],mark,race.GAP_BIN)
 	var t1: float = race.time_at(race.passes[rival],mark,race.GAP_BIN)
@@ -866,12 +944,12 @@ func gap_report(ahead: bool) -> String:
 			report += " Gap %s by %.1f." % ["opening" if change>0 else "closing",absf(change)]
 	return report
 
-func pit_loss() -> float:
+func pit_loss(i := 0) -> float:
 	var track = race.track
-	var box: float = race.box_of(0)
+	var box: float = race.box_of(i)
 	var span: float = track.pit_length()
 	var loss: float = race.PIT_SERVICE
-	if race.cars[0].front_wing>=race.WING_CHANGE_FROM: loss += race.WING_CHANGE
+	if race.cars[i].front_wing>=race.WING_CHANGE_FROM: loss += race.WING_CHANGE
 	# Compare traversing the same stretch, including braking on approach and acceleration out of the box.
 	var d := -100.0
 	while d<span:

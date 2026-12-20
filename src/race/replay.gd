@@ -14,6 +14,8 @@ extends Node
 # view; and an onboard view. Holding Down plays it at SLOW speed; Enter or Escape ends it.
 
 signal finished
+const Car := preload("res://src/car/car.gd")
+const Sound := preload("res://src/car/motor_sound.gd")
 const RATE := 30.0
 const WINDOW := 30.0
 const CRASH_BEFORE := 8.0
@@ -68,6 +70,12 @@ var before_camera: Camera3D
 # tree only for a replay: Godot makes the first listener in a viewport current, and kept in the
 # tree it would take every 3D sound, the engines included, away from the live race.
 var listener := AudioListener3D.new()
+# Non-spatial voices follow the recorded car, isolated from live 3D sources.
+var motor := AudioStreamPlayer.new()
+var coast := AudioStreamPlayer.new()
+var tyres := AudioStreamPlayer.new()
+var hit := AudioStreamPlayer.new()
+var last_impact := 0.0
 var current_camera := -1
 var label := Label.new()
 var help := Label.new()
@@ -80,6 +88,7 @@ func _ready() -> void:
 	camera.far = 4000.0
 	camera.cull_mask &= ~LIVE_LAYER
 	add_child(camera)
+	for voice in [motor,coast,tyres,hit]: add_child(voice)
 	listener.position = Vector3(0,100000,0)
 	layer.layer = 20
 	layer.visible = false
@@ -151,7 +160,7 @@ func _take_slot() -> Dictionary:
 	var poses: Array[Transform3D] = []
 	var shown: Array[bool] = []
 	var looks: Array[PackedFloat32Array] = []
-	return {"poses":poses,"stations":PackedFloat32Array(),"shown":shown,"looks":looks}
+	return {"poses":poses,"stations":PackedFloat32Array(),"shown":shown,"looks":looks,"audio":PackedVector4Array()}
 
 # Called every physics tick of a running session with its cars.
 func record(running_cars: Array, dt: float) -> void:
@@ -185,6 +194,9 @@ func record(running_cars: Array, dt: float) -> void:
 	var stations: PackedFloat32Array = slot.stations
 	slot.stations = PackedFloat32Array()
 	if stations.size()!=n: stations.resize(n)
+	var audio: PackedVector4Array = slot.audio
+	slot.audio = PackedVector4Array()
+	if audio.size()!=n: audio.resize(n)
 	var shown: Array[bool] = slot.shown
 	if shown.size()!=n: shown.resize(n)
 	var looks: Array[PackedFloat32Array] = slot.looks
@@ -198,10 +210,13 @@ func record(running_cars: Array, dt: float) -> void:
 		poses[i] = car.global_transform
 		stations[i] = car.s
 		shown[i] = car.visible
+		if car is Car:
+			audio[i] = Vector4(car.rpm,car.delivered_load,maxf(car.slipped,car.front_scrub),car.impact)
 		var look_buf: PackedFloat32Array = looks[i]
 		looks[i] = PackedFloat32Array()
 		car.write_look(look_buf)
 		looks[i] = look_buf
+	slot.audio = audio
 	slot.stations = stations
 	ring_head = (ring_head+1)%MAX_FRAMES
 	if ring_count<MAX_FRAMES: ring_count += 1
@@ -242,12 +257,23 @@ func play(on_track, with_cars: Array, which := "last", also_hidden: Array = [], 
 	current_camera = -1
 	clock = 0.0
 	playing = true
+	last_impact = 0.0
+	if cars[focus] is Car:
+		var car: Car = cars[focus]
+		motor.stream = car.engine_voice.stream
+		coast.stream = car.engine_off_voice.stream
+		tyres.stream = car.tire_voice.stream
+		hit.stream = car.impact_voice.stream
+		for voice in [motor,coast,tyres]:
+			voice.volume_db = -80
+			voice.play()
 	layer.visible = true
 	show_frame(0.0)
 
 func stop() -> void:
 	if not playing: return
 	playing = false
+	for voice in [motor,coast,tyres,hit]: voice.stop()
 	reel = []
 	_reel_crash_first_sequence = -1
 	_recycle_displaced_slots()
@@ -325,6 +351,26 @@ func show_frame(t: float) -> void:
 			camera.look_at(pose*Vector3(0,1.0,20.0),pose.basis.y)
 		_:
 			aim(pose.origin,lerpf(a.stations[focus],b.stations[focus],share))
+
+	if cars[focus] is Car:
+		var cue: Vector4 = a.audio[focus].lerp(b.audio[focus],share)
+		mix_audio(cars[focus],cue,pose.origin,puppets[focus].visible)
+
+func mix_audio(car: Car, cue: Vector4, at: Vector3, shown: bool) -> void:
+	var distance := camera.global_position.distance_to(at)
+	var gain := minf(1.0,12.0/maxf(1.0,distance)) if shown else 0.0
+	var rate := SLOW if Input.is_action_pressed("ui_down") else 1.0
+	motor.pitch_scale = clampf(cue.x/Sound.ENGINE_NOTE_RPM,0.85,3.4)*rate
+	coast.pitch_scale = motor.pitch_scale
+	tyres.pitch_scale = rate
+	motor.volume_db = linear_to_db(maxf(0.00001,gain*car.engine_gain*0.48*cue.y))
+	coast.volume_db = linear_to_db(maxf(0.00001,gain*car.engine_gain*0.42*(1.0-cue.y)))
+	tyres.volume_db = linear_to_db(maxf(0.00001,gain*car.effects_gain*0.16*cue.z))
+	if cue.w>0.12 and last_impact<=0.12 and gain>0:
+		hit.pitch_scale = rate
+		hit.volume_db = linear_to_db(maxf(0.00001,gain*car.effects_gain*cue.w))
+		hit.play()
+	last_impact = cue.w
 
 # The camera the car at station s is coming up to, beside the road on alternate sides.
 func camera_index(s: float) -> int:

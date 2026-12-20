@@ -6,7 +6,7 @@ const Teams := preload("res://src/data/team_grid.gd")
 const FILE := "user://driver.cfg"
 const Tyres := preload("res://src/car/tyres.gd")
 const CarSetup := preload("res://src/car/car_setup.gd")
-const DEFAULTS := {"sensitivity":1.0,"dead_zone":0.12,"engine":0.8,"radio_volume":0.8,"radio_frequency":1,"effects":0.8,"detail":1,"fullscreen":false,"steering_aid":true,"traction_aid":true,"abs":true,"stability_aid":true,"rival_skill":1,"laps":3,"start_tyre":Tyres.SOFT,"qualifying":false,"vibration":true,"camera":0,"weather":0,"time_of_day":0,"racing_line":2,"camera_shake":true,"name_tags":true,"ghost":true,"music":0.4,"team":0,"grid_size":11,"fps_counter":false,"wall_clock":true,"frame_limit":0,"aero_aid":true,"hybrid":false}
+const DEFAULTS := {"sensitivity":1.0,"dead_zone":0.12,"engine":0.8,"radio_volume":0.8,"radio_frequency":1,"effects":0.8,"detail":1,"fullscreen":false,"steering_aid":true,"traction_aid":true,"abs":true,"stability_aid":true,"rival_skill":1,"laps":3,"start_tyre":Tyres.SOFT,"qualifying":false,"formation":false,"manual_launch":false,"cooldown_lap":false,"vibration":true,"camera":0,"weather":0,"time_of_day":0,"racing_line":2,"camera_shake":true,"name_tags":true,"ghost":true,"music":0.4,"team":0,"grid_size":11,"fps_counter":false,"wall_clock":true,"frame_limit":0,"aero_aid":true,"hybrid":false}
 const KEYS := {"gas":KEY_W,"brake":KEY_S,"left":KEY_A,"right":KEY_D,"restart":KEY_R,"recover":KEY_F,"camera":KEY_C,"pit":KEY_P,"radio":KEY_T,"ers_mode":KEY_M,"boost":KEY_SPACE,"override":KEY_E,"aero":KEY_Q}
 # Throttle and brake ignore this much of their travel above where they rest (pedals.gd).
 const PEDAL_DEAD_ZONE := 0.15
@@ -258,7 +258,7 @@ func load_driver() -> void:
 			"team": options[key] = clampi(value,0,Teams.NAMES.size()-1)
 			"grid_size": options[key] = Teams.field(value)
 			"music": options[key] = clampf(value,0,1)
-			"fullscreen","steering_aid","traction_aid","abs","stability_aid","qualifying","vibration","camera_shake","name_tags","ghost","fps_counter","wall_clock","aero_aid","hybrid": options[key] = value
+			"fullscreen","steering_aid","traction_aid","abs","stability_aid","qualifying","formation","manual_launch","cooldown_lap","vibration","camera_shake","name_tags","ghost","fps_counter","wall_clock","aero_aid","hybrid": options[key] = value
 	for group in ["keys","pads"]:
 		var defaults: Dictionary = KEYS if group=="keys" else PADS
 		var loaded := {}
@@ -876,15 +876,26 @@ func season_differs() -> bool:
 # Drivers by championship position: points, then most wins, most second places and so on,
 # then the order they finished the latest round.
 func standings() -> Array[int]:
+	return rank_drivers(season_points,season_places,season_last_order)
+
+static func rank_drivers(points: Array, places: Array, order: Array) -> Array[int]:
 	var table: Array[int] = []
-	table.assign(range(season_points.size()))
+	table.assign(range(points.size()))
 	table.sort_custom(func(x: int,y: int) -> bool:
-		if season_points[x]!=season_points[y]: return season_points[x]>season_points[y]
-		for place in range(season_points.size()):
-			if season_places[x][place]!=season_places[y][place]: return season_places[x][place]>season_places[y][place]
-		return season_last_order.find(x)<season_last_order.find(y)
+		if points[x]!=points[y]: return points[x]>points[y]
+		for place in range(points.size()):
+			if places[x][place]!=places[y][place]: return places[x][place]>places[y][place]
+		return order.find(x)<order.find(y)
 	)
 	return table
+
+static func add_round_points(points: Array, places: Array, order: Array, out: Array) -> void:
+	var awards := points_table(points.size())
+	for place in range(order.size()):
+		var i: int = order[place]
+		if out.has(i): continue
+		if place<awards.size(): points[i] += awards[place]
+		places[i][place] += 1
 
 # Points for a finishing place, counted from 0, in a championship of this many cars.
 static func points_table(cars: int) -> Array:

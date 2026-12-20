@@ -39,9 +39,9 @@ const LIVERY := [Vector4(0.70,0.07,0.80,0.20),Vector4(0.96,0.03,1.28,0.10),
 static func team_look(team: int) -> Array:
 	if not team_looks.has(team):
 		var carbon_mat := StandardMaterial3D.new()
-		carbon_mat.albedo_color = Color("#252a30")
-		carbon_mat.roughness = 0.54
-		carbon_mat.metallic_specular = 0.36
+		carbon_mat.albedo_color = Color("#272b2e")
+		carbon_mat.roughness = 0.46
+		carbon_mat.metallic_specular = 0.40
 		var stripe_mat := StandardMaterial3D.new()
 		stripe_mat.albedo_color = Color(Teams.ACCENT[team])
 		stripe_mat.roughness = 0.24
