@@ -46,8 +46,9 @@ var chirp := AudioStreamPlayer.new()
 # On Windows the engine's own speech holds up the game for a tenth of a second or more each
 # time it speaks or stops, so the engineer speaks through a helper process fed one line at a
 # time: "volume<TAB>text" speaks, a line without a tab stops. The helper ends when the game
-# closes its input.
-const HELPER := "Add-Type -AssemblyName System.Speech;$s=New-Object System.Speech.Synthesis.SpeechSynthesizer;$v=$s.GetInstalledVoices()|Where-Object{$_.Enabled -and $_.VoiceInfo.Culture.Name -like 'en*'}|Select-Object -First 1;if($v){$s.SelectVoice($v.VoiceInfo.Name)};while(($l=[Console]::In.ReadLine()) -ne $null){$s.SpeakAsyncCancelAll();$p=$l.Split([char]9,2);if($p.Count -eq 2){$s.Volume=[int]$p[0];[void]$s.SpeakAsync($p[1])}}"
+# closes its input. The game writes UTF-8; Windows PowerShell would read its input in the
+# console's code page and turn "ü" and "é" into other characters, so the helper reads UTF-8.
+const HELPER := "Add-Type -AssemblyName System.Speech;$s=New-Object System.Speech.Synthesis.SpeechSynthesizer;$v=$s.GetInstalledVoices()|Where-Object{$_.Enabled -and $_.VoiceInfo.Culture.Name -like 'en*'}|Select-Object -First 1;if($v){$s.SelectVoice($v.VoiceInfo.Name)};$r=New-Object IO.StreamReader([Console]::OpenStandardInput(),(New-Object Text.UTF8Encoding $false));while(($l=$r.ReadLine()) -ne $null){$s.SpeakAsyncCancelAll();$p=$l.Split([char]9,2);if($p.Count -eq 2){$s.Volume=[int]$p[0];[void]$s.SpeakAsync($p[1])}}"
 var helper := {}
 var was_flat := false
 var lap_ok := false

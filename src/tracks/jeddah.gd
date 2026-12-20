@@ -273,6 +273,17 @@ func tree_excluded(_s: float,_side: float) -> bool:
 	return true
 
 # Concrete walls stand where the tyre walls would on a permanent circuit.
+func build_road() -> void:
+	# White rumble stripes in the extra space to the fence.
+	for j in [13,19]:
+		var side := 1.0 if j==13 else -1.0
+		for i in range(floori((bends[j].x-40)/STEP),ceili((bends[j].y+40)/STEP)):
+			var s := i*STEP
+			var inner := edge_at(s,side)+1.6
+			if i%2==0 and wall_at(s,side)>inner+1.5:
+				ribbon(s,s+1,side*inner,side*(inner+1.1),0.024,Color("#dcdcd0"),Pavement.MARKING)
+	super.build_road()
+
 func build_barriers() -> void:
 	pass
 
@@ -438,6 +449,13 @@ func build_mapped_footbridges() -> void:
 			var length := a.distance_to(b)
 			if length<0.5: continue
 			var along := (b-a)/length
+			for i in range(centres.size()-1):
+				var start := flat(centres[i])
+				var end := flat(centres[i+1])
+				var hit: Variant = Geometry2D.segment_intersects_segment(a,b,start,end)
+				if hit!=null:
+					var angle := absf(along.cross((end-start).normalized()))
+					pavement_profile.spans.append(Vector2(i*STEP+start.distance_to(hit),1.4/maxf(angle,0.2)))
 			var turn := Basis(Vector3.UP,atan2(-along.x,-along.y))
 			var pieces := ceili(length/FOOTBRIDGE_PIECE)
 			var size := length/pieces
@@ -825,6 +843,7 @@ func build_landmarks() -> void:
 	for site: Array in [[bends[12].x-140.0,glow_green],[bends[21].x-160.0,glow_white],[bends[26].x-150.0,glow_green]]:
 		var bs: float = site[0]
 		var strip_mat: Material = site[1]
+		pavement_profile.spans.append(Vector2(bs,1.2))
 		var mid := road(bs)
 		var right := across(bs)
 		var along := direction(bs)

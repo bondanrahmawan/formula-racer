@@ -114,6 +114,10 @@ var floodlight_count := 0
 # metres before the line to pit_to metres after it. Lateral positions are metres out from the
 # centreline toward the pit lane: the fast lane, the box lane in front of the garages, the paved
 # edge and the wall. Each end tapers to or from PIT_JOIN on the road over pit_taper metres.
+# Horizontal limits of the pit-side retaining wall in the depressed exit.
+const CUT_IN := 10.25
+const CUT_OUT := 10.52
+const CUT_BACK := 17.1
 const PIT_FAST := 12.0
 const PIT_BOX := 15.0
 const PIT_EDGE := 16.6
@@ -2137,6 +2141,9 @@ func pit_box_at(i: int) -> float:
 	var gap := minf(PIT_BOX_GAP,(pit_to-pit_taper-4.0-pit_box_from)/10.0)
 	return pit_box_from-pit_from+i*gap
 
+func pit_cut_at(s: float) -> bool:
+	return circuit_id=="abu_dhabi" and s>=LINE+8-STEP and s<=LINE+120
+
 func build_pit_surface(chalk: Color) -> void:
 	var span := pit_length()
 	var tarmac := Color("#4d5059")
@@ -2155,7 +2162,17 @@ func build_pit_surface(chalk: Color) -> void:
 			surface.set_material(material(tarmac))
 			batches[tarmac] = surface
 		var st: SurfaceTool = batches[tarmac]
-		for v in [a,b,c,b,e,c]:
+		if pit_cut_at(s):
+			for lane: float in [CUT_IN,CUT_OUT]:
+				var near := road(s,lane)
+				var far := road(s+STEP,lane)
+				for v in [a,c,near,near,c,far]:
+					st.set_normal(Vector3.UP)
+					st.add_vertex(v+Vector3.UP*0.011)
+				a = near
+				c = far
+		# Keep the Yas tunnel floor front-facing under the overhead lamps.
+		for v in ([a,c,b,b,c,e] if pit_side>0 and circuit_id=="abu_dhabi" else [a,b,c,b,e,c]):
 			st.set_normal(Vector3.UP)
 			st.add_vertex(v+Vector3.UP*0.011)
 		if d>=pit_taper and d<span-pit_taper:

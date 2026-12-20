@@ -5,6 +5,7 @@ uniform vec4 horizon : source_color;
 uniform vec4 cloud_tint : source_color;
 uniform float cover;
 uniform bool daylight;
+uniform float clear_day = 0.0;
 // The circuit's distant scenery, one texel per direction around the horizon (u = 0 behind -Z,
 // turning toward +X): r is the silhouette's top as a share of BACKDROP_PEAK radians above the
 // horizon, g its kind (0 hills, 0.4 mountains, 0.6 snow-capped mountains, 1 city), b 1 where the sea
@@ -32,7 +33,7 @@ float cloud_noise(vec2 p) {
 
 void sky() {
 	float altitude = max(EYEDIR.y, 0.0);
-	vec3 light = mix(horizon.rgb, zenith.rgb, pow(altitude, 0.53));
+	vec3 light = mix(horizon.rgb, zenith.rgb, pow(altitude, 0.53 - 0.14 * clear_day));
 	vec2 p = EYEDIR.xz / (0.12 + altitude) * vec2(1.8, 2.8) + vec2(0.010, 0.004) * TIME;
 	float shape = 0.60*cloud_noise(p)+0.28*cloud_noise(p*2.1)+0.12*cloud_noise(p*4.3);
 	float clouds = smoothstep(0.73-cover, 0.96-cover, shape)*smoothstep(0.0,0.11,altitude);
@@ -70,6 +71,12 @@ void sky() {
 			vec3 below = scene.b > 0.5 ? sea_tint.rgb : land_tint.rgb;
 			color = mix(below * shade, horizon.rgb, mix(0.62, 0.28, smoothstep(0.0, 0.05, -elevation)));
 		}
+	}
+	// Keep the sky blue in view without tinting the entire road blue
+	// through the environment map used for diffuse light and reflections.
+	if (AT_CUBEMAP_PASS) {
+		float value = dot(color, vec3(0.2126, 0.7152, 0.0722));
+		color = mix(color, vec3(value), 0.48 * clear_day);
 	}
 	COLOR = color;
 }

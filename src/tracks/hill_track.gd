@@ -205,6 +205,10 @@ func build_ground() -> void:
 		var lanes := [-left_verge,right_verge]
 		if banked:
 			lanes = [-left_verge,-bank_reach,-bank_reach*0.5,0.0,bank_reach*0.5,bank_reach,right_verge]
+		var pit_cut := pit_cut_at(s)
+		if pit_cut:
+			lanes.pop_back()
+			lanes.append_array([CUT_IN,CUT_OUT,PIT_EDGE,CUT_BACK,right_verge])
 		for k in range(lanes.size()-1):
 			# The recessed channel replaces the road collision under its strip.
 			if boundaries!=null and (k==1 or k==4):
@@ -252,6 +256,13 @@ func build_ground() -> void:
 				add_quad(shoulder,inner,kink,end_inner,end_kink,s)
 				inner = kink
 				end_inner = end_kink
+			if pit_cut and side>0:
+				for lane: float in [CUT_IN,CUT_OUT,PIT_EDGE,CUT_BACK]:
+					var next := road(s,lane)-Vector3.UP*0.015
+					var next_end := road(s+STEP,lane)-Vector3.UP*0.015
+					add_quad(shoulder,inner,next,end_inner,next_end,s)
+					inner = next
+					end_inner = next_end
 			add_quad(shoulder,inner,verge,end_inner,end_verge,s)
 			if rolling_terrain:
 				var width := embankment_reach_at(s,side)
@@ -461,7 +472,8 @@ func build_concrete_walls(wall_lane: float, fence_height := 0.0) -> void:
 			var a := verge_floor(s,side*lane)
 			var b := verge_floor(end,side*(wall_at(end,side) if boundaries!=null else wall_lane))
 			var mid := (a+b)*0.5
-			if not clear_of_road(mid,wall_lane-1.2): continue
+			var clearance := minf(wall_lane,lane) if circuit_id=="baku" else wall_lane
+			if not clear_of_road(mid,clearance-1.2): continue
 			if illumination!=null: illumination.segment(a,b,1.1)
 			var key := Vector2i(floori(mid.x/CHUNK),floori(mid.z/CHUNK))
 			if not surfaces.has(key):

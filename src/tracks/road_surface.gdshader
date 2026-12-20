@@ -76,6 +76,11 @@ void fragment() {
 	if (!OUTPUT_IS_SRGB) {
 		paint = pow(paint, vec3(2.2));
 	}
+	// Lift painted edges before applying rubber, dust and wear.
+	if (!night && (kerb || apron || marking)) {
+		float pigment = max(paint.r, max(paint.g, paint.b)) - min(paint.r, min(paint.g, paint.b));
+		paint *= 1.0 + sun_fraction * (0.04 + 0.08 * pigment);
+	}
 	float grain = 1.0;
 	float soil = 0.0;
 	float rubber = 0.0;

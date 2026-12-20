@@ -403,6 +403,22 @@ func town_allowed(location: Vector3) -> bool:
 	return not in_water(at) and shore_distance(at)>30.0 and not in_building(at,8.0)
 
 # Concrete walls stand where the tyre walls would on a permanent circuit.
+# Retained street lanes either side of the Civic District. Leave the
+# expansion joints and racing kerbs on the bridge decks unobstructed.
+func build_road() -> void:
+	for j in [4,6,8,13]:
+		var start := int(bends[j].y+22)
+		for s in range(start,int(bends[j+1].x-14),12):
+			if on_bridge(s): continue
+			for lane: float in [-2.9,2.9]:
+				ribbon(s,s+3,lane-0.06,lane+0.06,0.022,Color("#c8c5b8"),Pavement.MARKING)
+			if (s-start)%60==0:
+				var lane := 5.1 if j%2==0 else -5.1
+				ribbon(s,s+0.78,lane-0.38,lane+0.38,0.019,Color("#373a3b"),Pavement.APRON)
+				for k in range(4):
+					ribbon(s+0.12+k*0.16,s+0.18+k*0.16,lane-0.3,lane+0.3,0.022,Color("#636561"),Pavement.APRON)
+	super.build_road()
+
 func build_barriers() -> void:
 	pass
 
@@ -1048,11 +1064,14 @@ func build_landmarks() -> void:
 		var basis := Basis(right,Vector3.UP,-along)
 		var deck_y := mid.y+6.8
 		if in_water(flat(mid+right*reach.y)) or in_water(flat(mid-right*reach.x)): continue
+		pavement_profile.spans.append(Vector2(bs,1.4))
 		for side: float in [-1.0,1.0]:
 			var foot := forest_floor(mid+right*side*(reach.y if side>0.0 else reach.x))
 			var ph := maxf(2.0,deck_y+1.4-foot.y)
 			scenery.add_box(Vector3(1.5,ph,2.2),Transform3D(basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#c5c8cc"))
 		var span_len := reach.x+reach.y+1.5
+		var tube := night_material(Color("#f4f6f3"),Color("#e3f2ff"))
+		scenery.add_box(Vector3(16,0.12,0.35),Transform3D(basis,Vector3(mid.x,deck_y-1.13,mid.z)),tube,flat_s)
 		var centre := Vector3(mid.x,deck_y,mid.z)+right*(reach.y-reach.x)*0.5
 		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(basis,centre),paint,shade,false,Color("#24313d"))
 		for face: float in [-1.34,1.34]:

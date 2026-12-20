@@ -27,6 +27,13 @@ func _init(course) -> void:
 				var xy := Vector2(p.x,p.z)
 				if pavement.trees.has(Vector2i((xy/12.0).floor())): forest += 0.25
 				if city and course.in_building(xy,6.0): urban += 0.22
+		if course.circuit_id=="baku":
+			var castle := smoothstep(course.bends[7].x-48,course.bends[7].x,s)*(1.0-smoothstep(course.bends[10].y,course.bends[11].y,s))
+			urban = maxf(urban,castle)
+			walls = maxf(walls,castle)
+		elif course.circuit_id=="singapore" and not course.on_bridge(s):
+			var blocks := smoothstep(course.bends[4].x,course.bends[5].x,s)*(1.0-smoothstep(course.bends[10].x,course.bends[11].x,s))
+			urban = maxf(urban,0.94*blocks)
 		if course.circuit_id=="mexico":
 			# Both banks reflect the engine through the stadium. Keep
 			# the sky open and release the reflection on the T16 exit.

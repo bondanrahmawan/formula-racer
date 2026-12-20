@@ -186,7 +186,13 @@ func build_layout() -> void:
 	# Subtle localized corner camber at Turn 2 (Senna S) and the Turn 10 hairpin.
 	apply_banking([
 		[bends[1].x,bends[1].y,2.5],
-		[bends[9].x,bends[9].y,3.0]
+		[bends[9].x,bends[9].y,3.0],
+		[bends[2].x,bends[2].y,1.4],
+		[bends[3].x,bends[3].y,1.2],
+		[bends[7].x,bends[7].y,1.6],
+		[bends[8].x,bends[8].y,1.3],
+		[bends[12].x,bends[12].y,1.3],
+		[bends[13].x,bends[13].y,1.1]
 	],35.0)
 	# The sprint ends after Turn 7.
 	sprint_finish = bends[6].y+50
@@ -556,7 +562,7 @@ static func strut(steel: SurfaceTool, a: Vector3, b: Vector3) -> void:
 func build_wall_of_champions() -> void:
 	var s := bends[13].y+12.0
 	var outward := across(s)
-	var face := road(s,WALL-0.08)+Vector3.UP*0.6
+	var face := road(s,wall_at(s,1)-0.24)+Vector3.UP*0.63
 	var toward_road := -outward
 	var wall_basis := Basis(Vector3.UP.cross(toward_road),Vector3.UP,toward_road)
 	var paint := material(Color.WHITE)
@@ -567,7 +573,7 @@ func build_wall_of_champions() -> void:
 	var label := Label3D.new()
 	label.text = "BIENVENUE AU QUÉBEC"
 	label.font_size = 64
-	label.pixel_size = 0.012
+	label.pixel_size = 0.014
 	label.modulate = Color("#1f4e9c")
 	label.outline_size = 0
 	label.double_sided = false
@@ -619,6 +625,7 @@ func build_landmarks() -> void:
 		for side: float in [-1.0,1.0]:
 			if not on_land(mid+right*side*half_span): ok = false
 		if not ok: continue
+		pavement_profile.spans.append(Vector2(bs,1.3))
 		for side: float in [-1.0,1.0]:
 			var foot := forest_floor(mid+right*side*half_span)
 			var ph := maxf(2.0,deck_y+1.4-foot.y)

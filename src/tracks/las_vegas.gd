@@ -294,8 +294,19 @@ func asphalt_color(s: float) -> Color:
 
 # Worn lane separators on public streets only, sharing the white edge-line batch.
 func build_road() -> void:
+	# Flamingo Road lies between the two pedestrian decks. Keep the
+	# crossing paint faded where the racing line has scrubbed it.
+	var junction := LINE+(FOOTBRIDGES[3]+FOOTBRIDGES[4])*0.5
+	for side: float in [-1,1]:
+		var crossing := junction+side*22
+		for k in range(-7,7):
+			var tint := Color("#a29f96") if absf(k-line_at(crossing))<2 else Color("#d0cec6")
+			ribbon(crossing,crossing+3.8,k+0.16,k+0.72,0.025,tint,Pavement.MARKING)
+		for k in range(-7,7):
+			ribbon(crossing-2,crossing-1.62,k,k+1,0.023,Color("#b6b3aa"),Pavement.MARKING)
 	for stretch in [[700,1450],[2340,2590],[3270,3820],[4070,5040],[5350,5800]]:
 		for s in range(stretch[0],stretch[1],12):
+			if absf(s-junction)<30: continue
 			for lane: float in [-3.5,3.5]:
 				ribbon(s,s+STEP,lane-0.048,lane+0.048,0.021,Color("#f2f0d8"))
 	super.build_road()
@@ -845,7 +856,10 @@ func build_landmarks() -> void:
 	# 4. The footbridges over Sands Avenue, the Strip and the chicane, with lit trim.
 	for number in FOOTBRIDGES.size():
 		var bs: float = LINE+FOOTBRIDGES[number]
+		pavement_profile.spans.append(Vector2(bs,1.4))
 		var trim_mat: StandardMaterial3D = [neon_cyan,neon_gold,neon_red][number%3]
+		for side: float in [-1,1]:
+			illumination.signs.append(Vector3(bs,side*8.5,trim_mat.emission.h))
 		var mid := road(bs)
 		var right := across(bs)
 		var along := direction(bs)

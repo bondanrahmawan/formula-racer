@@ -408,11 +408,16 @@ func build_road() -> void:
 			Vector2(2130,2370),Vector2(2900,3150),Vector2(5080,5600)]:
 		for s in range(int(stretch.x),int(stretch.y),14):
 			for lane: float in [-2.15,2.15]:
-				ribbon(s,s+3,lane-0.065,lane+0.065,0.025,chalk)
+				ribbon(s,s+3,lane-0.065,lane+0.065,0.025,Color("#c1bfb2"),Pavement.MARKING)
 	# Faded crossing bars at the intersections on either end of the long avenue.
 	for s in [610,1400]:
 		for i in range(-6,6):
 			ribbon(s,s+3.2,i+0.28,i+0.72,0.026,chalk)
+	# The broad boulevard retains lane divisions beyond the last kink.
+	for s in range(int(bends[19].y+115),int(length_m-380),14):
+		if s<5600: continue
+		for lane: float in [-2.15,2.15]:
+			ribbon(s,s+3,lane-0.065,lane+0.065,0.023,Color("#bab8aa"),Pavement.MARKING)
 	# FIA 2026 competition notes, section 26.
 	var apex := roundi((bends[14].x+bends[14].y)*0.25)*2
 	for s in range(apex-8,apex+8,2):
@@ -632,6 +637,7 @@ func build_landmarks() -> void:
 		var bs: float = site[0]
 		var span_c: Color = site[1]
 		var stripe_c: Color = site[2]
+		pavement_profile.spans.append(Vector2(bs,1.3))
 		var mid := road(bs)
 		var right := across(bs)
 		var along := direction(bs)

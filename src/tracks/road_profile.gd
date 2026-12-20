@@ -96,10 +96,23 @@ func _init(course) -> void:
 				var weight := smoothstep(turn_range.x,turn_range.x+22,s)*(1.0-smoothstep(turn_range.y,turn_range.y+50,s))
 				edges[i] += Vector2(maxf(0,apex),minf(0,apex))*weight*0.85
 	# Shape individual approaches before the shared mean-width pass.
-	if course.circuit_id in ["austin","shanghai","sepang","mexico"]:
+	if course.circuit_id in ["austin","shanghai","sepang","mexico","baku","singapore","las_vegas","miami"]:
 		for i in range(n):
 			var s := i*step
 			match course.circuit_id:
+				"baku":
+					var castle := smoothstep(course.bends[7].x-65,course.bends[7].x,s)*(1.0-smoothstep(course.bends[10].y,course.bends[11].y+30,s))
+					var avenue := smoothstep(course.bends[19].y,course.bends[19].y+90,s)*(1.0-smoothstep(length_m-400,length_m-220,s))
+					edges[i] += Vector2(1,-1)*(1.1*castle-0.68*avenue)
+				"singapore":
+					var bridge := smoothstep(course.bends[10].x-15,course.bends[11].x,s)*(1.0-smoothstep(course.bends[12].x,course.bends[12].y+25,s))
+					edges[i] += Vector2(0.5,-0.72)*bridge
+				"las_vegas":
+					var strip := smoothstep(course.bends[11].y,course.bends[11].y+140,s)*(1.0-smoothstep(course.bends[13].x-160,course.bends[13].x,s))
+					edges[i] += Vector2(-0.9,0.8)*strip
+				"miami":
+					var ramps := smoothstep(course.bends[12].x,course.bends[13].x,s)*(1.0-smoothstep(course.bends[14].y,course.bends[15].y,s))
+					edges[i] += Vector2(0.8,-0.65)*ramps
 				"austin":
 					var top: Vector2 = course.bends[0]
 					var flare := smoothstep(top.x-154,top.x-8,s)*(1.0-smoothstep(top.x,top.y+44,s))

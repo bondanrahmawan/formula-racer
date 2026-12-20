@@ -180,6 +180,27 @@ func _init(course) -> void:
 					var margin := 1.72 if j==8 else (1.9 if j in [4,6,7,13] else 2.16)
 					gap = minf(gap,lerpf(2.65,margin,weight))
 				cell.wall = maxf(edge+cell.width+0.38,lerpf(cell.wall,edge+gap,clampf((2.65-gap)*3,0,1)))
+			elif course.circuit_id=="baku" and not cell.escape:
+				var castle := smoothstep(course.bends[7].x-42,course.bends[7].x,s)*(1.0-smoothstep(course.bends[10].y,course.bends[11].y,s))
+				cell.wall = lerpf(cell.wall,maxf(8.25,edge+cell.width+0.48),castle)
+			elif course.circuit_id=="miami" and side<0 and not cell.escape:
+				# Leave room for the bank between T19 and the pit complex.
+				var last: Vector2 = course.bends[18]
+				var pinch := smoothstep(last.x-45,last.x,s)*(1.0-smoothstep(last.y,last.y+46,s))
+				cell.wall = lerpf(cell.wall,minf(cell.wall,12.4),pinch)
+			elif course.circuit_id=="montreal" and side>0 and not cell.escape:
+				var exit: float = course.bends[13].y
+				var close := smoothstep(exit-36,exit-3,s)*(1.0-smoothstep(exit+34,exit+80,s))
+				cell.wall = lerpf(cell.wall,maxf(10.95,edge+cell.width+0.48),close)
+			elif course.circuit_id=="jeddah" and not cell.escape:
+				# Clear sight lines at 8 and 10. The larger setbacks are
+				# on the right at 14 and on the left at 20.
+				for j in [7,9,13,19]:
+					if (j==13 and side<0) or (j==19 and side>0): continue
+					var corner: Vector2 = course.bends[j]
+					var opening := smoothstep(corner.x-80,corner.x,s)*(1.0-smoothstep(corner.y,corner.y+78,s))
+					var setback := 7.5 if j==13 else (5.0 if j==19 else 1.4)
+					cell.wall = maxf(cell.wall,spec[4]+setback*opening)
 			elif course.circuit_id=="barcelona":
 				# FIA specifies which barriers moved. The added clearance
 				# and the length of each transition are estimates.

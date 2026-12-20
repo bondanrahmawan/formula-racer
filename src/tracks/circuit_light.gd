@@ -4,39 +4,39 @@ extends RefCounted
 # mapped scene, visibility is metres. The day and night presets share the air.
 # Sun elevation, yaw, sky, horizon, cloud cover, visibility, lamp colour, night mist.
 const VENUES := {
-	"monza":[31,-58,"6383a0","eed9bd",0.15,2900,"ffe5c6",0.0032],
-	"spa":[28,52,"71889c","c4d2d6",0.33,1660,"dbeaff",0.0042],
-	"suzuka":[39,-67,"668ba4","cedfdf",0.26,2030,"eef6ff",0.0038],
-	"imola":[33,-74,"6285a2","f0dbc1",0.18,2600,"ffe9cd",0.0033],
-	"interlagos":[36,128,"68849b","d7d4ca",0.31,2140,"ffefdb",0.0036],
-	"silverstone":[35,33,"6588a9","d6e0e6",0.30,3820,"e5f1ff",0.0030],
-	"monaco":[43,-35,"4c82ab","dce8e9",0.12,2520,"ffe0b9",0.0035],
-	"zandvoort":[34,60,"6188ab","d7e2e4",0.25,2750,"f1f8ff",0.0036],
-	"mexico":[48,-53,"5a80a5","e7d7c2",0.17,2500,"ffe7cd",0.0031],
-	"bahrain":[24,-66,"938f90","f2d0a3",0.06,1770,"ffdeb1",0.0034],
-	"jeddah":[29,-82,"6b93b2","efdbbf",0.09,2200,"ecf5ff",0.0030],
-	"spielberg":[37,45,"547da7","d6e2ea",0.22,3260,"f5f9ff",0.0033],
-	"austin":[32,-63,"6488ac","efdac2",0.16,3140,"ffe1be",0.0030],
-	"hungaroring":[44,-49,"6787a1","e2d7c4",0.19,2480,"fff0d8",0.0034],
-	"barcelona":[49,-61,"5185af","dce4df",0.11,3250,"ffebca",0.0032],
-	"montreal":[37,55,"648aac","d7e1e4",0.24,3040,"eef6ff",0.0034],
-	"melbourne":[30,136,"6186a5","eadccf",0.19,2840,"ffefda",0.0033],
-	"las_vegas":[25,-72,"637e9f","edc8a6",0.07,3520,"cddfff",0.0026],
-	"baku":[32,-38,"7995aa","e2ded3",0.14,2410,"ffe7c8",0.0035],
-	"singapore":[42,-88,"839aa7","d1d7d1",0.34,1380,"fff2db",0.0049],
-	"abu_dhabi":[19,-76,"808499","ffcc96",0.08,2000,"ffebd2",0.0031],
-	"shanghai":[40,-52,"8095a4","d5dbd9",0.29,1720,"e6efff",0.0040],
-	"portimao":[35,-43,"5483ae","e9dfcc",0.14,3410,"ffebcf",0.0032],
-	"sepang":[51,-79,"79939e","d5dedb",0.32,1500,"fff1de",0.0046],
-	"miami":[46,-57,"558cb3","dce6e5",0.22,2320,"ffe7d0",0.0037],
+	"monza":[31,-58,"407cbc","eed9bd",0.15,2900,"ffe5c6",0.0032],
+	"spa":[28,52,"467fad","c4d2d6",0.33,1660,"dbeaff",0.0042],
+	"suzuka":[39,-67,"287cc4","cedfdf",0.26,2030,"eef6ff",0.0038],
+	"imola":[33,-74,"417dbb","f0dbc1",0.18,2600,"ffe9cd",0.0033],
+	"interlagos":[36,128,"487fb3","d7d4ca",0.31,2140,"ffefdb",0.0036],
+	"silverstone":[35,33,"3681c3","d6e0e6",0.30,3820,"e5f1ff",0.0030],
+	"monaco":[43,-35,"1f79be","dce8e9",0.12,2520,"ffe0b9",0.0035],
+	"zandvoort":[34,60,"367fbd","d7e2e4",0.25,2750,"f1f8ff",0.0036],
+	"mexico":[48,-53,"3575bc","e7d7c2",0.17,2500,"ffe7cd",0.0031],
+	"bahrain":[24,-66,"788fa6","f2d0a3",0.06,1770,"ffdeb1",0.0034],
+	"jeddah":[29,-82,"418cc6","efdbbf",0.09,2200,"ecf5ff",0.0030],
+	"spielberg":[37,45,"2878bd","d6e2ea",0.22,3260,"f5f9ff",0.0033],
+	"austin":[32,-63,"397ec3","efdac2",0.16,3140,"ffe1be",0.0030],
+	"hungaroring":[44,-49,"417fbb","e2d7c4",0.19,2480,"fff0d8",0.0034],
+	"barcelona":[49,-61,"237cbe","dce4df",0.11,3250,"ffebca",0.0032],
+	"montreal":[37,55,"3a85c6","d7e1e4",0.24,3040,"eef6ff",0.0034],
+	"melbourne":[30,136,"3c81bc","eadccf",0.19,2840,"ffefda",0.0033],
+	"las_vegas":[25,-72,"4177b2","edc8a6",0.07,3520,"cddfff",0.0026],
+	"baku":[32,-38,"548bbb","e2ded3",0.14,2410,"ffe7c8",0.0035],
+	"singapore":[42,-88,"5695b7","d1d7d1",0.34,1380,"fff2db",0.0054],
+	"abu_dhabi":[19,-76,"627fb1","ffcc96",0.08,2000,"ffebd2",0.0031],
+	"shanghai":[40,-52,"578db7","d5dbd9",0.29,1720,"e6efff",0.0040],
+	"portimao":[35,-43,"2379be","e9dfcc",0.14,3410,"ffebcf",0.0032],
+	"sepang":[51,-79,"468eb6","d5dedb",0.32,1500,"fff1de",0.0046],
+	"miami":[46,-57,"227fc9","dce6e5",0.22,2320,"ffe7d0",0.0037],
 }
 
 static func mood(id: String) -> Dictionary:
 	var v: Array = VENUES.get(id,VENUES.monza)
 	var warmth := smoothstep(18,50,v[0])
 	return {"zenith":Color(v[2]),"horizon":Color(v[3]),"sun_rot":Vector3(-v[0],v[1],0),
-		"sun_col":Color("ffcd92").lerp(Color("fff7eb"),warmth),
-		"cloud":Color("ffe0bc").lerp(Color("f3f6fa"),warmth),
+		"sun_col":Color("ffdfb9").lerp(Color("fffaf2"),warmth).lerp(Color("fffcf8"),v[4]*1.75),
+		"cloud":Color("fff0db").lerp(Color("f3f6fa"),warmth),
 		"cover":v[4],"visibility":v[5],"lamp":Color(v[6]),"mist":v[7]}
 
 var shade: ImageTexture
@@ -224,7 +224,14 @@ func bake_lamps(course) -> void:
 				var lane := (x-4)*2.5
 				var lateral := 1.0-smoothstep(0,24,absf(lane-signf(site.y)*4.0))
 				var pixel := data.get_pixel(x,row)
-				if course.circuit_id=="bahrain":
+				if course.circuit_id=="singapore":
+					# Humid air scatters the outer part of each beam.
+					pixel.r += (1.0-pixel.r)*strength*(0.35+0.65*lateral)
+				elif course.circuit_id=="las_vegas":
+					# Cooler temporary lights along the Strip leave room for the signs.
+					var strip := smoothstep(course.bends[11].y,course.bends[11].y+80,row/density)*(1.0-smoothstep(course.bends[13].x-80,course.bends[13].x,row/density))
+					pixel.r = minf(1.0,pixel.r+strength*lateral*(1.0-0.28*strip))
+				elif course.circuit_id=="bahrain":
 					# Preserve separate pools under Sakhir's tall paired masts.
 					var beam := strength*(0.28+0.72*lateral)*0.82
 					pixel.r += (1.0-pixel.r)*beam

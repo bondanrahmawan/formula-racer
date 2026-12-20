@@ -223,6 +223,13 @@ const WATER_REACH := 320.0
 func water_level() -> float:
 	return centres[0].y-WATER_BELOW
 
+func minimum_reach(s: float, side: float) -> float:
+	# Spread the outer banks of the two wide hairpins inland.
+	if side>0:
+		for j in [4,8]:
+			if s>bends[j].x-35 and s<bends[j].y+35: return 34.0
+	return embankment_width
+
 func build_rolling_heights() -> void:
 	var level := water_level()
 	var land := centres[0].y-GROUND_BELOW
@@ -241,6 +248,15 @@ func build_rolling_heights() -> void:
 				if (hill_origin+Vector2(x,z)*grid_spacing).distance_to(Vector2(p.x,p.z))<QUAY:
 					hill_heights[z*hill_columns+x] = p.y-GROUND_BELOW
 	apply_dem_hills()
+	# Clear the terrain mesh beneath the pit ramps and their retaining walls.
+	for d in range(8,122,4):
+		var p := road(LINE+d,13.5)
+		var cell := Vector2i(((flat(p)-hill_origin)/grid_spacing).floor())
+		for z in range(cell.y-1,cell.y+3):
+			for x in range(cell.x-1,cell.x+3):
+				if (hill_origin+Vector2(x,z)*grid_spacing).distance_to(flat(p))>grid_spacing*1.5+3.5: continue
+				var k := z*hill_columns+x
+				hill_heights[k] = minf(hill_heights[k],p.y-GROUND_BELOW)
 
 # The shared terrain blend, measured from the land's level, with 30% banks; it leaves the water
 # alone and fades out within 60 m of the shore.
@@ -316,7 +332,50 @@ func town_allowed(location: Vector3) -> bool:
 		return false
 	return not in_water(at) and shore_distance(at)>30.0 and not in_building(at,8.0) and not near_hill(at)
 
+# A cut-and-cover pit exit compressed into the available straight.
+# The main course keeps its own height and the merge stays before T1.
+const TUNNEL_DEPTH := 1.8
+
+func road(s: float, lane := 0.0) -> Vector3:
+	var point := super.road(s,lane)
+	if lane>CUT_IN and lane<CUT_BACK and s>LINE+8 and s<LINE+120:
+		var drop := smoothstep(LINE+8,LINE+52,s)*(1.0-smoothstep(LINE+76,LINE+120,s))
+		point.y -= TUNNEL_DEPTH*drop*smoothstep(CUT_IN,CUT_OUT,lane)*(1.0-smoothstep(PIT_EDGE,CUT_BACK,lane))
+	return point
+
+func build_exit_tunnel() -> void:
+	# Short-range lights affect the car and the lane under the roof only.
+	for d in [47,58,69,80]:
+		var lamp := OmniLight3D.new()
+		lamp.position = road(LINE+d,13.5)+Vector3.UP*3.7
+		lamp.light_color = Color("#e1f2ff")
+		lamp.light_energy = 2.4
+		lamp.omni_range = 8.2
+		lamp.omni_attenuation = 0.8
+		lamp.distance_fade_enabled = true
+		lamp.distance_fade_begin = 65
+		lamp.distance_fade_length = 20
+		add_child(lamp)
+	var white := material(Color.WHITE)
+	var light := night_material(Color("#eef3f5"),Color("#e0f7ff"))
+	var shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var flat_sh := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for d in range(42,86,2):
+		var s := LINE+d+1
+		var forward := (road(s+1,13.5)-road(s-1,13.5)).normalized()
+		var basis := Basis.looking_at(forward,Vector3.UP)
+		var floor_point := road(s,13.5)
+		var roof := floor_point+Vector3.UP*4.34
+		scenery.add_box(Vector3(6.9,0.42,2.08),Transform3D(basis,roof),white,shadow,false,Color("#c7ccce"))
+		for side: float in [-1,1]:
+			var wall := floor_point+basis.x*side*3.29+Vector3.UP*2.01
+			scenery.add_box(Vector3(0.28,4.32,2.12),Transform3D(basis,wall),white,shadow,false,Color("#a6b3b7"))
+			scenery.add_box(Vector3(0.34,0.44,2.06),Transform3D(basis,wall-Vector3.UP*1.25),white,flat_sh,false,YAS_BLUE)
+			if d%6==0:
+				scenery.add_box(Vector3(0.32,0.09,1.75),Transform3D(basis,roof+basis.x*side*2.25-Vector3.UP*0.27),light,flat_sh)
+
 func build_scenery() -> void:
+	build_exit_tunnel()
 	build_start_bridge("A B U   D H A B I")
 	build_corner_boards(BENDS,BRAKING)
 	build_water()
@@ -423,6 +482,7 @@ func build_landmarks() -> void:
 		var bs: float = site[0]
 		var span_c: Color = site[1]
 		var strip_mat: Material = site[2]
+		pavement_profile.spans.append(Vector2(bs,1.3))
 		var mid := road(bs)
 		var right := across(bs)
 		var along := direction(bs)
@@ -610,6 +670,17 @@ func build_w_hotel() -> void:
 	var bridge := PackedVector2Array()
 	for k in range(0,Map.W_BRIDGE.size(),2): bridge.append(Vector2(Map.W_BRIDGE[k],Map.W_BRIDGE[k+1])*plan_scale)
 	var surfaces := {}
+	var first := INF
+	var last := -INF
+	for i in range(centres.size()-1):
+		if Geometry2D.is_point_in_polygon(flat(centres[i]),bridge):
+			first = minf(first,i*STEP)
+			last = maxf(last,i*STEP)
+	if first<=last:
+		pavement_profile.spans.append(Vector2((last+first)*0.5,(last-first+STEP)*0.5))
+		for i in range(int(first),int(last)+1,4):
+			illumination.signs.append(Vector3(i,-8,0.76))
+			illumination.signs.append(Vector3(i,8,0.54))
 	add_building(surfaces,bridge,Map.W_BRIDGE_TOP,Map.W_BRIDGE_UNDERSIDE,FACADES[W_HOTEL].lightened(0.3),9001)
 	for key: Vector2i in surfaces:
 		var mesh := MeshInstance3D.new()

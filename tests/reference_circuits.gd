@@ -19,7 +19,7 @@ func run() -> void:
 	ids.erase("--wet")
 	var ultra := ids.has("--ultra")
 	ids.erase("--ultra")
-	if ids.is_empty(): ids = ["monza","spa","monaco","suzuka","imola","interlagos","spielberg","hungaroring","zandvoort","portimao","silverstone","bahrain","austin","barcelona","shanghai","mexico","sepang"]
+	if ids.is_empty(): ids = ["monza","spa","monaco","suzuka","imola","interlagos","spielberg","hungaroring","zandvoort","portimao","silverstone","bahrain","austin","barcelona","shanghai","mexico","sepang","baku","singapore","jeddah","las_vegas","abu_dhabi","melbourne","montreal","miami"]
 	race = preload("res://src/race/race.tscn").instantiate()
 	race.profile.persist = false
 	race.profile.file = "user://reference_test.cfg"
@@ -81,6 +81,47 @@ func run() -> void:
 			forest += track.acoustics.at(s).x
 		if id in ["monza","spa","monaco"]: check(forest/track.centres.size()>float({"monza":0.15,"spa":0.075,"monaco":0.0}[id]),"tree cover")
 		match id:
+			"baku":
+				var castle: float = track.bends[8].x+12
+				var boulevard: float = track.bends[19].y+210
+				check(track.edge_at(castle,1)+track.edge_at(castle,-1)<track.edge_at(boulevard,1)+track.edge_at(boulevard,-1),"castle pinch")
+				check(track.wall_at(castle,1)<8.6 and track.acoustics.at(castle).w>0.9,"old city walls")
+			"singapore":
+				check(track.acoustics.at(Track.LINE+130).z>0.9,"pit straight overpass")
+				check(track.acoustics.at(track.bends[7].x).w>0.85,"street enclosure")
+			"jeddah":
+				check(track.wall_at(track.bends[13].x,1)>18 and track.wall_at(track.bends[19].x,-1)>16,"sight line setbacks")
+				check(track.acoustics.at(track.bends[21].x-160).z>0.9,"Turn 22 gantry")
+			"las_vegas":
+				for d in [2459,3038,3440,4324,4445,5000,5179]:
+					check(track.acoustics.at(Track.LINE+d).z>0.9,"Strip footbridge")
+			"abu_dhabi":
+				var middle := Track.LINE+64
+				check(track.road(middle).y-track.road(middle,Track.PIT_FAST).y>1.7,"pit tunnel floor")
+				check(absf(track.road(Track.LINE+122,Track.PIT_FAST).y-track.road(Track.LINE+122).y)<0.1,"pit ramp returns to grade")
+				var space := track.get_world_3d().direct_space_state
+				for d in range(10,120,3):
+					var point := track.road(Track.LINE+d,Track.PIT_FAST)
+					var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(point+Vector3.UP*0.2,point-Vector3.UP*0.2,1))
+					check(not hit.is_empty() and absf(hit.position.y-point.y)<0.025,"pit ramp collision")
+				var hotel := false
+				for span: Vector2 in track.pavement_profile.spans:
+					if span.y>6 and span.x>track.bends[9].x: hotel = true
+				check(hotel,"hotel bridge")
+			"melbourne":
+				for d in [136,833,1697,2917,3063,3877,4255,4519]:
+					check(track.acoustics.at(Track.LINE+d).z>0.9,"park overpass")
+			"montreal":
+				check(track.wall_at(track.bends[13].y+12,1)<11.2,"Wall of Champions")
+				for j in [2,7,12]:
+					check(track.bank_at(track.bends[j].x+4)*track.bank_at(track.bends[j+1].y-4)<0,"chicane reversal")
+			"miami":
+				var crest: float = (track.bends[13].y+track.bends[14].x)*0.5
+				check(track.road(crest).y>track.road(crest+110).y+1 and track.road(crest).y>track.road(crest-110).y+1,"chicane crest")
+				var covered := 0
+				for s in range(int(track.bends[12].x),int(track.bends[15].y+80),2):
+					if track.acoustics.at(s).z>0.9: covered += 2
+				check(covered>10,"Turnpike decks")
 			"silverstone":
 				for j in [4,11]:
 					var s: float = (track.bends[j].y+track.bends[j+1].x)*0.5
@@ -193,10 +234,19 @@ func run() -> void:
 					check(gap>1.5 and gap<2.0,"gallery clearance")
 		print(id," rain=",race.wet," grade=",peak," trees=",forest/track.centres.size()," contacts=",contacts," planned lap=",track.estimate_lap())
 		if DisplayServer.get_name()!="headless":
+			await process_frame
 			paused = true
 			race.hud.hide()
 			var stations: Array
 			match id:
+				"baku": stations = [track.bends[8].x+8,track.bends[19].y+180]
+				"singapore": stations = [track.bends[7].x-40,track.bends[11].x-35]
+				"jeddah": stations = [track.bends[13].x-48,track.bends[19].x-48]
+				"las_vegas": stations = [Track.LINE+4290,Track.LINE+4360]
+				"abu_dhabi": stations = [Track.LINE+26,Track.LINE+60,track.bends[12].x-38]
+				"melbourne": stations = [Track.LINE+2860,track.bends[8].x-45]
+				"montreal": stations = [track.bends[13].y-32,track.bends[9].x-245]
+				"miami": stations = [track.bends[13].x-40,track.bends[14].y]
 				"silverstone": stations = [track.bends[10].x,track.bends[11].y+118]
 				"bahrain": stations = [track.bends[3].x-210,track.bends[9].x-55]
 				"austin": stations = [track.bends[0].x-112,track.bends[18].x-30]
@@ -215,14 +265,17 @@ func run() -> void:
 				"spa": stations = [track.bends[1].x-40,track.bends[2].y-65,track.bends[7].x+35]
 				"monaco": stations = [track.bends[7].y+80,track.bends[8].y-55,track.bends[2].x-25]
 			for station: float in stations:
-				var eye := track.road(station)+Vector3.UP*1.02
-				race.camera.look_at_from_position(eye,track.road(station+25)+Vector3.UP*1.02)
+				var lane := Track.PIT_FAST if id=="abu_dhabi" and station<Track.LINE+100 else 0.0
+				var eye := track.road(station,lane)+Vector3.UP*1.02
+				race.camera.look_at_from_position(eye,track.road(station+25,lane)+Vector3.UP*1.02)
 				track.update_lights(eye)
 				for frame in range(4): await RenderingServer.frame_post_draw
 				var img := root.get_texture().get_image()
 				img.resize(640,360)
 				print("VIEW:",Marshalls.raw_to_base64(img.save_jpg_to_buffer(0.9)))
 			paused = false
+			await physics_frame
+			await RenderingServer.frame_post_draw
 	race.queue_free()
 	await process_frame
 	print("FAILURES ",failures)

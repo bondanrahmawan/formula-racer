@@ -208,6 +208,11 @@ func water_level() -> float:
 	for point in centres: lowest = minf(lowest,point.y)
 	return lowest-WATER_BELOW
 
+func minimum_reach(s: float, side: float) -> float:
+	# Carry the lakeside slope beyond the T9-10 runoff to the water.
+	if side>0 and s>LINE+2990 and s<LINE+3320: return 34.0
+	return embankment_width
+
 func build_rolling_heights() -> void:
 	var level := water_level()
 	var lake_box := Rect2(lake_outline[0],Vector2.ZERO)
@@ -330,6 +335,13 @@ func spectators_allowed(_bend: Vector2, _side: float) -> bool:
 	return false
 
 # Concrete walls stand where the tyre walls would on a permanent circuit.
+# Remnants of the park drive centre markings between race weekends.
+func build_road() -> void:
+	for j in [2,5,7,9]:
+		for s in range(int(bends[j].y+24),int(bends[j+1].x-12),12):
+			ribbon(s,s+3,-0.06,0.06,0.021,Color("#aead9e"),Pavement.MARKING)
+	super.build_road()
+
 func build_barriers() -> void:
 	pass
 
@@ -384,6 +396,7 @@ func build_landmarks() -> void:
 	var schemes := [[STAND_BLUE,STAND_GOLD],[Color("#243952"),Color("#e6e4de")],[STAND_BLUE,Color("#cc2f28")]]
 	for k in Map.OVERPASSES.size():
 		var bs: float = LINE+Map.OVERPASSES[k]
+		pavement_profile.spans.append(Vector2(bs,1.4))
 		var span_c: Color = schemes[k%schemes.size()][0]
 		var stripe_c: Color = schemes[k%schemes.size()][1]
 		var mid := road(bs)
@@ -401,6 +414,14 @@ func build_landmarks() -> void:
 			scenery.add_box(Vector3(1.5,ph,2.2),Transform3D(basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#d0cec7"))
 		var span_len: float = reach[-1.0]+reach[1.0]+1.6
 		var centre: Vector3 = Vector3(mid.x,deck_y,mid.z)+right*(reach[1.0]-reach[-1.0])*0.5
+		# Temporary pedestrian deck with open rails and vertical stanchions.
+		for side: float in [-1,1]:
+			var rim := centre+along*side*1.24+Vector3.UP*1.08
+			scenery.add_box(Vector3(span_len,0.09,0.09),Transform3D(basis,rim+Vector3.UP),paint,flat_shade,false,Color("#b9c0c1"))
+			var bays := ceili(span_len/2.5)
+			for j in range(bays+1):
+				var post := rim+right*span_len*(float(j)/bays-0.5)+Vector3.UP*0.5
+				scenery.add_box(Vector3(0.08,1.1,0.08),Transform3D(basis,post),paint,flat_shade,false,Color("#a5a9aa"))
 		scenery.add_box(Vector3(span_len,2.1,2.6),Transform3D(basis,centre),paint,shade,false,span_c)
 		for face: float in [-1.34,1.34]:
 			scenery.add_box(Vector3(span_len-2.0,0.6,0.08),Transform3D(basis,centre+along*face),paint,flat_shade,false,stripe_c)

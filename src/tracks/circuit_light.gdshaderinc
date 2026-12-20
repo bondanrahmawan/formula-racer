@@ -20,5 +20,7 @@ vec3 turf_color(vec2 metres, vec3 base, float patchiness, float grain) {
 	float turf = texture(shade_map, (metres - shade_bounds.xy) * shade_bounds.zw).a;
 	float dry = smoothstep(0.52, 1.30, patchiness + grass_stress * 0.72 + grain * 0.12);
 	vec3 grass = mix(base, base * vec3(1.31, 1.00, 0.72), dry);
+	// Restore the green in healthy turf. Leave worn soil and arid patches alone.
+	if (!night) grass *= mix(vec3(1.0), vec3(0.90, 1.10, 1.01), sun_fraction * (1.0 - dry));
 	return mix(vec3(0.43, 0.36, 0.26) * (1.0 + grain * 0.24), grass, turf);
 }

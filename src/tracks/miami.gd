@@ -118,7 +118,15 @@ func build_layout() -> void:
 	pit_to = 200.0
 	pit_box_from = -130.0
 	pit_side = 1.0
-	apply_profile(PROFILE,LAP_METRES)
+	# The smoothed DEM misses the short rise described in F1's Miami
+	# circuit guide. Estimate the crest between 14 and 15, beneath the decks.
+	var profile := PROFILE.duplicate()
+	var crest := (bends[13].y+bends[14].x)*0.5-LINE
+	for i in range(profile.size()):
+		var p: Vector2 = profile[i]
+		p.y += 1.65*smoothstep(crest-110,crest,p.x)*(1.0-smoothstep(crest,crest+90,p.x))
+		profile[i] = p
+	apply_profile(profile,LAP_METRES)
 	# Subtle localized corner camber on the sweeping stadium esses/Marina section, Turn 17 hairpin,
 	# and Turn 19; the chicane under the Turnpike ramps (Turns 14-16) stays level.
 	apply_banking([
@@ -390,6 +398,16 @@ func build_ramps() -> void:
 				var pier := block(Vector3(width*0.6,top.y-foot.y,1.6),spot+Vector3.UP*(top.y-foot.y)*0.5,RAMP_CONCRETE)
 				pier.rotation.y = atan2(-ahead.x,-ahead.z)
 				pier.name = "RampPier"
+	# Several oblique decks can overlap. Register each continuous
+	# covered run only once so rain, light and sound agree.
+	var first := -1.0
+	for i in range(floori(bends[11].x/STEP),ceili(bends[16].x/STEP)):
+		var s := i*STEP
+		if under_ramp(flat(centres[i]),0.0):
+			if first<0: first = s
+		elif first>=0:
+			pavement_profile.spans.append(Vector2((first+s-STEP)*0.5,(s-first)*0.5))
+			first = -1.0
 	# Keep the shared footbridges away from the ramps.
 	landmark_zones.append(Vector3(LINE+3250.0,LINE+3750.0,-1.0))
 	landmark_zones.append(Vector3(LINE+3250.0,LINE+3750.0,1.0))
@@ -497,6 +515,7 @@ func build_landmarks() -> void:
 		var span_c: Color = site[1]
 		var top_stripe: Color = site[2]
 		var bot_stripe: Color = site[3]
+		pavement_profile.spans.append(Vector2(bs,1.3))
 		var mid := road(bs)
 		var right := across(bs)
 		var along := direction(bs)

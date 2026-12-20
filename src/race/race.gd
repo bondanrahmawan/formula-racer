@@ -2636,11 +2636,21 @@ func apply_grade() -> void:
 	var detail := int(profile.options.detail)
 	var high := detail>=2
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX if detail>=1 else Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = GRADE_EXPOSURE_HIGH if high else GRADE_EXPOSURE
-	env.adjustment_contrast = GRADE_CONTRAST_HIGH if high else GRADE_CONTRAST
-	env.adjustment_saturation = GRADE_SATURATION_HIGH if high else GRADE_SATURATION
+	apply_daylight_grade(smoothstep(0.0,1.0,sky_wetness))
 	env.glow_enabled = high
 	if is_instance_valid(bay): bay.lighting.glow_enabled = high
+
+# Leave the floodlights and rain at their original grade. Follow the sky
+# transition so paint and vegetation do not jump when the first drops fall.
+func apply_daylight_grade(blend: float) -> void:
+	var high := int(profile.options.detail)>=2
+	var daylight := 0.0 if night else 1.0-blend
+	# Filmic reaches white sooner than AgX. Preserve cloud detail on Low.
+	env.tonemap_white = 1.0+0.65*daylight if env.tonemap_mode==Environment.TONE_MAPPER_FILMIC else 1.0
+	env.tonemap_exposure = (GRADE_EXPOSURE_HIGH if high else GRADE_EXPOSURE)+0.075*daylight
+	env.adjustment_contrast = (GRADE_CONTRAST_HIGH if high else GRADE_CONTRAST)+0.035*daylight
+	env.adjustment_saturation = (GRADE_SATURATION_HIGH if high else GRADE_SATURATION)+0.14*daylight
+
 func day_mood() -> Dictionary:
 	return Track.CircuitLight.mood(track.circuit_id if is_instance_valid(track) else profile.circuit)
 
@@ -2661,6 +2671,9 @@ func apply_sky() -> void:
 
 func apply_weather_light() -> void:
 	var blend := smoothstep(0.0,1.0,sky_wetness)
+	apply_daylight_grade(blend)
+	var daylight := 0.0 if night else 1.0-blend
+	air.set_shader_parameter("clear_day",daylight)
 	var mood := day_mood()
 	if night:
 		air.set_shader_parameter("zenith",Color("#080e20"))
@@ -2681,16 +2694,16 @@ func apply_weather_light() -> void:
 		var horizon_col: Color = mood.horizon
 		air.set_shader_parameter("zenith",mood.zenith.lerp(Color("#606e83"),blend))
 		air.set_shader_parameter("horizon",horizon_col.lerp(Color("#b6bdc4"),blend))
-		env.ambient_light_color = Color("#c8dcf4").lerp(horizon_col,0.26).lerp(Color("#bfc8cc"),blend)
+		env.ambient_light_color = Color("#dce4f1").lerp(horizon_col,0.26).lerp(Color("#bfc8cc"),blend)
 		env.ambient_light_energy = lerpf(0.38+mood.cover*0.24,0.50,blend)
-		env.ambient_light_sky_contribution = 0.68
+		env.ambient_light_sky_contribution = lerpf(0.54,0.68,blend)
 		# Rain brings mist. A dry day has haze that thickens with distance, so the land fades
 		# into the horizon's colour where it meets the distant scenery in the sky.
 		env.fog_enabled = true
 		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 		var land: Color = track.land_tint if is_instance_valid(track) else horizon_col
 		env.fog_light_color = horizon_col.lerp(land.darkened(0.18),0.20).lerp(Color("#9aa3a5"),blend)
-		env.fog_density = lerpf(1.15/mood.visibility,0.0045,blend)
+		env.fog_density = lerpf(0.79/mood.visibility,0.0045,blend)
 		env.fog_sky_affect = 0.24*blend
 		sun.rotation_degrees = mood.sun_rot
 		sun.light_color = mood.sun_col.lerp(Color("#dbe2ec"),blend)
@@ -2699,6 +2712,7 @@ func apply_weather_light() -> void:
 	air.set_shader_parameter("cloud_tint",Color("#303543") if night else mood.cloud.lerp(Color("#a6abb4"),blend))
 	air.set_shader_parameter("cover",lerpf(mood.cover,0.52,blend))
 	if is_instance_valid(track):
+		track.tree_material.set_shader_parameter("clear_day",daylight)
 		track.set_cloud_shadow(0.0 if night else (0.07+0.62*mood.cover)*(1.0-blend))
 		for mat: ShaderMaterial in track.ground_materials.values()+track.pavement_materials.values():
 			mat.set_shader_parameter("sun_fraction",1.0-blend)

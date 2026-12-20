@@ -186,6 +186,9 @@ func surroundings(race, car: Car, dt: float, gain: float) -> void:
 	var out: float = car.lane*track.pit_side
 	var pit := float(race.pit_phase[race.watch_car]!=0 or (out>track.edge_at(car.s,track.pit_side) and out<=track.paved_pit_side(car.s)))
 	var roof := zone.z*(1.0-smoothstep(10,12,absf(car.lane)))
+	if track.circuit_id=="abu_dhabi" and out>track.PIT_WALL and pit>0:
+		var d: float = car.s-track.LINE
+		roof = smoothstep(36,44,d)*(1.0-smoothstep(84,92,d))
 	# Monaco's solid hillside reflects to the right. The left side
 	# vents between columns, with less late energy near the openings.
 	var gallery: float = track.tunnel_cover(car.s)*roof if track.circuit_id=="monaco" else 0.0
