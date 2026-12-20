@@ -103,9 +103,22 @@ func build_layout() -> void:
 	# climb from Sainte Devote to Casino Square, the descent through Mirabeau to a level terrace
 	# around the hotel hairpin, so its two side-by-side legs stand at one height, then the steep
 	# drop past Mirabeau Bas and Portier to the harbour front.
-	apply_profile([Vector2(0,3),Vector2(295,4),Vector2(703,28),Vector2(944,43),
-		Vector2(1047,42),Vector2(1210,28),Vector2(1420,28),Vector2(1540,17),
-		Vector2(1663,6),Vector2(1931,2),Vector2(2843,2),Vector2(LAP_METRES,3)],LAP_METRES)
+	apply_profile([Vector2(0,3),Vector2(230,3.6),Vector2(302,5),Vector2(420,13.5),
+		Vector2(610,30),Vector2(736,39.5),Vector2(853,44),Vector2(940,43.5),
+		Vector2(1010,41),Vector2(1130,31.8),Vector2(1210,28),Vector2(1370,28),
+		Vector2(1438,23),Vector2(1515,14.5),Vector2(1590,8),Vector2(1680,6.2),
+		Vector2(1900,5.6),Vector2(2040,3.1),Vector2(2130,2),Vector2(2843,2),Vector2(LAP_METRES,3)],LAP_METRES)
+	# Estimated street crossfalls. Preserve a common terrace at the hairpin.
+	apply_banking([
+		[bends[0].x,bends[0].y,1.25],
+		[bends[2].x,bends[2].y,1.55],
+		[bends[3].x,bends[3].y,-0.85],
+		[bends[4].x,bends[4].y,1.2],
+		[bends[7].x,bends[7].y,1.1],
+		[bends[8].x,bends[8].y,0.9],
+		[bends[10].x,bends[10].y,1.4],
+		[bends[13].x,bends[13].y,1.0]
+	],36.0)
 	rolling_terrain = true
 	grid_spacing = 8.0
 	terrain_margin = 6.0
@@ -378,13 +391,13 @@ func build_tunnel() -> void:
 	for s in range(int(tunnel_start),int(tunnel_end),10):
 		var middle := road(s+5)
 		var roof := block(Vector3(2*half_width+6,1.2,11),middle+Vector3.UP*7.2,Color("#625e58"))
-		roof.look_at(road(s+15)+Vector3.UP*7.2)
+		roof.basis = Basis.looking_at(road(s+10)-road(s),Vector3.UP)
 		# The hill side is walled; the other opens on the sea between pillars.
-		var lining := block(Vector3(0.55,7.4,10.7),road(s+5,half_width+2.1)+Vector3.UP*3.35,Color("#a39e92"))
+		var lining := block(Vector3(0.55,7.4,10.7),road(s+5,wall_at(s+5,1)+0.72)+Vector3.UP*3.35,Color("#a39e92"))
 		lining.basis = roof.basis
-		var stripe := block(Vector3(0.08,0.38,10.7),lining.position-roof.basis.x*0.3-Vector3.UP*1.6,Color("#d2b881"))
+		var stripe := block(Vector3(0.08,0.38,10.7),lining.position-across(s+5)*0.3-Vector3.UP*1.6,Color("#d2b881"))
 		stripe.basis = lining.basis
-		var pillar := block(Vector3(0.9,7,1.4),road(s+5,-half_width-2.2)+Vector3.UP*3.4,Color("#d7c8b4"))
+		var pillar := block(Vector3(0.9,7,1.4),road(s+5,-wall_at(s+5,-1)-0.68)+Vector3.UP*3.4,Color("#d7c8b4"))
 		pillar.rotation.y = roof.rotation.y
 		var strip := block(Vector3(0.45,0.12,6.4),road(s+5,-3.6)+Vector3.UP*6.52,Color("#ffe3af"))
 		strip.basis = roof.basis
@@ -593,7 +606,12 @@ func build_barriers() -> void:
 func build_rails() -> void:
 	var steel := SurfaceTool.new()
 	steel.begin(Mesh.PRIMITIVE_TRIANGLES)
-	steel.set_material(material(Color("#abb1b1")))
+	steel.set_material(material(Color("#737879")))
+	# Three pressed steel courses share one visual mesh. Keep a smooth
+	# impact face behind the folds so wheel contacts cannot snag.
+	var folds := SurfaceTool.new()
+	folds.begin(Mesh.PRIMITIVE_TRIANGLES)
+	folds.set_material(metal_material(Color("#c3c7c6"),0.37,0.56))
 	var lane := half_width+RAIL_OFFSET
 	var segments := centres.size()-1
 	var fence_runs := []
@@ -606,12 +624,19 @@ func build_rails() -> void:
 			var a := verge_floor(s,side*wall_at(s,side))
 			var b := verge_floor(end,side*wall_at(end,side))
 			# The hairpin and harbour switchbacks bring separate streets close together.
-			if not clear_of_road((a+b)*0.5,lane-1.2): continue
+			if not clear_of_road((a+b)*0.5,minf(lane-1.2,wall_at(s,side)-0.5)): continue
 			if side<0:
 				add_quad(steel,b,a,b+Vector3.UP*0.95,a+Vector3.UP*0.95)
 			else:
 				add_quad(steel,a,b,a+Vector3.UP*0.95,b+Vector3.UP*0.95)
-			fence_runs.append([a+Vector3.UP*0.95,b+Vector3.UP*0.95,-across(s)*side])
+			var inward: Vector3 = -across((s+end)*0.5)*side
+			for row in range(3):
+				var lower := Vector3.UP*(0.035+0.31*row)+inward*0.012
+				var rib := lower+Vector3.UP*0.15+inward*0.055
+				var upper := lower+Vector3.UP*0.29
+				wall_face(folds,a+lower,b+lower,a+rib,b+rib,(inward-Vector3.UP*0.4).normalized(),true)
+				wall_face(folds,a+rib,b+rib,a+upper,b+upper,(inward+Vector3.UP*0.4).normalized())
+			fence_runs.append([a+Vector3.UP*0.95,b+Vector3.UP*0.95,inward])
 	# Where two legs run side by side, one rail midway between them serves both.
 	var middle := {}
 	for pair in side_by_side(segments,2.0*lane):
@@ -627,6 +652,7 @@ func build_rails() -> void:
 	rails.mesh = steel.commit()
 	add_child(rails)
 	make_barrier(rails,true)
+	folds.commit(rails.mesh)
 	build_catch_fence(fence_runs,FENCE_HEIGHT)
 
 # Distant scenery in the sky (track.gd backdrop()).

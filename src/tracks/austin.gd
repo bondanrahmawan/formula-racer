@@ -119,6 +119,8 @@ func build_layout() -> void:
 	# the Turn 16-18 multi-apex sweeper, and Turn 20.
 	apply_banking([
 		[bends[0].x,bends[0].y,3.5],
+		[bends[2].x,bends[2].y,1.6],
+		[bends[4].x,bends[4].y,1.9],
 		[bends[10].x,bends[10].y,3.0],
 		[bends[15].x,bends[17].y,4.0],
 		[bends[19].x,bends[19].y,3.0]
@@ -176,6 +178,30 @@ func runoff_color_at(s: float) -> Color:
 			if progress<0.32: return APRON_BLUE
 			return APRON_WHITE if int((progress-0.32)*10)%2==0 else APRON_RED
 	return APRON_RED
+
+# Sweep the painted bands diagonally through the outer part of the
+# asphalt. Follow the same wall taper and escape route as the tyres.
+func build_edge(s: float, side: float) -> void:
+	super.build_edge(s,side)
+	var cell := boundaries.at(s,side)
+	if not cell.apron or not runoff_paved_at(s) or cell.access: return
+	var start := maxf(cell.ends.x,edge_at(s,side)+cell.width+1.2)
+	var end := maxf(cell.next_ends.x,edge_at(s+STEP,side)+cell.next_width+1.2)
+	var reach := minf(cell.wall-start,wall_at(s+STEP,side)-end)-0.55
+	if reach<2.5: return
+	# Clip each diagonal against both edges of this section of apron.
+	var phase := posmod(roundi(s/STEP),14)
+	var offset := -phase
+	for cycle in range(2):
+		for band: Vector2 in [Vector2(0,6),Vector2(6,8),Vector2(8,14)]:
+			var a := (band+Vector2.ONE*offset)/5.0
+			var b := a-Vector2.ONE*0.2
+			if a.y<=0 or b.x>=1: continue
+			var colour := APRON_BLUE if band.x==0 else (APRON_WHITE if band.x==6 else APRON_RED)
+			var near := Vector2.ONE*start+a.clampf(0,1)*reach
+			var far := Vector2.ONE*end+b.clampf(0,1)*reach
+			_draw_strip(s,s+STEP,near*side,far*side,0.016,colour,Pavement.APRON,Vector4.ZERO,false,true)
+		offset += 14
 
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+220 or s>length_m-260 or in_landmark_zone(s,side)
@@ -281,6 +307,7 @@ func build_landmarks() -> void:
 			var pfoot := forest_floor(mid+right*side*half_span)
 			var ph := maxf(2.0,deck_y+1.4-pfoot.y)
 			scenery.add_box(Vector3(1.6,ph,2.4),Transform3D(basis,pfoot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#c7c6c0"))
+		pavement_profile.spans.append(Vector2(bs,1.3))
 		var span_len := half_span*2.0+1.6
 		scenery.add_box(Vector3(span_len,2.3,2.7),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
 		for face: float in [-1.39,1.39]:

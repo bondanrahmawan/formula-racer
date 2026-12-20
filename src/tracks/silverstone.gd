@@ -121,10 +121,16 @@ func build_layout() -> void:
 		[bends[6].x,bends[6].y,3.0],
 		[bends[8].x,bends[8].y,3.0],
 		[bends[9].x,bends[9].y,2.5],
-		[bends[10].x,bends[10].y,3.0],
 		[bends[12].x,bends[12].y,3.5],
 		[bends[14].x,bends[14].y,2.5]
 	],45.0)
+	# Becketts changes direction twice inside one named bend. Roll the
+	# surface through level instead of carrying the same bank to Chapel.
+	for i in range(floori(bends[10].x/STEP),ceili(bends[11].y/STEP)):
+		var s := i*STEP
+		var turn := clampf(turn_ahead(s-35,70)/0.47,-1,1)
+		var blend := smoothstep(bends[10].x,bends[10].x+42,s)*(1.0-smoothstep(bends[11].y-45,bends[11].y,s))
+		banks[i] = lerpf(banks[i],-turn*deg_to_rad(1.85),blend)
 	# The sprint ends after Aintree.
 	sprint_finish = bends[4].y+50
 
@@ -148,6 +154,31 @@ func _init() -> void:
 
 # Outside run-off at Abbey, Village, The Loop, Brooklands, Luffield, Copse, Maggotts/Becketts,
 # Stowe, Vale and Club.
+# Exposed airfield straights with steel rails between the protected bends.
+func tyres_at(s: float) -> bool:
+	for bend in bends:
+		if s>bend.x-55 and s<bend.y+52: return true
+	return false
+
+# Weathered concrete service aprons along the former airfield. Station
+# ranges are estimates, leaving grass between the slabs and racing edge.
+func slab_width(s: float, side: float) -> float:
+	var first := bends[4].y+80 if side>0 else bends[11].y+125
+	var last := bends[5].x-170 if side>0 else bends[12].x-148
+	return 4.8*smoothstep(first,first+32,s)*(1.0-smoothstep(last-32,last,s))
+
+func build_edge(s: float, side: float) -> void:
+	super.build_edge(s,side)
+	var width := slab_width(s,side)
+	if width<0.2 or posmod(int(s/STEP),4)!=0: return
+	var strip := Vector2(10.8,10.8+width)*side
+	_draw_strip(s,s+0.075,strip,strip,0.021,Color("#514f49"),Pavement.APRON,Vector4.ZERO,false,true)
+
+func apron_paint(s: float, ground: int) -> Color:
+	if ground==Boundary.Ground.CONCRETE:
+		return Color("#918f85").darkened(0.035*posmod(floori(s/8),3))
+	return super(s,ground)
+
 func has_outside_runoff(s: float) -> bool:
 	for i in [0,2,3,5,6,8,9,10,12,13,14]:
 		if s>=bends[i].x-14 and s<=bends[i].y+10: return true
@@ -262,6 +293,7 @@ func build_landmarks() -> void:
 			var foot := forest_floor(mid+right*side*half_span)
 			var ph := maxf(2.0,deck_y+1.4-foot.y)
 			scenery.add_box(Vector3(1.6,ph,2.4),Transform3D(basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#c7c4bc"))
+		pavement_profile.spans.append(Vector2(bs,1.3))
 		var span_len := half_span*2.0+1.6
 		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
 		for face: float in [-1.34,1.34]:

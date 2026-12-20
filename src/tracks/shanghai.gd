@@ -44,8 +44,8 @@ const POINTS := [
 	Vector2(-267,576.22), Vector2(-10.08,467.97), Vector2(-4.39,461.8), Vector2(-0.19,448.94),
 	Vector2(0,236.87)
 ]
-# The circuit was built on level marshland a few metres above the sea, so the road is kept level,
-# HEIGHT metres above it; its real rises and falls were not surveyed.
+# F1 puts T2 7.4 m above the back straight. Intermediate levels
+# are estimates, allowing for the banking.
 const HEIGHT := 4.0
 # Each bend runs between two map point indices around the corner's apex from Formula 1 timing
 # data. Turns 1 and 2 are the long tightening right after the start straight, Turn 6 the hairpin
@@ -84,7 +84,11 @@ func build_layout() -> void:
 	pit_to = 240.0
 	pit_box_from = -150.0
 	pit_side = 1.0
-	apply_profile([Vector2(0,HEIGHT),Vector2(LAP_METRES*0.5,HEIGHT),Vector2(LAP_METRES,HEIGHT)],LAP_METRES)
+	apply_profile([Vector2(0,HEIGHT),Vector2(120,4.15),Vector2(230,4.55),Vector2(365,6.7),
+		Vector2(550,11.0),Vector2(640,10.1),Vector2(780,6.9),Vector2(975,4.6),
+		Vector2(1450,4.4),Vector2(1960,5.4),Vector2(2480,4.7),Vector2(2930,4.3),
+		Vector2(3220,5.1),Vector2(3610,4.2),Vector2(3990,4.0),
+		Vector2(4570,4.0),Vector2(4850,4.5),Vector2(5100,4.15),Vector2(LAP_METRES,HEIGHT)],LAP_METRES)
 	# Subtle real-life corner camber: positive camber through the Turn 1/2 snail, the fast
 	# Turn 7/8 sweepers, and the banked Turn 13 launching onto the back straight.
 	apply_banking([
@@ -107,13 +111,13 @@ func _init() -> void:
 	verge_color = Color("#7d985c")
 	curb_light = Color("#f2f0e6")
 	curb_dark = Color("#cc2929")
-	# Level ground at the road's height, blending into regional Jiading SRTM terrain away from
+	# Blend the road shoulders into regional Jiading SRTM terrain away from
 	# the road and sloping down into the lakes and ponds (build_rolling_heights).
 	hillside_grade = 0.0
 	terrain_clearance_grade = 0.25
 	rolling_terrain = true
 	grid_spacing = 12.0
-	embankment_width = 28.0
+	embankment_width = 31.0
 	embankment_most = 34.0
 
 var water_rings: Array[PackedVector2Array] = []
@@ -173,14 +177,26 @@ func build_rolling_heights() -> void:
 			var shore := -distance if in_water(at) else distance
 			var k := z*hill_columns+x
 			hill_heights[k] = minf(hill_heights[k],level+maxf(shore*SHORE_GRADE,WATER_BED))
-	var radius := ceili((QUAY+grid_spacing)/grid_spacing)
+	# Support the raised spiral without lifting the lake beds.
+	var reach := QUAY+54.0
+	var nearest := PackedFloat32Array()
+	nearest.resize(hill_heights.size())
+	nearest.fill(INF)
+	var radius := ceili(reach/grid_spacing)
 	for i in range(0,centres.size()-1,3):
 		var p := centres[i]
 		var cell := Vector2i(((Vector2(p.x,p.z)-hill_origin)/grid_spacing).floor())
 		for z in range(maxi(0,cell.y-radius),mini(hill_rows,cell.y+radius+2)):
 			for x in range(maxi(0,cell.x-radius),mini(hill_columns,cell.x+radius+2)):
-				if (hill_origin+Vector2(x,z)*grid_spacing).distance_to(Vector2(p.x,p.z))<QUAY:
-					hill_heights[z*hill_columns+x] = land
+				var at := hill_origin+Vector2(x,z)*grid_spacing
+				var distance := at.distance_to(Vector2(p.x,p.z))
+				var k := z*hill_columns+x
+				if distance>=reach or distance>=nearest[k]: continue
+				nearest[k] = distance
+				var taper := 1.0-smoothstep(QUAY+10,reach,distance)
+				if distance<QUAY: hill_heights[k] = p.y-GROUND_BELOW
+				elif not in_water(at):
+					hill_heights[k] = minf(land+maxf(0.0,p.y)*taper,level+shore_distance(at)*(SHORE_GRADE+maxf(0.0,p.y)/QUAY))
 
 # Outside run-off at Shanghai's major braking zones and sweeping corners: paved tarmac aprons
 # at T1/T2, T6, T11/T12, T14 and T16, mixed with gravel traps at outer T3/T4, T7/T8 and T13.
@@ -303,6 +319,7 @@ func build_landmarks() -> void:
 			var foot := forest_floor(mid+right*side*half_span)
 			var ph := maxf(2.0,deck_y+1.4-foot.y)
 			scenery.add_box(Vector3(1.6,ph,2.4),Transform3D(basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#c9c7c0"))
+		pavement_profile.spans.append(Vector2(bs,1.3))
 		var span_len := half_span*2.0+1.6
 		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
 		for face: float in [-1.34,1.34]:
@@ -513,6 +530,12 @@ func build_grandstand_a() -> void:
 		var outline := PackedVector2Array()
 		for k in range(0,flat_points.size(),2): outline.append(Vector2(flat_points[k],flat_points[k+1])*plan_scale)
 		number += 1
+		if number>9001:
+			# Project the two galleries onto the pit straight.
+			var first := station_near((outline[0]+outline[1])*0.5).x
+			var last := station_near((outline[2]+outline[3])*0.5).x
+			var span := wrapf(last-first,-length_m*0.5,length_m*0.5)
+			pavement_profile.spans.append(Vector2(first+span*0.5,absf(span)*0.5))
 		var before := building_outlines.size()
 		add_building(surfaces,outline,item[0],item[1],FACADES[STEEL],number)
 		while building_outlines.size()>before:

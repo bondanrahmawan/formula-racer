@@ -58,9 +58,10 @@ const BENDS := [
 	[39,42,"SLOTEMAKER"], [44,54,"SCHEIVLAK"], [57,64,"MASTERS"], [65,70,"BOCHT 9"],
 	[73,79,"BOCHT 10"], [88,96,"HANS ERNST"], [98,104,"BOCHT 13"], [105,116,"ARIE LUYENDYK"]
 ]
-# The two banked bends and their published angles in degrees.
-const HUGENHOLTZ_BANK := 19.0
-const LUYENDYK_BANK := 18.0
+# Effective slopes for speed planning. The outside reaches 18 degrees on both
+# bowls. Inside slopes are estimates, with a gentler line through Hugenholtz.
+const HUGENHOLTZ_BANK := 15.53
+const LUYENDYK_BANK := 16.51
 # The surveyed ground, land cover, stands and spectator areas round the circuit.
 const Map := preload("res://src/tracks/zandvoort_map.gd")
 
@@ -499,9 +500,9 @@ func plant_ground_cover() -> void:
 # How likely scrub and marram are at a plan point, as Vector2(scrub, marram), by the mapped cover.
 func dune_chance(at: Vector2) -> Vector2:
 	match cover_at(at):
-		Map.SCRUB: return Vector2(0.95,0.75)
+		Map.SCRUB: return Vector2(0.86,0.94)
 		Map.WOOD: return Vector2(0.45,0.2)
-		Map.SAND: return Vector2(0.1,0.6)
+		Map.SAND: return Vector2(0.035,0.32)
 		Map.OPEN: return Vector2(0.4,0.7)
 		Map.LAWN: return Vector2(0.05,0.1)
 		-1: return Vector2(0.8,0.0)
@@ -517,7 +518,7 @@ func paddock_ground(location: Vector3) -> bool:
 	return place.y>0.0 or place.x<300.0
 
 # The ground under the scrub is greener than the bare sand, and the paddocks are paved.
-func hill_colours(vertices: PackedVector3Array, _normals: PackedVector3Array) -> PackedColorArray:
+func hill_colours(vertices: PackedVector3Array, normals: PackedVector3Array) -> PackedColorArray:
 	var colours := PackedColorArray()
 	for point in vertices:
 		var at := Vector2(point.x,point.z)
@@ -527,6 +528,11 @@ func hill_colours(vertices: PackedVector3Array, _normals: PackedVector3Array) ->
 			Map.WOOD: tint = Color("#9aaa82")
 			Map.LAWN: tint = Color("#d2dfa7")
 			Map.OPEN: tint = Color("#e7e0bf")
+		# Wind-scoured dune faces expose pale sand on steeper slopes.
+		if cover_at(at) in [Map.SAND,Map.OPEN,Map.SCRUB]:
+			var face := 1.0-normals[colours.size()].y
+			var windward := smoothstep(0.01,0.19,face)
+			tint = tint.lerp(Color("#fff0c5"),windward*0.7)
 		if paddock_ground(point): tint = Color("#aca7df")
 		colours.append(tint)
 	return colours

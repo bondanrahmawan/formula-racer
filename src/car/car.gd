@@ -291,6 +291,8 @@ var wheel_angle := 0.0
 var gas := 0.0
 var front_scrub := 0.0
 var slipped := 0.0
+# The slide of the wheels on tarmac or a kerb, which is all that can squeal.
+var squeal := 0.0
 var body_slip := 0.0
 var aids := {"steering":true,"traction":true,"abs":true,"stability":true}
 var spin := PackedFloat32Array([0,0,0,0])
@@ -483,8 +485,19 @@ var brake_heat := 0.0
 # Per-tyre severity from 0 to 1. Only loose debris rolls off on asphalt.
 var flat_spot := PackedFloat32Array([0,0,0,0])
 var debris := PackedFloat32Array([0,0,0,0])
+# The part of the debris that is gravel, which rattles; grass and mud do not.
+var stones := PackedFloat32Array([0,0,0,0])
 # Peak suspension compression speed mapped to a short pulse for camera and controller.
 var bump := 0.0
+# How fast the bodywork is dragging along a barrier or another car, 0 to 1.
+var rub := 0.0
+# When the floor last struck the road, in Time.get_ticks_msec(); the race's effects set it.
+var floor_struck_ms := -10000
+# The kerb sound's level and pitch, kept for the replay.
+var kerb_level := 0.0
+var kerb_pitch := 1.0
+# Falls to 0 as a failed engine runs down.
+var engine_life := 1.0
 var flat_strength := 0.0
 var flat_hz := 0.0
 var grit := 0.0
@@ -692,8 +705,11 @@ func on_contact(body: Node) -> void:
 	var change := contact_change()
 	struck.emit(body,change.length())
 	impact = maxf(impact,clampf((change.length()-2.0)/25.0,0.15,1.0))
-	if speed>3.5 and not impact_voice.playing and effects_gain>0:
-		impact_voice.volume_db = linear_to_db(effects_gain*clampf(speed/38,0.09,0.7))
+	# As loud as the hit is hard, whatever the car's speed: a brush at 300 km/h is a tap. A harder
+	# hit cuts in on a softer one still sounding.
+	var loudness := linear_to_db(maxf(0.00001,effects_gain*lerpf(0.07,0.75,smoothstep(0.5,18.0,change.length()))))
+	if speed>3.5 and effects_gain>0 and (not impact_voice.playing or loudness>impact_voice.volume_db+3.0):
+		impact_voice.volume_db = loudness
 		impact_voice.pitch_scale = 0.95
 		impact_voice.play()
 
@@ -954,6 +970,7 @@ func fit_new_tyres(new_compound: int) -> void:
 	wear.fill(0.0)
 	flat_spot.fill(0.0)
 	debris.fill(0.0)
+	stones.fill(0.0)
 	flat_strength = 0.0
 	flat_hz = 0.0
 	grit = 0.0
@@ -1121,6 +1138,7 @@ func place(at: Vector3, ahead: Vector3, station: float, offset: float, up := Vec
 	delivered_load = 0.0
 	gas = 0
 	slipped = 0
+	squeal = 0
 	front_scrub = 0.0
 	body_slip = 0
 	shift_timer = 0
@@ -1132,6 +1150,7 @@ func place(at: Vector3, ahead: Vector3, station: float, offset: float, up := Vec
 	brake_pedal = 0.0
 	long_accel = 0.0
 	bump = 0.0
+	rub = 0.0
 	flat_strength = 0.0
 	grit = 0.0
 	lateral_accel = 0.0
@@ -1203,12 +1222,14 @@ func update_tread(dt: float) -> void:
 		if wheel_surface[i]>=GRASS:
 			var gravel := wheel_surface[i]==GRAVEL
 			debris[i] = move_toward(debris[i],1.0 if gravel else 0.65,distance/6.0)
-			grit = maxf(grit,1.0 if gravel else 0.32)
+			if gravel: stones[i] = debris[i]
 		else:
 			debris[i] = maxf(0.0,debris[i]-roll*dt/55.0)
 			if locked_wheel(i):
 				flat_spot[i] = minf(1.0,flat_spot[i]+distance*(1.0-wheel_water[i])/38.0)
-		grit = maxf(grit,debris[i]*0.55)
+		if wheel_surface[i]==GRAVEL: grit = 1.0
+		else: stones[i] = maxf(0.0,stones[i]-roll*dt/55.0)
+		grit = maxf(grit,stones[i]*0.55)
 		var strength := flat_spot[i]*smoothstep(1.0,16.0,roll)
 		if strength>flat_strength:
 			flat_strength = strength
@@ -1376,6 +1397,9 @@ func sense_hits() -> void:
 				other = body
 	hit_slot = (hit_slot+1)%HIT_TICKS
 	hit_ring[hit_slot] = change if contacts>0 else Vector3.ZERO
+	# A car sliding along a wall touches it in flickers, so each touch fades over about 0.15 s.
+	rub = maxf(0.0,rub-0.11)
+	if contacts>0 and absf(normal.normalized().dot(global_transform.basis.y))<0.6: rub = maxf(rub,smoothstep(2.0,28.0,speed))
 	if contacts==0:
 		hit_peak *= 0.7
 		return
@@ -1517,6 +1541,7 @@ func chase(state: Dictionary) -> void:
 func show_state(state: Dictionary) -> void:
 	last_velocity = linear_velocity
 	own_change = Vector3.ZERO
+	rub = 0.0
 	speed = maxf(0.0,(state.velocity as Vector3).dot(global_transform.basis.z))
 	rpm = state.rpm
 	gear = state.gear
@@ -1813,6 +1838,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 	_sum_long_force.fill(0.0)
 	_sum_side_force.fill(0.0)
 	var most_slip := 0.0
+	var hard_slip := 0.0
 	var dry := burn_per_metre>0 and fuel<=0.0
 	ice_power = 0.0
 	ers_power = 0.0
@@ -1909,6 +1935,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 			_sum_long_force[i] += force.x
 			_sum_side_force[i] += force.y
 			most_slip = maxf(most_slip,force.z)
+			if wheel_surface[i]<GRASS: hard_slip = maxf(hard_slip,force.z)
 			if i>=2: rear_slide = maxf(rear_slide,force.z)
 			if step==steps-1: wheel_slide[i] = force.z
 		# Traction control trims engine torque within the substep where the rear wheels pass peak slip.
@@ -1941,6 +1968,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		applied += wheel_force
 	front_scrub = move_toward(front_scrub,scrub,dt*(13.0 if scrub>front_scrub else 6.0))
 	slipped = clampf((most_slip-0.9)*2.0,0,1)
+	squeal = clampf((hard_slip-0.9)*2.0,0,1)
 	for i in range(4):
 		wheel_grounded[i] = _grounded[i]
 		wheel_contact[i] = _contacts[i]
@@ -2083,6 +2111,8 @@ func stop_audio() -> void:
 		voice.stream_paused = false
 		voice.stop()
 	audio_culled = false
+	kerb_level = 0.0
+	engine_life = 1.0
 	set_tunnel_echo(0.0)
 	heard_shifts = shifts
 	held_gas = 0.0
@@ -2128,7 +2158,12 @@ func set_voices_heard() -> void:
 		audio_culled = false
 		_set_loop_voices_paused(false)
 
-func update_audio(curbed_section := false, dt := 0.016667, nose_view := false, listener_pos := Vector3.INF) -> void:
+# The pitch change of a source heard from offset metres away and moving at velocity m/s, both
+# relative to the listener. Within a few metres the change from coming to going is softened.
+static func doppler(offset: Vector3, velocity: Vector3) -> float:
+	return clampf(343.0/maxf(1.0,343.0+offset.dot(velocity)/sqrt(offset.length_squared()+9.0)),0.6,1.6)
+
+func update_audio(curbed_section := false, dt := 0.016667, nose_view := false, listener_pos := Vector3.INF, listener_velocity := Vector3.ZERO) -> void:
 	if flash_left>-1.0: fade_flash(dt)
 	if not player_audio and listener_pos.is_finite():
 		var d2 := global_position.distance_squared_to(listener_pos)
@@ -2137,6 +2172,7 @@ func update_audio(curbed_section := false, dt := 0.016667, nose_view := false, l
 				audio_culled = true
 				_set_loop_voices_paused(true)
 				heard_shifts = shifts
+				kerb_level = 0.0
 				return
 		else:
 			if d2 >= 72.0 * 72.0:
@@ -2152,7 +2188,10 @@ func update_audio(curbed_section := false, dt := 0.016667, nose_view := false, l
 		if turbo_voice.stream: turbo_voice.play()
 		if mgu_voice.stream and power_unit: mgu_voice.play()
 		tire_voice.play()
-	var pitch := clampf(rpm/Sound.ENGINE_NOTE_RPM,0.85,3.4)
+	engine_life = move_toward(engine_life,0.0,dt/1.4) if retired=="engine" else 1.0
+	var shifted := doppler(global_position-listener_pos,linear_velocity-listener_velocity) if not player_audio and listener_pos.is_finite() else 1.0
+	var note := shifted*lerpf(0.4,1.0,engine_life)
+	var pitch := clampf(rpm/Sound.ENGINE_NOTE_RPM,0.85,3.4)*note
 	engine_low_voice.pitch_scale = pitch
 	engine_voice.pitch_scale = pitch
 	engine_off_voice.pitch_scale = pitch
@@ -2161,7 +2200,7 @@ func update_audio(curbed_section := false, dt := 0.016667, nose_view := false, l
 	if shift_timer>0.0 and not last_shift_up:
 		firing_load = maxf(firing_load,0.62*clampf(shift_timer/(SHIFT_TIME*0.5),0.0,1.0))
 	load_mix = move_toward(load_mix,firing_load,dt*(45.0 if shift_timer>0 else 14.0))
-	var level := linear_to_db(maxf(engine_gain,0.00001))
+	var level := linear_to_db(maxf(engine_gain*engine_life,0.00001))
 	var revs := clampf((rpm-IDLE_RPM)/(LIMITER_RPM-IDLE_RPM),0,1)
 	var perspective := (0.0 if nose_view else 1.5) if player_audio else -12.0
 	level += perspective
@@ -2180,13 +2219,13 @@ func update_audio(curbed_section := false, dt := 0.016667, nose_view := false, l
 	# With no MGU-H to spin the turbocharger up, the hybrid's turbo spools up more slowly.
 	var spool_up := 1.6 if power_unit else 5.0
 	spool = lerpf(spool,boost_target,1.0-exp(-dt*(spool_up if boost_target>spool else 3.0)))
-	turbo_voice.pitch_scale = 0.63+0.91*spool
+	turbo_voice.pitch_scale = (0.63+0.91*spool)*note
 	turbo_voice.volume_db = level-23.0+linear_to_db(maxf(spool,0.00001))
 	# The MGU-K whines with the crankshaft's speed, louder with its power either way.
 	if mgu_voice.stream and power_unit:
 		var motor := absf(ers_power)/PowerUnit.K_POWER
 		mgu_mix = lerpf(mgu_mix,motor,1.0-exp(-dt*12.0))
-		mgu_voice.pitch_scale = clampf(rpm/Sound.ENGINE_NOTE_RPM,0.5,3.4)
+		mgu_voice.pitch_scale = clampf(rpm/Sound.ENGINE_NOTE_RPM,0.5,3.4)*note
 		mgu_voice.volume_db = level-19.0+linear_to_db(maxf(mgu_mix,0.00001))
 	# Follow pedal movement so a gearbox torque cut cannot retrigger the exhaust accent.
 	settled_throttle = lerpf(settled_throttle,gas,1.0-exp(-dt/0.19))
@@ -2212,11 +2251,12 @@ func update_audio(curbed_section := false, dt := 0.016667, nose_view := false, l
 		pop_voice.play()
 		pop_sounds += 1
 	held_gas = gas if gas>held_gas else move_toward(held_gas,gas,dt*2.5)
-	var tyre_mix := slipped*0.16
+	var tyre_mix := squeal*0.16
 	if player_audio:
 		tyre_mix = maxf(tyre_mix,sqrt(front_scrub)*(0.24 if nose_view else 0.14))
 		tire_voice.pitch_scale = 0.84+front_scrub*0.34
-	var tire_quiet := (slipped <= 0.14 and (not player_audio or front_scrub <= 0.05)) or speed <= 0.5 or effects_gain <= 0.0
+	else: tire_voice.pitch_scale = shifted
+	var tire_quiet := (squeal <= 0.14 and (not player_audio or front_scrub <= 0.05)) or speed <= 0.5 or effects_gain <= 0.0
 	if tire_quiet:
 		if not tire_voice.stream_paused: tire_voice.stream_paused = true
 	else:
@@ -2233,10 +2273,13 @@ func update_audio(curbed_section := false, dt := 0.016667, nose_view := false, l
 				rumble = maxf(rumble,kerb_roughness[i] if boundaries!=null else 1.0)
 	if wheels==0:
 		if curb_voice.playing: curb_voice.stop()
+		kerb_level = 0.0
 		return
 	const PULSE_RATE := [1.0,0.68,0.85,1.48,0.92,1.17,0.56,1.32,0.77]
-	curb_voice.pitch_scale = speed/40.0*PULSE_RATE[pattern]
+	kerb_pitch = speed/40.0*PULSE_RATE[pattern]
+	curb_voice.pitch_scale = kerb_pitch*shifted
 	var strength := rumble*(0.08+0.04*wheels)*smoothstep(3.0,32.0,speed)
+	kerb_level = strength
 	curb_voice.volume_db = linear_to_db(strength*effects_gain)
 	if not curb_voice.playing: curb_voice.play()
 

@@ -40,6 +40,9 @@ var next_order_refresh := 0.0
 var using_pad := false
 var voice := ""
 var speaking := false
+# The click and tone of the radio opening, just before the engineer speaks.
+const TrackAudio := preload("res://src/race/track_audio.gd")
+var chirp := AudioStreamPlayer.new()
 # On Windows the engine's own speech holds up the game for a tenth of a second or more each
 # time it speaks or stops, so the engineer speaks through a helper process fed one line at a
 # time: "volume<TAB>text" speaks, a line without a tab stops. The helper ends when the game
@@ -96,6 +99,7 @@ func _ready() -> void:
 	add_theme_stylebox_override("panel",style)
 	var column := VBoxContainer.new()
 	add_child(column)
+	add_child(chirp)
 	column.add_child(header)
 	column.add_child(pit_context)
 	column.add_child(body)
@@ -127,6 +131,10 @@ func _exit_tree() -> void:
 # Speaks the text, or stops speaking when volume is 0.
 func speak(text: String, volume: int) -> void:
 	speaking = volume>0
+	if speaking and DisplayServer.get_name()!="headless":
+		if chirp.stream==null: chirp.stream = TrackAudio.stream("radio")
+		chirp.volume_db = linear_to_db(volume*0.004)
+		chirp.play()
 	if helper_running():
 		var pipe: FileAccess = helper.stdio
 		pipe.store_string(("%d\t%s\n" % [volume,text.replace("\n"," ").replace("\t"," ")]) if volume>0 else "stop\n")

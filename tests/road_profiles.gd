@@ -74,6 +74,18 @@ func check_road(course: Track) -> void:
 		for lane: float in [edges.x+0.35,0.0,edges.y-0.35]:
 			var at := course.road(s,lane)
 			var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(at+Vector3.UP*0.2,at-Vector3.UP*0.2,1))
+			# The crown is a shared triangle edge. If the ray lands exactly
+			# on it, require both adjacent faces within a millimetre.
+			if lane==0.0 and hit.is_empty():
+				var supported := true
+				for offset: float in [-0.001,0.001]:
+					var point := course.road(s,offset)
+					var adjacent := space.intersect_ray(PhysicsRayQueryParameters3D.create(point+Vector3.UP*0.2,point-Vector3.UP*0.2,1))
+					if adjacent.is_empty() or absf(adjacent.position.y-point.y)>0.025:
+						supported = false
+				if supported:
+					print("Crown seam supported on both sides at ",s)
+					continue
 			if hit.is_empty() or absf(hit.position.y-at.y)>0.025:
 				misses += 1
 				if misses<=4: print("collision at ",s," lane ",lane," expected ",at.y," got ",hit.get("position",Vector3.INF).y," face ",hit.get("face_index",-1))

@@ -62,6 +62,14 @@ func _init(course) -> void:
 		if joint!=first and joint!=last and rng.randf()<0.5: height *= -1.0
 		for k in range(-radius+1,radius):
 			lift[joint+k] = height*(0.5+0.5*cos(PI*k/radius))
+	if course.circuit_id=="interlagos":
+		# Settled pavement before Descida do Lago and on the climb from
+		# Junção. The same millimetre offsets feed the tyre and road meshes.
+		for section: Vector2 in [Vector2(course.bends[2].x-156,145),Vector2(course.bends[8].y+52,265)]:
+			for i in range(ceili(section.x/course.STEP),floori((section.x+section.y)/course.STEP)):
+				var d: float = i*course.STEP-section.x
+				var fade := sin(PI*d/section.y)
+				lift[i] += fade*fade*(0.008*sin(d*0.28)+0.005*sin(d*0.44))
 	var data := Image.create(1,n,false,Image.FORMAT_RGBA8)
 	for i in range(n):
 		var kind: int = spec[1] if i>=first and i<last else spec[0]

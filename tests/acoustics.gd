@@ -13,6 +13,43 @@ func check(ok: bool, label: String) -> void:
 		failures += 1
 		push_error(race.profile.circuit+" "+label)
 
+# Sounds of damage, barriers and a noisy rival, each heard once and silenced with the effects.
+func check_damage(audio, car) -> void:
+	var rival: Race.Car = race.cars[(race.watch_car+1)%22]
+	var saved := rival.global_transform
+	race.pit_phase[race.watch_car] = 0
+	rival.global_position = car.global_position+Vector3.RIGHT*12
+	rival.speed = 40
+	rival.grit = 1
+	rival.rub = 0.8
+	car.rub = 0.9
+	car.speed = 50
+	audio.scan = 0
+	audio.update(race,car,0.3,1.0)
+	check(audio.voices.rub.playing,"dragging along a barrier")
+	check(audio.rival==rival and audio.voices.rival_gravel.playing and audio.voices.rival_rub.playing,"rival on stones and a barrier")
+	check(not audio.voices.puncture.playing and not audio.voices.snap.playing and not audio.voices.fail.playing,"no damage, no damage sound")
+	var wing: float = car.front_wing
+	car.punctured[0] = true
+	car.wheel_grounded[0] = true
+	car.spin[0] = 120
+	car.front_wing = 1.0
+	car.retired = "engine"
+	audio.update(race,car,0.02,1.0)
+	check(audio.voices.puncture.playing and audio.voices.snap.playing and audio.voices.fail.playing and audio.voices.flap.playing,"puncture, wing and engine failure")
+	for key in ["puncture","snap","fail"]: audio.voices[key].stop()
+	audio.update(race,car,0.02,1.0)
+	check(not audio.voices.puncture.playing and not audio.voices.snap.playing and not audio.voices.fail.playing,"damage is heard once")
+	audio.update(race,car,0.02,0.0)
+	check(not audio.voices.rub.playing and not audio.voices.flap.playing and not audio.voices.rival_gravel.playing,"damage sounds mute")
+	car.punctured[0] = false
+	car.front_wing = wing
+	car.retired = ""
+	car.rub = 0
+	rival.grit = 0
+	rival.rub = 0
+	rival.global_transform = saved
+
 func run() -> void:
 	var ids := Array(OS.get_cmdline_user_args())
 	var ultra := ids.has("--ultra")
@@ -107,6 +144,11 @@ func run() -> void:
 			race.effects.floor_spark_at[car] = Time.get_ticks_msec()
 			audio.previous_bump = 0
 			car.bump = 0.9
+			audio.update(race,car,1.0/60.0,1.0)
+			check(audio.scrape>0.0 and audio.scrape<0.5,"floor scrape swells in")
+			race.effects.floor_spark_at[car] = Time.get_ticks_msec()
+			car.bump = 0.9
+			audio.previous_bump = 0
 			audio.update(race,car,0.3,1.0)
 			check(audio.voices.pa.playing and audio.voices.motor.playing and audio.voices.diesel.playing,"stand, distant engine and recovery")
 			check(audio.voices.spring.playing and audio.voices.floor.playing,"compression and floor")
@@ -130,9 +172,10 @@ func run() -> void:
 		race.pit_phase[race.watch_car] = 2
 		race.pit_timer[race.watch_car] = 0.4
 		audio.update(race,car,0.1,1.0)
-		check(audio.voices.wrench.playing,"service")
+		check(not audio.voices.has("wrench"),"only the crew's own guns sound in the pits")
 		audio.update(race,car,0.1,0.0)
-		check(not audio.voices.water.playing and not audio.voices.wrench.playing,"mute")
+		check(not audio.voices.water.playing,"mute")
+		check_damage(audio,car)
 		audio.stop()
 		check(not car.tunnel_active and car.engine_voice.bus==&"Master","reset")
 		car.s = original

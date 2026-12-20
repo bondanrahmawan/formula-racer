@@ -13,51 +13,141 @@ var previous_bump := 0.0
 var scan := 0.0
 var next_pa := 0.0
 var distant: Car
+# How hard the floor scrapes the road, 0 to 1, smoothed so each touch swells and fades.
+var scrape := 0.0
+var rival_scrape := 0.0
+# The same for a car dragging along a barrier or another car.
+var grind := 0.0
+var rival_grind := 0.0
+# The nearest rival making a noise on the ground or a barrier.
+var rival: Car
+# Each car's flat tyres, lost wings and failed engine when last looked at, so each new one is heard once.
+var known := {}
 
-# Filtered noise for continuous contact, decaying resonances for strikes.
-func sample(kind: String) -> AudioStreamWAV:
+# One-off sounds and their length in seconds; every other sound loops.
+const ONCE := {"joint":0.25,"spring":0.25,"puncture":0.9,"snap":0.4,"fail":1.7,"radio":0.15,"cork":0.2}
+# Two resonances in hertz, each followed by how long it rings (0 to 1).
+const RINGS := {"floor":Vector4(1900,0.92,3300,0.90),"rub":Vector4(540,0.95,1350,0.93),"snap":Vector4(1150,0.95,2700,0.93),"fail":Vector4(330,0.985,870,0.97)}
+# Voices heard from a place in the world: how far away each keeps its full level, and its range.
+const PLACED := {"diesel":Vector2(32,155),"motor":Vector2(105,480),"pa":Vector2(32,155),
+	"rival_grass":Vector2(8,60),"rival_gravel":Vector2(8,60),"rival_floor":Vector2(8,60),"rival_rub":Vector2(8,60),
+	"puncture":Vector2(12,120),"snap":Vector2(12,120),"fail":Vector2(12,120)}
+const VOICES := ["grass","water","paint","rain","floor","joint","spring","rub","flap","diesel","motor","pa","rival_grass","rival_gravel","rival_floor","rival_rub","puncture","snap","fail"]
+# A floor strike grinds for this many milliseconds, about as long as its sparks fly.
+const STRIKE_MS := 170
+static var bank := {}
+
+# Each sound is generated once and shared by the race, the replay, the radio and the podium.
+static func stream(kind: String) -> AudioStreamWAV:
+	if not bank.has(kind):
+		match kind:
+			"gravel": bank[kind] = Sound.gravel_sample()
+			"wind": bank[kind] = Sound.wind_sample()
+			"flap": bank[kind] = Sound.flat_sample()
+			_: bank[kind] = sample(kind)
+	return bank[kind]
+
+# Filtered noise for continuous contact, decaying resonances for strikes. Nothing starts at full
+# volume: noise that does is heard as a gunshot, and many small ones as radio static.
+static func sample(kind: String) -> AudioStreamWAV:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(kind)
+	var length := float(ONCE.get(kind,3.0 if kind in ["grass","floor","rub","rain"] else 1.0))
+	var fade := 0 if ONCE.has(kind) else 800
 	var raw := PackedFloat32Array()
-	raw.resize(Sound.RATE+800)
+	raw.resize(int(Sound.RATE*length)+fade)
 	var low := 0.0
 	var mid := 0.0
-	var drip := 0.0
+	var drop := 0.0
+	var tap := 0.0
+	var swell := 0.7
+	var swell_to := 0.7
+	var grain := 0.0
+	var knock := 0.0
+	var next_knock := 0.0
+	var ring := Vector4.ZERO
+	var tuning: Vector4 = RINGS.get(kind,Vector4.ZERO)
+	var bend := Vector4(2*tuning.y*cos(TAU*tuning.x/Sound.RATE),tuning.y*tuning.y,2*tuning.w*cos(TAU*tuning.z/Sound.RATE),tuning.w*tuning.w)
 	for i in range(raw.size()):
 		var t := float(i)/Sound.RATE
 		var noise := rng.randf_range(-1,1)
 		low += 0.055*(noise-low)
 		mid += 0.42*(noise-mid)
-		drip *= 0.97
-		if rng.randf()<0.018: drip = noise
 		match kind:
-			"grass": raw[i] = (mid-low)*(0.64+0.34*sin(97*t))+drip*0.35
-			"water": raw[i] = (noise-mid)*0.42+low+0.17*drip
-			"paint": raw[i] = mid-low+0.16*sin(2700*t)
-			"rain": raw[i] = drip*(0.65+0.35*sin(7200*t))
-			"floor": raw[i] = mid+0.38*noise+drip*sin(8400*t)
-			"joint": raw[i] = exp(-48*t)*(sin(910*t)+0.6*noise)
-			"spring": raw[i] = exp(-21*t)*(sin(460*t)+low*2)
-			"wrench": raw[i] = (0.6*sin(3500*t)+mid)*pow(maxf(0,sin(240*t)),3)
+			"grass":
+				# Blades brushing the floor over a soft earth rumble. The swells come at random
+				# intervals: a steady beat sounds like a motor.
+				if rng.randf()<0.0004: swell_to = rng.randf_range(0.45,1.0)
+				swell += 0.0012*(swell_to-swell)
+				grain += 0.2*(noise-grain)
+				raw[i] = low*1.1+(grain-low)*0.75*swell
+			"water","rain":
+				# Each drop's tap rises over a few milliseconds and dies away.
+				if rng.randf()<0.0035: drop = minf(1.0,drop+rng.randf_range(0.25,0.9))
+				drop *= 0.991
+				tap += 0.035*(drop-tap)
+				raw[i] = (noise-mid)*0.42+low+0.3*mid*tap if kind=="water" else (mid-low)*tap*1.5+low*0.25
+			"paint":
+				grain += 0.3*(noise-grain)
+				raw[i] = (grain-low)*0.9
+			"floor":
+				# The titanium skid grinding on asphalt: noise through two broad metallic
+				# resonances, 1.9 and 3.3 kHz, roughened by the stones in the surface.
+				grain += 0.02*(noise-grain)
+				ring = Vector4(bend.x*ring.x-bend.y*ring.y+0.1*noise,ring.x,bend.z*ring.z-bend.w*ring.w+0.1*noise,ring.z)
+				raw[i] = (ring.x+0.8*ring.z+0.12*mid)*clampf(0.65+4.0*grain,0.2,1.2)
+			"rub":
+				# Bodywork dragged along a barrier: lower than the floor, and it judders.
+				grain += 0.008*(noise-grain)
+				ring = Vector4(bend.x*ring.x-bend.y*ring.y+0.055*noise,ring.x,bend.z*ring.z-bend.w*ring.w+0.055*noise,ring.z)
+				raw[i] = (0.5*ring.x+0.6*ring.z+0.5*low)*clampf(0.6+7.0*grain,0.15,1.3)
+			"joint": raw[i] = (1.0-exp(-140*t))*exp(-30*t)*(0.75*sin(540*t)+1.1*low)
+			"spring": raw[i] = (1.0-exp(-110*t))*exp(-21*t)*(0.8*sin(460*t)+low)
+			"puncture":
+				# A dull pop, then the air rushing out.
+				raw[i] = (1.0-exp(-160*t))*exp(-26*t)*(0.7*sin(590*t)+low)+0.6*(noise-mid)*(1.0-exp(-40*t))*exp(-4.6*t)
+			"snap":
+				# Carbon fibre cracking: a few splinters, each weaker than the last.
+				if t>=next_knock and next_knock<0.22:
+					drop = 1.0-next_knock*3.2
+					next_knock += rng.randf_range(0.025,0.07)
+				drop *= 0.995
+				tap += 0.03*(drop-tap)
+				ring = Vector4(bend.x*ring.x-bend.y*ring.y+0.1*noise*tap,ring.x,bend.z*ring.z-bend.w*ring.w+0.1*noise*tap,ring.z)
+				raw[i] = 0.9*ring.x+0.9*ring.z+0.5*mid*tap
+			"fail":
+				# Loose metal knocking round as the engine runs down, with steam escaping.
+				if t>=next_knock and t<1.25:
+					drop = 1.0-0.45*t
+					next_knock = t+0.035+0.06*t+rng.randf_range(0,0.02)
+				drop *= 0.988
+				tap += 0.04*(drop-tap)
+				ring = Vector4(bend.x*ring.x-bend.y*ring.y+0.042*noise*tap,ring.x,bend.z*ring.z-bend.w*ring.w+0.042*noise*tap,ring.z)
+				raw[i] = 0.6*ring.x+0.5*ring.z+0.8*low*tap+0.3*(noise-mid)*minf(t*3.0,1.0)*exp(-1.4*t)
+			"radio": raw[i] = (0.28*sin(TAU*1180*t)+0.16*(mid-low))*minf(t*200,1.0)
+			"cork": raw[i] = (1.0-exp(-500*t))*exp(-34*t)*(0.8*sin(TAU*(330*t-420*t*t))+0.6*low)
+			"fizz":
+				if rng.randf()<0.01: drop = rng.randf_range(0.2,0.8)
+				drop *= 0.985
+				tap += 0.1*(drop-tap)
+				raw[i] = (noise-mid)*(0.34+0.4*tap)
 			"diesel": raw[i] = low+0.42*sin(251*t)+0.22*sin(503*t)+mid*maxf(0,sin(126*t))
 			"motor": raw[i] = 0.38*sin(2200*t)+0.22*sin(4400*t)+0.26*sin(1100*t)+low
-	var clip := Sound.loop_from(raw,0 if kind in ["joint","spring"] else 800,0.8)
-	if kind in ["joint","spring"]:
-		clip.loop_mode = AudioStreamWAV.LOOP_DISABLED
-		clip.data = clip.data.slice(0,11024)
+		if fade==0: raw[i] *= minf(1.0,(length-t)*60.0)
+	var clip := Sound.loop_from(raw,fade,0.8)
+	if fade==0: clip.loop_mode = AudioStreamWAV.LOOP_DISABLED
 	return clip
 
 func start() -> void:
 	if voices.is_empty():
-		for key in ["grass","water","paint","rain","floor","joint","spring","wrench","diesel","motor","pa"]:
-			var spatial: bool = key in ["diesel","motor","pa"]
-			var voice = AudioStreamPlayer3D.new() if spatial else AudioStreamPlayer.new()
-			if spatial:
-				voice.unit_size = 105 if key=="motor" else 32
-				voice.max_distance = 480 if key=="motor" else 155
+		for key: String in VOICES:
+			var voice = AudioStreamPlayer3D.new() if PLACED.has(key) else AudioStreamPlayer.new()
+			if PLACED.has(key):
+				voice.unit_size = PLACED[key].x
+				voice.max_distance = PLACED[key].y
 			if key=="pa":
 				voice.stream = load(PA) if ResourceLoader.exists(PA) else AudioStreamWAV.load_from_file(PA)
-			else: voice.stream = sample(key)
+			else: voice.stream = stream(key.trim_prefix("rival_"))
 			add_child(voice)
 			voices[key] = voice
 	next_pa = 2.0
@@ -68,6 +158,12 @@ func stop() -> void:
 	if is_instance_valid(listener): listener.clear_tunnel_echo()
 	listener = null
 	distant = null
+	rival = null
+	known.clear()
+	scrape = 0
+	rival_scrape = 0
+	grind = 0
+	rival_grind = 0
 
 func level(key: String, volume: float, pitch := 1.0, trigger := false) -> void:
 	var voice = voices[key]
@@ -76,7 +172,11 @@ func level(key: String, volume: float, pitch := 1.0, trigger := false) -> void:
 		return
 	voice.pitch_scale = pitch
 	voice.volume_db = linear_to_db(volume)
-	if trigger or not voice.playing: voice.play()
+	if trigger: voice.play()
+	elif not voice.playing:
+		# Loops start at a random point, so repeated short contacts do not sound identical.
+		var clip := voice.stream as AudioStreamWAV
+		voice.play(randf()*clip.get_length() if clip!=null and clip.loop_mode!=AudioStreamWAV.LOOP_DISABLED else 0.0)
 
 func surroundings(race, car: Car, dt: float, gain: float) -> void:
 	var track = race.track
@@ -86,24 +186,83 @@ func surroundings(race, car: Car, dt: float, gain: float) -> void:
 	var out: float = car.lane*track.pit_side
 	var pit := float(race.pit_phase[race.watch_car]!=0 or (out>track.edge_at(car.s,track.pit_side) and out<=track.paved_pit_side(car.s)))
 	var roof := zone.z*(1.0-smoothstep(10,12,absf(car.lane)))
+	# Monaco's solid hillside reflects to the right. The left side
+	# vents between columns, with less late energy near the openings.
+	var gallery: float = track.tunnel_cover(car.s)*roof if track.circuit_id=="monaco" else 0.0
+	var opening := gallery*(1.0-smoothstep(-5,3,car.lane))
 	var target := Vector4(
 		minf(1,0.62*maxf(left,right)+0.44*zone.w+0.7*roof+0.55*pit),
-		minf(1,0.22*zone.x+0.78*zone.y+0.42*zone.w+0.8*roof+0.32*pit),
-		minf(1,0.12*zone.x+0.34*zone.y+0.28*zone.w+roof+0.39*pit),
-		0.68*(right-left))
+		minf(1,0.22*zone.x+0.78*zone.y+0.42*zone.w+0.8*roof+0.32*pit)*(1.0-0.22*opening),
+		minf(1,0.12*zone.x+0.34*zone.y+0.28*zone.w+roof+0.39*pit)*(1.0-0.075*opening),
+		0.68*(right-left)+0.28*gallery)
 	reflection = reflection.lerp(target,1.0-exp(-dt*22))
 	car.set_tunnel_echo(reflection.x,reflection.y,reflection.z,0.36+0.54*zone.x,reflection.w)
 	var rain: float = race.sky_wetness*(1.0-roof)
 	race.rain_voice.volume_db = linear_to_db(maxf(0.00001,race.RAIN_LEVEL*rain*gain))
 	level("rain",gain*rain*(0.06+0.17*zone.y+0.12*zone.x+0.22*pit),1.2-0.45*zone.x+0.3*pit)
-	var remaining: float = race.pit_timer[race.watch_car]
-	var gun := pit>0 and remaining>0 and fposmod(remaining,1.25)<0.62
-	level("wrench",0.32*gain if gun else 0.0,0.92+0.14*sin(remaining*23))
+
+# How hard a car's floor is scraping, moved on from the level it had.
+func scraped(race, car: Car, was: float, dt: float) -> float:
+	return swelled(was,1.0 if strike_age(race,car)<STRIKE_MS else 0.0,dt)
+
+func strike_age(race, car: Car) -> int:
+	return Time.get_ticks_msec()-int(race.effects.floor_spark_at.get(car,-400))
+
+func swelled(was: float, wanted: float, dt: float) -> float:
+	var now := lerpf(was,wanted,1.0-exp(-dt*(28.0 if wanted>was else 9.0)))
+	return now if now>0.01 else 0.0
+
+func on_grass(car: Car) -> float:
+	var share := 0.0
+	for i in range(4):
+		if car.wheel_grounded[i] and car.wheel_surface[i]==Car.GRASS: share += 0.25
+	return share
+
+# A tyre going flat, a wing breaking off or an engine failing since the last look at the car.
+func damage(car: Car, gain: float) -> void:
+	var now := Vector3i(car.punctured.count(true),int(car.front_wing>=Car.WING_LOST)+int(car.rear_wing>=Car.WING_LOST),int(car.retired=="engine"))
+	var before: Vector3i = known.get(car,now)
+	known[car] = now
+	if gain<=0: return
+	for part: Array in [["puncture",now.x>before.x,0.55],["snap",now.y>before.y,0.6],["fail",now.z>before.z,0.6]]:
+		if not part[1]: continue
+		voices[part[0]].global_position = car.global_position
+		level(part[0],gain*part[2],1.0,true)
+
+func find_rival(race, car: Car, gain: float) -> void:
+	rival = null
+	var nearest := 55.0
+	for other: Car in race.cars:
+		if other==car: continue
+		var distance := car.global_position.distance_to(other.global_position)
+		damage(other,gain if other.visible and distance<120 else 0.0)
+		if not other.visible or other.speed<4 or distance>=nearest: continue
+		if other.grit<0.05 and other.rub<=0 and on_grass(other)<=0 and strike_age(race,other)>=STRIKE_MS: continue
+		nearest = distance
+		rival = other
+
+# The rival's tyres on grass and stones, its floor on the road and its bodywork on a barrier.
+func rival_surfaces(race, car: Car, gain: float, dt: float) -> void:
+	if not is_instance_valid(rival) or not rival.visible:
+		for key in ["rival_grass","rival_gravel","rival_floor","rival_rub"]: voices[key].stop()
+		rival_scrape = 0
+		rival_grind = 0
+		return
+	for key in ["rival_grass","rival_gravel","rival_floor","rival_rub"]: voices[key].global_position = rival.global_position
+	var roll := smoothstep(1,35,rival.speed)
+	var shift := Car.doppler(rival.global_position-car.global_position,rival.linear_velocity-car.linear_velocity)
+	rival_scrape = scraped(race,rival,rival_scrape,dt)
+	rival_grind = swelled(rival_grind,rival.rub,dt)
+	level("rival_grass",gain*roll*sqrt(on_grass(rival))*0.33,(0.65+0.65*roll)*shift)
+	level("rival_gravel",gain*0.36*rival.grit*roll,(0.68+0.6*roll)*shift)
+	level("rival_floor",gain*0.30*rival_scrape,(0.8+0.3*roll)*shift)
+	level("rival_rub",gain*0.36*rival_grind,(0.75+0.35*roll)*shift)
 
 func sources(race, car: Car, gain: float, dt: float) -> void:
 	scan -= dt
 	if scan<=0:
 		scan = 0.15
+		find_rival(race,car,gain)
 		distant = null
 		var best := 480.0
 		var lap: float = race.track.length_m
@@ -136,7 +295,7 @@ func sources(race, car: Car, gain: float, dt: float) -> void:
 	if gain<=0: voices.diesel.stop()
 	if is_instance_valid(distant) and distant.visible and distant.speed>=8:
 		voices.motor.global_position = distant.global_position
-		level("motor",0.095*car.engine_gain,clampf(distant.rpm/7000,0.55,1.5))
+		level("motor",0.095*car.engine_gain,clampf(distant.rpm/7000,0.55,1.5)*Car.doppler(distant.global_position-car.global_position,distant.linear_velocity-car.linear_velocity))
 	else: voices.motor.stop()
 
 func update(race, car: Car, dt: float, gain: float) -> void:
@@ -152,15 +311,16 @@ func update(race, car: Car, dt: float, gain: float) -> void:
 		previous_bump = car.bump
 		scan = 0
 	surroundings(race,car,dt,gain)
+	damage(car,gain)
 	sources(race,car,gain,dt)
+	rival_surfaces(race,car,gain,dt)
 	var water := 0.0
-	var grass := 0.0
+	var grass := on_grass(car)
 	var paint := 0.0
 	var roll := smoothstep(1,35,car.speed)
 	for i in range(4):
 		if not car.wheel_grounded[i]: continue
 		water += car.wheel_water[i]*0.25
-		grass += 0.25 if car.wheel_surface[i]==Car.GRASS else 0.0
 		paint += 0.25*car.on_paint[i]
 		if absf(car.s-previous_s)>6 or car.wheel_surface[i]!=Car.ROAD: continue
 		var station := car.wheel_station(car.wheel_contact[i]-car.global_position)
@@ -170,15 +330,25 @@ func update(race, car: Car, dt: float, gain: float) -> void:
 		var k := posmod(row,lifts.size()-1)
 		var height := absf(lifts[k])
 		if height>0.002 and height>absf(lifts[posmod(k-1,lifts.size()-1)]) and height>=absf(lifts[k+1]):
-			level("joint",gain*roll*height*25,0.85 if i>=2 else 1.1,true)
+			level("joint",gain*roll*minf(0.2,height*16),0.85 if i>=2 else 1.0,true)
 	previous_s = car.s
-	if car.bump>0.22 and previous_bump<=0.22: level("spring",gain*0.48*car.bump,0.9,true)
+	if car.bump>0.22 and previous_bump<=0.22: level("spring",gain*0.20*car.bump,0.9,true)
 	previous_bump = car.bump
 	if gain<=0:
 		voices.spring.stop()
 		voices.joint.stop()
-	var strike := Time.get_ticks_msec()-int(race.effects.floor_spark_at.get(car,-400))
-	level("floor",gain*0.32*(1.0-smoothstep(35,260,strike)),0.7+0.5*roll)
+	scrape = scraped(race,car,scrape,dt)
+	level("floor",gain*0.30*scrape,0.8+0.3*roll)
+	grind = swelled(grind,car.rub,dt)
+	level("rub",gain*0.36*grind,0.75+0.35*roll)
+	# The flat tyre's carcass slaps the road once a turn.
+	var flap := 0.0
+	var turns := 0.0
+	for i in range(4):
+		if car.punctured[i] and car.wheel_grounded[i]:
+			flap = 0.2*smoothstep(2,15,car.speed)
+			turns = maxf(turns,absf(car.spin[i])/TAU)
+	level("flap",gain*flap,clampf(turns/10.0,0.1,4.0))
 	level("grass",gain*roll*sqrt(grass)*0.33,0.65+0.65*roll)
 	level("water",gain*roll*water*0.38,0.8+0.55*roll)
 	level("paint",gain*roll*sqrt(paint)*0.19,0.6+0.8*roll)

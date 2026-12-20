@@ -64,6 +64,10 @@ func run() -> void:
 	check(car.grit>0 and car.debris[0]>0,"stones remain after returning to asphalt")
 	car.update_tread(2.0)
 	check(car.tread_grip(0,0)>dirty and car.grit==0 and car.flat_strength>0,"rolling cleans the tread but leaves the flat spot")
+	car.wheel_surface[0] = Car.GRASS
+	car.update_tread(0.2)
+	check(car.debris[0]>0 and car.grit==0,"grass dirties the tread without the rattle of stones")
+	car.wheel_surface[0] = Car.ROAD
 	car.fit_new_tyres(car.compound)
 	check(car.flat_strength==0 and car.flat_spot[0]==0 and car.brake_heat==1,"tyre service clears vibration and retains disc heat")
 	car.wetness = 0.9
@@ -107,6 +111,30 @@ func run() -> void:
 	check(replay.hit.playing and replay.motor.pitch_scale==3 and replay.coast.volume_db>replay.motor.volume_db,"replay follows impact and throttle lift")
 	replay.stop()
 	check(not replay.motor.playing and not replay.hit.playing,"replay voices stop on exit")
+	replay.clear()
+	car.speed = 60
+	car.grit = 1
+	car.rub = 0.7
+	car.kerb_level = 0.2
+	car.kerb_pitch = 1.5
+	car.floor_struck_ms = Time.get_ticks_msec()
+	replay.record([car],1.0/Replay.RATE)
+	car.shifts += 1
+	for k in range(2): replay.record([car],1.0/Replay.RATE)
+	replay.play(null,[car])
+	var heard := func(key: String) -> bool: return replay.surfaces[key].playing
+	check(["wind","gravel","rub","kerb","floor"].all(heard) and not heard.call("grass"),"replay carries wind, stones, barrier, kerb and floor sounds")
+	check(not replay.shift.playing,"a replay does not open with a gear change")
+	replay.show_frame(1.0/Replay.RATE)
+	check(replay.shift.playing,"replay sounds the recorded gear change")
+	replay.stop()
+	check(not replay.surfaces.values().any(func(voice: AudioStreamPlayer) -> bool: return voice.playing),"replay surface sounds stop on exit")
+	car.grit = 0
+	car.rub = 0
+	car.kerb_level = 0
+	var ahead := Car.doppler(Vector3(0,0,60),Vector3(0,0,-40))
+	var behind := Car.doppler(Vector3(0,0,-60),Vector3(0,0,-40))
+	check(ahead>1.1 and behind<0.92 and is_equal_approx(Car.doppler(Vector3(0,0,60),Vector3.ZERO),1.0),"a passing car's note falls as it goes by")
 	check(Sound.gravel_sample().get_length()>0 and Sound.flat_sample().get_length()>0,"debris and flat spot audio generated")
 	var race = preload("res://src/race/race.tscn").instantiate()
 	race.profile.file = "user://immersion_test.cfg"

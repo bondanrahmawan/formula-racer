@@ -13,6 +13,7 @@ extends Node
 signal finished
 const Car := preload("res://src/car/car.gd")
 const Sound := preload("res://src/car/motor_sound.gd")
+const TrackAudio := preload("res://src/race/track_audio.gd")
 const RATE := 30.0
 const WINDOW := 30.0
 const CRASH_BEFORE := 8.0
@@ -74,6 +75,10 @@ var coast := AudioStreamPlayer.new()
 var tyres := AudioStreamPlayer.new()
 var hit := AudioStreamPlayer.new()
 var last_impact := 0.0
+var shift := AudioStreamPlayer.new()
+# Wind and the sounds of the ground, the kerbs, the floor and barriers, by name.
+var surfaces := {}
+var last_shifts := -1
 var current_camera := -1
 var label := Label.new()
 var help := Label.new()
@@ -86,7 +91,8 @@ func _ready() -> void:
 	camera.far = 4000.0
 	camera.cull_mask &= ~LIVE_LAYER
 	add_child(camera)
-	for voice in [motor,coast,tyres,hit]: add_child(voice)
+	for key in ["wind","grass","gravel","floor","rub","kerb"]: surfaces[key] = AudioStreamPlayer.new()
+	for voice in [motor,coast,tyres,hit,shift]+surfaces.values(): add_child(voice)
 	listener.position = Vector3(0,100000,0)
 	layer.layer = 20
 	layer.visible = false
@@ -158,7 +164,7 @@ func _take_slot() -> Dictionary:
 	var poses: Array[Transform3D] = []
 	var shown: Array[bool] = []
 	var looks: Array[PackedFloat32Array] = []
-	return {"poses":poses,"stations":PackedFloat32Array(),"shown":shown,"looks":looks,"audio":PackedVector4Array()}
+	return {"poses":poses,"stations":PackedFloat32Array(),"shown":shown,"looks":looks,"audio":PackedVector4Array(),"ground":PackedVector4Array(),"cues":PackedVector4Array()}
 
 # Called every physics tick of a running session with its cars.
 func record(running_cars: Array, dt: float) -> void:
@@ -195,6 +201,15 @@ func record(running_cars: Array, dt: float) -> void:
 	var audio: PackedVector4Array = slot.audio
 	slot.audio = PackedVector4Array()
 	if audio.size()!=n: audio.resize(n)
+	# Speed, share of the wheels on grass, loose stones and drag along a barrier; then the kerb's
+	# level and pitch, whether the floor is striking the road, and the count of gear changes.
+	var ground: PackedVector4Array = slot.ground
+	slot.ground = PackedVector4Array()
+	if ground.size()!=n: ground.resize(n)
+	var cues: PackedVector4Array = slot.cues
+	slot.cues = PackedVector4Array()
+	if cues.size()!=n: cues.resize(n)
+	var now_ms := Time.get_ticks_msec()
 	var shown: Array[bool] = slot.shown
 	if shown.size()!=n: shown.resize(n)
 	var looks: Array[PackedFloat32Array] = slot.looks
@@ -209,12 +224,19 @@ func record(running_cars: Array, dt: float) -> void:
 		stations[i] = car.s
 		shown[i] = car.visible
 		if car is Car:
-			audio[i] = Vector4(car.rpm,car.delivered_load,maxf(car.slipped,car.front_scrub),car.impact)
+			audio[i] = Vector4(car.rpm,car.delivered_load,maxf(car.squeal,car.front_scrub),car.impact)
+			var grass := 0.0
+			for w in range(4):
+				if car.wheel_grounded[w] and car.wheel_surface[w]==Car.GRASS: grass += 0.25
+			ground[i] = Vector4(car.speed,grass,car.grit,car.rub)
+			cues[i] = Vector4(car.kerb_level,car.kerb_pitch,1.0 if now_ms-car.floor_struck_ms<TrackAudio.STRIKE_MS else 0.0,car.shifts)
 		var look_buf: PackedFloat32Array = looks[i]
 		looks[i] = PackedFloat32Array()
 		car.write_look(look_buf)
 		looks[i] = look_buf
 	slot.audio = audio
+	slot.ground = ground
+	slot.cues = cues
 	slot.stations = stations
 	ring_head = (ring_head+1)%MAX_FRAMES
 	if ring_count<MAX_FRAMES: ring_count += 1
@@ -257,6 +279,7 @@ func play(on_track, with_cars: Array, which := "last", also_hidden: Array = [], 
 	clock = 0.0
 	playing = true
 	last_impact = 0.0
+	last_shifts = -1
 	if cars[focus] is Car:
 		var car: Car = cars[focus]
 		motor.stream = car.engine_voice.stream
@@ -266,13 +289,15 @@ func play(on_track, with_cars: Array, which := "last", also_hidden: Array = [], 
 		for voice in [motor,coast,tyres]:
 			voice.volume_db = -80
 			voice.play()
+		shift.stream = car.shift_voice.stream
+		for key: String in surfaces: surfaces[key].stream = car.curb_voice.stream if key=="kerb" else TrackAudio.stream(key)
 	layer.visible = true
 	show_frame(0.0)
 
 func stop() -> void:
 	if not playing: return
 	playing = false
-	for voice in [motor,coast,tyres,hit]: voice.stop()
+	for voice in [motor,coast,tyres,hit,shift]+surfaces.values(): voice.stop()
 	reel = []
 	_reel_crash_first_sequence = -1
 	_recycle_displaced_slots()
@@ -353,12 +378,18 @@ func show_frame(t: float) -> void:
 
 	if cars[focus] is Car:
 		var cue: Vector4 = a.audio[focus].lerp(b.audio[focus],share)
-		mix_audio(cars[focus],cue,pose.origin,puppets[focus].visible)
+		# Only the TV cameras stand still while the car goes past.
+		var moving: Vector3 = (b.poses[focus].origin-a.poses[focus].origin)*RATE if view==0 else Vector3.ZERO
+		mix_audio(cars[focus],cue,pose.origin,puppets[focus].visible,moving)
+		var bumps: Vector4 = a.cues[focus].lerp(b.cues[focus],share)
+		bumps.w = a.cues[focus].w
+		mix_surfaces(cars[focus],a.ground[focus].lerp(b.ground[focus],share),bumps,pose.origin,puppets[focus].visible,moving)
 
-func mix_audio(car: Car, cue: Vector4, at: Vector3, shown: bool) -> void:
+func mix_audio(car: Car, cue: Vector4, at: Vector3, shown: bool, moving := Vector3.ZERO) -> void:
 	var distance := camera.global_position.distance_to(at)
 	var gain := minf(1.0,12.0/maxf(1.0,distance)) if shown else 0.0
 	var rate := SLOW if Input.is_action_pressed("ui_down") else 1.0
+	rate *= Car.doppler(at-camera.global_position,moving*rate)
 	motor.pitch_scale = clampf(cue.x/Sound.ENGINE_NOTE_RPM,0.85,3.4)*rate
 	coast.pitch_scale = motor.pitch_scale
 	tyres.pitch_scale = rate
@@ -370,6 +401,38 @@ func mix_audio(car: Car, cue: Vector4, at: Vector3, shown: bool) -> void:
 		hit.volume_db = linear_to_db(maxf(0.00001,gain*car.effects_gain*cue.w))
 		hit.play()
 	last_impact = cue.w
+
+# The ground sounds of the recorded car, at the levels the live race gives them.
+func mix_surfaces(car: Car, ground: Vector4, cues: Vector4, at: Vector3, shown: bool, moving := Vector3.ZERO) -> void:
+	var distance := camera.global_position.distance_to(at)
+	var near := minf(1.0,12.0/maxf(1.0,distance)) if shown else 0.0
+	var gain: float = near*car.effects_gain
+	var rate := SLOW if Input.is_action_pressed("ui_down") else 1.0
+	rate *= Car.doppler(at-camera.global_position,moving*rate)
+	var roll := smoothstep(1,35,ground.x)
+	var rush := smoothstep(10,78,ground.x)
+	# On board the wind is the rush past the driver; from the trackside there is none.
+	surface("wind",gain*0.16*rush if view>0 else 0.0,(0.74+0.36*rush)*rate)
+	surface("grass",gain*0.33*roll*sqrt(ground.y),(0.65+0.65*roll)*rate)
+	surface("gravel",gain*0.36*roll*ground.z,(0.68+0.6*roll)*rate)
+	surface("rub",gain*0.36*ground.w,(0.75+0.35*roll)*rate)
+	surface("kerb",gain*cues.x,maxf(0.05,cues.y*rate))
+	surface("floor",gain*0.30*cues.z,(0.8+0.3*roll)*rate)
+	var count := roundi(cues.w)
+	if last_shifts>=0 and count!=last_shifts and near>0.0 and car.engine_gain>0.0:
+		shift.pitch_scale = rate
+		shift.volume_db = linear_to_db(maxf(0.00001,near*car.engine_gain*0.3))
+		shift.play()
+	last_shifts = count
+
+func surface(key: String, level: float, pitch: float) -> void:
+	var voice: AudioStreamPlayer = surfaces[key]
+	if level<0.0001:
+		if voice.playing: voice.stop()
+		return
+	voice.pitch_scale = pitch
+	voice.volume_db = linear_to_db(level)
+	if not voice.playing: voice.play()
 
 # Anchor shots on the platforms built with the scenery. Fill long gaps with
 # lower trackside shots. Keep the camera inside the walls through tunnels.

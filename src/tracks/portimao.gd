@@ -49,11 +49,11 @@ const PROFILE := [
 	Vector2(1200,114.9), Vector2(1240,114.8), Vector2(1280,113.4), Vector2(1320,110.9), Vector2(1360,107.9), Vector2(1400,105.5),
 	Vector2(1440,104.2), Vector2(1480,104.7), Vector2(1520,107.2), Vector2(1560,110.7), Vector2(1600,114.1), Vector2(1640,116.3),
 	Vector2(1680,116.9), Vector2(1720,116.6), Vector2(1760,116.5), Vector2(1800,116.6), Vector2(1840,116.1), Vector2(1880,114.9),
-	Vector2(1920,113.8), Vector2(1960,112.8), Vector2(2000,111.3), Vector2(2040,110.5), Vector2(2080,112), Vector2(2120,115.1),
-	Vector2(2160,118.3), Vector2(2200,119.7), Vector2(2240,118.9), Vector2(2280,117.4), Vector2(2320,116.3), Vector2(2360,115.2),
-	Vector2(2400,113.6), Vector2(2440,112.3), Vector2(2480,113), Vector2(2520,115.8), Vector2(2560,118.9), Vector2(2600,121.5),
-	Vector2(2640,123.8), Vector2(2680,125.2), Vector2(2720,125.1), Vector2(2760,122.9), Vector2(2800,119.1), Vector2(2840,115),
-	Vector2(2880,111.7), Vector2(2920,110), Vector2(2960,110.3), Vector2(3000,112.3), Vector2(3040,114.3), Vector2(3080,114.6),
+	Vector2(1920,114.2), Vector2(1960,114.9), Vector2(2000,116.4), Vector2(2040,118.3), Vector2(2080,119.7), Vector2(2120,119.4),
+	Vector2(2160,117.5), Vector2(2200,114.7), Vector2(2240,111.8), Vector2(2280,109.6), Vector2(2320,108.5), Vector2(2360,108.4),
+	Vector2(2400,109.2), Vector2(2440,110.8), Vector2(2480,113.2), Vector2(2520,116.0), Vector2(2560,118.7), Vector2(2600,121.2),
+	Vector2(2640,123.7), Vector2(2680,125.3), Vector2(2720,125.9), Vector2(2760,123.8), Vector2(2800,119.7), Vector2(2840,115.3),
+	Vector2(2880,111.6), Vector2(2920,109.9), Vector2(2960,110.3), Vector2(3000,112.3), Vector2(3040,114.3), Vector2(3080,114.6),
 	Vector2(3120,113.1), Vector2(3160,111.9), Vector2(3200,114), Vector2(3240,117.9), Vector2(3280,119.6), Vector2(3320,118.9),
 	Vector2(3360,117.8), Vector2(3400,116.8), Vector2(3440,115.1), Vector2(3480,113.3), Vector2(3520,112.3), Vector2(3560,111.9),
 	Vector2(3600,111.8), Vector2(3640,111.3), Vector2(3680,110.5), Vector2(3720,110.2), Vector2(3760,110), Vector2(3800,108.2),
@@ -101,6 +101,8 @@ func build_layout() -> void:
 		[bends[0].x,bends[0].y,3.0],
 		[bends[4].x,bends[4].y,3.5],
 		[bends[7].x,bends[7].y,3.0],
+		[bends[8].x,bends[8].y,2.35],
+		[bends[9].x,bends[10].y,1.4],
 		[bends[13].x,bends[13].y,2.5],
 		[bends[14].x,bends[14].y,4.0]
 	],45.0)
@@ -168,6 +170,11 @@ const INFIELD := [Rect2(-215,-490,615,890),Rect2(0,390,450,420)]
 const PINE_GROVES := [Rect2(165,-130,75,265),Rect2(185,-290,45,70),Rect2(200,225,55,100),Rect2(250,215,60,55),
 	Rect2(280,425,70,50),Rect2(405,415,50,45),Rect2(150,630,60,50),Rect2(350,-380,85,120)]
 const GROVE_CHANCE := 0.55
+
+func tree_excluded(s: float, side: float) -> bool:
+	for j in [7,10]:
+		if s>bends[j].x-36 and s<bends[j].y+134: return true
+	return super(s,side)
 
 func tree_allowed(location: Vector3) -> bool:
 	var at := flat(location)

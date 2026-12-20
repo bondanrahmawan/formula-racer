@@ -473,6 +473,7 @@ func update_car(car: Car,view := Vector3.INF, remote := false) -> void:
 			var contact := plank_contact(car)
 			if contact.is_finite():
 				floor_spark_at[car] = now_ms
+				car.floor_struck_ms = now_ms
 				floor_sparks(contact,car.linear_velocity)
 	var stirring := car.visible and not far_from_view and (gravel>0 or smoke_wheel>=0 or (car.wetness<0.3 and (grass>0 or (curb>0 and car.speed>15))))
 	if stirring or dust.has(car):

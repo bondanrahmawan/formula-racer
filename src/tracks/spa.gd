@@ -59,10 +59,12 @@ const PROFILE := [
 	Vector2(0,417.5), Vector2(40,418.3), Vector2(80,420.4), Vector2(120,423.9), Vector2(160,427.6), Vector2(200,430.5),
 	Vector2(240,430.9), Vector2(280,427.9), Vector2(320,425.2), Vector2(360,422.9), Vector2(400,420.8), Vector2(440,419.1),
 	Vector2(480,418.1), Vector2(520,416.4), Vector2(560,412.6), Vector2(600,408.4), Vector2(640,405.9), Vector2(680,402.5),
-	Vector2(720,399.6), Vector2(760,397.3), Vector2(800,395.0), Vector2(840,393.2), Vector2(880,392.4), Vector2(920,392.5),
-	Vector2(960,394.1), Vector2(1000,396.9), Vector2(1040,399.7), Vector2(1080,402.7), Vector2(1120,407.4), Vector2(1160,413.1),
-	Vector2(1200,418.2), Vector2(1240,422.5), Vector2(1280,425.2), Vector2(1320,428.0), Vector2(1360,431.3), Vector2(1400,434.6),
-	Vector2(1440,437.4), Vector2(1480,439.0), Vector2(1520,439.4), Vector2(1560,439.6), Vector2(1600,439.9), Vector2(1640,440.4),
+	Vector2(720,399.6), Vector2(760,397.3), Vector2(800,395.0), Vector2(840,393.2), Vector2(880,392.3), Vector2(900,392.2),
+	# Local reconstruction within the coarse DEM. Compression, steep run
+	# and easing crest based on the circuit's 17% grade and ~40 m rise.
+	Vector2(930,393.5), Vector2(960,396.6), Vector2(1000,402.4), Vector2(1040,409.0), Vector2(1080,415.8),
+	Vector2(1120,422.4), Vector2(1160,428.0), Vector2(1200,431.5), Vector2(1240,432.9), Vector2(1280,433.4),
+	Vector2(1320,434.1), Vector2(1360,435.3), Vector2(1400,436.9), Vector2(1440,438.3), Vector2(1480,439.0), Vector2(1520,439.4), Vector2(1560,439.6), Vector2(1600,439.9), Vector2(1640,440.4),
 	Vector2(1680,441.0), Vector2(1720,441.7), Vector2(1760,443.5), Vector2(1800,445.8), Vector2(1840,448.2), Vector2(1880,451.3),
 	Vector2(1920,454.2), Vector2(1960,455.8), Vector2(2000,456.6), Vector2(2040,456.6), Vector2(2080,456.7), Vector2(2120,458.0),
 	Vector2(2160,459.8), Vector2(2200,461.4), Vector2(2240,462.5), Vector2(2280,462.2), Vector2(2320,460.3), Vector2(2360,459.3),
@@ -237,8 +239,15 @@ func clear_of_other_road(location: Vector3, s: float, margin: float) -> bool:
 
 # Outside run-off at La Source, Eau Rouge/Raidillon, Les Combes, Bruxelles, Pouhon, Fagnes,
 # Stavelot, Blanchimont and the Bus Stop.
+func minimum_reach(s: float, side: float) -> float:
+	# Allow space for the bank beyond wider runoff without moving
+	# the tree line on the straights. The stream cuts below Raidillon.
+	if boundaries!=null and boundaries.at(s,side).apron:
+		return maxf(embankment_width,wall_at(s,side)+13.5)
+	return embankment_width
+
 func has_outside_runoff(s: float) -> bool:
-	for i in [0,1,2,3,5,7,8,9,11,12]:
+	for i in [0,1,2,3,5,6,7,8,9,10,11,12]:
 		if s>=bends[i].x-15 and s<=bends[i].y+10: return true
 	return false
 
@@ -275,6 +284,19 @@ func build_scenery() -> void:
 	build_stream()
 	build_landmarks()
 	build_spruce_plantation()
+	# Follow the mapped tree line down to Pouhon and along the return
+	# from Paul Frère. Preserve gaps at clearings and spectator banks.
+	for j in [6,10,11]:
+		for side: float in [-1,1]:
+			for depth in range(3):
+				var lane := side*(28.0+depth*11.0)
+				var s := bends[j].x-58.0+depth*4.0
+				var end := bends[j+1].x-100.0
+				while s<end:
+					var at := verge_floor(s,lane)
+					if forest_at(flat(at))==FOREST and tree_allowed(at):
+						planted_rows.append(["conifer",s,lane,1,10.0,14.0+depth*3.0+2.0*sin(s*0.3)])
+					s += 10.5
 	build_campsite()
 	build_dressing()
 	# Ardennes spruce with some broadleaf, where OpenStreetMap maps the woods (spa_forest.gd,

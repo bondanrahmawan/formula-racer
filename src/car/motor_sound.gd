@@ -122,20 +122,31 @@ static func road_sample() -> AudioStreamWAV:
 		raw[i] = chassis*2.8+(tread-chassis)*0.8
 	return loop_from(raw,fade,0.9)
 
-# Short, irregular stone strikes with a ringing metal tail.
+# Tyres ploughing loose stones: a steady crunch under many dull knocks. The knocks are filtered
+# noise, since a pure tone in each one rings like struck metal.
 static func gravel_sample() -> AudioStreamWAV:
+	var fade := 800
 	var samples := PackedFloat32Array()
-	samples.resize(RATE+400)
+	samples.resize(RATE*3+fade)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 714
-	for n in range(78):
-		var start := rng.randi_range(0,RATE-1)
-		var freq := rng.randf_range(480,3300)
-		var level := rng.randf_range(0.12,0.8)
-		for j in range(400):
-			var t := float(j)/RATE
-			samples[start+j] += level*exp(-t*260)*(sin(TAU*freq*t)+rng.randf_range(-0.55,0.55))
-	return loop_from(samples,400,0.72)
+	var low := 0.0
+	var mid := 0.0
+	for i in range(samples.size()):
+		var white := rng.randf_range(-1,1)
+		low = lerpf(low,white,0.05)
+		mid = lerpf(mid,white,0.24)
+		samples[i] = low*0.9+(mid-low)*0.36
+	for n in range(540):
+		var start := rng.randi_range(0,samples.size()-221)
+		var tone := rng.randf_range(0.12,0.5)
+		# Mostly small stones, with a few heavy ones.
+		var level := 0.15+1.1*pow(rng.randf(),3.0)
+		var knock := 0.0
+		for j in range(220):
+			knock = lerpf(knock,rng.randf_range(-1,1),tone)
+			samples[start+j] += level*knock*minf(j/14.0,1.0)*exp(-j*0.021)
+	return loop_from(samples,fade,0.8)
 
 # One low thump per revolution, at ten revolutions per second before pitch scaling.
 static func flat_sample() -> AudioStreamWAV:

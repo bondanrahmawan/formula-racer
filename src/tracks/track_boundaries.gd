@@ -19,7 +19,7 @@ const VENUES := {
 	"monza": [Kerb.BEVEL,{1:Kerb.STEPPED,3:Kerb.SAUSAGE,7:Kerb.RIBBED},[1,3,7],[4,5],16.4,19.3,4],
 	"spa": [Kerb.RIBBED,{1:Kerb.RAISED,2:Kerb.FLAT,3:Kerb.BEVEL,13:Kerb.STEPPED},[4,13],[8,10],16.8,20.0,6],
 	"suzuka": [Kerb.RIBBED,{4:Kerb.STEPPED,6:Kerb.BEVEL,9:Kerb.SAUSAGE},[9],[2,7],16.3,18.4,6],
-	"imola": [Kerb.RAISED,{1:Kerb.STEPPED,2:Kerb.RIBBED,6:Kerb.SAUSAGE},[1,6],[3,4],16.1,18.2,3],
+	"imola": [Kerb.RAISED,{1:Kerb.STEPPED,2:Kerb.STEPPED,4:Kerb.STEPPED,5:Kerb.STEPPED,6:Kerb.STEPPED},[1,6],[],16.1,18.2,3],
 	"interlagos": [Kerb.BEVEL,{1:Kerb.STEPPED,6:Kerb.RAISED,9:Kerb.RIBBED},[1,3],[4,9],16.2,18.5,3],
 	"silverstone": [Kerb.FLAT,{4:Kerb.RAISED,10:Kerb.RIBBED,11:Kerb.STEPPED,14:Kerb.RAISED},[3,14],[9,12],17.1,20.0,6],
 	"monaco": [Kerb.FLAT,{1:Kerb.BEVEL,6:Kerb.RAISED,10:Kerb.STEPPED,13:Kerb.SAUSAGE},[1,10],[],9.4,11.4,10],
@@ -148,6 +148,9 @@ func _init(course) -> void:
 		var side := -signf(turn)
 		if side==0: continue
 		var end := minf(span+14.0,104.0)
+		if course.circuit_id=="imola" and number==6:
+			# Keep the paved bypass on entry only, clear of the gravel exit.
+			end = span*0.5
 		for k in range(-14,ceili(end/step)):
 			var s := fposmod(roundi(bend.x/step)*step+k*step,length_m)
 			if side==course.pit_side and course.pit_progress(s+step*0.5)<=course.pit_length(): continue
@@ -158,6 +161,7 @@ func _init(course) -> void:
 			cell.corner = number
 			cell.route = smoothstep(-28.0,8.0,d)*(1.0-smoothstep(end*0.45,end,d))
 			cell.wall = maxf(cell.wall,lerpf(spec[4],spec[5],0.4+0.6*cell.route))
+	if course.circuit_id=="monza": _monza_chicanes(course)
 	for side: float in [-1.0,1.0]:
 		var row := left if side<0 else right
 		for i in range(n):
@@ -166,6 +170,30 @@ func _init(course) -> void:
 			var edge: float = course.edge_at(s,side)
 			cell.width = minf(WIDTH[cell.kind],course.bank_reach-edge)
 			cell.wall = maxf(cell.wall,spec[4]+(edge-course.half_width)*0.42)
+			if course.circuit_id=="monaco" and not cell.escape:
+				# Keep space for the kerb, drain and rail. Ease back to the
+				# standard clearance at pit merges and the shared hairpin rail.
+				var gap := 2.65
+				for j in [1,2,4,6,7,8,10,11,12,13]:
+					var bend: Vector2 = course.bends[j]
+					var weight := smoothstep(bend.x-44,bend.x,s)*(1.0-smoothstep(bend.y,bend.y+44,s))
+					var margin := 1.72 if j==8 else (1.9 if j in [4,6,7,13] else 2.16)
+					gap = minf(gap,lerpf(2.65,margin,weight))
+				cell.wall = maxf(edge+cell.width+0.38,lerpf(cell.wall,edge+gap,clampf((2.65-gap)*3,0,1)))
+			elif course.circuit_id=="barcelona":
+				# FIA specifies which barriers moved. The added clearance
+				# and the length of each transition are estimates.
+				var bend: Vector2 = course.bends[4 if side<0 else 5]
+				var begin := bend.x-75 if side<0 else bend.x-35
+				var end := bend.x+28 if side<0 else bend.y+42
+				cell.wall += 2.5*smoothstep(begin,begin+32,s)*(1.0-smoothstep(end-30,end,s))
+			elif course.circuit_id=="spielberg" and cell.apron and cell.corner in [3,4,6,7]:
+				cell.wall += (3.4 if cell.corner in [3,4] else 2.0)*smoothstep(17,19.8,cell.wall)
+			elif course.circuit_id=="spa" and cell.apron:
+				var extra := 0.0
+				if cell.corner in [2,3]: extra = 5.5
+				elif cell.corner in [6,7,8,10,11,12]: extra = 3.0
+				cell.wall += extra*smoothstep(17,20,cell.wall)
 		# Limit the angle of the wall as it opens into an escape road.
 		for direction: int in [-1,1]:
 			for k in range(n+30):
@@ -191,11 +219,44 @@ func _init(course) -> void:
 				cell.next_ends = Vector4(minf(end,cell.ends.x+shift),minf(end,cell.ends.y+shift),end,next.wall)
 	_find_access(course,course.bends[spec[6]-1].x)
 
+# FIA Monza 2026 competition notes, section 12. Bends 0, 2 and 6
+# contain Turns 1, 4 and 8. Local transitions are estimates.
+func _monza_chicanes(course) -> void:
+	for j in [0,2,6]:
+		var entry: float = course.bends[j].x
+		var side := -1.0 if j==0 else 1.0
+		for i in range(roundi((entry-100)/step),roundi(entry/step)):
+			var cell := at(i*step,side)
+			cell.kind = Kerb.RECESSED
+			cell.corner = j+1
+	var roggia: Vector2 = course.bends[2]
+	for i in range(roundi(roggia.x/step),roundi((roggia.y+28)/step)):
+		var s := i*step
+		var fraction := inverse_lerp(roggia.x,roggia.y,s)
+		# End the bypass before the second apex. Keep the gravel strip
+		# clear of the rejoin and of the inside kerb at Turn 5.
+		if fraction>0.23 and fraction<0.57:
+			var strip := at(s,1)
+			strip.escape = false
+			strip.apron = true
+			strip.kind = Kerb.FLAT
+			strip.corner = 3
+		if fraction>0.55:
+			var outside := at(s,-1)
+			outside.apron = true
+			outside.corner = 3
+
 func _layers(course, s: float, side: float, cell: Section, spec: Array) -> void:
 	var inner: float = course.edge_at(s,side)+cell.width
 	var outer := cell.wall
 	cell.ends = Vector4.ONE*inner
 	if side==course.pit_side and course.pit_progress(s+step*0.5)<=course.pit_length(): return
+	if course.circuit_id=="silverstone":
+		var slab: float = course.slab_width(s,side)
+		if slab>0:
+			cell.layers = Vector4i(Ground.GRASS,Ground.CONCRETE,Ground.GRASS,Ground.DRAIN)
+			cell.ends = Vector4(10.8,10.8+slab,outer-0.23,outer)
+			return
 	if not cell.apron and (not street or course.circuit_id=="melbourne"): return
 	var first := Ground.CONCRETE if street else Ground.GRASS
 	var middle := Ground.ASPHALT
@@ -218,6 +279,35 @@ func _layers(course, s: float, side: float, cell: Section, spec: Array) -> void:
 	if cell.corner in spec[3] and cell.kind==Kerb.EXIT and not cell.escape:
 		first = Ground.TURF
 		border = 0.8
+	if course.circuit_id=="barcelona" and cell.corner==13 and side<0 and cell.apron:
+		first = Ground.PAINT
+		border = 1.85
+		middle = Ground.SHALLOW
+		last = Ground.DEEP
+		split = inner+3.6
+	if course.circuit_id=="imola" and not cell.escape and cell.apron:
+		if cell.corner in [2,4,5,6] and not course.runoff_paved_at(s):
+			# Short grass verge into exposed gravel. Piratella's exit
+			# retains a narrow painted margin before the gravel.
+			first = Ground.PAINT if cell.corner==4 and side>0 else Ground.GRASS
+			border = maxf(0.0,1.5-cell.width) if first==Ground.PAINT else 0.38
+			middle = Ground.SHALLOW
+			last = Ground.DEEP
+			split = inner+border+1.65
+	if course.circuit_id=="monza" and cell.corner==3:
+		var roggia: Vector2 = course.bends[2]
+		var fraction := inverse_lerp(roggia.x,roggia.y,s)
+		if side>0 and fraction>0.23 and fraction<0.57:
+			first = Ground.PAINT
+			border = 1.0-cell.width
+			middle = Ground.SHALLOW
+			split = inner+border+2.5
+			last = Ground.ASPHALT
+		elif side<0 and fraction>0.55:
+			first = Ground.ASPHALT
+			middle = Ground.ASPHALT if fraction<0.94 else Ground.SHALLOW
+			last = Ground.DEEP
+			split = inner+(4.2 if fraction<0.94 else 2.1)
 	if course.circuit_id=="spielberg" and cell.corner in [9,10] and side<0 and not course.runoff_paved_at(s):
 		# FIA 2024 event layout, 2.5 m of gravel then a painted apron.
 		first = Ground.SHALLOW

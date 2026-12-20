@@ -53,8 +53,8 @@ const PROFILE := [
 	Vector2(721,227.3), Vector2(761,226.7), Vector2(801,226.3), Vector2(841,226.4), Vector2(881,226.7), Vector2(921,226.3),
 	Vector2(961,225.6), Vector2(1001,225.4), Vector2(1041,225.0), Vector2(1081,223.2), Vector2(1121,219.6), Vector2(1161,216.8),
 	Vector2(1201,215.2), Vector2(1241,214.2), Vector2(1281,213.5), Vector2(1322,211.3), Vector2(1362,208.3), Vector2(1402,206.9),
-	Vector2(1442,206.4), Vector2(1482,205.7), Vector2(1522,205.5), Vector2(1562,205.9), Vector2(1602,206.9), Vector2(1642,208.7),
-	Vector2(1682,211.2), Vector2(1722,213.4), Vector2(1762,214.3), Vector2(1802,214.3), Vector2(1842,214.3), Vector2(1882,214.4),
+	Vector2(1442,206.4), Vector2(1482,205.7), Vector2(1522,205.5), Vector2(1562,205.9), Vector2(1602,207.2), Vector2(1642,209.6),
+	Vector2(1682,212.7), Vector2(1722,215.4), Vector2(1762,216.8), Vector2(1802,216.6), Vector2(1842,215.6), Vector2(1882,214.9),
 	Vector2(1922,214.6), Vector2(1962,214.6), Vector2(2002,215.5), Vector2(2042,218.0), Vector2(2082,220.6), Vector2(2122,222.8),
 	Vector2(2162,224.8), Vector2(2203,226.5), Vector2(2243,228.2), Vector2(2283,230.0), Vector2(2323,231.5), Vector2(2363,230.5),
 	Vector2(2403,228.0), Vector2(2443,227.4), Vector2(2483,227.1), Vector2(2523,227.1), Vector2(2563,227.9), Vector2(2603,229.9),
@@ -104,6 +104,10 @@ func build_layout() -> void:
 		[bends[0].x,bends[0].y,2.5],
 		[bends[1].x,bends[1].y,-2.5],
 		[bends[3].x,bends[3].y,3.0],
+		# A shallow crossfall reversal through the linked middle sector.
+		[bends[7].x+8,bends[7].y-9,1.65],
+		[bends[8].x+8,bends[8].y-9,1.95],
+		[bends[9].x+5,bends[9].y-8,1.2],
 		[bends[10].x,bends[10].y,3.5],
 		[bends[12].x,bends[12].y,3.0],
 		[bends[13].x,bends[13].y,3.0]
@@ -224,6 +228,17 @@ func build_scenery() -> void:
 	build_fields()
 	build_village()
 	build_dressing()
+	# Follow the mapped thickets beside the blind climb and the short
+	# direction changes, breaking the canopy at fields and stands.
+	for j in [3,5,7,9,10]:
+		for side: float in [-1,1]:
+			var s := bends[j].x-94.0
+			while s<bends[j].y+12.0:
+				var lane := side*(29.0+4.6*cos(s*0.057))
+				var p := verge_floor(s,lane)
+				if tree_allowed(p) and forest_at(flat(p)) in ["f","t","s"]:
+					planted_rows.append(["broadleaf",s,lane,1,11,12.5+2.7*sin(s*0.22)])
+				s += 11.0
 	# Oak and acacia woods, where mapped_tree_chance() has them.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1986

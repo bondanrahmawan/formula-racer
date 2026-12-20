@@ -23,8 +23,22 @@ func check(ok: bool, description: String) -> void:
 
 func begin() -> void:
 	race = preload("res://src/race/race.tscn").instantiate()
-	root.add_child(race)
 	race.profile.persist = false
+	var banks_only := OS.get_cmdline_user_args().has("zandvoort_only")
+	if banks_only:
+		race.profile.circuit = "zandvoort"
+		race.profile.options.grid_size = 22
+	root.add_child(race)
+	if banks_only:
+		race.set_spectate(true)
+		race.start_session("race")
+		check(race.cars.size()==22,"22-car banking grid")
+		await zandvoort_banks()
+		race.queue_free()
+		await process_frame
+		print("FAILURES ",failures)
+		quit(1 if failures else 0)
+		return
 	race.profile.options = Profile.DEFAULTS.duplicate()
 	race.profile.keys = Profile.KEYS.duplicate()
 	race.profile.pads = Profile.PADS.duplicate()
@@ -215,7 +229,7 @@ func banking() -> void:
 # Zandvoort's two banked bends: their angle, their high side on the outside, and wheel rays
 # landing on the drawn road across and around them.
 func zandvoort_banks() -> void:
-	race.select_circuit("zandvoort",false)
+	if race.profile.circuit!="zandvoort": race.select_circuit("zandvoort",false)
 	# The new circuit's collision reaches the physics world on the next physics frames.
 	await physics_frame
 	await physics_frame
@@ -224,13 +238,16 @@ func zandvoort_banks() -> void:
 	var worst := 0.0
 	var worst_at := ""
 	var edge_misses := 0
-	for spec in [[2,19.0,"Hugenholtz"],[11,18.0,"Arie Luyendyk"]]:
+	for spec in [[2,13.0,"Hugenholtz"],[11,15.0,"Arie Luyendyk"]]:
 		var bend: Vector2 = track.bends[spec[0]]
 		var middle := (bend.x+bend.y)*0.5
 		var slope := track.bank_at(middle)
 		var high := track.road(middle,track.bank_reach*signf(slope)).y-track.road(middle,-track.bank_reach*signf(slope)).y
 		print("zandvoort ",spec[2],": bank ",snappedf(rad_to_deg(absf(slope)),0.1)," deg, outside edge ",snappedf(high,0.01)," m above the inside")
-		check(absf(rad_to_deg(absf(slope))-float(spec[1]))<0.5,"zandvoort %s is banked at %d degrees" % [spec[2],spec[1]])
+		var centre := track.road(middle).y
+		var inner := rad_to_deg(atan((centre-track.road(middle,-signf(slope)*6).y)/6))
+		var outer := rad_to_deg(atan((track.road(middle,signf(slope)*6).y-centre)/6))
+		check(absf(inner-float(spec[1]))<0.5 and absf(outer-18)<0.5,"zandvoort %s progressive banking" % spec[2])
 		# The outside of the bend is on the side the road turns away from, judged over its first
 		# 20 m: Hugenholtz turns nearly half a circle, so its entry and exit do not tell.
 		var a := track.direction(bend.x+5)

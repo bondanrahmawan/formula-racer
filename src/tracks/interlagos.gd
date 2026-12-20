@@ -55,8 +55,8 @@ const POINTS := [
 # through Ferradura and dip into Pinheirinho/Mergulho, and the steep climb up Subida dos Boxes.
 # https://www.opentopodata.org/datasets/srtm/
 const PROFILE := [
-	Vector2(0,787.4), Vector2(40,786.8), Vector2(80,786.1), Vector2(120,786.5), Vector2(160,787.4), Vector2(200,787.7),
-	Vector2(240,787.4), Vector2(280,786.5), Vector2(320,784.9), Vector2(360,782.7), Vector2(400,780.4), Vector2(440,778.0),
+	Vector2(0,787.4), Vector2(40,786.8), Vector2(80,786.1), Vector2(120,786.5), Vector2(160,787.4), Vector2(200,787.5),
+	Vector2(240,786.9), Vector2(280,785.4), Vector2(320,783.0), Vector2(360,780.6), Vector2(400,779.0), Vector2(440,778.0),
 	Vector2(480,776.1), Vector2(520,774.8), Vector2(560,774.1), Vector2(600,773.3), Vector2(640,771.7), Vector2(680,770.1),
 	Vector2(720,769.2), Vector2(760,768.3), Vector2(800,766.6), Vector2(840,764.4), Vector2(880,762.3), Vector2(920,761.4),
 	Vector2(960,761.7), Vector2(1000,761.7), Vector2(1040,760.0), Vector2(1080,757.5), Vector2(1120,756.0), Vector2(1160,755.6),
@@ -110,6 +110,10 @@ func build_layout() -> void:
 	# Subtle real-life corner camber: positive camber at Curva do Sol, Ferradura, Laranjinha,
 	# and Junção so the car loads naturally through Interlagos's bowl corners.
 	apply_banking([
+		# The first left falls away under braking before the right-hand
+		# change of direction. Split the combined Senna S at the inflection.
+		[bends[0].x-20,bends[0].x+52,-1.65],
+		[bends[0].x+112,bends[0].y-16,1.8],
 		[bends[1].x,bends[1].y,3.5],
 		[bends[3].x,bends[3].y,3.0],
 		[bends[4].x,bends[4].y,3.0],
@@ -213,6 +217,13 @@ func add_building(surfaces: Dictionary, outline: PackedVector2Array, height: flo
 		for point in outline: lot = lot.expand(point)
 		if lot.size.x>14 and lot.size.y>14 and lot.get_area()<1150 and number%4==0:
 			height += 3.0*(6+number%11)
+			# Break up the tower roofline on existing residential lots.
+			var centre := lot.get_center()
+			var roof := PackedVector2Array()
+			for vertex in outline: roof.append(centre.lerp(vertex,0.58))
+			var top := -INF
+			for vertex in outline: top = maxf(top,forest_floor(Vector3(vertex.x,0,vertex.y)).y)
+			add_walls(surfaces,roof,top+height-0.3,top+height-0.3,top+height+3.2,Color("#999994"),number)
 		else:
 			height += 2.8*(number%3)
 	super.add_building(surfaces,outline,height,underside,colour,number)
@@ -531,4 +542,4 @@ func relief_data() -> Script:
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:
 	# São Paulo all round, its towers highest toward the city centre to the north.
-	return [[320,70,"city",3.4,0.72],[70,320,"city",2.0,0.68]]
+	return [[320,30,"city",4.2,0.78],[30,80,"city",3.1,0.66],[80,208,"city",1.4,0.51],[208,320,"city",2.5,0.64]]

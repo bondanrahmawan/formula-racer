@@ -82,6 +82,13 @@ func build_layout() -> void:
 		centres[i] = old_centres[(i+steps)%n]
 		headings[i] = old_headings[(i+steps)%n]
 	for i in range(bends.size()): bends[i] -= Vector2.ONE*steps*STEP
+	# Keep the long run to T1 nearly flat. Give the Esses a shallow
+	# alternating crossfall, easing to level inside the stadium.
+	apply_banking([
+		[bends[6].x,bends[6].y,1.4],[bends[7].x,bends[7].y,1.6],
+		[bends[8].x,bends[8].y,1.4],[bends[9].x,bends[9].y,1.5],
+		[bends[16].x,bends[16].y,2.1]
+	],24.0)
 	# FIA circuit map locates S1 before Turn 4 and S2 before Turn 12.
 	sector_splits = Vector2(bends[3].x-136.0-LINE,bends[11].x-242.0-LINE)/length_m
 	# The sprint ends after the first three corners.
@@ -156,13 +163,28 @@ func build_stands() -> void:
 	foro.roof_reach = 0.8
 	# Their backs face the Peraltada, so they show their floors, concourse glazing and roof edge.
 	foro.back_detail = true
-	# Their high back walls face Turns 16 and 17.
-	foro.back_detail = true
 	foro.bank([[120,180,120,214],[98,180,88,214],[90,180,65,207],[86,178,52,186],[78,126,44,130],
 		[71,73,36,78]],true,0.61,true)
 	foro.bank([[207,71,243,75],[201,124,236,127],[195,176,230,183],
 		[192,179,217,205],[184,179,194,212],[164,179,164,213]],true,0.61,true)
 	foro.finish("EstadioGNP")
+	# Balcony fascia and railings on the two opposing GNP banks. Break
+	# at the gaps in the south stand where the road leaves the stadium.
+	var paint := material(Color.WHITE)
+	for pair: Array in [[Vector2(71,73),Vector2(78,126)],[Vector2(78,126),Vector2(86,178)],
+			[Vector2(207,71),Vector2(201,124)],[Vector2(201,124),Vector2(195,176)]]:
+		var a := forest_floor(plan_point(pair[0]))
+		var b := forest_floor(plan_point(pair[1]))
+		var along := (b-a).normalized()
+		var frame := Basis.looking_at(along,Vector3.UP)
+		var centre := (a+b)*0.5+Vector3.UP*1.3
+		var length := a.distance_to(b)
+		scenery.add_box(Vector3(0.3,1.2,length),Transform3D(frame,centre),paint,0,false,Color("#204b48"))
+		for k in range(8):
+			var p := centre+along*length*((k+0.5)/8.0-0.5)
+			scenery.add_box(Vector3(0.38,0.28,length/8.0),Transform3D(frame,p+Vector3.UP*0.47),paint,0,false,[STAND_GREEN,Color.WHITE,Color("#c44841")][k%3])
+			scenery.add_box(Vector3(0.07,0.92,0.07),Transform3D(frame,p+Vector3.UP*1.03),paint,0,false,Color("#a9afaa"))
+		scenery.add_box(Vector3(0.07,0.07,length),Transform3D(frame,centre+Vector3.UP*1.47),paint,0,false,Color("#bdc0bb"))
 	# Gradas 1 and 2, with the hospitality stands at either end.
 	var main := Terraces.new(self,atlas.mat,STAND_GREEN)
 	main.bank([[-28,98,-40,98],[-27,44,-39,44]],true)
@@ -207,7 +229,7 @@ func build_stands() -> void:
 	lounge.bank([[815,-1062,828,-1075],[863,-1012,876,-1025],[911,-961,925,-975]],true)
 	lounge.finish("Turn6Lounge")
 	for group in [foro,main,east,lounge]: seating.append_array(group.bays)
-	for p: Vector2 in [Vector2(77,128),Vector2(204,128),Vector2(-33,-218),Vector2(-18,160),Vector2(-36,-694),
+	for p: Vector2 in [Vector2(77,128),Vector2(204,128),Vector2(99,187),Vector2(183,186),Vector2(-33,-218),Vector2(-18,160),Vector2(-36,-694),
 			Vector2(-30,-1140),Vector2(43,-1260),Vector2(150,-1245),Vector2(150,-1155),Vector2(514,-1120),
 			Vector2(650,-965),Vector2(775,-1045),Vector2(921,-935),Vector2(770,-873)]:
 		crowd_spots.append(forest_floor(plan_point(p))+Vector3.UP*5)

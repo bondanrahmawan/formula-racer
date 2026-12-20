@@ -110,6 +110,11 @@ func _init() -> void:
 
 # Outside run-off at Tamburello, Villeneuve, Tosa, Piratella, Acque Minerali, Variante Alta,
 # and Rivazza 1 & 2.
+func tyres_at(s: float) -> bool:
+	for bend in bends:
+		if s>bend.x-52 and s<bend.y+48: return true
+	return false
+
 func has_outside_runoff(s: float) -> bool:
 	for i in [0,1,2,3,4,5,6,7]:
 		if s>=bends[i].x-14 and s<=bends[i].y+10: return true
@@ -169,12 +174,20 @@ func build_landmarks() -> void:
 	var deck_y := mid.y+6.8
 	var half_span := BARRIER+2.5
 	if clear_of_road(mid-right*half_span,12.0) and clear_of_road(mid+right*half_span,12.0):
+		pavement_profile.spans.append(Vector2(riv_s,1.3))
+		# Exposed concrete cap beams, bearing pads and segmented fascia.
 		for bside: float in [-1.0,1.0]:
-			var foot := forest_floor(mid+right*bside*half_span)
+			var foot := verge_floor(riv_s,bside*half_span)
+			var cap := Vector3(foot.x,deck_y-1.49,foot.z)
+			scenery.add_box(Vector3(2.4,0.46,3.1),Transform3D(bbasis,cap),paint,shade,false,Color("#918d80"))
+			scenery.add_box(Vector3(2.1,0.17,2.5),Transform3D(bbasis,cap+Vector3.UP*0.31),paint,shade,false,Color("#494845"))
 			landmark_spots.append(foot)
-			var ph := maxf(2.0,deck_y+1.4-foot.y)
+			var ph := maxf(2.0,deck_y-1.65-foot.y)
 			scenery.add_box(Vector3(1.6,ph,2.4),Transform3D(bbasis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#c7c4bc"))
 		var span_len := half_span*2.0+1.6
+		for k in range(-4,5):
+			var joint := mid+Vector3.UP*6.8+right*(k*4.2)
+			scenery.add_box(Vector3(0.08,2.25,2.63),Transform3D(bbasis,joint),paint,flat_s,false,Color("#555850"))
 		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(bbasis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,Color("#2f4f45"))
 		for face: float in [-1.34,1.34]:
 			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(bbasis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat_s,false,Color("#c9332b"))
@@ -191,6 +204,18 @@ func build_scenery() -> void:
 	build_dressing()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1953
+	# Frame the Santerno side and the approach to Rivazza with an
+	# uneven line of poplars and lower broadleaf crowns.
+	for j in [0,1,3,6]:
+		for side: float in [-1,1]:
+			var station := bends[j].x-174
+			while station<bends[j].y+30:
+				var lane := side*(27+4*sin(station*0.07))
+				var foot := verge_floor(station,lane)
+				if tree_allowed(foot) and ground_kind(flat(foot)) in [Ground.TREE,Ground.WOODED,Ground.PARKLAND]:
+					var tall: bool = j<2 and side<0
+					planted_rows.append(["poplar" if tall else "broadleaf",station,lane,1,12.0,(19 if tall else 13)+2*sin(station)])
+				station += 12.5
 	# The woods follow the map (mapped_tree_chance()), not the count.
 	tree_mix = {"broadleaf":0.73,"poplar":0.21,"conifer":0.06}
 	build_forest(rng,625)

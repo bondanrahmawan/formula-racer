@@ -94,6 +94,11 @@ func _init() -> void:
 	verge_color = Color("#798f52")
 	curb_dark = Color("#c52f2c")
 
+func tyres_at(s: float) -> bool:
+	for j in [0,2,3,4,6,7]:
+		if s>bends[j].x-65 and s<bends[j].y+65: return true
+	return false
+
 func has_outside_runoff(s: float) -> bool:
 	# Left-side runoff at the first chicane, the Lesmos and the last right-hander.
 	for i in [0,3,4,7]:
@@ -125,6 +130,19 @@ func build_scenery() -> void:
 		var avenue_count := int((bends[7].x-150.0-avenue_from)/14.0)
 		planted_rows.append(["broadleaf",avenue_from,side*34.0,avenue_count,14.0,15.0])
 	build_dressing()
+	# Stagger the nearer canopy along the enclosed park sections. Leave
+	# stand approaches and the old oval crossing clear.
+	for run: Array in [[1,-1.0,0.0,260.0],[1,1.0,55.0,208.0],[3,1.0,40.0,160.0],
+			[4,-1.0,46.0,72.0],[5,-1.0,15.0,165.0],[5,1.0,45.0,140.0]]:
+		var start: float = bends[run[0]].x+run[2]
+		var end: float = bends[run[0]].y+run[3]
+		for layer: Array in [["broadleaf",26.0,12.0,17.0],["poplar",37.0,19.0,21.0]]:
+			var lane: float = run[1]*layer[1]
+			var s := start+float(layer[1])-26.0
+			while s<end:
+				if not tree_excluded(s,run[1]) and tree_allowed(verge_floor(s,lane)):
+					planted_rows.append([layer[0],s,lane,1,layer[2],layer[3]+1.7*sin(s)])
+				s += layer[2]
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1922
 	tree_mix = {"broadleaf":0.83,"poplar":0.17}
@@ -360,6 +378,8 @@ func build_banking_bridge() -> void:
 	var concrete := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	const DECK := 15.0
+	# Project the diagonal deck onto the road for shade, rain and echo.
+	pavement_profile.spans.append(Vector2(at,0.5*DECK/sin(deg_to_rad(62.0))))
 	const CLEAR := 7.2
 	const LEVEL_RUN := 34.0
 	const DESCENT := 0.055
@@ -408,6 +428,13 @@ func build_banking_bridge() -> void:
 			t += STEP_M
 	# A red band along each face of the deck over the road.
 	var span := Basis.looking_at(line,Vector3.UP)
+	# Downstands and stained expansion joints beneath the historic concrete.
+	for k in range(-3,4):
+		var beam := middle+Vector3.UP*(CLEAR-0.22)+span.x*k*2.1
+		scenery.add_box(Vector3(0.48,0.46,36),Transform3D(span,beam),concrete,shade,false,WEATHERED)
+	for k in [-1,1]:
+		var seam: Vector3 = middle+Vector3.UP*(CLEAR-0.46)+line*k*11.0
+		scenery.add_box(Vector3(DECK,0.24,0.48),Transform3D(span,seam),concrete,shade,false,Color("#68655e"))
 	for edge: float in [-1.0,1.0]:
 		var centre := middle+Vector3.UP*(CLEAR+0.6)+span.x*edge*(DECK*0.5+0.07)
 		scenery.add_box(Vector3(0.12,0.55,30.0),Transform3D(span,centre),concrete,

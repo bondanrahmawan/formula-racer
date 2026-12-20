@@ -127,7 +127,8 @@ func _init() -> void:
 	service_vehicles = true
 	# Turns 2 and 5 are only 70 m apart, at different elevations.
 	grid_spacing = 9.0
-	terrain_margin = 5.0
+	terrain_margin = 12.0
+	fill_grade = 0.14
 	embankment_width = 32.0
 	embankment_most = 36.0
 	upland_rise = 0.0
@@ -138,6 +139,25 @@ func _init() -> void:
 	curb_dark = Color("#c82e29")
 
 # Outside run-off at Turns 1, 2, 3, 4, 5, 9, 10, 12, 13 and 14.
+# FIA Barcelona 2026 competition notes. Mark the outer edge of the
+# kerb, following its actual profile at both ends of each strip.
+func build_road() -> void:
+	for spec: Array in [[2,1,-20,32],[7,0,-28,8],[7,1,-10,26],[9,2,-14,14],[12,2,-16,16]]:
+		var bend: Vector2 = bends[spec[0]]
+		var side := outside_of(bend)
+		var station := bend.x if spec[1]==0 else bend.y
+		if spec[1]==2:
+			station = (bend.x+bend.y)*0.5
+			side = -side
+		for i in range(floori((station+spec[2])/STEP),ceili((station+spec[3])/STEP)):
+			var s := i*STEP
+			var cell := boundaries.at(s,side)
+			var a := edge_at(s,side)+cell.width
+			var b := edge_at(s+STEP,side)+cell.next_width
+			_draw_strip(s,s+STEP,side*Vector2(a,a+0.24),side*Vector2(b,b+0.24),0.025,Color("#287abb"),Pavement.MARKING)
+
+	super.build_road()
+
 func has_outside_runoff(s: float) -> bool:
 	for i in [0, 1, 2, 3, 4, 8, 9, 11, 12, 13]:
 		if s>=bends[i].x-12 and s<bends[i].y+10: return true
@@ -155,6 +175,7 @@ func runoff_paved_at(s: float) -> bool:
 const APRON_RED := Color("#b8322b")
 const APRON_YELLOW := Color("#d8b228")
 func runoff_color_at(s: float) -> Color:
+	if s>=bends[12].x-12 and s<=bends[12].y+14: return Color("#538769")
 	var at := fposmod(s,length_m)
 	for i in [1, 9, 13]:
 		if at>=bends[i].x-14 and at<=bends[i].y+12:
@@ -639,6 +660,7 @@ func plant_groves() -> void:
 			var height := rng.randf_range(6.2,11.5)
 			var pose := Transform3D(Basis(Vector3.UP,rng.randf_range(0,TAU)).scaled(
 				Vector3(height*0.82,height,height*0.82)),at-Vector3.UP*0.3)
+			pavement_profile.canopy(flat(at),height)
 			var value := rng.randf_range(0.65,0.95)
 			scenery.add(pine,pose,tree_material,NO_SHADOW,Color(value,value,value*0.9),0,0,false,300.0)
 

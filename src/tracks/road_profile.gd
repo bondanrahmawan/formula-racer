@@ -74,6 +74,49 @@ func _init(course) -> void:
 			# Blend mild crossfall into otherwise unbanked bends.
 			var slope: float = course.banks[i]
 			course.banks[i] -= turn*weight*0.005*(1.0-smoothstep(0.0,0.018,absf(slope)))
+	# The fast approach opens into the first chicane, then narrows
+	# through the direction change. Normalize with the rest of the lap.
+	if course.circuit_id=="monza":
+		for j in [0,2,6]:
+			var bend: Vector2 = course.bends[j]
+			var entry_side := -1.0 if j==0 else 1.0
+			for i in range(floori((bend.x-140)/step),ceili((bend.y+60)/step)):
+				var s := i*step
+				var approach := smoothstep(bend.x-140,bend.x-40,s)*(1.0-smoothstep(bend.x-40,bend.x+12,s))
+				var pinch := smoothstep(bend.x-6,bend.x+22,s)*(1.0-smoothstep(bend.y,bend.y+60,s))
+				edges[i] += Vector2.ONE*entry_side*0.32*approach+Vector2(-1,1)*(0.33*approach-0.76*pinch)
+	if course.circuit_id=="suzuka":
+		# Close the exit shoulder progressively at each switch of the Esses,
+		# then at both Degners. Preserve the lap mean in the final pass.
+		for j in [1,3,4]:
+			var turn_range: Vector2 = course.bends[j]
+			for i in range(floori(turn_range.x/step),ceili((turn_range.y+50)/step)):
+				var s := i*step
+				var apex := clampf(course.turn_ahead(s-52,44)*2.6,-1,1)
+				var weight := smoothstep(turn_range.x,turn_range.x+22,s)*(1.0-smoothstep(turn_range.y,turn_range.y+50,s))
+				edges[i] += Vector2(maxf(0,apex),minf(0,apex))*weight*0.85
+	# Shape individual approaches before the shared mean-width pass.
+	if course.circuit_id in ["austin","shanghai","sepang","mexico"]:
+		for i in range(n):
+			var s := i*step
+			match course.circuit_id:
+				"austin":
+					var top: Vector2 = course.bends[0]
+					var flare := smoothstep(top.x-154,top.x-8,s)*(1.0-smoothstep(top.x,top.y+44,s))
+					edges[i] += Vector2(-0.8,1.32)*flare
+				"shanghai":
+					var entry: Vector2 = course.bends[0]
+					var apex: Vector2 = course.bends[1]
+					var spiral := smoothstep(entry.x,apex.x+64,s)*(1.0-smoothstep(apex.y-52,apex.y+32,s))
+					edges[i] += Vector2(0.94,-0.72)*spiral
+				"sepang":
+					for j in [0,3,8,14]:
+						var corner: Vector2 = course.bends[j]
+						var fan := smoothstep(corner.x-112,corner.x-8,s)*(1.0-smoothstep(corner.x,corner.y,s))
+						edges[i] += Vector2(-0.92,0.92)*fan
+				"mexico":
+					var bowl := smoothstep(course.bends[11].x-12,course.bends[12].x,s)*(1.0-smoothstep(course.bends[14].y,course.bends[15].y,s))
+					edges[i] += Vector2(0.43,-0.43)*bowl
 	for patch: Array in features[2]:
 		var station: float = course.bends[patch[0]-1].x+patch[1]
 		var reach := ceili(float(patch[3])/step)
@@ -110,6 +153,15 @@ func _init(course) -> void:
 		slopes[i] = tan(course.banks[i])
 		var crossfall := 1.0-smoothstep(0.0,0.016,absf(course.banks[i]))
 		crown[i] = 0.005*crossfall*deck[i]
+		if course.circuit_id=="zandvoort":
+			# A negative crown increases slope toward the high side. Each
+			# half is planar so rendering and the wheel mesh agree exactly.
+			var bank := absf(slopes[i])
+			var outer := tan(deg_to_rad(18.0))
+			var difference := (outer-bank)*smoothstep(0.0,0.24,bank)
+			if bank>0.0:
+				var inside := tan(deg_to_rad(13.0 if slopes[i]>0 else 15.0))
+				crown[i] -= minf(difference,bank*(outer-inside)/(outer+inside))
 	mean /= n
 	# Filter small heading fluctuations before normalizing the width.
 	for pass_index in range(3):

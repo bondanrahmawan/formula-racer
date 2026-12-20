@@ -63,6 +63,9 @@ var subtitle: Label3D
 var confetti: CPUParticles3D
 var cheer: AudioStreamPlayer
 var cheer_gain := 1.0
+const TrackAudio := preload("res://src/race/track_audio.gd")
+var cork: AudioStreamPlayer
+var fizz: AudioStreamPlayer
 var fade: ColorRect
 var fade_layer: CanvasLayer
 # Saving a clean picture while the podium plays: F12 or controller Y. The hint in the corner
@@ -234,6 +237,10 @@ func build() -> void:
 	build_celebration()
 	cheer = AudioStreamPlayer.new()
 	add_child(cheer)
+	cork = AudioStreamPlayer.new()
+	add_child(cork)
+	fizz = AudioStreamPlayer.new()
+	add_child(fizz)
 	fade_layer = CanvasLayer.new()
 	fade_layer.layer = 2
 	fade = ColorRect.new()
@@ -735,6 +742,7 @@ func animate(t: float) -> void:
 	set_spraying(t>=SPRAY_FROM and t<SPRAY_TO)
 	update_flashes(t)
 	# The cheer fades over the last 1.2 s.
+	if fizz.playing: fizz.volume_db = linear_to_db(maxf(cheer_gain*0.5*smoothstep(SPRAY_TO,SPRAY_TO-0.8,t),0.00001))
 	if cheer.playing: cheer.volume_db = linear_to_db(maxf(cheer_gain*clampf((duration-t)/1.2,0.0,1.0),0.00001))
 	if camera!=null: aim_camera(t)
 
@@ -861,6 +869,13 @@ func set_spraying(on: bool) -> void:
 	if on==spraying: return
 	spraying = on
 	for spray in sprays: spray.emitting = on
+	# No sound for the still picture, which is posed after the show has stopped.
+	if not on: fizz.stop()
+	elif playing and cheer_gain>0.0 and DisplayServer.get_name()!="headless":
+		for voice in [cork,fizz]:
+			voice.stream = TrackAudio.stream("cork" if voice==cork else "fizz")
+			voice.volume_db = linear_to_db(maxf(cheer_gain*(0.8 if voice==cork else 0.5),0.00001))
+			voice.play()
 
 # A flash now and then from the sides of the stage, from just before the cheer to the end.
 func update_flashes(t: float) -> void:

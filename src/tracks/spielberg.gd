@@ -33,18 +33,18 @@ const POINTS := [
 # 64 m from the line to the top of Turn 3.
 # https://github.com/tilezen/joerd/blob/master/docs/data-sources.md
 const PROFILE := [
-	Vector2(0,677.2), Vector2(40,678.1), Vector2(80,678.6), Vector2(121,679.9), Vector2(161,681.7), Vector2(201,682.8),
-	Vector2(241,686.0), Vector2(282,690.5), Vector2(322,693.4), Vector2(362,695.2), Vector2(402,696.2), Vector2(442,696.5),
+	Vector2(0,677.2), Vector2(40,678.1), Vector2(80,678.6), Vector2(121,679.9), Vector2(161,681.7), Vector2(201,683.2),
+	Vector2(241,686.4), Vector2(282,690.4), Vector2(322,693.4), Vector2(362,695.2), Vector2(402,696.2), Vector2(442,696.5),
 	Vector2(483,696.3), Vector2(523,695.9), Vector2(563,695.7), Vector2(603,696.0), Vector2(644,696.6), Vector2(684,697.6),
 	Vector2(724,698.6), Vector2(764,699.6), Vector2(804,700.5), Vector2(845,701.7), Vector2(885,703.2), Vector2(925,705.3),
-	Vector2(965,708.0), Vector2(1006,711.1), Vector2(1046,714.8), Vector2(1086,719.1), Vector2(1126,723.8), Vector2(1166,728.6),
-	Vector2(1207,733.4), Vector2(1247,738.1), Vector2(1287,740.5), Vector2(1327,740.9), Vector2(1368,740.5), Vector2(1408,739.5),
+	Vector2(965,708.9), Vector2(1006,712.7), Vector2(1046,716.9), Vector2(1086,721.5), Vector2(1126,726.2), Vector2(1166,730.9),
+	Vector2(1207,735.6), Vector2(1247,739.5), Vector2(1287,741.6), Vector2(1327,741.9), Vector2(1368,741.0), Vector2(1408,739.5),
 	Vector2(1448,737.8), Vector2(1488,735.8), Vector2(1528,734.0), Vector2(1569,732.3), Vector2(1609,731.1), Vector2(1649,730.2),
 	Vector2(1689,729.3), Vector2(1730,728.2), Vector2(1770,726.9), Vector2(1810,725.6), Vector2(1850,724.2), Vector2(1890,722.4),
 	Vector2(1931,720.5), Vector2(1971,718.6), Vector2(2011,716.4), Vector2(2051,714.1), Vector2(2091,711.9), Vector2(2132,709.6),
 	Vector2(2172,707.7), Vector2(2212,706.6), Vector2(2252,706.2), Vector2(2293,706.5), Vector2(2333,707.1), Vector2(2373,707.7),
-	Vector2(2413,708.4), Vector2(2453,708.9), Vector2(2494,709.5), Vector2(2534,709.5), Vector2(2574,708.6), Vector2(2614,706.9),
-	Vector2(2655,704.3), Vector2(2695,701.0), Vector2(2735,697.5), Vector2(2775,694.4), Vector2(2815,692.0), Vector2(2856,690.5),
+	Vector2(2413,708.4), Vector2(2453,708.9), Vector2(2494,709.5), Vector2(2534,709.5), Vector2(2574,708.6), Vector2(2614,706.5),
+	Vector2(2655,703.6), Vector2(2695,700.4), Vector2(2735,697.4), Vector2(2775,694.4), Vector2(2815,692.0), Vector2(2856,690.5),
 	Vector2(2896,689.9), Vector2(2936,690.0), Vector2(2976,690.7), Vector2(3017,691.5), Vector2(3057,692.2), Vector2(3097,692.5),
 	Vector2(3137,692.7), Vector2(3177,693.3), Vector2(3218,694.5), Vector2(3258,696.3), Vector2(3298,698.1), Vector2(3338,699.3),
 	Vector2(3379,700.3), Vector2(3419,700.8), Vector2(3459,701.0), Vector2(3499,700.8), Vector2(3539,700.2), Vector2(3580,699.4),
@@ -93,7 +93,7 @@ func build_layout() -> void:
 		[bends[6].x,bends[6].y,3.5],
 		[bends[8].x,bends[8].y,3.0],
 		[bends[9].x,bends[9].y,3.0]
-	],45.0)
+	],64.0)
 	# The sprint ends over the top of the hill, after Turn 3.
 	sprint_finish = bends[2].y+50
 
@@ -116,6 +116,11 @@ func _init() -> void:
 	verge_color = Color("#72884e")
 	curb_light = Color("#f0eee8")
 	curb_dark = Color("#c82c26")
+
+func minimum_reach(s: float, side: float) -> float:
+	if boundaries!=null and boundaries.at(s,side).apron:
+		return maxf(embankment_width,wall_at(s,side)+13.0)
+	return embankment_width
 
 func has_outside_runoff(s: float) -> bool:
 	for i in [0, 2, 3, 5, 6, 8, 9]:
@@ -189,7 +194,7 @@ func read_forest() -> void:
 # woods, bushes and a few trees in the scrub, and a lone tree now and then in the meadows.
 func mapped_tree_chance(at: Vector2) -> Vector2:
 	match forest_at(at):
-		"f": return Vector2(0.6,0.1)
+		"f": return Vector2(0.78,0.16)
 		"t": return Vector2(0.55,0.2)
 		"s": return Vector2(0.1,0.45)
 	return Vector2(0.004,0.008)
@@ -365,4 +370,4 @@ func relief_forest(at: Vector2, slope: float) -> float:
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:
 	# Summer ridges of the Seckau Alps to the north and lower forested ranges to the south.
-	return [[280,80,"mountains",9.0,0.62],[80,280,"mountains",5.5,0.5]]
+	return [[280,352,"mountains",8.6,0.65],[352,80,"mountains",10.3,0.61],[80,165,"mountains",4.1,0.42],[165,280,"mountains",6.1,0.52]]

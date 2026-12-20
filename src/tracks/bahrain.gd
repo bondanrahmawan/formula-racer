@@ -123,6 +123,22 @@ func _init() -> void:
 	curb_dark = Color("#c8282b")
 	runoff_paved = true
 
+# Bake the desert washes and exposed limestone into the terrain.
+func hill_colours(vertices: PackedVector3Array, normals: PackedVector3Array) -> PackedColorArray:
+	var colours := PackedColorArray()
+	for i in vertices.size():
+		var p := vertices[i]
+		var wash := sin(0.032*p.x+1.8*sin(0.016*p.z))+0.55*cos(p.z*0.047)
+		var stone := smoothstep(0.005,0.065,1.0-normals[i].y)
+		var sand := Color("#c1a17d").lerp(Color("#ffefd1"),smoothstep(-1.2,1.15,wash))
+		colours.append(sand.lerp(Color("#c7c2b6"),stone))
+	return colours
+
+func apron_paint(s: float, ground: int) -> Color:
+	if ground==Boundary.Ground.DIRTY:
+		return Color("#88745e").lerp(Color("#beab89"),0.5+0.5*sin(s*0.065))
+	return super(s,ground)
+
 func has_outside_runoff(s: float) -> bool:
 	# Wide run-off at the heavy braking zones and fast outer corners (T1, T4, T8, T10, T11, T13, T14–15).
 	for i in [0, 3, 7, 9, 10, 12, 13, 14]:
@@ -363,6 +379,7 @@ func build_landmarks() -> void:
 			var foot := forest_floor(mid+right*side*half_span)
 			var ph := maxf(2.8,deck_y+1.4-(foot.y-0.8))
 			scenery.add_box(Vector3(1.6,ph,2.4),Transform3D(basis,Vector3(foot.x,foot.y-0.8+ph*0.5,foot.z)),paint,shade,true,Color("#d6cdb8"))
+		pavement_profile.spans.append(Vector2(bs,1.3))
 		var span_len := half_span*2.0+1.6
 		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
 		for face: float in [-1.34,1.34]:

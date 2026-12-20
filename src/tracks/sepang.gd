@@ -114,7 +114,9 @@ func build_layout() -> void:
 		[bends[5].x,bends[5].y,3.5],
 		[bends[8].x,bends[8].y,2.5],
 		[bends[13].x,bends[13].y,3.0],
-		[bends[14].x,bends[14].y,3.0]
+		# The 2016 reconstruction raised the inside by roughly one
+		# metre. Spread the reverse slope across the playable road.
+		[bends[14].x,bends[14].y,-3.55]
 	],40.0)
 	# The sprint ends after Turn 4.
 	sprint_finish = bends[3].y+50
@@ -253,6 +255,16 @@ func build_scenery() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1999
 	# Tropical Malaysian rainforest trees and Selangor oil palms.
+	# Short plantation rows behind the sweeping section, clear of the
+	# sightlines reserved for K1 and F.
+	for j in [2,4,5,9,11]:
+		for side: float in [-1,1]:
+			var s := bends[j].x+8
+			while s<bends[j].y:
+				var lane := side*(32+2.8*sin(s*0.047))
+				if tree_allowed(verge_floor(s,lane)):
+					planted_rows.append(["palm",s,lane,1,11,14+2*cos(s)])
+				s += 11.5
 	tree_mix = {"broadleaf":0.52,"palm":0.48}
 	build_forest(rng,750)
 
@@ -271,31 +283,6 @@ func build_landmarks() -> void:
 		scenery.add_box(Vector3(11.6,0.75,11.6),Transform3D(tb,tf+Vector3.UP*18.4),paint,shade,false,GRANDSTAND_ROOF)
 		scenery.add_box(Vector3(7.8,0.85,7.8),Transform3D(tb,tf+Vector3.UP*11.0),paint,flat,false,APRON_RED)
 		scenery.add_box(Vector3(7.8,0.55,7.8),Transform3D(tb,tf+Vector3.UP*12.0),paint,flat,false,STAND_YELLOW)
-	# Lotus/hibiscus-petal canopy masts and peaked ribs along the double-sided Main Grandstand
-	# spine and its circular Turn 15 dome (preserving the OSM GRANDSTAND_ROOF below).
-	var spine_z := -290.0
-	while spine_z<=225.0:
-		var t := (spine_z+290.0)/515.0
-		var spine_x := lerpf(-72.0,-36.0,t)*plan_scale
-		var world_p := Vector3(spine_x,0.0,spine_z*plan_scale)
-		var base_y := forest_floor(world_p).y+17.2
-		var mast := Vector3(world_p.x,base_y+3.2,world_p.z)
-		scenery.add_box(Vector3(0.75,6.4,0.75),Transform3D(Basis.IDENTITY,mast),paint,shade,false,GRANDSTAND_ROOF)
-		for side: float in [-1.0,1.0]:
-			var tilt := Basis(Vector3.FORWARD,side*0.24)
-			var rib_pos := Vector3(world_p.x+side*10.5,base_y+1.8,world_p.z)
-			scenery.add_box(Vector3(21.0,0.45,2.2),Transform3D(tilt,rib_pos),paint,shade,false,GRANDSTAND_ROOF)
-		spine_z += 52.0
-	# Hibiscus petal crown above the circular Turn 15 end of the Main Grandstand.
-	var dome_c := Vector3(-36.0*plan_scale,0.0,298.0*plan_scale)
-	var dome_y := forest_floor(dome_c).y+17.5
-	scenery.add_box(Vector3(1.1,7.5,1.1),Transform3D(Basis.IDENTITY,Vector3(dome_c.x,dome_y+3.75,dome_c.z)),paint,shade,false,GRANDSTAND_ROOF)
-	for k in range(6):
-		var ang := k*TAU/6.0
-		var petal_b := Basis(Vector3.UP,ang)*Basis(Vector3.BACK,0.22)
-		var offset := Vector3(cos(ang),0.0,sin(ang))*13.5
-		scenery.add_box(Vector3(24.0,0.5,3.2),Transform3D(petal_b,Vector3(dome_c.x+offset.x,dome_y+2.2,dome_c.z+offset.z)),paint,shade,false,GRANDSTAND_ROOF)
-	# Overhead sponsor bridges across the back straight (T14->T15) and approaching Turn 4.
 	for site: Array in [[bends[13].y+380.0,Color("#e8ecee"),PETRONAS_TEAL],[bends[3].x-210.0,Color("#2d3944"),APRON_RED]]:
 		var bs: float = site[0]
 		var span_c: Color = site[1]
@@ -312,6 +299,7 @@ func build_landmarks() -> void:
 			var foot := forest_floor(mid+right*side*half_span)
 			var ph := maxf(2.0,deck_y+1.4-foot.y)
 			scenery.add_box(Vector3(1.6,ph,2.4),Transform3D(basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#c9c6bd"))
+		pavement_profile.spans.append(Vector2(bs,1.3))
 		var span_len := half_span*2.0+1.6
 		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
 		for face: float in [-1.34,1.34]:
@@ -331,6 +319,14 @@ func stands(from: float, to: float, side: float, lane: float, rows: int, accent:
 # the mapped outline so the seats of both sides fit in front of it, and the roof over all of it.
 # The roof stands clear over the seats, so its outline is kept out of the ground other pieces
 # avoid.
+# Fold the canopy in 52 m bays above the mapped two-sided grandstand.
+# The low edge meets the fascia and each ridge follows the taper of the stand.
+func canopy_point(edge: Vector2, inner: Vector2, t: float, u: float, height: float) -> Vector3:
+	var at := edge.lerp(inner,u)
+	var fold := pow(absf(cos(t*PI)),1.5)
+	var y := height+u*3.4+(1.0-u)*fold*2.8+sin(PI*u)*0.65
+	return Vector3(at.x,y,at.y)
+
 func build_main_grandstand() -> void:
 	var surfaces := {}
 	var outline := PackedVector2Array()
@@ -340,10 +336,55 @@ func build_main_grandstand() -> void:
 		if Geometry2D.is_polygon_clockwise(core): continue
 		number += 1
 		add_building(surfaces,core,16.0,0.0,GRANDSTAND_CONCRETE,number)
+	var fabric := SurfaceTool.new()
+	fabric.begin(Mesh.PRIMITIVE_TRIANGLES)
+	fabric.set_material(material(GRANDSTAND_ROOF))
 	for flat_points: Array in Map.GRANDSTAND_ROOF:
 		var roof := PackedVector2Array()
 		for k in range(0,flat_points.size(),2): roof.append(Vector2(flat_points[k],flat_points[k+1])*plan_scale)
-		add_canopy(surfaces,roof,16.0,1.5,GRANDSTAND_ROOF)
+		var high := -INF
+		for p in roof: high = maxf(high,forest_floor(Vector3(p.x,0,p.y)).y)
+		var top := high+16.0
+		if flat_points==Map.GRANDSTAND_ROOF[0]:
+			for k in range(88):
+				var rows := PackedVector3Array()
+				for j in range(2):
+					var t := (k+j)/88.0
+					var spine := Vector2(lerpf(-66,-37,t),lerpf(-320,266,t))*plan_scale
+					for side in range(2):
+						var x := lerpf(-126,-63,t) if side==0 else lerpf(-9,-10,t)
+						var edge := Vector2(x*plan_scale,spine.y)
+						for u: float in [0.0,0.5,1.0]:
+							rows.append(canopy_point(edge,spine,t*11,u,top))
+				if k%8==0:
+					var post := rows[2]
+					post.y -= 3.25
+					scenery.add_box(Vector3(0.9,6.5,0.9),Transform3D(Basis.IDENTITY,post),material(Color.WHITE),GeometryInstance3D.SHADOW_CASTING_SETTING_ON,false,GRANDSTAND_ROOF)
+				for i in [0,3]:
+					add_quad(fabric,rows[i],rows[i]+Vector3.DOWN*0.35,rows[i+6],rows[i+6]+Vector3.DOWN*0.35)
+				for i in [0,1,3,4]:
+					add_quad(fabric,rows[i],rows[i+1],rows[i+6],rows[i+7])
+					if k%4==0:
+						add_quad(fabric,rows[i],rows[i+1],rows[i]+Vector3.DOWN*0.48,rows[i+1]+Vector3.DOWN*0.48)
+		else:
+			var centre := Vector3(-36*plan_scale,top+5.6,298*plan_scale)
+			scenery.add_box(Vector3(1.2,10,1.2),Transform3D(Basis.IDENTITY,centre+Vector3.DOWN*3),material(Color.WHITE),GeometryInstance3D.SHADOW_CASTING_SETTING_ON,false,GRANDSTAND_ROOF)
+			for k in range(72):
+				var row := PackedVector3Array()
+				for j in range(2):
+					var angle := (k+j)*TAU/72
+					var rim := Vector3(cos(angle),0,sin(angle))
+					var lift := 2.4*pow(cos(3*angle),2)
+					row.append(centre+rim*32*plan_scale+Vector3.UP*(lift-5.6))
+					row.append(centre+rim*0.5)
+				add_quad(fabric,row[0],row[1],row[2],row[3])
+				if k%6==0:
+					add_quad(fabric,row[0],row[1],row[0]+Vector3.DOWN*0.48,row[1]+Vector3.DOWN*0.48)
+				add_quad(fabric,row[0],row[0]+Vector3.DOWN*0.35,row[2],row[2]+Vector3.DOWN*0.35)
+	var membrane := MeshInstance3D.new()
+	membrane.name = "PetalRoof"
+	membrane.mesh = fabric.commit()
+	add_child(membrane)
 	for key: Vector2i in surfaces:
 		var mesh := MeshInstance3D.new()
 		mesh.name = "MainGrandstand"

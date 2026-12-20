@@ -59,18 +59,20 @@ const LAP_METRES := 5807.0
 # road falls about 15 m from the line to the first corners, climbs about 40 m from there through
 # the S curves and Dunlop to the hairpin and Spoon, and falls back through 130R to the line.
 # https://www.opentopodata.org/datasets/srtm/
+# Ease the coarse height samples through the Esses and Dunlop so the
+# bank transitions do not produce an extra crest at each reversal.
 const PROFILE := [
 	Vector2(0,31.2), Vector2(40,30.2), Vector2(80,28.8), Vector2(120,27.0),
 	Vector2(160,25.2), Vector2(200,23.8), Vector2(240,23.0), Vector2(280,22.2),
 	Vector2(320,20.8), Vector2(360,19.2), Vector2(400,18.2), Vector2(441,18.0),
 	Vector2(481,18.6), Vector2(521,19.4), Vector2(561,20.0), Vector2(601,19.2),
 	Vector2(641,17.6), Vector2(681,16.4), Vector2(721,17.2), Vector2(761,18.2),
-	Vector2(801,19.4), Vector2(841,19.6), Vector2(881,20.0), Vector2(921,22.4),
-	Vector2(961,26.8), Vector2(1001,29.2), Vector2(1041,28.2), Vector2(1081,27.6),
+	Vector2(801,19.4), Vector2(841,19.6), Vector2(881,20.7), Vector2(921,23.0),
+	Vector2(961,25.9), Vector2(1001,28.0), Vector2(1041,28.6), Vector2(1081,28.7),
 	Vector2(1121,29.8), Vector2(1161,32.6), Vector2(1201,35.0), Vector2(1241,37.4),
 	Vector2(1282,40.0), Vector2(1322,40.2), Vector2(1362,38.8), Vector2(1402,38.8),
-	Vector2(1442,39.6), Vector2(1482,39.0), Vector2(1522,39.2), Vector2(1562,43.2),
-	Vector2(1602,47.6), Vector2(1642,48.8), Vector2(1682,47.4), Vector2(1722,45.2),
+	Vector2(1442,39.6), Vector2(1482,40.1), Vector2(1522,41.5), Vector2(1562,44.0),
+	Vector2(1602,46.6), Vector2(1642,48.0), Vector2(1682,47.4), Vector2(1722,45.2),
 	Vector2(1762,44.6), Vector2(1802,45.6), Vector2(1842,45.8), Vector2(1882,44.2),
 	Vector2(1922,43.2), Vector2(1962,43.0), Vector2(2002,43.4), Vector2(2042,43.4),
 	Vector2(2083,43.6), Vector2(2123,43.2), Vector2(2163,42.4), Vector2(2203,41.4),
@@ -170,6 +172,14 @@ func build_layout() -> void:
 	if r130_from<bends[7].y-10.0:
 		banked.append([r130_from,bends[7].y,2.5])
 	apply_banking(banked,40.0)
+	# The Esses are a single named bend. Follow each change of direction
+	# separately, with a smooth reversal between opposing crossfalls.
+	var esses := bends[1]
+	for i in range(floori(esses.x/STEP),ceili(esses.y/STEP)):
+		var s := i*STEP
+		var blend := smoothstep(esses.x,esses.x+40,s)*(1.0-smoothstep(esses.y-40,esses.y,s))
+		var turn := clampf(turn_ahead(s-32,64)/0.42,-1,1)
+		banks[i] = lerpf(banks[i],-turn*deg_to_rad(2.15),blend)
 
 # The centreline's height at a station, in metres.
 func sample_height(s: float) -> float:
@@ -207,6 +217,9 @@ func barrier_allowed(s: float, side: float) -> bool:
 
 func build_ground() -> void:
 	super.build_ground()
+	# Project the deck width onto the lower road only.
+	var crossing := absf(direction(bridge_station).cross(direction(under_station)).y)
+	pavement_profile.spans.append(Vector2(under_station,DECK_HALF_WIDTH/maxf(0.5,crossing)))
 	var faces := PackedVector3Array()
 	var asphalt := Color("#42494a")
 	var banks_grass := SurfaceTool.new()
@@ -289,6 +302,9 @@ func land_quad(a: Vector3,b: Vector3,c: Vector3,d: Vector3,color: Color) -> void
 
 # Outside run-off at First/Second, S Curves, Dunlop, Degner 1/2, Hairpin, Spoon, 130R and the
 # Final Chicane (Casio Triangle).
+func tyres_at(s: float) -> bool:
+	return s<bends[6].y+70 or s>bends[7].x-60
+
 func has_outside_runoff(s: float) -> bool:
 	if shoulder_skipped(s): return false
 	for i in [0,1,2,3,4,5,6,7,8]:

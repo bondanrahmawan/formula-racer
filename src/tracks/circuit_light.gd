@@ -224,7 +224,12 @@ func bake_lamps(course) -> void:
 				var lane := (x-4)*2.5
 				var lateral := 1.0-smoothstep(0,24,absf(lane-signf(site.y)*4.0))
 				var pixel := data.get_pixel(x,row)
-				pixel.r = minf(1.0,pixel.r+strength*lateral)
+				if course.circuit_id=="bahrain":
+					# Preserve separate pools under Sakhir's tall paired masts.
+					var beam := strength*(0.28+0.72*lateral)*0.82
+					pixel.r += (1.0-pixel.r)*beam
+				else:
+					pixel.r = minf(1.0,pixel.r+strength*lateral)
 				data.set_pixel(x,row,pixel)
 	for sign_at in signs:
 		for k in range(-4,5):

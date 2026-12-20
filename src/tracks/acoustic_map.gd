@@ -27,6 +27,13 @@ func _init(course) -> void:
 				var xy := Vector2(p.x,p.z)
 				if pavement.trees.has(Vector2i((xy/12.0).floor())): forest += 0.25
 				if city and course.in_building(xy,6.0): urban += 0.22
+		if course.circuit_id=="mexico":
+			# Both banks reflect the engine through the stadium. Keep
+			# the sky open and release the reflection on the T16 exit.
+			var bowl := smoothstep(course.bends[11].x,course.bends[12].x,s)*(1.0-smoothstep(course.bends[14].y,course.bends[15].y,s))
+			stand = maxf(stand,bowl)
+			walls = maxf(walls,bowl)
+			urban = maxf(urban,0.55*bowl)
 		if course.boundaries.street: urban = maxf(urban,0.8*walls)
 		var roof: float = course.tunnel_cover(s)
 		for span: Vector2 in pavement.spans:

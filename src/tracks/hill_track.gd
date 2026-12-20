@@ -37,6 +37,11 @@ func apply_profile(profile: Array, lap_metres: float) -> void:
 	var envelope := Curve.new()
 	envelope.min_value = -60
 	envelope.max_value = 60
+	# Avoid clipping surveyed peaks such as the climb to Spielberg T3.
+	for point: Vector2 in profile:
+		var relative: float = point.y-profile[0].y
+		envelope.min_value = minf(envelope.min_value,relative)
+		envelope.max_value = maxf(envelope.max_value,relative)
 	for i in range(profile.size()):
 		var here: Vector2 = profile[i]
 		var prev: Vector2 = profile[i-1] if i>0 else profile[-2]-Vector2(lap_metres,0)
@@ -659,6 +664,9 @@ const EMBANKMENT_SLOPE := 0.6
 var embankment_most := 60.0
 var embankment_reaches: Array[PackedFloat32Array] = []
 
+func minimum_reach(_s: float, _side: float) -> float:
+	return embankment_width
+
 func build_embankment_reaches() -> void:
 	embankment_reaches.clear()
 	for side: float in [-1.0,1.0]:
@@ -666,10 +674,11 @@ func build_embankment_reaches() -> void:
 		for i in range(centres.size()):
 			var s := i*STEP
 			var top := road(s,side*VERGE).y
-			var width := embankment_width
+			var minimum := minimum_reach(s,side)
+			var width := minimum
 			for attempt in range(3):
 				var drop := top-forest_floor(road(s,side*width)).y
-				width = clampf(VERGE+drop/EMBANKMENT_SLOPE,embankment_width,embankment_most)
+				width = clampf(VERGE+drop/EMBANKMENT_SLOPE,minimum,embankment_most)
 			reach.append(width)
 		# The widest reach nearby, then eased, so the embankment's foot runs smoothly.
 		var count := reach.size()
