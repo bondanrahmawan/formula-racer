@@ -173,6 +173,8 @@ enum Pavement { NONE, ASPHALT, KERB, APRON, MARKING }
 const ROAD_SHADER := preload("res://src/tracks/road_surface.gdshader")
 const PavementProfile := preload("res://src/tracks/pavement_profile.gd")
 const VenueDetail := preload("res://src/tracks/venue_detail.gd")
+const AcousticMap := preload("res://src/tracks/acoustic_map.gd")
+var acoustics: AcousticMap
 var venue: VenueDetail
 var pavement_profile: PavementProfile
 const CircuitLight := preload("res://src/tracks/circuit_light.gd")
@@ -1601,6 +1603,7 @@ func batch_scenery() -> void:
 	plant_ground_cover()
 	if illumination!=null: illumination.bake(self)
 	scenery.finish()
+	if pavement_profile!=null and boundaries!=null: acoustics = AcousticMap.new(self)
 
 # A circuit's own low planting, added once everything else stands, so it grows only on free ground.
 func plant_ground_cover() -> void:

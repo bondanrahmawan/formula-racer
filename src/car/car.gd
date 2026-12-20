@@ -190,6 +190,8 @@ const RoadProfile := preload("res://src/tracks/road_profile.gd")
 var road_profile: RoadProfile
 const Boundary := preload("res://src/tracks/track_boundaries.gd")
 var boundaries: Boundary
+var kerb_kind := PackedByteArray([0,0,0,0])
+var on_paint := PackedByteArray([0,0,0,0])
 var kerb_roughness := PackedFloat32Array([0,0,0,0])
 var deep_gravel := [false,false,false,false]
 var riding_ridge := [false,false,false,false]
@@ -1098,6 +1100,8 @@ func place(at: Vector3, ahead: Vector3, station: float, offset: float, up := Vec
 	s = station
 	surface_grip.fill(1.0)
 	kerb_roughness.fill(0.0)
+	kerb_kind.fill(0)
+	on_paint.fill(0)
 	deep_gravel.fill(false)
 	riding_ridge.fill(false)
 	last_surface_s.fill(INF)
@@ -1218,6 +1222,7 @@ func boundary_contact(i: int, station: float, signed_lane: float, edge: float, w
 	var width := lerpf(cell.width,cell.next_width,t)
 	if distance<=edge+width:
 		wheel_surface[i] = CURB
+		kerb_kind[i] = cell.kind
 		kerb_roughness[i] = Boundary.RUMBLE[cell.kind]
 		surface_grip[i] = (1.025-0.04*kerb_roughness[i])*(1.0-0.23*water)
 		# Only a fast strike on the high outer ridge can harm the floor.
@@ -1235,13 +1240,16 @@ func boundary_contact(i: int, station: float, signed_lane: float, edge: float, w
 			deep_gravel[i] = layer==Boundary.Ground.DEEP
 			wheel_surface[i] = GRAVEL
 			_rolling_resistance[i] += load_n*(GRAVEL_DRAG if deep_gravel[i] else 0.29)
-			surface_grip[i] = 0.94 if deep_gravel[i] else 1.18
+			_rolling_resistance[i] += load_n*0.045*water
+			surface_grip[i] = (0.94 if deep_gravel[i] else 1.18)*(1.0-0.14*water)
 		Boundary.Ground.GRASS, Boundary.Ground.TURF:
 			wheel_surface[i] = GRASS
 			var turf := layer==Boundary.Ground.TURF
 			_rolling_resistance[i] += load_n*(0.075 if turf else GRASS_DRAG)
 			surface_grip[i] = lerpf(1.22,0.63,water) if turf else lerpf(1.0,0.53,water)
-		Boundary.Ground.PAINT: surface_grip[i] = lerpf(0.95,0.62,water)
+		Boundary.Ground.PAINT:
+			on_paint[i] = 1
+			surface_grip[i] = lerpf(0.95,0.62,water)
 		Boundary.Ground.DIRTY: surface_grip[i] = lerpf(0.85,0.69,water)
 		Boundary.Ground.CONCRETE: surface_grip[i] = lerpf(0.96,0.83,water)
 		Boundary.Ground.DRAIN: surface_grip[i] = lerpf(0.83,0.52,water)
@@ -1770,6 +1778,8 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		var water := water_at(signed_lane)
 		surface_grip[i] = 1.0
 		kerb_roughness[i] = 0.0
+		kerb_kind[i] = 0
+		on_paint[i] = int(absf(absf(signed_lane)-boundary)<0.12)
 		deep_gravel[i] = false
 		if wheel_lane<=boundary or (signed_lane*pit_side>boundary and signed_lane*pit_side<paved_pit_side):
 			riding_ridge[i] = false
@@ -2024,31 +2034,26 @@ func wheel_drive(in_gear: int, wheel_rpm: float) -> float:
 
 static func _ensure_tunnel_bus() -> AudioEffectDelay:
 	var index := AudioServer.get_bus_index(TUNNEL_BUS)
-	if index < 0:
+	if index<0:
 		AudioServer.add_bus()
-		index = AudioServer.bus_count - 1
-		AudioServer.set_bus_name(index, TUNNEL_BUS)
+		index = AudioServer.bus_count-1
+		AudioServer.set_bus_name(index,TUNNEL_BUS)
 		var delay := AudioEffectDelay.new()
-		delay.tap1_delay_ms = 58
-		delay.tap2_delay_ms = 107
-		delay.tap1_pan = -0.25
-		delay.tap2_pan = 0.30
-		AudioServer.add_bus_effect(index, delay)
-		return delay
-	if AudioServer.get_bus_effect_count(index) > 0:
-		var eff := AudioServer.get_bus_effect(index, 0)
-		if eff is AudioEffectDelay:
-			return eff
-	var fallback := AudioEffectDelay.new()
-	fallback.tap1_delay_ms = 58
-	fallback.tap2_delay_ms = 107
-	fallback.tap1_pan = -0.25
-	fallback.tap2_pan = 0.30
-	AudioServer.add_bus_effect(index, fallback)
-	return fallback
+		delay.tap1_delay_ms = 33
+		delay.tap2_delay_ms = 91
+		delay.tap1_pan = -0.32
+		delay.tap2_pan = 0.36
+		AudioServer.add_bus_effect(index,delay)
+		var tail := AudioEffectReverb.new()
+		tail.dry = 1.0
+		tail.wet = 0.0
+		AudioServer.add_bus_effect(index,tail)
+	return AudioServer.get_bus_effect(index,0) as AudioEffectDelay
 
-func set_tunnel_echo(amount: float) -> void:
-	if amount <= 0.0:
+func set_tunnel_echo(amount: float, broad := -1.0, sustain := -1.0, damping := 0.5, pan := 0.0) -> void:
+	if broad<0: broad = amount
+	if sustain<0: sustain = amount
+	if maxf(amount,maxf(broad,sustain))<0.01:
 		if tunnel_active: clear_tunnel_echo()
 		return
 	var delay := _ensure_tunnel_bus()
@@ -2056,8 +2061,14 @@ func set_tunnel_echo(amount: float) -> void:
 		tunnel_active = true
 		for voice in [engine_voice,engine_low_voice,engine_off_voice,exhaust_voice,shift_voice,pop_voice,turbo_voice,mgu_voice]:
 			voice.bus = TUNNEL_BUS
-	delay.tap1_level_db = linear_to_db(maxf(0.0001,0.26*amount))
-	delay.tap2_level_db = linear_to_db(maxf(0.0001,0.13*amount))
+	delay.tap1_pan = clampf(pan-0.24,-1,1)
+	delay.tap2_pan = clampf(pan+0.28,-1,1)
+	delay.tap1_level_db = linear_to_db(maxf(0.0001,0.32*amount))
+	delay.tap2_level_db = linear_to_db(maxf(0.0001,0.22*broad))
+	var tail := AudioServer.get_bus_effect(AudioServer.get_bus_index(TUNNEL_BUS),1) as AudioEffectReverb
+	tail.wet = 0.38*sustain
+	tail.room_size = 0.24+0.62*sustain
+	tail.damping = damping
 
 func clear_tunnel_echo() -> void:
 	tunnel_active = false
@@ -2097,6 +2108,7 @@ func _set_loop_voices_paused(paused_state: bool) -> void:
 func set_player_audio(value: bool) -> void:
 	if value==player_audio: return
 	player_audio = value
+	if not value and tunnel_active: clear_tunnel_echo()
 	set_voices_heard()
 
 func set_voices_heard() -> void:
@@ -2212,15 +2224,18 @@ func update_audio(curbed_section := false, dt := 0.016667, nose_view := false, l
 		tire_voice.volume_db = linear_to_db(maxf(0.00001,tyre_mix*clampf(speed/14.0,0,1)*effects_gain))
 	var wheels := 0
 	var rumble := 0.0
+	var pattern := 0
 	if (curbed_section or boundaries!=null) and speed>3.0 and effects_gain>0:
 		for i in range(4):
 			if wheel_grounded[i] and wheel_surface[i]==CURB:
 				wheels += 1
+				if kerb_roughness[i]>=rumble: pattern = kerb_kind[i]
 				rumble = maxf(rumble,kerb_roughness[i] if boundaries!=null else 1.0)
 	if wheels==0:
 		if curb_voice.playing: curb_voice.stop()
 		return
-	curb_voice.pitch_scale = speed/40.0*(0.8+0.2*rumble)
+	const PULSE_RATE := [1.0,0.68,0.85,1.48,0.92,1.17,0.56,1.32,0.77]
+	curb_voice.pitch_scale = speed/40.0*PULSE_RATE[pattern]
 	var strength := rumble*(0.08+0.04*wheels)*smoothstep(3.0,32.0,speed)
 	curb_voice.volume_db = linear_to_db(strength*effects_gain)
 	if not curb_voice.playing: curb_voice.play()

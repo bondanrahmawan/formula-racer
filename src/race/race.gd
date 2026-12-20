@@ -481,6 +481,8 @@ var orbit := 0.6
 var showroom_clock := 0.0
 var music_voice := AudioStreamPlayer.new()
 var wind_voice := AudioStreamPlayer.new()
+const TrackAudio := preload("res://src/race/track_audio.gd")
+var track_audio := TrackAudio.new()
 var gravel_voice := AudioStreamPlayer.new()
 var flat_voice := AudioStreamPlayer.new()
 var road_voice := AudioStreamPlayer.new()
@@ -596,6 +598,7 @@ func _ready() -> void:
 	radio.race = self
 	hud.add_child(radio)
 	hud.set_course(track.centres,Profile.CIRCUITS[profile.circuit])
+	add_child(track_audio)
 	gravel_voice.stream = Sound.gravel_sample()
 	add_child(gravel_voice)
 	flat_voice.stream = Sound.flat_sample()
@@ -835,7 +838,7 @@ func build_crowd() -> void:
 		voice.max_db = -14
 		voice.unit_size = 22
 		voice.max_distance = 260
-		voice.volume_db = linear_to_db(maxf(float(profile.options.effects)*0.3,0.00001))
+		voice.volume_db = linear_to_db(maxf(float(profile.options.effects)*0.3*track.venue.occupancy,0.00001))
 		track.add_child(voice)
 		crowd_voices.append(voice)
 		if ambience_on and DisplayServer.get_name()!="headless": play_crowd(voice)
@@ -1160,7 +1163,7 @@ func apply_options() -> void:
 		car.engine_gain = float(profile.options.engine)
 		car.effects_gain = float(profile.options.effects)
 	rain_voice.volume_db = linear_to_db(maxf(float(profile.options.effects)*RAIN_LEVEL,0.00001))
-	for voice in crowd_voices: voice.volume_db = linear_to_db(maxf(float(profile.options.effects)*0.3,0.00001))
+	for voice in crowd_voices: voice.volume_db = linear_to_db(maxf(float(profile.options.effects)*0.3*track.venue.occupancy,0.00001))
 	if is_instance_valid(track):
 		plan_rivals()
 		refresh_guide()
@@ -1527,6 +1530,7 @@ var ambience_on := false
 func start_ambience() -> void:
 	ambience_on = true
 	if DisplayServer.get_name()=="headless": return
+	track_audio.start()
 	for voice in crowd_voices:
 		voice.stream_paused = false
 		play_crowd(voice)
@@ -1537,6 +1541,7 @@ func start_ambience() -> void:
 
 func stop_ambience() -> void:
 	ambience_on = false
+	track_audio.stop()
 	for voice in crowd_voices:
 		voice.stream_paused = false
 		voice.stop()
@@ -1546,10 +1551,11 @@ func stop_ambience() -> void:
 	gravel_voice.stop()
 	flat_voice.stop()
 
-func update_wind() -> void:
+func update_wind(dt := 1.0/60.0) -> void:
 	var car := cars[watch_car]
 	var speed := maxf(0.0,car.speed-car.wind.dot(car.global_transform.basis.z))
-	var rush := smoothstep(10.0,78.0,speed)
+	var exposure := track.acoustics.exposure_at(car.s) if track.acoustics!=null else 1.0
+	var rush := smoothstep(10.0,78.0,speed)*(0.72+0.28*exposure)
 	var upper := smoothstep(46.0,82.0,speed)
 	var gain := float(profile.options.effects)*(1.0 if int(profile.options.camera)!=DrivingView.Mount.CHASE else 0.72)
 	var contact := 0.0
@@ -1563,13 +1569,18 @@ func update_wind() -> void:
 	gravel_voice.volume_db = linear_to_db(maxf(0.00001,0.36*car.grit*smoothstep(1.0,18.0,car.speed)*gain))
 	flat_voice.pitch_scale = clampf(car.flat_hz/10.0,0.10,5.0)
 	flat_voice.volume_db = linear_to_db(maxf(0.00001,0.28*car.flat_strength*gain))
-	road_voice.pitch_scale = 0.58+0.8*rolling
-	road_voice.volume_db = linear_to_db(maxf(0.00001,0.12*contact*rolling*gain))
+	var texture := 1.0
+	if track.pavement_profile!=null:
+		var mixes := track.pavement_profile.mix_at
+		texture = TrackAudio.TEXTURE[mixes[posmod(floori(car.s/Track.STEP),mixes.size())]]
+	road_voice.pitch_scale = (0.58+0.8*rolling)*sqrt(texture)
+	road_voice.volume_db = linear_to_db(maxf(0.00001,0.12*contact*rolling*gain*texture))
 	wind_voice.volume_db = linear_to_db(maxf(0.00001,0.14*rush*gain))
 	wind_voice.pitch_scale = 0.74+0.36*rush
 	fast_wind_voice.volume_db = linear_to_db(maxf(0.00001,0.105*upper*gain))
 	fast_wind_voice.pitch_scale = 0.85+0.30*upper
 	if ambience_on and DisplayServer.get_name()!="headless":
+		track_audio.update(self,car,dt,gain)
 		var listener_pos := camera.global_position
 		for voice in crowd_voices:
 			var d2 := voice.global_position.distance_squared_to(listener_pos)
@@ -1584,7 +1595,7 @@ func update_wind() -> void:
 
 func stop_cheer() -> void:
 	if is_instance_valid(cheer_voice):
-		cheer_voice.volume_db = linear_to_db(maxf(float(profile.options.effects)*0.3,0.00001))
+		cheer_voice.volume_db = linear_to_db(maxf(float(profile.options.effects)*0.3*track.venue.occupancy,0.00001))
 		cheer_voice.pitch_scale = 1.0
 	cheer_voice = null
 	cheer_left = 0
@@ -1607,7 +1618,7 @@ func update_crowd(dt: float) -> void:
 		else:
 			var rise := smoothstep(0.0,1.4,cheer_left)
 			cheer_voice.pitch_scale = 1.0+0.09*rise
-			cheer_voice.volume_db = linear_to_db(maxf(float(profile.options.effects)*(0.3+0.65*rise),0.00001))
+			cheer_voice.volume_db = linear_to_db(maxf(float(profile.options.effects)*track.venue.occupancy*(0.3+0.65*rise),0.00001))
 	if finished or mode!="race" or elapsed<3 or elapsed<next_crowd: return
 	next_crowd = elapsed+0.35
 	var order := ordered_grid()
@@ -1633,7 +1644,7 @@ func reset_trackside() -> void:
 	events.reset()
 	finish_reveal = -1.0
 	if is_instance_valid(finish_crowd):
-		finish_crowd.volume_db = linear_to_db(maxf(float(profile.options.effects)*0.3,0.00001))
+		finish_crowd.volume_db = linear_to_db(maxf(float(profile.options.effects)*0.3*track.venue.occupancy,0.00001))
 	finish_crowd = null
 
 func start_session(kind: String) -> void:
@@ -1960,6 +1971,7 @@ func drive_formation(dt: float) -> void:
 	for i in range(cars.size()):
 		var car := cars[i]
 		update_progress(i,dt)
+		if track.acoustics!=null: car.wind = track.wind*track.acoustics.exposure_at(car.s)
 		var rank := cars.size()-1-grid_slot(i)
 		var speed := minf(35.0,track.target_speed(car.s+car.speed*0.45)*0.76)
 		if rank>0:
@@ -1978,7 +1990,7 @@ func drive_formation(dt: float) -> void:
 		car.burn_per_metre = fuel_rate
 		effects.update_car(car,camera.global_position)
 		if DisplayServer.get_name()!="headless": car.update_audio(track.curb_at(car.s,car.lane),dt,int(profile.options.camera)!=DrivingView.Mount.CHASE,camera.global_position)
-	update_wind()
+	update_wind(dt)
 	if cars[0].s>=start_station(0)+track.length_m-3.0: end_formation()
 
 func launch_input(command: Vector3, pedals_in: Vector3, dt: float) -> Vector3:
@@ -4518,7 +4530,8 @@ func _physics_process(dt: float) -> void:
 		update_weather(dt)
 		if surface_map!=null:
 			var wind := Evolution.wind_at(track.wind,elapsed)
-			for car in cars: car.wind = wind
+			for car in cars:
+				car.wind = wind*track.acoustics.exposure_at(car.s) if track.acoustics!=null else wind
 		if mode=="qualify" and not qualifying_final: run_qualifying(dt)
 	if countdown<=0: replay.record(cars,dt)
 	update_air()
@@ -4567,9 +4580,6 @@ func _physics_process(dt: float) -> void:
 			radio.tick(dt,command.z if countdown<=0 else 0.0)
 		effects.update_car(car,camera.global_position,remote)
 		if car.visible and DisplayServer.get_name()!="headless":
-			if car.player_audio:
-				var under_roof := 1.0-smoothstep(10.0,12.0,absf(car.lane))
-				car.set_tunnel_echo(track.tunnel_cover(car.s)*under_roof)
 			car.update_audio(track.curb_at(car.s,car.lane),dt,int(profile.options.camera)!=DrivingView.Mount.CHASE,camera.global_position)
 	if countdown<=0 and surface_map!=null: update_surface(dt)
 	events.service(self,dt,float(profile.options.effects))
@@ -4584,7 +4594,7 @@ func _physics_process(dt: float) -> void:
 		events.flag.rotation.y = atan2(-track.direction(finish_s).x,-track.direction(finish_s).z)+0.4*sin(elapsed*6.0)
 	flat_phase = fmod(flat_phase+TAU*dt*cars[watch_car].flat_hz,TAU)
 	update_rumble()
-	update_wind()
+	update_wind(dt)
 	if not start_reported and elapsed>=6.0 and not finished:
 		start_reported = true
 		var gained := start_place-(ordered_grid().find(0)+1)
@@ -5436,15 +5446,18 @@ func update_lens(car: Car) -> void:
 	var rain_amount := smoothstep(0.0,1.0,sky_wetness)
 	var nose := int(profile.options.camera)!=DrivingView.Mount.CHASE
 	var spray := 0.0
-	if nose and wetness>0.04:
+	if wetness>0.04:
 		for i in range(cars.size()):
 			var other := cars[i]
 			if other==car or not other.visible or other.speed<10: continue
 			var offset := car.to_local(other.global_position)
 			if offset.z<=0 or offset.z>45 or absf(offset.y)>4: continue
 			var water := other.wetness if is_remote(i) else (other.wheel_water[2]+other.wheel_water[3])*0.5
-			spray = maxf(spray,water*(1.0-smoothstep(3.0,45.0,offset.z))*(1.0-smoothstep(1.0,4.0,absf(offset.x))))
+			var drift := other.wind.dot(car.global_basis.x)*offset.z/maxf(15,other.speed)
+			var wake := water*smoothstep(10,42,other.speed)*(1.0-smoothstep(3.0,45.0,offset.z))
+			spray = maxf(spray,wake*(1.0-smoothstep(1.0,3.0+0.06*offset.z,absf(offset.x+drift))))
+	var lens: ShaderMaterial = hud.lens.material
+	lens.set_shader_parameter("wake",spray)
 	if nose:
-		var lens: ShaderMaterial = hud.lens.material
 		lens.set_shader_parameter("airflow",smoothstep(0.0,78.0,car.speed-car.wind.dot(car.global_basis.z)))
-	hud.show_lens(rush,spray*0.6 if nose else rain_amount*smoothstep(8.0,30.0,car.speed),minf(1.0,0.68*rain_amount+spray) if nose else 0.0)
+	hud.show_lens(rush,spray if nose else maxf(0.78*spray,rain_amount*smoothstep(8.0,30.0,car.speed)),minf(1.0,0.68*rain_amount+spray) if nose else 0.0)

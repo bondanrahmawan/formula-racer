@@ -1,10 +1,10 @@
 shader_type canvas_item;
 
-// Screen-edge effects while driving. Everything is kept to the edges; the middle of the view,
-// where the road and the braking points are, stays clear.
+// Edge effects plus a translucent plume behind a wet car.
 // speed: 0..1, a dark vignette that closes in a little at high speed.
 // mist: 0..1, rain haze at the edges in the chase view.
 // drops: 0..1, raindrops sitting on the lens at the edges in the nose view.
+uniform float wake = 0.0;
 uniform float airflow = 0.0;
 uniform float speed = 0.0;
 uniform float mist = 0.0;
@@ -22,12 +22,13 @@ void fragment() {
 	// 0 inside an ellipse covering the middle of the screen, rising towards the corners.
 	float r = length(p * vec2(0.78, 1.0));
 	float edge = smoothstep(0.50, 0.98, r);
-	if (edge <= 0.0) {
+	if (edge <= 0.0 && wake <= 0.0) {
 		discard;
 	}
 	vec4 col = vec4(0.015, 0.025, 0.03, speed * 0.42 * edge * edge);
 	// Pale haze over the vignette.
-	float haze = mist * 0.22 * edge;
+	float plume = 1.0 - smoothstep(0.06, 0.54, length(p * vec2(0.86, 1.65)));
+	float haze = mist * 0.22 * edge + wake * 0.36 * plume;
 	col.rgb = mix(col.rgb, vec3(0.78, 0.81, 0.84), haze / max(col.a + haze, 0.001));
 	col.a = col.a + haze * (1.0 - col.a);
 	if (drops > 0.0) {

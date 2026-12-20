@@ -43,8 +43,11 @@ func check_race() -> void:
 	var gust := false
 	for tick in range(610):
 		await physics_frame
+		var first := race.track.acoustics.exposure_at(car.s)
+		var second := race.track.acoustics.exposure_at(race.cars[1].s)
 		if car.surface_grip[0]!=1 or car.surface_grip[1]!=1: changed = true
-		if car.wind!=race.track.wind and car.wind==race.cars[1].wind: gust = true
+		var shared := Evolution.wind_at(race.track.wind,race.elapsed)
+		if shared!=race.track.wind and car.wind.is_equal_approx(shared*first) and race.cars[1].wind.is_equal_approx(shared*second): gust = true
 	check(changed and race.cars.size()==22,"22-car traffic changes actual wheel grip")
 	check(gust and race.track.wind==race.session_wind,"gust reaches cars without changing the baseline wind")
 	check(Evolution.wind_at(Vector3.ZERO,8.0)==Vector3.ZERO and Evolution.wind_at(race.track.wind,16.0)==race.track.wind,"calm air and gaps between gusts")
