@@ -1562,6 +1562,9 @@ func draw_history() -> void:
 		text_row("Season %d   ·   %s" % [history_index+1,heading],22,GOLD)
 		if complete and not drivers.is_empty(): text_row("Champion   %s   ·   %d points" % [race_driver(drivers[0][0],last.team),drivers[0][1]],20,GOLD)
 		if complete and not teams.is_empty(): text_row("Constructors' champion   %s   ·   %d points" % [Profile.Teams.NAMES[teams[0][0]],teams[0][1]],20,GOLD)
+		for row: Dictionary in rounds:
+			if row.has("drivers_title"): text_row(title_won_text("Drivers'",race_driver(row.drivers_title,row.team),row.round),17,CREAM)
+			if row.has("teams_title"): text_row(title_won_text("Constructors'",Profile.Teams.NAMES[row.teams_title],row.round),17,CREAM)
 		if rounds[0].round>1: text_row("Results recorded from round %d." % rounds[0].round,16,CREAM)
 		var awards := season_awards_report(rounds)
 		if not awards.is_empty(): text_row(awards,17,CREAM)
@@ -1634,6 +1637,13 @@ func title_line(title: String, outlook: Dictionary) -> String:
 	if outlook.rank>1: return "%s title out of reach, best possible P%d" % [title,outlook.rank]
 	var round: int = profile.season_round+outlook.rounds-1
 	return "%s title: earliest at round %d, %s" % [title,round,Profile.CIRCUITS[Profile.SEASON[round-1]]]
+
+# Who won a title in a saved season, and at which round.
+func title_won_text(title: String, winner: String, round: int) -> String:
+	var left := Profile.SEASON.size()-round
+	var circuit: String = Profile.CIRCUITS[Profile.SEASON[round-1]]
+	if left==0: return "%s title won by %s at the final round, %s" % [title,winner,circuit]
+	return "%s title won by %s at round %d, %s, with %d %s left" % [title,winner,round,circuit,left,"round" if left==1 else "rounds"]
 
 func final_places() -> String:
 	return places_text(profile.driver_standings(),profile.team_standings() if profile.has_team_championship() else [],profile.season_teams[0])

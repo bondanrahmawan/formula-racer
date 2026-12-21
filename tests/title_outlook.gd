@@ -65,7 +65,9 @@ func check_season(cars: int, rng: RandomNumberGenerator) -> int:
 		Profile.add_round_points(profile.season_points,profile.season_places,order,order.slice(cars-2))
 		profile.season_last_order = order
 	profile.season_round = done+1
-	var wrong := verify(profile,profile.driver_outlook(),range(cars).map(func(i: int) -> Array: return [i]),false)
+	var titles := profile.titles_won(profile.rounds_left())
+	var wrong := 0 if (titles.drivers==3)==profile.driver_outlook().won and (cars==11 or (titles.teams==3)==profile.team_outlook().won) else 1
+	wrong += verify(profile,profile.driver_outlook(),range(cars).map(func(i: int) -> Array: return [i]),false)
 	if cars==22: wrong += verify(profile,profile.team_outlook(),range(11).map(func(i: int) -> Array: return [i,i+11]),true)
 	return wrong
 

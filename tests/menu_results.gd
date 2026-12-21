@@ -245,6 +245,30 @@ func check_championship() -> void:
 	check(round_scroll>0 and menu.scroll.scroll_vertical==round_scroll and focus_is("history") and fixed(menu.find_row("home")),
 		"Back from History restores the Finale's report position and invoking action")
 
+func check_finish_camera() -> void:
+	race.open_home()
+	race.profile.options.grid_size = 22
+	race.profile.options.laps = 1
+	race.start_spectating()
+	race.countdown = 0.0
+	race.grid_intro = 0.0
+	race.elapsed = 108.0
+	for i in race.cars.size():
+		var clock := race.clocks[i]
+		clock.finished_at = 90.0+i*0.5
+		clock.lap_times.append(clock.finished_at)
+		clock.lap_clean.append(true)
+	var before := menu.builds
+	race._physics_process(1.0/60.0)
+	check(race.results.size()==22 and race.finished and not menu.visible and menu.builds==before,
+		"22 finishers classified without building a hidden page")
+	var report := menu.report
+	race.elapsed = race.finish_reveal
+	race._physics_process(1.0/60.0)
+	await settle()
+	check(menu.visible and menu.page=="results" and menu.builds==before+1 and not report.is_empty() and menu.report==report,
+		"the finish camera reveals the same report in one page build")
+
 func run() -> void:
 	root.size = VIEWPORT_SIZE
 	race = preload("res://src/race/race.tscn").instantiate()
@@ -258,6 +282,8 @@ func run() -> void:
 	race.profile.options.effects = 0.0
 	race.profile.options.music = 0.0
 	root.add_child(race)
+	# Keep the results page visible for layout checks with a renderer too.
+	race.podium_on = false
 	race.set_physics_process(false)
 	race.set_process(false)
 	menu = race.menu
@@ -267,4 +293,5 @@ func run() -> void:
 	await check_other_modes()
 	await check_watched_award()
 	await check_championship()
+	await check_finish_camera()
 	quit(1 if failures else 0)

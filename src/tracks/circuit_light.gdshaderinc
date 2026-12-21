@@ -14,6 +14,28 @@ vec3 local_light(vec2 metres) {
 }
 
 uniform float grass_stress = 0.0;
+uniform sampler2D soil_noise : repeat_enable, filter_linear_mipmap;
+uniform bool arid = false;
+
+// Broad soil patches, finer aggregates and streaks of windblown sand.
+// Filtered textures retain the same pattern as the viewing distance changes.
+vec3 ground_detail(vec2 metres, vec3 base, float slope, float macro, bool sand) {
+	bool sandy = sand || (arid && base.r > base.g);
+	if (!sandy && base.g <= base.r && base.b > base.r * 0.83) return vec3(1.0);
+	float moisture = texture(soil_noise, metres * 0.034).r;
+	float fine = texture(soil_noise, metres * 0.45).r;
+	if (sandy) {
+		vec2 wind = vec2(metres.x + metres.y * 0.6, metres.y - metres.x * 0.6);
+		float drift = texture(soil_noise, wind * vec2(0.019, 0.24)).r;
+		float stones = smoothstep(0.60, 0.78, fine) * smoothstep(0.40, 0.68, moisture);
+		return vec3(0.86 + drift * 0.29 - stones * 0.29) * mix(vec3(0.93,0.87,0.82),vec3(1.09,1.08,1.02),moisture);
+	}
+	float rough = smoothstep(0.28, 0.74, fine);
+	float bare = smoothstep(0.68, 0.84, moisture * 0.65 + macro * 0.21 + fine * 0.14 + grass_stress * 0.17 + slope * 0.24);
+	vec3 turf = mix(vec3(0.69,0.80,0.74),vec3(1.16,1.09,0.98),moisture);
+	vec3 earth = mix(vec3(1.05,0.79,0.69),vec3(0.68,0.65,0.66),slope);
+	return mix(turf,earth,bare) * (0.88 + 0.22 * rough);
+}
 
 vec3 turf_color(vec2 metres, vec3 base, float patchiness, float grain) {
 	if (shade_bounds.z == 0.0 || base.g < base.r * 1.015) return base;

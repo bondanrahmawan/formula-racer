@@ -646,7 +646,7 @@ func build_architecture() -> void:
 func plant_groves() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 202505
-	var pine: Mesh = Woodland.new(self,rng,tree_material).models["stone_pine"]
+	var woods := Woodland.new(self,rng,tree_material)
 	for row in Venue.GROUND.size():
 		var strip: String = Venue.GROUND[row]
 		if not strip.contains("g"): continue
@@ -662,7 +662,7 @@ func plant_groves() -> void:
 				Vector3(height*0.82,height,height*0.82)),at-Vector3.UP*0.3)
 			pavement_profile.canopy(flat(at),height)
 			var value := rng.randf_range(0.65,0.95)
-			scenery.add(pine,pose,tree_material,NO_SHADOW,Color(value,value,value*0.9),0,0,false,300.0)
+			woods.add_tree("stone_pine",pose,Color(value,value,value*0.9),false,NO_SHADOW)
 
 func build_connections() -> void:
 	var st := batch()

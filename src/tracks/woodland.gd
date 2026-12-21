@@ -45,6 +45,24 @@ var rng: RandomNumberGenerator
 var material: Material
 var models := {}
 var stand_in: ArrayMesh
+# Shared across planting passes. Material overrides live on the scenery batches.
+static var crowns := {}
+static var distant: ArrayMesh
+static var grain: ImageTexture
+
+# One seamless, mipmapped field for leaf clusters and ground mottling.
+static func grain_texture() -> ImageTexture:
+	if grain==null:
+		var noise := FastNoiseLite.new()
+		noise.seed = 476
+		noise.frequency = 0.046
+		noise.fractal_octaves = 5
+		noise.fractal_gain = 0.64
+		var image := noise.get_seamless_image(256,256)
+		image.generate_mipmaps()
+		grain = ImageTexture.create_from_image(image)
+	return grain
+
 var origin := Vector2.ZERO
 var columns := 0
 var rows := 0
@@ -60,13 +78,17 @@ func _init(owner, random: RandomNumberGenerator, look: Material) -> void:
 	track = owner
 	rng = random
 	material = look
-	for name: String in SPECIES: models[name] = model(name)
-	stand_in = stand_in_mesh()
+	if crowns.is_empty():
+		for name: String in SPECIES: crowns[name] = model(name)
+		distant = stand_in_mesh()
+	models = crowns
+	stand_in = distant
+	track.scenery.far_woodland_mesh = stand_in
+	for mesh: Mesh in models.values(): track.scenery.near_woodland_meshes[mesh] = true
 
 # Plants the woodland into the scenery batch: count is the circuit's old scatter of trees, which
 # sets how much of the ground is wooded; mix weighs the species.
 func plant(count: int, mix: Dictionary) -> void:
-	track.scenery.far_woodland_mesh = stand_in
 	var cover := clampf(count/FULL_COUNT,LEAST_COVER,MOST_COVER)
 	origin = Vector2(track.ground_centre.x-track.ground_size.x*0.5,track.ground_centre.z-track.ground_size.z*0.5)
 	columns = floori(track.ground_size.x/SPACING)
@@ -144,19 +166,26 @@ func plant(count: int, mix: Dictionary) -> void:
 				track.scenery.add(models[kind],pose,material,shadows,tint,0.0,BUSH_REACH,extra,CELL)
 				continue
 			if track.pavement_profile!=null: track.pavement_profile.canopy(at,height)
-			track.scenery.add(models[kind],pose,material,shadows,tint,0.0,NEAR_REACH,extra,CELL)
+			add_tree(kind,pose,tint,extra)
 			var field := Vector2i(((at-field_origin)/FIELD).floor())
 			var distance := nearest_distance[field.y*field_columns+field.x]
-			if track.venue!=null and distance<76 and absf(irregular)<track.venue.density*0.36:
+			if track.venue!=null and distance<95 and absf(irregular)<track.venue.density*0.79:
 				# Keep the understorey in the parent tree's cleared planting cell.
-				var foot := floor+Vector3(1.35*cos(at.y),0,1.35*sin(at.x))
+				var foot := floor+Vector3(1.95*cos(at.y),0,1.95*sin(at.x))
 				foot = track.forest_floor(foot)
-				if track.tree_allowed(foot) and track.on_dry_ground(foot) and absf(foot.y-floor.y)<1.25:
-					var small := Transform3D(Basis.from_scale(Vector3(2.6+irregular,1.0+0.55*irregular,2.2)),foot-Vector3.UP*0.1)
+				if road_allows(Vector2(foot.x,foot.z)) and track.tree_allowed(foot) and track.on_dry_ground(foot) and absf(foot.y-floor.y)<1.25:
+					var small := Transform3D(Basis(Vector3.UP,at.x).scaled(Vector3(3.2+irregular,1.4+irregular,2.4)),foot-Vector3.UP*0.1)
 					track.scenery.add(models["bush"],small,material,shadows,tint.darkened(0.14),0.0,BUSH_REACH,true,CELL)
 					track.venue.understory += 1
-			var far: Color = species.foliage*tint
-			track.scenery.add(stand_in,pose,material,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,far,NEAR_REACH,0.0,extra,CELL)
+
+func add_tree(kind: String, pose: Transform3D, tint: Color, extra: bool, shadows := GeometryInstance3D.SHADOW_CASTING_SETTING_ON) -> void:
+	var reach := BUSH_REACH if kind=="bush" else NEAR_REACH
+	track.scenery.add(models[kind],pose,material,shadows,tint,0.0,reach,extra,CELL)
+	if kind=="bush": return
+	var far: Color = SPECIES[kind].foliage*tint
+	# Pack the crown base in unused instance alpha to keep one far batch.
+	far.a = 0.76 if kind=="palm" else (0.61 if kind=="stone_pine" else (0.18 if kind=="conifer" else 0.34))
+	track.scenery.add(stand_in,pose,material,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,far,NEAR_REACH,0.0,extra,CELL)
 
 # The chance of a tree at each woodland spot from the circuit's thick_woods, or an empty array
 # when it has none.
@@ -194,11 +223,10 @@ func plant_row(row: Array) -> void:
 		var w := h*float(SPECIES[species].width)
 		if hedge: w = h*1.65
 		if species=="poplar": w = h*0.16
-		var pose := Transform3D(Basis.from_scale(Vector3(w,h,w)),base-Vector3.UP*0.22)
+		var pose := Transform3D(Basis(Vector3.UP,i*2.4).scaled(Vector3(w,h,w)),base-Vector3.UP*0.22)
 		var tint := Color("#96ad87") if not hedge else Color("#c8ca97")
 		if not hedge and track.pavement_profile!=null: track.pavement_profile.canopy(at,h)
-		track.scenery.add(models[species],pose,material,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
-			tint,0.0,BUSH_REACH if hedge else 0.0,hedge,CELL)
+		add_tree(species,pose,tint,hedge)
 
 func pick(mix: Dictionary, weights: float) -> String:
 	var roll := rng.randf()*weights
@@ -287,128 +315,152 @@ func road_allows(at: Vector2) -> bool:
 	if near_points.has(index) and offset.length()<track.embankment_reach_at(closest*track.STEP,side)+2.0: return false
 	return not track.tree_excluded(closest*track.STEP,side)
 
-# A tree turned about its upright axis: rings of the profile (radius, height as shares of the
-# crown width and of the height) joined by flat faces, the lowest trunk_bands bands in bark.
-func lathe(surface: SurfaceTool, profile: Array, sides: int, trunk_bands: int, bark: Color, foliage: Color) -> void:
-	for band in range(profile.size()-1):
-		for side in range(sides):
-			var points := PackedVector3Array()
-			for ring: int in [band,band+1]:
-				var section: Vector2 = profile[ring]
-				for k in range(2):
-					var angle := TAU*((side+k)%sides)/sides
-					var crown := 1.0 if ring>trunk_bands else 0.0
-					var radius := section.x*(1.0+crown*(0.14*sin(3.0*angle+ring)+0.08*cos(2.0*angle-ring)))
-					points.append(Vector3(cos(angle)*radius,section.y+0.035*crown*sin(angle*2.0+ring),sin(angle)*radius))
-			var normal := (points[2]-points[0]).cross(points[1]-points[0]).normalized()
-			var shade := bark if band<trunk_bands else foliage.lightened(0.035*(band-trunk_bands))
-			# The lowest leaves are in the shade of the rest.
-			if band==trunk_bands: shade = shade.darkened(0.12)
-			for j: int in [0,1,2,1,3,2]:
-				surface.set_color(shade)
-				var n := normal
-				if band>=trunk_bands:
-					var outward := Vector3(points[j].x,0.26,points[j].z).normalized()
-					n = normal.lerp(outward,0.48).normalized()
-				surface.set_normal(n)
-				surface.add_vertex(points[j])
+# Tapered stems and forked branches. All species use local height 0..1.
+func branch(st: SurfaceTool, a: Vector3, b: Vector3, radius: float, bark := TRUNK) -> void:
+	var axis := (b-a).normalized()
+	var x := axis.cross(Vector3.FORWARD).normalized()
+	var z := x.cross(axis)
+	var sides := 5 if radius>=0.04 else 3
+	for k in sides:
+		var angle := TAU*k/sides
+		var p := x*cos(angle)+z*sin(angle)
+		var q := x*cos(angle+TAU/sides)+z*sin(angle+TAU/sides)
+		st.set_normal((p+q).normalized())
+		st.set_color(bark)
+		for point: Vector3 in [a+p*radius,a+q*radius,b+p*radius*0.45,a+q*radius,b+q*radius*0.45,b+p*radius*0.45]:
+			st.add_vertex(point)
 
-# The near model of a species, one unit wide and one unit tall, standing on its origin.
-func bough(surface: SurfaceTool, centre: Vector3, size: Vector3, foliage: Color) -> void:
-	var upper := PackedVector3Array()
-	var lower := PackedVector3Array()
-	for k in 5:
-		var angle := k*TAU/5.0+centre.y*7.0
-		var radial := Vector3(cos(angle),0,sin(angle))
-		upper.append(centre+(radial*0.78+Vector3.UP*(0.61+0.21*sin(angle)))*size)
-		lower.append(centre+(radial*0.93-Vector3.UP*(0.55+0.27*cos(angle)))*size)
-	for k in 5:
-		var n := (k+1)%5
-		for v: Vector3 in [upper[k],lower[k],lower[n],upper[k],lower[n],upper[n],
-				upper[k],upper[n],centre+Vector3.UP*size.y,lower[n],lower[k],centre-Vector3.UP*size.y]:
-			surface.set_color(foliage)
-			surface.set_normal((v-centre+Vector3.UP*0.08).normalized())
-			surface.add_vertex(v)
+# A whorl of branches with staggered tips, shaded underneath. Shared
+# rim vertices allow smooth normals without smoothing between whorls.
+func cluster(st: SurfaceTool, centre: Vector3, size: Vector3, shade: Color, sides: int, phase: float, droop := 0.0) -> void:
+	var ring := PackedVector3Array()
+	for i in sides:
+		var a := phase+TAU*i/sides
+		var length := 0.97+0.14*sin(a*3+phase)+0.08*cos(a*5-phase)
+		ring.append(Vector3(cos(a)*length,0.23*sin(2*a+phase)-droop*(1.0+0.55*cos(5*a)),sin(a)*length))
+	for i in sides:
+		var a := ring[i]
+		var b := ring[(i+1)%sides]
+		var face := [a,b,Vector3.UP,b,a,Vector3.DOWN]
+		if droop==0.0:
+			# A second, offset ring rounds the shoulders of leafy crowns.
+			a.y -= 0.38
+			b.y -= 0.38
+			var u := a.rotated(Vector3.UP,-PI/sides)*0.84+Vector3.UP*0.85
+			var v := b.rotated(Vector3.UP,-PI/sides)*0.84+Vector3.UP*0.85
+			face = [b,a,Vector3.DOWN,a,b,u,b,v,u,u,v,Vector3.UP]
+		for p: Vector3 in face:
+			var n := Vector3(p.x,p.y+0.42,p.z).normalized()
+			st.set_normal(n)
+			st.set_color(shade*(0.85+0.14*p.y+0.075*sin(p.x*5+p.z*3+phase)))
+			st.add_vertex(centre+p*size)
 
+# Keep the close mesh intact. The renderer can use a second index list
+# once the omitted detail projects to about a pixel. Both levels share
+# the same bounds, material and wind, including during shadow rendering.
 func model(name: String) -> ArrayMesh:
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var full := crown_arrays(name,false)
+	var mid := crown_arrays(name,true)
+	var offset: int = full[Mesh.ARRAY_VERTEX].size()
+	for channel in [Mesh.ARRAY_VERTEX,Mesh.ARRAY_NORMAL,Mesh.ARRAY_COLOR]:
+		full[channel].append_array(mid[channel])
+	var indices: PackedInt32Array = mid[Mesh.ARRAY_INDEX]
+	for i in indices.size(): indices[i] += offset
+	var mesh := ArrayMesh.new()
+	var error := 0.12 if name=="bush" else 0.35
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,full,[],{error: indices})
+	return mesh
+
+func crown_arrays(name: String, simpler: bool) -> Array:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var foliage: Color = SPECIES[name].foliage
 	match name:
-		"stone_pine":
-			lathe(surface,[Vector2(0.045,0.0),Vector2(0.035,0.54),Vector2(0.22,0.67),
-				Vector2(0.49,0.7),Vector2(0.56,0.82),Vector2(0.41,0.95),Vector2(0.01,1.0)],8,2,TRUNK,foliage)
-		"conifer":
-			lathe(surface,[Vector2(0.055,0.0),Vector2(0.045,0.25),Vector2(0.52,0.27),
-				Vector2(0.30,0.53),Vector2(0.40,0.50),Vector2(0.01,1.0)],7,1,TRUNK,foliage)
-		"broadleaf":
-			for i in 3:
-				var angle := i*2.4
-				var at := Vector3(cos(angle)*0.34,0.52+i*0.123,sin(angle)*0.34)
-				bough(surface,at,Vector3(0.36,0.22,0.35),foliage.lightened(0.026*i))
-			lathe(surface,[Vector2(0.065,0.0),Vector2(0.055,0.30),Vector2(0.39,0.34),
-				Vector2(0.61,0.52),Vector2(0.50,0.74),Vector2(0.24,0.88),Vector2(0.01,0.90)],7,1,TRUNK,foliage)
-		"poplar":
-			lathe(surface,[Vector2(0.10,0.0),Vector2(0.08,0.12),Vector2(0.62,0.22),
-				Vector2(0.92,0.48),Vector2(0.70,0.78),Vector2(0.02,1.0)],6,1,TRUNK,foliage)
-		"bush":
-			lathe(surface,[Vector2(0.30,0.0),Vector2(0.50,0.36),Vector2(0.40,0.78),Vector2(0.02,1.0)],6,0,TRUNK,foliage)
 		"palm":
-			palm(surface,foliage)
-	surface.set_material(material)
-	surface.index()
-	return surface.commit()
+			palm(st,foliage,simpler)
+		"conifer":
+			branch(st,Vector3.ZERO,Vector3.UP*0.86,0.058)
+			for i in 7:
+				var radius := 0.54-0.064*i
+				var height := 0.32+0.099*i
+				var at := Vector3(0.04*sin(i*2.4),height,0.035*cos(i*2.4))
+				cluster(st,at,Vector3(radius,0.19-0.015*i,radius),foliage.lightened(i*0.016),6 if simpler else 10-i/2,i*2.4,0.37)
+		"bush":
+			for i in 4:
+				var a := i*2.4
+				cluster(st,Vector3(cos(a)*0.19,0.31+i*0.065,sin(a)*0.19),Vector3(0.36,0.45,0.32),foliage,4 if simpler else 6,a)
+		_:
+			var pine := name=="stone_pine"
+			var narrow := name=="poplar"
+			var fork := 0.55 if pine else (0.14 if narrow else 0.29)
+			branch(st,Vector3.ZERO,Vector3.UP*0.82,0.078 if narrow else 0.054)
+			# Spiral the larger boughs around a central crown. Stone pines
+			# have a clear bole and spread laterally into a shallow canopy.
+			for i in 8:
+				var angle := i*2.4
+				var level := i/7.0
+				var reach := (0.36 if pine else 0.33)*(1.0-0.46*level)
+				var centre := Vector3(cos(angle)*reach,lerpf(fork+0.16,0.86,level),sin(angle)*reach)
+				if i<5 and (not simpler or pine): branch(st,Vector3.UP*(centre.y-0.21),centre,0.038)
+				var height := 0.139 if pine else 0.20-0.045*level
+				var radius := 0.30-0.06*level
+				cluster(st,centre,Vector3(radius,height,radius),foliage.lightened(0.025*(i%3)),4 if simpler else 6,angle)
+			cluster(st,Vector3.UP*0.77,Vector3(0.31,0.24,0.31),foliage,4 if simpler else 7,1.6)
+	st.index()
+	return st.commit_to_arrays()
 
-# A slender, slightly leaning trunk under a crown of drooping fronds, each a blade with a face
-# on both sides.
-func palm(surface: SurfaceTool, foliage: Color) -> void:
-	var trunk := [Vector2(0.07,0.0),Vector2(0.055,0.45),Vector2(0.045,0.88)]
-	lathe(surface,trunk,5,2,PALM_TRUNK,foliage)
-	var top := Vector3(0,0.86,0)
-	for frond in range(7):
-		var angle := TAU*frond/7.0+0.3*sin(frond*2.1)
+func palm(st: SurfaceTool, foliage: Color, simpler: bool) -> void:
+	var top := Vector3(0.065,0.87,0)
+	branch(st,Vector3.ZERO,top,0.064,PALM_TRUNK)
+	for i in 11:
+		var angle := i*2.4
 		var out := Vector3(cos(angle),0,sin(angle))
-		var aside := Vector3(-out.z,0,out.x)
-		var middle := top+out*0.30+Vector3.UP*0.10
-		var tip := top+out*0.58-Vector3.UP*0.12
-		var points := [top,middle-aside*0.08,middle+aside*0.08,tip]
-		var shade := foliage.lightened(0.05*(frond%3))
-		for face: Array in [[0,1,2],[1,3,2]]:
-			var a: Vector3 = points[face[0]]
-			var b: Vector3 = points[face[1]]
-			var c: Vector3 = points[face[2]]
-			var normal := (c-a).cross(b-a).normalized()
-			if normal.y<0: normal = -normal
-			# Both windings, so the blade shows from above and below.
-			for v: Vector3 in [a,b,c,a,c,b]:
-				surface.set_color(shade)
-				surface.set_normal(normal)
-				surface.add_vertex(v)
+		var side := Vector3(-out.z,0,out.x)
+		var lift := 0.065+0.04*(i%4)
+		var reach := 0.59-0.035*(i%4)
+		var left := top
+		var right := top
+		for j in range(1,5):
+			if simpler and j%2!=0: continue
+			var t := j*0.25
+			var spine := top+out*reach*t+Vector3.UP*(lift*3.2*t-0.45*t*t)
+			var width := 0.085*sin(PI*t)
+			var a := spine-side*width
+			var b := spine+side*width
+			st.set_color(foliage.lightened(0.03*(i%3)).darkened(0.032*j))
+			st.set_normal((Vector3.UP+out*(t-0.4)).normalized())
+			if j>(2 if simpler else 1):
+				for v: Vector3 in [left,right,a,left,a,right]: st.add_vertex(v)
+			if j<4:
+				for v: Vector3 in [right,b,a,right,a,b]: st.add_vertex(v)
+			left = a
+			right = b
 
-# The distant stand-in for every species: a five-sided spindle, lighter on top, coloured by
-# its instance.
+# Two crown rings and a slender trunk. The vertex shader reshapes this
+# single batch for palms, umbrella pines, broadleaf trees and conifers.
 func stand_in_mesh() -> ArrayMesh:
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var bottom := Vector3(0,0.12,0)
-	var tip := Vector3(0,1.0,0)
-	for side in range(5):
-		var a := Vector3(cos(TAU*side/5.0),0,sin(TAU*side/5.0))*0.5+Vector3.UP*0.42
-		var b := Vector3(cos(TAU*(side+1)/5.0),0,sin(TAU*(side+1)/5.0))*0.5+Vector3.UP*0.42
-		for face: Array in [[a,tip,b,1.0],[a,b,bottom,0.72]]:
-			var p: Vector3 = face[0]
-			var q: Vector3 = face[1]
-			var r: Vector3 = face[2]
-			# Faces wind so that (r-p)×(q-p) points out, as in lathe().
-			var normal := (r-p).cross(q-p).normalized()
-			if normal.dot(p+q+r-Vector3.UP*1.4)<0:
-				normal = -normal
-				var swap := q
-				q = r
-				r = swap
-			for v: Vector3 in [p,q,r]:
-				surface.set_color(Color(face[3],face[3],face[3]))
-				surface.set_normal(normal)
-				surface.add_vertex(v)
-	surface.set_material(material)
-	return surface.commit()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_uv(Vector2(1,0))
+	for i in 3:
+		var a := Vector3.RIGHT.rotated(Vector3.UP,-TAU*i/3)
+		var b := a.rotated(Vector3.UP,-TAU/3)
+		var top := Vector3.UP
+		var base := Vector3.UP*0.18
+		var p := a*0.65+Vector3.UP*0.42
+		var q := b*0.65+Vector3.UP*0.42
+		var u := a.rotated(Vector3.UP,-PI/3)*0.54+Vector3.UP*0.76
+		var v := b.rotated(Vector3.UP,-PI/3)*0.54+Vector3.UP*0.76
+		for point: Vector3 in [base,q,p,p,q,u,q,v,u,u,v,top]:
+			st.set_color(Color.WHITE)
+			st.set_normal((point-Vector3.UP*0.29).normalized())
+			st.add_vertex(point)
+	st.set_uv(Vector2(0,0))
+	st.set_color(Color("#888279"))
+	for i in 3:
+		var a := Vector3.RIGHT.rotated(Vector3.UP,-TAU*i/3)
+		var b := a.rotated(Vector3.UP,-TAU/3)
+		st.set_normal((a+b).normalized())
+		for p: Vector3 in [a*0.06,b*0.06,Vector3.UP*0.94]: st.add_vertex(p)
+	st.index()
+	return st.commit()

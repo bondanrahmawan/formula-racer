@@ -107,8 +107,9 @@ void fragment() {
 			}
 		}
 		// Slopes take a darker, browner green than level ground.
-		float slope = smoothstep(0.92, 0.75, level);
+		float slope = 1.0 - smoothstep(0.75, 0.96, level);
 		tint *= mix(vec3(1.0), vec3(0.80, 0.80, 0.70), slope);
+		tint *= ground_detail(ground_metres, ground_color.rgb, slope, macro, dune_sand);
 	}
 	float shade = cloud_shadow > 0.001 ? (1.0 - cloud_shadow * cloud_cover_at(ground_metres)) : 1.0;
 	ALBEDO = local_light(ground_metres) * ground_color.rgb * paint * tint * (1.0 + grain * 0.23) * shade * (wet ? 0.78 : 1.0);

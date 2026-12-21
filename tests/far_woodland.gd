@@ -30,10 +30,10 @@ func run() -> void:
 	scenery.add(far,extra,material,off,Color.BLUE,0.0,300.0,true,150.0)
 	scenery.extras.visible = false
 	scenery.finish()
-	check(scenery.far_woodland_batches.size()==1,"only matching far woodland is merged")
+	check(scenery.woodland_batches.size()==1,"only matching far woodland is merged")
 	check(scenery.get_child_count()==4 and scenery.extras.get_child_count()==2,"other batches remain separate")
-	if scenery.far_woodland_batches.size()==1:
-		var mm: MultiMesh = scenery.far_woodland_batches[0][0]
+	if scenery.woodland_batches.size()==1:
+		var mm: MultiMesh = scenery.woodland_batches[0][0]
 		check(mm.instance_count==2 and mm.visible_instance_count==1,"Low keeps the base prefix")
 		var item: MultiMeshInstance3D
 		for child in scenery.get_children():
@@ -57,6 +57,22 @@ func run() -> void:
 		scenery.extras.visible = false
 		scenery.visible = true
 		check(mm.visible_instance_count==1,"Low persists when scenery is shown")
+	var near := Scenery.new()
+	root.add_child(near)
+	near.near_woodland_meshes[other] = true
+	near.add(other,base,material,off,Color.RED,0.0,300.0,false,150.0)
+	near.add(other,extra,material,off,Color.BLUE,0.0,300.0,true,150.0)
+	near.add(other,extra,material,off,Color.BLUE,0.0,200.0,true,150.0)
+	near.finish()
+	check(near.woodland_batches.size()==1 and near.drawn.size()==2,"near batches retain distinct ranges")
+	if near.woodland_batches.size()==1:
+		var crowns: MultiMesh = near.woodland_batches[0][0]
+		check(crowns.instance_count==2 and crowns.visible_instance_count==-1,"both near trees visible")
+		near.extras.hide()
+		check(crowns.visible_instance_count==1,"Low keeps the base near tree")
+		near.extras.show()
+		check(crowns.visible_instance_count==-1,"near trees restored")
+	near.queue_free()
 	scenery.queue_free()
 	print("FAILURES ",failures)
 	quit(1 if failures else 0)

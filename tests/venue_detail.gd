@@ -42,6 +42,7 @@ func run() -> void:
 			await physics_frame
 		check(race.cars[0].s>first,"race start")
 		var track := race.track
+		check_vegetation(track)
 		var venue := track.venue
 		var roles := {}
 		for site in venue.sites:
@@ -84,3 +85,27 @@ func run() -> void:
 	await process_frame
 	print("FAILURES ",failures)
 	quit(1 if failures else 0)
+
+func check_vegetation(track: Track) -> void:
+	var plants := 0
+	var patches := 0
+	var stones := 0
+	var far := 0
+	for item in track.scenery.drawn:
+		var mm := item.multimesh
+		if mm.mesh.resource_name in ["VergeGrass","VergeStone"]:
+			if mm.mesh.resource_name=="VergeGrass": patches += mm.instance_count
+			else: stones += mm.instance_count
+			check(item.get_parent()==track.scenery.extras and item.visibility_range_end<=150,"ground cover distance and detail")
+			if DisplayServer.get_name()=="headless": continue
+			for i in mm.instance_count:
+				var pos := item.global_transform*mm.get_instance_transform(i).origin
+				check(track.clear_of_road(pos,track.half_width+0.5) and not track.in_pits(pos,1.0),"verge clearance")
+		elif item.material_override==track.tree_material:
+			if mm.mesh==track.scenery.far_woodland_mesh: far += mm.instance_count
+			elif item.visibility_range_begin==0: plants += mm.instance_count
+	check(plants>0,"missing vegetation")
+	check(far>0 or track.tree_mix.size()==1 and track.tree_mix.has("bush"),"missing distant crowns")
+	var grassy := not track.boundaries.street or track.circuit_id=="melbourne"
+	check((patches>0)==grassy,"natural verge coverage")
+	check((stones>0)==(track.circuit_id in ["bahrain","abu_dhabi"]),"desert stones")

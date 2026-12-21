@@ -152,10 +152,12 @@ func bake(course) -> void:
 		if key[1]!=course.tree_material or key[5]>0: continue
 		for pose: Transform3D in course.scenery.groups[key][0]:
 			var height := pose.basis.y.length()
-			if height<3: continue
+			if height<0.9: continue
 			var base := flat(pose.origin)
-			stamp(base+projection*height*0.68,minf(5.0,height*0.24),Color(0.64,0,0))
-			stamp(base,1.5,Color(0.38,0.68,0))
+			var radius := clampf(pose.basis.x.length()*0.54,1.0,6.5)
+			stamp(base,radius,Color(0.38,0.9,0))
+			if height>=3:
+				stamp(base+projection*height*0.68,radius*1.22,Color(0.82,0.09,0))
 	for pose: Transform3D in course.scenery.box_poses:
 		var size := pose.basis.get_scale().abs()
 		if size.y<0.55 or maxf(size.x,size.z)<1.2: continue
@@ -201,6 +203,9 @@ func bake(course) -> void:
 	heights.clear()
 	foundations.clear()
 	var extent := Vector2(bounds.size)*metres
+	for mat: ShaderMaterial in course.ground_materials.values():
+		mat.set_shader_parameter("soil_noise",course.Woodland.grain_texture())
+		mat.set_shader_parameter("arid",course.circuit_id in ["bahrain","abu_dhabi","jeddah"])
 	for mat: ShaderMaterial in course.ground_materials.values()+course.pavement_materials.values():
 		mat.set_shader_parameter("shade_map",shade)
 		if course.venue!=null: mat.set_shader_parameter("grass_stress",course.venue.dryness)

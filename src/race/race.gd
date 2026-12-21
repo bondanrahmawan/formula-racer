@@ -45,6 +45,10 @@ var sounds := {}
 var cars: Array[Car] = []
 var _wake_positions := PackedVector3Array()
 var _wake_stations := PackedFloat32Array()
+# Keep AI distances in double precision. Wake calculations use the
+# original single precision positions for aerodynamic forces.
+var _traffic_stations := PackedFloat64Array()
+var _traffic_along := PackedFloat64Array()
 var camera := Camera3D.new()
 var events := preload("res://src/race/trackside_events.gd").new()
 const RaceControl := preload("res://src/race/race_control.gd")
@@ -3110,7 +3114,7 @@ func driver(dt: float) -> Vector3:
 	return Vector3(turn,maxf(Input.get_action_strength("key_gas"),pedals.value("gas")),
 		maxf(Input.get_action_strength("key_brake"),pedals.value("brake")))
 
-func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
+func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -> Vector3:
 	# Rivals follow their own line and speed plan. They pass on the inside of the next bend,
 	# keep a car's width of room when alongside, and cover the inside once a lap before a
 	# braking zone.
@@ -3162,17 +3166,28 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0) -> Vector3:
 	var blocker := -1
 	var traffic := 0
 	var check_crowd := cars.size()>6
-	ai_gaps.resize(cars.size())
+	if ai_gaps.size()!=cars.size():
+		ai_gaps.resize(cars.size())
+		_traffic_along.resize(cars.size())
 	# While rejoining, check farther back for fast traffic closing on a slow car.
 	var rear_limit := -95.0 if recovering else -40.0
 	ai_near.clear()
 	var half_lap := track.length_m*0.5
+	var station := car.s
+	var position := _wake_positions[index] if use_snapshot else car.global_position
+	var close_range := 12.0 if in_queue else 40.0
 	for j in range(cars.size()):
-		var other := cars[j]
-		var along := wrapf(other.s-car.s,-half_lap,half_lap)
-		if along<=rear_limit or along>150.0 or other==car or not other.visible: continue
-		# Opposite legs of a hairpin can be close in space and far apart along the queue.
-		var g := close_gap(car,other,along) if absf(along)<(12.0 if in_queue else 40.0) else along
+		if j==index: continue
+		var other_s := _traffic_stations[j] if use_snapshot else cars[j].s
+		var along := wrapf(other_s-station,-half_lap,half_lap)
+		if along<=rear_limit or along>150.0 or not cars[j].visible: continue
+		# A hairpin can shorten the physical gap. Lane checks still need
+		# the original distance measured along the circuit.
+		var g := along
+		if absf(along)<close_range:
+			var other_pos := _wake_positions[j] if use_snapshot else cars[j].global_position
+			g = signf(along)*minf(absf(along),position.distance_to(other_pos))
+		_traffic_along[j] = along
 		ai_gaps[j] = g
 		ai_near.append(j)
 		if check_crowd and absf(g)<22.0: traffic += 1
@@ -3499,9 +3514,9 @@ func call_pit() -> void:
 
 # Moves a car through its stop: in at the entry, stopped at its box, out at the exit.
 func update_pit(i: int, dt: float) -> void:
+	if pit_phase[i]==0 and not pit_called[i] and not player_drives(i): return
 	var car := cars[i]
 	var d := track.pit_approach(car.s)
-	var box := box_of(i)
 	match pit_phase[i]:
 		0:
 			var enter := player_entered_pits() if player_drives(i) else pit_called[i] and d>PIT_ENTRY_TRIGGER and d<10.0
@@ -3514,6 +3529,7 @@ func update_pit(i: int, dt: float) -> void:
 				if i==0: notify_driver("Pit entry" if pit_phase[i]==1 else "Drive through · no stop booked")
 				elif has_player_radio(): radio.rival_pitting(i)
 		1:
+			var box := box_of(i)
 			# Stopped at the box once fully across in the box lane; a car still turning in creeps on
 			# up to PIT_OVERRUN metres past the mark.
 			var across := in_box_lane(car)
@@ -3992,13 +4008,12 @@ func follow_remote(i: int, dt := 1.0/60.0) -> void:
 	if cars[i].freeze: cars[i].follow(state)
 	else: cars[i].chase(state)
 
-func lane_available(car: Car, obstacle: Car, lane: float) -> bool:
+func lane_available(_car: Car, obstacle: Car, lane: float) -> bool:
 	# The nearby list already excludes hidden cars and the rival itself. Use the
 	# distance along the track here, since ai_gaps can be shorter in a hairpin.
-	var half_lap := track.length_m*0.5
 	for j in ai_near:
 		var other := cars[j]
-		if other!=obstacle and absf(other.lane-lane)<2.3 and absf(wrapf(other.s-car.s,-half_lap,half_lap))<10:
+		if other!=obstacle and absf(other.lane-lane)<2.3 and absf(_traffic_along[j])<10:
 			return false
 	return true
 
@@ -4166,6 +4181,8 @@ func score_round(round: int, finish_order: Array, retired: bool, out := [], deta
 	var ids := Teams.driver_ids(profile.season_teams)
 	var previous_leader: int = ids[standings()[0]] if round>1 else -1
 	var previous_points: int = profile.season_points[0]
+	var left := profile.rounds_left()
+	var titles_before := profile.titles_won(left)
 	var order := finish_order.duplicate()
 	if retired:
 		order.erase(0)
@@ -4192,6 +4209,10 @@ func score_round(round: int, finish_order: Array, retired: bool, out := [], deta
 		"previous":previous_leader, "leader":ids[standings()[0]],
 		"podium":podium_ids, "driver_of_the_day_team":details.get("driver_of_the_day_team",-1)
 	})
+	# A title won at this round is noted on it once.
+	var titles := profile.titles_won(left-1)
+	for title: String in titles:
+		if titles[title]>=0 and titles_before[title]<0: rounds[-1][title+"_title"] = titles[title]
 	rounds[-1].drivers = profile.driver_standings()
 	if profile.has_team_championship(): rounds[-1].teams = profile.team_standings()
 	finalize_player_race(details.get("player_result",{}),order,retired or out.has(0),retirement)
@@ -4563,6 +4584,9 @@ func _physics_process(dt: float) -> void:
 		if mode=="qualify" and not qualifying_final: run_qualifying(dt)
 	if countdown<=0: replay.record(cars,dt)
 	update_air()
+	# A remote car may move during this loop. Offline, transforms stay
+	# fixed until the solver runs after all drivers have applied forces.
+	var use_snapshot := online_setup.is_empty()
 	var arrivals := false
 	for i in range(cars.size()):
 		var car := cars[i]
@@ -4579,7 +4603,7 @@ func _physics_process(dt: float) -> void:
 				car.stop_audio()
 		elif countdown<=0 and clocks[i].finished_at<0 and not is_remote(i):
 			if pit_phase[i]>0: command = pit_input(i)
-			else: command = driver(dt) if i==0 and not spectate else rival_input(car,i,dt)
+			else: command = driver(dt) if i==0 and not spectate else rival_input(car,i,dt,use_snapshot)
 			if i==0 and not manual_start and not spectate and reaction<0 and not throttle_at_out and command.y>0.5 and elapsed<3.0:
 				reaction = elapsed
 				notify_driver("Reaction   %.2f s" % reaction)
@@ -4643,7 +4667,7 @@ func _physics_process(dt: float) -> void:
 		announce_winner(final_order[0])
 		finished = true
 		replay.hold(4.0)
-		finish_session()
+		finish_session(false)
 		finish_reveal = elapsed+2.8
 		menu.hide()
 		hud.show()
@@ -4652,7 +4676,7 @@ func _physics_process(dt: float) -> void:
 		finished = true		# The replay keeps the run to the line and a few seconds past it.
 		replay.hold(4.0)
 		frozen_result = results[0]
-		finish_session()
+		finish_session(mode not in ["race","sprint"])
 		if has_player_radio(): radio.race_finished(frozen_result)
 		if mode in ["race","sprint"]:
 			finish_reveal = elapsed+2.8
@@ -4794,9 +4818,11 @@ func update_air() -> void:
 	# Each car's position is read once here rather than once for every pair of cars.
 	var count := cars.size()
 	_wake_stations.resize(count)
+	_traffic_stations.resize(count)
 	for j in range(count):
 		_wake_positions[j] = cars[j].global_position
-		_wake_stations[j] = cars[j].s
+		_traffic_stations[j] = cars[j].s
+		_wake_stations[j] = _traffic_stations[j]
 	var half_lap := track.length_m*0.5
 	for i in range(count):
 		var car := cars[i]
@@ -4823,7 +4849,7 @@ func update_air() -> void:
 			car.tow = maxf(car.tow,shares.x)
 			car.wake = maxf(car.wake,shares.y)
 
-func finish_session() -> void:
+func finish_session(show_results := true) -> void:
 	radio.dismiss()
 	finished = true
 	stop_rumble()
@@ -4848,8 +4874,11 @@ func finish_session() -> void:
 			profile.save_driver()
 			final_saved = true
 		update_results()
-	hud.visible = false
-	menu.show_page("results")
+	# Races keep the camera on the finish before revealing the report.
+	# Build the page once when it becomes visible.
+	if show_results:
+		hud.visible = false
+		menu.show_page("results")
 
 # The Time Trial graph: car data along the session's best lap, the personal-best lap the
 # session began with, and the speed the player's plan reaches, each sampled every
@@ -5023,7 +5052,7 @@ func update_results() -> void:
 			menu.awaiting = "Waiting for %d %s to finish · provisional classification" % [running,"car" if running==1 else "cars"] if clocks[0].out_of_race() else ""
 			if current_round<Profile.SEASON.size(): menu.season_next = Profile.CIRCUITS[Profile.SEASON[current_round]]
 	menu.report = "\n".join(rows)
-	if menu.page=="results": menu.refresh_report()
+	if menu.visible and menu.page=="results": menu.refresh_report()
 	if menu.page=="results" and is_instance_valid(menu.awaiting_row):
 		menu.awaiting_row.text = menu.awaiting
 

@@ -66,6 +66,7 @@ func build() -> void:
 	if track.bends.is_empty(): return
 	if track.venue!=null: track.venue.place(self)
 	build_marshal_posts()
+	build_ground_cover()
 	if not track.trackside_furniture: return
 	for i in range(track.bends.size()):
 		var bend: Vector2 = track.bends[i]
@@ -82,7 +83,6 @@ func build() -> void:
 	build_service_roads()
 	build_aero_markers()
 	build_apex_bollards()
-	build_ultra_tufts()
 
 # Footprints of the scenery already built, so nothing new stands on it.
 func mark_taken() -> void:
@@ -549,48 +549,83 @@ func build_apex_bollards() -> void:
 			put(place,Vector3(0,0.34,0),Vector3(0.14,0.68,0.14),Color("#ff6a1a"),true,true)
 			put(place,Vector3(0,0.54,0),Vector3(0.15,0.12,0.15),Color("#f4f2ea"),false,true)
 
-# Ultra-only low-poly grass/weed tufts tucked along barrier bases to break the straight wall seam.
-func build_ultra_tufts() -> void:
-	if track.boundaries!=null and track.boundaries.street: return
-	var poses: Array[Transform3D] = []
-	var tints: Array[Color] = []
-	var base_col: Color = track.verge_color if "verge_color" in track else Color("#6a824a")
-	var s := 0.0
-	while s<track.length_m:
+# Roots and seed heads share one mesh. The triangles face both ways from the road.
+func grass_patch() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(17):
+		var axis := Vector3.RIGHT.rotated(Vector3.UP,i*2.4)
+		var root := axis*(0.39*sqrt(i/17.0))
+		var width := axis.cross(Vector3.UP)*0.027
+		var tip := root+Vector3.UP*(0.74+0.24*cos(i*1.7))+axis*0.13
+		if i%5==0:
+			tip.y = 1.25
+			width *= 0.5
+		for p: Vector3 in [root-width,root+width,tip,tip,root+width,root-width]:
+			st.set_normal((Vector3.UP+axis*0.45).normalized())
+			st.set_color(Color(0.83,0.85,0.72) if p.y==0 else Color(1,1,0.83))
+			st.add_vertex(p)
+		if i%5==0:
+			var head := tip+Vector3.UP*0.26+axis*0.05
+			st.set_color(Color(1,0.85,0.55))
+			for p: Vector3 in [tip-width*2,tip+width*2,head,head,tip+width*2,tip-width*2]:
+				st.add_vertex(p)
+	# Share the three vertices between both sides. At distance keep
+	# the seed stalks and alternate blades once their gaps are subpixel.
+	st.index()
+	var arrays := st.commit_to_arrays()
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var thin := PackedInt32Array()
+	var first := 0
+	for i in 17:
+		var count := 12 if i%5==0 else 6
+		if i%2==0 or i%5==0: thin.append_array(indices.slice(first,first+count))
+		first += count
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays,[],{0.09: thin})
+	mesh.resource_name = "VergeGrass"
+	return mesh
+
+func build_ground_cover() -> void:
+	if track.venue==null or track.boundaries==null: return
+	if track.boundaries.street and track.circuit_id!="melbourne": return
+	var scatter := RandomNumberGenerator.new()
+	scatter.seed = track.venue.seed_value
+	var grass := grass_patch()
+	var rock := SphereMesh.new()
+	rock.resource_name = "VergeStone"
+	rock.radial_segments = 5
+	rock.rings = 2
+	var stone_mat := StandardMaterial3D.new()
+	stone_mat.vertex_color_use_as_albedo = true
+	stone_mat.vertex_color_is_srgb = true
+	stone_mat.roughness = 1.0
+	var desert: bool = track.circuit_id in ["bahrain","abu_dhabi","jeddah"]
+	var dry: float = track.venue.dryness
+	var base: Color = track.verge_color if "verge_color" in track else Color("#72864b")
+	for i in range(1,track.centres.size()-2,2):
+		var s: float = (i+0.5)*track.STEP
+		if track.tunnel_cover(s)>0 or track.shoulder_skipped(s): continue
 		for side: float in [-1.0,1.0]:
-			if not track.barrier_allowed(s,side) or track.recovery_gap(s,side) or track.tunnel_cover(s)>0.0: continue
-			if rng.randf()>0.42: continue
-			var wall_d: float = track.wall_at(s,side)
-			var lane := side*(wall_d-0.55)
-			var pos: Vector3 = track.verge_floor(s,lane)
-			if not track.on_dry_ground(pos) or track.in_pits(pos,4.0): continue
-			var h := rng.randf_range(0.22,0.44)
-			var w := rng.randf_range(0.32,0.65)
-			var yaw := rng.randf_range(0.0,TAU)
-			poses.append(Transform3D(Basis(Vector3.UP,yaw).scaled(Vector3(w,h,w)),pos+Vector3.UP*(h*0.35)))
-			var tone := rng.randf_range(0.84,1.12)
-			tints.append(Color(base_col.r*tone,base_col.g*tone,base_col.b*tone*0.92))
-		s += 9.5
-	if poses.is_empty(): return
-	var tuft := PrismMesh.new()
-	tuft.size = Vector3(1.0,1.0,0.85)
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.vertex_color_is_srgb = true
-	mat.roughness = 0.94
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	tuft.material = mat
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.use_colors = true
-	mm.mesh = tuft
-	mm.instance_count = poses.size()
-	for i in range(poses.size()):
-		mm.set_instance_transform(i,poses[i])
-		mm.set_instance_color(i,tints[i])
-	var item := MultiMeshInstance3D.new()
-	item.name = "BarrierTufts"
-	item.multimesh = mm
-	item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	item.visibility_range_end = 190.0
-	track.ultra_extras.add_child(item)
+			var cell = track.boundaries.at(s,side)
+			if cell.apron or cell.escape or cell.access or cell.protected_exit or track.recovery_gap(s,side): continue
+			if track.paved_pit_side(s)>0 and side==track.pit_side: continue
+			var inner: float = track.edge_at(s,side)+cell.width+0.85
+			var outer: float = cell.wall-0.8
+			if outer<=inner or scatter.randf()>0.54-dry*0.24: continue
+			var lane := scatter.randf_range(inner,outer)
+			if cell.surface(lane-0.65,0.5)!=track.Boundary.Ground.GRASS or cell.surface(lane+0.65,0.5)!=track.Boundary.Ground.GRASS: continue
+			var pos: Vector3 = track.verge_floor(s,side*lane)
+			if not track.clear_of_road(pos,track.half_width+0.5) or not track.on_dry_ground(pos) or track.in_pits(pos,1.0): continue
+			var stone := desert and scatter.randf()<0.64
+			var tint := base.lightened(0.28).lerp(Color("#c2a468"),scatter.randf_range(0.0,dry))
+			if stone: tint = Color("#ad9277")
+			var tone := scatter.randf_range(0.78,1.16)
+			var w := scatter.randf_range(0.46,1.0)
+			var h := scatter.randf_range(0.09,0.18)
+			if stone: w *= 0.43
+			elif outer-lane<1.4: h *= 1.7
+			var basis := Basis(Vector3.UP,scatter.randf_range(0,TAU)).scaled(Vector3(w,h,w*0.8))
+			track.scenery.add(rock if stone else grass,Transform3D(basis,pos-Vector3.UP*0.015),
+				stone_mat if stone else track.tree_material,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
+				Color(tint.r*tone,tint.g*tone,tint.b*tone),0.0,130.0,true,80.0)

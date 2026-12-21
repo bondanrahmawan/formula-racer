@@ -30,9 +30,10 @@ var box_heights := PackedFloat32Array()
 var _footprint_cursor := 0
 # Pieces left out with Low graphics are drawn under this node.
 var extras := Node3D.new()
+var near_woodland_meshes: Dictionary = {}
 var far_woodland_mesh: Mesh
-var far_woodland_batches := []
-var far_extras_visible := true
+var woodland_batches := []
+var woodland_extras_visible := true
 # Every batch finish() made, for settings that change how far some are drawn.
 var drawn: Array[MultiMeshInstance3D] = []
 
@@ -58,12 +59,12 @@ func sync_footprints() -> void:
 func _ready() -> void:
 	extras.name = "Extras"
 	add_child(extras)
-	extras.visibility_changed.connect(_update_far_woodland_visibility)
+	extras.visibility_changed.connect(_update_woodland_visibility)
 
-func _update_far_woodland_visibility() -> void:
-	if far_extras_visible==extras.visible: return
-	far_extras_visible = extras.visible
-	for batch: Array in far_woodland_batches:
+func _update_woodland_visibility() -> void:
+	if woodland_extras_visible==extras.visible: return
+	woodland_extras_visible = extras.visible
+	for batch: Array in woodland_batches:
 		var multimesh: MultiMesh = batch[0]
 		multimesh.visible_instance_count = -1 if extras.visible else batch[1]
 
@@ -134,13 +135,16 @@ func finish() -> void:
 		var poses: Array = groups[key][0]
 		var tints: Array = groups[key][1]
 		var partner := []
-		var pair_far := false
-		if key[0]==far_woodland_mesh and key[2]==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF \
-				and key[5]>0.0 and key[6]==0.0:
+		var paired := false
+		# Near trees can use the same base prefix as distant trees. Only
+		# combine matching species, material, cell, shadow mode and range.
+		var distant: bool = key[0]==far_woodland_mesh and key[2]==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF \
+				and key[5]>0.0 and key[6]==0.0
+		if distant or near_woodland_meshes.has(key[0]):
 			partner = key.duplicate()
 			partner[7] = not key[7]
-			pair_far = groups.has(partner)
-		if pair_far and key[7]: continue
+			paired = groups.has(partner)
+		if paired and key[7]: continue
 		# The batch stands at the middle of its pieces, where its distance is measured from.
 		# Distance-culled LOD batches (near/far pairs) share their cell's horizontal centre so
 		# transitions never overlap or gap.
@@ -153,7 +157,7 @@ func finish() -> void:
 			middle.x = (square.x+0.5)*cell
 			middle.z = (square.y+0.5)*cell
 		var base_count := poses.size()
-		if pair_far:
+		if paired:
 			poses.append_array(groups[partner][0])
 			tints.append_array(groups[partner][1])
 		var multimesh := MultiMesh.new()
@@ -161,8 +165,8 @@ func finish() -> void:
 		multimesh.use_colors = key[8]
 		multimesh.mesh = key[0]
 		multimesh.instance_count = poses.size()
-		if pair_far:
-			far_woodland_batches.append([multimesh,base_count])
+		if paired:
+			woodland_batches.append([multimesh,base_count])
 			multimesh.visible_instance_count = -1 if extras.visible else base_count
 		for i in range(poses.size()):
 			multimesh.set_instance_transform(i,poses[i].translated(-middle))

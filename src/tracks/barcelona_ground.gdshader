@@ -75,7 +75,7 @@ void fragment() {
 		grain = 0.0;
 	}
 	// Slopes take a darker, browner green than level ground.
-	float slope = smoothstep(0.92, 0.75, level);
+	float slope = 1.0 - smoothstep(0.75, 0.96, level);
 	tint *= mix(vec3(1.0), vec3(0.80, 0.80, 0.70), slope);
 	float shade = cloud_shadow > 0.001 ? (1.0 - cloud_shadow * cloud_cover_at(ground_metres)) : 1.0;
 	float coverage = texture(access_mask, access_uv.xy).r * access_uv.z;
@@ -83,7 +83,7 @@ void fragment() {
 	if (!OUTPUT_IS_SRGB) {
 		asphalt = pow(asphalt, vec3(2.2));
 	}
-	ALBEDO = local_light(ground_metres) * mix(turf_color(ground_metres, ground_color.rgb, macro, grain) * paint, asphalt, coverage) * tint * (1.0 + grain * 0.23) * shade * (wet ? 0.78 : 1.0);
+	ALBEDO = local_light(ground_metres) * mix(turf_color(ground_metres, ground_color.rgb, macro, grain) * paint * ground_detail(ground_metres, ground_color.rgb, slope, macro, false), asphalt, coverage) * tint * (1.0 + grain * 0.23) * shade * (wet ? 0.78 : 1.0);
 	ROUGHNESS = wet ? 0.79 : 0.96;
 	SPECULAR = 0.17;
 	if (!FRONT_FACING) {

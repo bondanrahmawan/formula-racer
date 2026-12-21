@@ -216,7 +216,7 @@ func screen(item: Array) -> void:
 func plant_palms(dressing) -> void:
 	var random := RandomNumberGenerator.new()
 	random.seed = 702
-	var palm: Mesh = Woodland.new(track,random,track.tree_material).models["palm"]
+	var woods := Woodland.new(track,random,track.tree_material)
 	for row: Array in PALMS:
 		var lap: float = row[0]
 		while lap<row[1]:
@@ -229,8 +229,8 @@ func plant_palms(dressing) -> void:
 			var at: Vector3 = track.verge_floor(s,row[2]*PALM_LANE)
 			if not track.clear_of_road(at,PALM_LANE-1.4) or track.in_pits(at,4.0) or track.in_building(track.flat(at),1.0): continue
 			if not dressing.room_for(at,Vector2(0.8,0.8),Basis.IDENTITY): continue
-			track.scenery.add(palm,Transform3D(Basis(Vector3.UP,turn).scaled(Vector3(height*0.5,height,height*0.5)),at+Vector3.DOWN*0.25),
-				track.tree_material,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,Color.WHITE,0.0,0.0,false,320.0)
+			woods.add_tree("palm",Transform3D(Basis(Vector3.UP,turn).scaled(Vector3(height*0.5,height,height*0.5)),at+Vector3.DOWN*0.25),
+				Color.WHITE,false)
 			dressing.claim(Transform3D(Basis.IDENTITY,at),Vector2(0.8,0.8))
 
 func finish() -> void:

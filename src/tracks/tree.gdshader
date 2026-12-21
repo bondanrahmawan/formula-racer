@@ -6,15 +6,28 @@ uniform bool wet;
 uniform float clear_day = 0.0;
 // Sway in shares of the tree's width at its top.
 uniform float sway = 0.03;
+uniform sampler2D leaf_noise : repeat_enable, filter_linear_mipmap;
+varying vec2 leaf_uv;
 varying float crown_y;
 
 void vertex() {
-	vec3 rooted = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-	float phase = rooted.x * 0.11 + rooted.z * 0.07;
+	float phase = dot(MODEL_MATRIX[3].xz, vec2(0.11, 0.07));
+	// Crown proportions vary by planted position, independent of wind.
+	if (UV.x > 0.99) {
+		float base = COLOR.a;
+		float y = (VERTEX.y - 0.18) / 0.82;
+		VERTEX.y = mix(base, 1.0, y);
+		if (base < 0.25 && y > 0.5) VERTEX.xz *= 0.60;
+	}
 	float bend = VERTEX.y * VERTEX.y;
+	float shape = dot(VERTEX.xz, vec2(3.7, 6.1)) + phase * 7.13;
+	VERTEX.xz *= 1.0 + 0.135 * sin(shape + 8.0 * VERTEX.y);
+	VERTEX.y += 0.043 * sin(shape) * VERTEX.y;
+	vec3 metres = mat3(MODEL_MATRIX) * VERTEX;
+	leaf_uv = (metres.xy + metres.z * vec2(0.67, -0.42)) * 0.17 + phase;
 	crown_y = clamp(VERTEX.y, 0.0, 1.0);
-	VERTEX.x += sin(TIME * 1.4 + phase) * sway * bend;
-	VERTEX.z += sin(TIME * 1.1 + phase * 1.3) * sway * 0.7 * bend;
+	vec2 wind = sin(TIME * vec2(1.4, 1.1) + phase * vec2(1.0, 1.3));
+	VERTEX.xz += wind * vec2(1.0, 0.7) * (sway * bend);
 }
 
 void fragment() {
@@ -27,6 +40,9 @@ void fragment() {
 	// Apply only to foliage, leaving bark, dry scrub and pale trunks alone.
 	float leaf = smoothstep(0.0, 0.09, paint.g - max(paint.r, paint.b));
 	paint *= mix(vec3(1.0), vec3(0.86, 0.98, 0.86), clear_day * leaf);
+	float clump = texture(leaf_noise, leaf_uv).r;
+	float detail = smoothstep(0.22, 0.78, clump);
+	paint *= mix(vec3(0.63, 0.70, 0.75), vec3(1.22, 1.16, 1.02), detail);
 	ALBEDO = paint * height_shade * (wet ? 0.78 : 1.0);
 	SPECULAR = 0.5 - 0.24 * clear_day * leaf;
 	ROUGHNESS = wet ? 0.6 : 0.87;

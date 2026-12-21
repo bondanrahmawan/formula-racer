@@ -307,6 +307,9 @@ func load_driver() -> void:
 				# The teams' and drivers' standings, kept on a season's latest round only.
 				if row.has("teams") and not valid_standings(row.teams,Teams.NAMES.size()): row.erase("teams")
 				if row.has("drivers") and not valid_standings(row.drivers,Teams.MOST): row.erase("drivers")
+				# Who won a title at this round, on the round that settled it.
+				if row.has("drivers_title") and not _valid_race_int(row.drivers_title,0,Teams.MOST-1): row.erase("drivers_title")
+				if row.has("teams_title") and not _valid_race_int(row.teams_title,0,Teams.NAMES.size()-1): row.erase("teams_title")
 				rows.append(row)
 			championship_history.append(rows)
 	running_details.clear()
@@ -961,10 +964,33 @@ func rounds_left() -> int:
 
 # The player's chances in the drivers' and the constructors' championship; see title_outlook.
 func driver_outlook() -> Dictionary:
+	return title_outlook(_driver_entries(),0,points_table(season_points.size()).slice(0,1),rounds_left())
+
+func _driver_entries() -> Array:
 	var entries := []
 	for i in range(season_points.size()):
 		entries.append({"points":int(season_points[i]),"places":season_places[i],"last":season_last_order.find(i)})
-	return title_outlook(entries,0,points_table(season_points.size()).slice(0,1),rounds_left())
+	return entries
+
+# Who has won each title already with this many rounds left: the driver number and the team, -1
+# while a title is open. teams stays -1 without a constructors' championship.
+func titles_won(left: int) -> Dictionary:
+	var awards := points_table(season_points.size())
+	var driver := _title_winner(_driver_entries(),awards.slice(0,1),left)
+	var result := {"drivers":Teams.driver_ids(season_teams)[driver] if driver>=0 else -1,"teams":-1}
+	if has_team_championship():
+		var entries := _team_totals(season_teams,season_points,season_places,season_last_order)
+		var team := _title_winner(entries,awards.slice(0,2),left)
+		if team>=0: result.teams = entries[team].team
+	return result
+
+# The entry no other can pass any more, or -1.
+static func _title_winner(entries: Array, awards: Array, left: int) -> int:
+	var leader := 0
+	for i in range(1,entries.size()): if _ahead(entries[i],entries[leader]): leader = i
+	var rivals := entries.duplicate()
+	rivals.remove_at(leader)
+	return leader if _settled(entries[leader],rivals,awards,left) else -1
 
 func team_outlook() -> Dictionary:
 	var entries := _team_totals(season_teams,season_points,season_places,season_last_order)

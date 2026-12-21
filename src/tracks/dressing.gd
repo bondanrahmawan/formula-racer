@@ -234,8 +234,8 @@ func palm_grove(centre: Vector3, radius: float, count: int, random: RandomNumber
 		var kind := "palm" if i%3<2 else "bush"
 		var height := random.randf_range(7.0,11.0) if kind=="palm" else random.randf_range(1.0,2.0)
 		var width: float = height*Woodland.SPECIES[kind].width
-		track.scenery.add(woodland.models[kind],Transform3D(Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3(width,height,width)),
-			track.forest_floor(at)+Vector3.DOWN*0.25),track.tree_material,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,Color.WHITE,0.0,500.0,kind=="bush")
+		woodland.add_tree(kind,Transform3D(Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3(width,height,width)),
+			track.forest_floor(at)+Vector3.DOWN*0.25),Color.WHITE,kind=="bush")
 
 # Tall covered stands, ten rows deep, on the outside of every bend and about every 120 m down the
 # straights, wherever there is room and level ground and open says the point may be used. They
@@ -299,8 +299,8 @@ func tree_belts(seed_value: int, bands: Array, mix: Dictionary, open: Callable, 
 				var tall: Vector2 = BELT_HEIGHTS[kind]
 				var height := random.randf_range(tall.x,tall.y)
 				var width: float = height*Woodland.SPECIES[kind].width
-				track.scenery.add(woods.models[kind],Transform3D(Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3(width,height,width)),
-					at+Vector3.DOWN*0.25),track.tree_material,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,Color.WHITE,0.0,0.0,kind=="bush")
+				woods.add_tree(kind,Transform3D(Basis(Vector3.UP,random.randf_range(0,TAU)).scaled(Vector3(width,height,width)),
+					at+Vector3.DOWN*0.25),Color.WHITE,kind=="bush")
 				claim(Transform3D(Basis.IDENTITY,at),Vector2(2.0,2.0))
 		s += step
 

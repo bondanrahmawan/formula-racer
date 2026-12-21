@@ -166,6 +166,11 @@ var line_curvature := PackedFloat32Array()
 var line_length := PackedFloat32Array()
 var curb_reference := PackedFloat32Array()
 var centres := PackedVector3Array()
+# The planar segments are fixed after layout. Projection still uses
+# the original division and tie order, including across the start line.
+var _plan_points := PackedVector2Array()
+var _plan_deltas := PackedVector2Array()
+var _plan_lengths_sq := PackedFloat64Array()
 var headings := PackedFloat32Array()
 # Start lights under the gantry, and where the crowd sits, for the race to light and to play.
 var start_lamps: Array[MeshInstance3D] = []
@@ -245,6 +250,7 @@ func _ready() -> void:
 	road_meshes.name = "RoadMeshes"
 	add_child(road_meshes)
 	tree_material.shader = TREE_SHADER
+	tree_material.set_shader_parameter("leaf_noise",Woodland.grain_texture())
 	tree_material.set_shader_parameter("wet",wet)
 	if not defer_build:
 		for step: Callable in build_steps().values(): step.call()
@@ -1256,9 +1262,13 @@ func road(s: float, lane := 0.0) -> Vector3:
 
 # Level unit direction to the driver's right at a station; lanes are measured along it.
 func across(s: float) -> Vector3:
-	var right := road(s,1.0)-road(s)
-	right.y = 0.0
-	return right.normalized()
+	# Preserve the rounding of the two world positions. Banking,
+	# crown and tunnel depth affect only the discarded vertical axis.
+	var t := fposmod(s,length_m)/STEP
+	var i := int(t)
+	var h := lerp_angle(headings[i],headings[i+1],t-i)
+	var origin := centres[i].lerp(centres[i+1],t-i)
+	return (origin+Vector3(cos(h),0,sin(h))-origin).normalized()
 
 # Road slope across the car's path at a station, in radians, positive where the right is higher.
 func bank_at(s: float) -> float:
@@ -1287,16 +1297,18 @@ func progress(position_3d: Vector3, previous: float) -> float:
 	var centre_index := floori(previous / STEP)
 	var count := centres.size()-1
 	var result := previous
+	var cached := _plan_points.size()==centres.size()
 	# A car near the centreline moves less than one step in a tick, so two steps each way find it.
 	# The wider search is for one farther out, where two parts of a tight bend can be as near.
-	for reach: int in [2,6]:
+	for reach in range(2,7,4):
 		var best := INF
 		var nearest := centre_index
 		for raw in range(centre_index-reach,centre_index+reach+1):
 			var i := posmod(raw,count)
-			var a := Vector2(centres[i].x, centres[i].z)
-			var delta := Vector2(centres[i+1].x, centres[i+1].z) - a
-			var f := clampf((p-a).dot(delta) / delta.length_squared(), 0, 1)
+			var a := _plan_points[i] if cached else Vector2(centres[i].x,centres[i].z)
+			var delta := _plan_deltas[i] if cached else Vector2(centres[i+1].x,centres[i+1].z)-a
+			var length_sq := _plan_lengths_sq[i] if cached else delta.length_squared()
+			var f := clampf((p-a).dot(delta)/length_sq,0,1)
 			var d := p.distance_squared_to(a + delta*f)
 			if d < best:
 				best = d
@@ -1836,6 +1848,15 @@ func clear_of_road(location: Vector3, margin: float) -> bool:
 
 func bucket_road() -> void:
 	road_buckets = {}
+	_plan_points.resize(centres.size())
+	_plan_deltas.resize(centres.size()-1)
+	_plan_lengths_sq.resize(centres.size()-1)
+	for i in centres.size():
+		_plan_points[i] = Vector2(centres[i].x,centres[i].z)
+		if i>0:
+			var delta := _plan_points[i]-_plan_points[i-1]
+			_plan_deltas[i-1] = delta
+			_plan_lengths_sq[i-1] = delta.length_squared()
 	for j in range(0,centres.size(),3):
 		var key := Vector2i(floori(centres[j].x/ROAD_BUCKET),floori(centres[j].z/ROAD_BUCKET))
 		if not road_buckets.has(key): road_buckets[key] = []

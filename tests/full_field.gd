@@ -65,7 +65,7 @@ func check_save() -> void:
 	saved.season_points[11] = 25
 	saved.season_places[11][0] = 1
 	saved.championship_history = [[{"round":1,"circuit":Profile.SEASON[0],"team":3,"start":22,"finish":4,"stops":0,
-		"penalty":0.0,"points":12,"total":12,"previous":-1,"leader":14,"podium":[14,12,21],"driver_of_the_day_team":14,"teams":[[3,37,1,1],[1,18,0,1]],"drivers":[[14,25,1,1],[3,12,0,0]]}]]
+		"penalty":0.0,"points":12,"total":12,"previous":-1,"leader":14,"podium":[14,12,21],"driver_of_the_day_team":14,"teams":[[3,37,1,1],[1,18,0,1]],"drivers":[[14,25,1,1],[3,12,0,0]],"drivers_title":14,"teams_title":3}]]
 	saved.save_driver()
 	saved.flush_io()
 	var loaded := Profile.new()
@@ -76,6 +76,7 @@ func check_save() -> void:
 	var row: Dictionary = loaded.championship_history[0][0] if not loaded.championship_history.is_empty() and not loaded.championship_history[0].is_empty() else {}
 	check(row.get("leader")==14 and row.get("podium")==[14,12,21] and row.get("driver_of_the_day_team")==14,"second drivers stay in the saved history")
 	check(row.get("teams")==[[3,37,1,1],[1,18,0,1]] and row.get("drivers")==[[14,25,1,1],[3,12,0,0]],"a saved season keeps its team and driver standings")
+	check(row.get("drivers_title")==14 and row.get("teams_title")==3,"a saved round keeps the titles won at it")
 	var bad := [[],[[3,37,1]],[[11,37,1,1]],[[3,37,1,1],[3,18,0,1]],[[3,-1,0,0]],[[3,"37",1,1]],"teams"]
 	check(bad.all(func(rows: Variant) -> bool: return not Profile.valid_standings(rows,11)),"damaged team standings are refused")
 
@@ -235,6 +236,20 @@ func check_team_champion() -> void:
 		var labels := race.menu.find_children("*","Label",true,false).map(func(label: Label) -> String: return label.text)
 		check(labels.any(func(text: String) -> bool: return text.begins_with("Constructors' champion   "+champion)) and labels.has("Teams"),"%s shows the constructors' champion and the teams" % page)
 		check(labels.any(func(text: String) -> bool: return text.ends_with(places)),"%s shows both final places" % page)
+	check(rounds[-1].has("drivers_title") and rounds[-1].has("teams_title"),"titles still open before the last round are won at it")
+	profile.reset_season()
+	# One team takes first and second while the rest retire. It is out of reach after 13 rounds; its
+	# first driver, 7 points a round ahead of the second, after 20.
+	for round in range(1,23): race.score_round(round,[1,12]+range(22).filter(func(i: int) -> bool: return i!=1 and i!=12),false,range(22).filter(func(i: int) -> bool: return i!=1 and i!=12))
+	rounds = profile.championship_history[-1]
+	var winner: int = Teams.driver_ids(profile.season_teams)[1]
+	var team: int = profile.season_teams[1]
+	check(range(22).all(func(k: int) -> bool: return rounds[k].get("drivers_title",-1)==(winner if k==19 else -1) and rounds[k].get("teams_title",-1)==(team if k==12 else -1)),"each title is noted once, at the round that settles it")
+	race.menu.history_index = profile.championship_history.size()-1
+	race.menu.show_page("history")
+	var notes := race.menu.find_children("*","Label",true,false).map(func(label: Label) -> String: return label.text)
+	check(notes.has("Drivers' title won by %s at round 20, %s, with 5 rounds left" % [Teams.driver(winner),Profile.CIRCUITS[Profile.SEASON[19]]])
+		and notes.has("Constructors' title won by %s at round 13, %s, with 12 rounds left" % [Teams.NAMES[team],Profile.CIRCUITS[Profile.SEASON[12]]]),"history says who won each title and when, during the season")
 	profile.reset_season()
 	race.menu.history_index = 0
 	race.menu.show_page("history")
