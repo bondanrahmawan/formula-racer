@@ -2,18 +2,37 @@ extends Node3D
 
 # Race control: hazards on the circuit and the flags they bring. A hazard is a stopped or
 # retired car, or wing debris on the road; each one shows waving yellow flags from 200 m
-# before it to 30 m after it, where no car may pass another. In a race, a car that retires
+# before it to 30 m after it, where no car may pass another and every car must slow down. A
+# car that has spun and sits on the road shows them too. In a race, a car that retires
 # from an accident brings out the safety car, and one stuck in a gravel trap the virtual
-# safety car. Wing debris can puncture a tyre that runs over it until marshals clear it.
+# safety car. A pile-up or a blocked road stops an offline race with the red flag: it restarts
+# from the grid in race order. Wing debris can puncture a tyre that runs over it until marshals clear it.
 
 const Car := preload("res://src/car/car.gd")
 const Track := preload("res://src/tracks/track.gd")
 const Tyres := preload("res://src/car/tyres.gd")
 
-enum { GREEN, VSC, SAFETY_CAR }
+enum { GREEN, VSC, SAFETY_CAR, RED }
 # The yellow zone around a hazard, in metres before and after it.
 const YELLOW_BEFORE := 200.0
 const YELLOW_AFTER := 30.0
+# The driver is warned, and the light panels flash, this far before the zone.
+const YELLOW_WARNING := 250.0
+# In a zone the driver must stay below this share of the circuit's target speed (never below
+# VSC_LEAST m/s). YELLOW_GRACE seconds above it in one zone are allowed for slowing down, then
+# one penalty follows; a zone that appears around the car or right ahead allows as much again.
+const YELLOW_LIMIT := 0.94
+const YELLOW_GRACE := 1.5
+# Seconds to hand back a position gained under a yellow flag or the safety car.
+const RETURN_TIME := 5.0
+# A car slower than STOPPED_SPEED m/s for STOPPED_AFTER seconds on the road is a hazard until
+# it moves off faster than STOPPED_CLEAR; one flag serves every such car within STOPPED_APART
+# metres. The start itself does not count, for LAUNCH_TIME seconds.
+const STOPPED_SPEED := 3.0
+const STOPPED_AFTER := 1.0
+const STOPPED_CLEAR := 5.0
+const STOPPED_APART := 30.0
+const LAUNCH_TIME := 6.0
 # Seconds until marshals have cleared debris, a car that stopped, and a crashed car.
 const DEBRIS_CLEAR := 30.0
 const CAR_CLEAR := 25.0
@@ -49,6 +68,24 @@ const SC_PATH := 2.6
 # through a yellow zone.
 const SC_FIELD_SHARE := 0.8
 const YELLOW_SHARE := 0.88
+# The red flag: RED_CARS cars crash out on the road within RED_WITHIN seconds and RED_APART
+# metres of each other, or wrecks block the road: those within WRECKS_APART metres along it leave
+# no gap of RED_GAP metres, or HELD_CARS cars stand still in the HELD_RANGE metres before a
+# wreck HELD_AFTER seconds after it stopped. Two cars are a big crash here: none crashed out
+# together in 16 races of the full field, and 30 forced pile-ups never put out three. With
+# RED_LAPS laps or fewer to go the safety car comes out instead. Cars slow to RED_SHARE of the
+# circuit's target speed for RED_HOLD seconds, then line up on the grid.
+const RED_CARS := 2
+const RED_WITHIN := 10.0
+const RED_APART := 300.0
+const RED_GAP := 2.5
+const WRECKS_APART := 15.0
+const HELD_CARS := 8
+const HELD_RANGE := 250.0
+const HELD_AFTER := 8.0
+const RED_LAPS := 2
+const RED_HOLD := 8.0
+const RED_SHARE := 0.4
 # Under a rival's tyre wear this, a stop under the safety car or VSC is not worth it.
 const CHEAP_STOP_WEAR := 0.30
 # A pass counts when the cars are this close; a car slower than SLOW_CAR m/s may be passed.
@@ -64,7 +101,8 @@ var state := GREEN
 # The safety car or VSC is ending: it comes in this lap, or racing resumes after VSC_ENDING.
 var ending := false
 var ending_at := 0.0
-# Hazards: {s, lane, until, kind ("car" or "debris"), car (index or -1), flag (Node3D)}.
+# Hazards: {s, lane, until, kind ("car" retired, "stopped" still racing, or "debris"), car
+# (index or -1), flag (Node3D)}.
 var hazards: Array[Dictionary] = []
 # Debris: {pieces (Array of Node3D), until, struck (Dictionary)}.
 var debris: Array[Dictionary] = []
@@ -99,6 +137,19 @@ func earliest_return() -> int:
 func latest_return() -> int:
 	return 1 if race.race_laps<=5 else earliest_return()+1
 
+# Seconds the driver has spent too fast in this yellow zone, and whether that was penalised;
+# whether the zone has been announced.
+var yellow_fast := 0.0
+var yellow_penalised := false
+var yellow_told := false
+# When each running car came to a stop on the road, and the race time of the last start.
+var halted_since := {}
+var started_at := 0.0
+# The race order and each car's distance when the red flag came out, and when the field goes to
+# the grid.
+var red_order: Array[int] = []
+var red_distance := {}
+var red_until := 0.0
 var restart_lines := {}
 var return_due := {}
 var stopped_since := {}
@@ -228,7 +279,7 @@ func hide_safety_car() -> void:
 	safety_car.collision_mask = 0
 	safety_car.position = Vector3(0,-200,0)
 
-func reset() -> void:
+func clear_course() -> void:
 	for hazard in hazards:
 		if is_instance_valid(hazard.flag): hazard.flag.queue_free()
 		if hazard.has("crew"): hazard.crew.queue_free()
@@ -237,6 +288,9 @@ func reset() -> void:
 		for piece in heap.pieces:
 			if is_instance_valid(piece): piece.queue_free()
 	debris.clear()
+
+func reset() -> void:
+	clear_course()
 	state = GREEN
 	clear_train()
 	ending = false
@@ -245,6 +299,13 @@ func reset() -> void:
 	passed_sc.clear()
 	previous_s.clear()
 	restart_lap = -100
+	yellow_fast = 0.0
+	yellow_penalised = false
+	yellow_told = false
+	halted_since.clear()
+	started_at = 0.0
+	red_order.clear()
+	red_distance.clear()
 	vsc_delta = VSC_DELTA_START
 	vsc_penalised = false
 	hide_safety_car()
@@ -268,6 +329,88 @@ func yellow_at(s: float) -> bool:
 		if d>=-YELLOW_BEFORE and d<=YELLOW_AFTER: return true
 	return false
 
+# Metres from station s to the next yellow zone ahead: 0 inside one, INF without one. The flag
+# a stopped car brings out is for the others, so own leaves out that car's.
+func yellow_ahead(s: float, own := -1) -> float:
+	var nearest := INF
+	for hazard in hazards:
+		if hazard.kind=="stopped" and hazard.car==own: continue
+		var to_start := fposmod(float(hazard.s)-YELLOW_BEFORE-s,length_m())
+		if to_start>length_m()-YELLOW_BEFORE-YELLOW_AFTER: return 0.0
+		nearest = minf(nearest,to_start)
+	return nearest
+
+# The fastest the driver may go at station s in a yellow zone, in m/s.
+func yellow_speed(s: float) -> float:
+	return maxf(VSC_LEAST,YELLOW_LIMIT*race.track.target_speed(s))
+
+# Where the light panels flash yellow: each zone's first station and length, in metres.
+func panel_zones() -> PackedVector2Array:
+	var zones := PackedVector2Array()
+	for hazard in hazards:
+		zones.append(Vector2(snappedf(float(hazard.s)-YELLOW_BEFORE-YELLOW_WARNING,5.0),YELLOW_BEFORE+YELLOW_WARNING+YELLOW_AFTER))
+	return zones
+
+# Warns the driver before a yellow zone and penalises driving through it too fast.
+func watch_yellow(dt: float) -> void:
+	if state!=GREEN or race.watching() or not eligible(0):
+		yellow_fast = 0.0
+		yellow_penalised = false
+		yellow_told = false
+		return
+	var player: Car = race.cars[0]
+	var ahead := yellow_ahead(player.s,0)
+	if ahead>YELLOW_WARNING:
+		yellow_told = false
+	elif not yellow_told and player.speed>SLOW_CAR:
+		yellow_told = true
+		race.notify_driver("YELLOW FLAG · %s, slow down, no passing" % hazard_place(player.s))
+	if ahead>0.0:
+		# Extra time given for a sudden zone lasts until that zone is behind.
+		yellow_fast = minf(yellow_fast,0.0) if ahead<=YELLOW_WARNING else 0.0
+		yellow_penalised = false
+	elif player.speed>yellow_speed(player.s):
+		yellow_fast += dt
+		if yellow_fast>YELLOW_GRACE and not yellow_penalised:
+			yellow_penalised = true
+			race.add_penalty(0,"too fast under yellow flags")
+
+# What the next hazard after station s is and which side of the road it is on.
+func hazard_place(s: float) -> String:
+	var nearest := INF
+	var text := "hazard ahead"
+	for hazard in hazards:
+		if hazard.kind=="stopped" and hazard.car==0: continue
+		var distance := fposmod(float(hazard.s)-s,length_m())
+		if distance>=nearest: continue
+		nearest = distance
+		text = "debris ahead" if hazard.kind=="debris" else "stopped car ahead"
+		if absf(hazard.lane)>1.5: text += " on the right" if hazard.lane>0 else " on the left"
+	return text
+
+# A car that has spun or stalled on the road without retiring. The safety car and the VSC slow
+# the whole lap already, so this applies under green only.
+func watch_stopped() -> void:
+	if not racing_session() or state!=GREEN or race.elapsed-started_at<LAUNCH_TIME:
+		halted_since.clear()
+		return
+	for i in range(race.cars.size()):
+		var car: Car = race.cars[i]
+		if car.speed>STOPPED_SPEED or not eligible(i) or absf(car.lane)>race.track.edge_at(car.s,car.lane):
+			halted_since.erase(i)
+			continue
+		if not halted_since.has(i): halted_since[i] = race.elapsed
+		if race.elapsed-halted_since[i]<STOPPED_AFTER: continue
+		var covered := false
+		for hazard in hazards:
+			if absf(wrapf(float(hazard.s)-car.s,-length_m()/2,length_m()/2))<STOPPED_APART: covered = true
+		if not covered: add_hazard(car.s,car.lane,INF,"stopped",i)
+
+# Whether a stopped car's flag is no longer needed: it drove off, left the road or retired.
+func moved_off(i: int) -> bool:
+	var car: Car = race.cars[i]
+	return state!=GREEN or not eligible(i) or car.speed>STOPPED_CLEAR or absf(car.lane)>race.track.edge_at(car.s,car.lane)+2.0
+
 # Whether a car at station s may not pass another racing car.
 func no_passing(s: float) -> bool:
 	return state!=GREEN or yellow_at(s)
@@ -282,6 +425,7 @@ func vsc_speed(s: float) -> float:
 # A rival's target speed under the flags, from the speed it would otherwise drive at.
 func rival_speed(s: float, target: float) -> float:
 	if state==VSC: target = minf(target,vsc_speed(s))
+	elif state==RED: target = minf(target,maxf(VSC_LEAST,RED_SHARE*race.track.target_speed(s)))
 	elif state==SAFETY_CAR and not sc_gone: target *= SC_FIELD_SHARE
 	if yellow_at(s): target *= YELLOW_SHARE
 	return target
@@ -303,19 +447,118 @@ func car_retired(i: int) -> void:
 	var car: Car = race.cars[i]
 	var reason: String = race.clocks[i].retired
 	add_hazard(car.s,car.lane,clear_after(reason),"car",i)
-	if race.mode!="race": return
+	if race.mode!="race" or state==RED: return
+	if piled_up(car) and can_stop_race():
+		red_flag()
+		return
 	var first := leader()
 	var last_lap: bool = first<0 or race.clocks[first].lap>=race.race_laps
 	if last_lap: return
 	if reason=="accident" and absf(car.lane)<=race.track.edge_at(car.s,car.lane)+2.0: deploy(SAFETY_CAR)
 	elif reason in ["beached","accident"]: deploy(VSC)
 
+# Whether enough cars have just crashed out on the road around this one to stop the race.
+func piled_up(car: Car) -> bool:
+	var crashed := 0
+	for j in range(race.cars.size()):
+		var other: Car = race.cars[j]
+		var clock = race.clocks[j]
+		if not clock.retired in ["accident","suspension"] or not other.visible or race.elapsed-clock.retired_at>RED_WITHIN: continue
+		if absf(wrapf(other.s-car.s,-length_m()/2,length_m()/2))>RED_APART: continue
+		if absf(other.lane)<=race.track.edge_at(other.s,other.lane)+2.0: crashed += 1
+	return crashed>=RED_CARS
+
+# Whether wrecks standing side by side leave no gap a car can drive through, or the field
+# stands still behind one.
+func road_blocked() -> bool:
+	var track: Track = race.track
+	var wrecks: Array[Car] = []
+	for hazard in hazards:
+		if hazard.kind!="car": continue
+		var car: Car = race.cars[hazard.car]
+		if car.visible and car.speed<=2.0 and race.elapsed-race.clocks[hazard.car].retired_at>=2.0: wrecks.append(car)
+	for at in wrecks:
+		var spans: Array[Vector2] = []
+		for car in wrecks:
+			if absf(wrapf(car.s-at.s,-length_m()/2,length_m()/2))>WRECKS_APART: continue
+			var along := absf(car.global_transform.basis.z.dot(track.direction(car.s)))
+			var half := 0.95*along+2.6*sqrt(maxf(0.0,1.0-along*along))
+			spans.append(Vector2(car.lane-half,car.lane+half))
+		spans.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x<b.x)
+		var clear_from := -track.edge_at(at.s,-1.0)
+		var widest := 0.0
+		for span in spans:
+			widest = maxf(widest,span.x-clear_from)
+			clear_from = maxf(clear_from,span.y)
+		if maxf(widest,track.edge_at(at.s,1.0)-clear_from)<RED_GAP: return true
+		if absf(at.lane)>track.edge_at(at.s,at.lane) or race.elapsed-race.clocks[race.cars.find(at)].retired_at<HELD_AFTER: continue
+		var held := 0
+		for i in range(race.cars.size()):
+			var car: Car = race.cars[i]
+			if race.clocks[i].out_of_race() or race.pit_phase[i]!=0 or car.speed>3.0: continue
+			var before := wrapf(at.s-car.s,-length_m()/2,length_m()/2)
+			if before>0.0 and before<HELD_RANGE: held += 1
+		if held>=HELD_CARS: return true
+	return false
+
+# Only a race on this computer alone can stop, while its driver and another car still race.
+func race_can_restart() -> bool:
+	if race.mode!="race" or race.finished or race.online.role!=race.Online.Role.OFF or not race.online_setup.is_empty(): return false
+	if race.clocks[0].out_of_race() and not race.spectate: return false
+	var running := 0
+	for clock in race.clocks:
+		if not clock.out_of_race(): running += 1
+	return running>=2
+
+func can_stop_race() -> bool:
+	var first := leader()
+	return race_can_restart() and first>=0 and race.clocks[first].lap<=race.race_laps-RED_LAPS
+
+# Stops the race. The order counts from this moment; a place still owed goes back.
+func red_flag() -> void:
+	red_order.clear()
+	red_distance.clear()
+	for i: int in race.ordered_grid():
+		if race.clocks[i].out_of_race(): continue
+		red_order.append(i)
+		red_distance[i] = race.clocks[i].classified_distance(race.cars[i].s,Track.LINE,length_m())
+	for pair in return_due:
+		var passer := red_order.find(pair.x)
+		var passed := red_order.find(pair.y)
+		if passer<0 or passed<0 or passer>passed or not is_zero_approx(return_due[pair].offset): continue
+		red_order.insert(passed+1,pair.x)
+		red_order.remove_at(passer)
+		red_distance[pair.x] = red_distance[pair.y]
+	clear_train()
+	hide_safety_car()
+	ending = false
+	sc_gone = false
+	sc_entering = false
+	passed_sc.clear()
+	previous_s.clear()
+	state = RED
+	red_until = race.elapsed+RED_HOLD
+	race.notify_driver("RED FLAG · race stopped, slow down, no passing")
+
+# Marshals have cleared the circuit and the field stands on the grid.
+func ready_to_restart(first_lap: int) -> void:
+	clear_course()
+	clear_train()
+	previous_s.clear()
+	halted_since.clear()
+	state = GREEN
+	restart_lap = first_lap
+
 # Allow a mechanical retirement time to pull off before judging obstruction.
 func assess_stopped() -> void:
-	if race.mode!="race" or hazards.is_empty() or state==SAFETY_CAR: return
+	if race.mode!="race" or hazards.is_empty() or state==RED: return
+	if can_stop_race() and road_blocked():
+		red_flag()
+		return
+	if state==SAFETY_CAR: return
 	var blocked := 0
 	for hazard in hazards:
-		if hazard.car<0 or absf(hazard.lane)>race.track.edge_at(hazard.s,hazard.lane): continue
+		if hazard.kind!="car" or absf(hazard.lane)>race.track.edge_at(hazard.s,hazard.lane): continue
 		var car: Car = race.cars[hazard.car]
 		if not car.visible or car.speed>2.0 or race.elapsed-race.clocks[hazard.car].retired_at<2.0: continue
 		blocked += 1
@@ -330,6 +573,10 @@ func add_hazard(s: float, lane: float, clear: float, kind: String, car := -1) ->
 	var flag := yellow_flag()
 	add_child(flag)
 	hazards.append({"s":s,"lane":lane,"until":race.elapsed+clear,"kind":kind,"car":car,"flag":flag})
+	# A zone that appears where the driver has no room left to slow allows more time.
+	var player: Car = race.cars[0]
+	var to_zone := wrapf(s-YELLOW_BEFORE-player.s,-length_m()/2,length_m()/2)
+	if to_zone<=player.speed*YELLOW_GRACE and to_zone>=-YELLOW_BEFORE-YELLOW_AFTER: yellow_fast = minf(yellow_fast,-YELLOW_GRACE)
 	if kind=="car":
 		var crew := Node3D.new()
 		add_child(crew)
@@ -400,7 +647,12 @@ func deploy(kind: int) -> void:
 			ending = false
 			sc_entering = false
 			return
+		# A place gained under a yellow flag is still owed.
+		var owed := {}
+		for pair in return_due:
+			if return_due[pair].reason==YELLOW_PASS: owed[pair] = return_due[pair]
 		clear_train()
+		return_due.merge(owed)
 		# Car positions for this tick were driven under the previous flag.
 		# Record the completed order after every car has updated its progress.
 		if state==GREEN: previous_s.clear()
@@ -582,7 +834,7 @@ func update(dt: float) -> void:
 		if hazard.car>=0 and race.cars[hazard.car].visible:
 			hazard.s = race.cars[hazard.car].s
 			hazard.lane = race.cars[hazard.car].lane
-		if elapsed>=float(hazard.until):
+		if elapsed>=float(hazard.until) or (hazard.kind=="stopped" and moved_off(hazard.car)):
 			if is_instance_valid(hazard.flag): hazard.flag.queue_free()
 			if hazard.has("crew"): hazard.crew.queue_free()
 			hazards.remove_at(k)
@@ -590,7 +842,9 @@ func update(dt: float) -> void:
 	update_debris(elapsed)
 	if returning: drive_pit(dt)
 	assess_stopped()
+	watch_stopped()
 	if racing_session():
+		watch_yellow(dt)
 		var previous_sc_s := sc_s
 		update_flags(dt)
 		judge_passes(previous_sc_s)
@@ -623,7 +877,14 @@ func update_flags(dt: float) -> void:
 					if i!=first and eligible(i) and not crossed_line(i):
 						restart_lines[i] = next_line(race.cars[i].s)
 				go_green()
-	if state!=GREEN and elapsed>=strategy_at:
+		RED:
+			if not race_can_restart():
+				state = GREEN
+				if not race.finished: deploy(SAFETY_CAR)
+			elif elapsed>=red_until:
+				race.red_flag_restart()
+				return
+	if state!=GREEN and state!=RED and elapsed>=strategy_at:
 		strategy_at = elapsed+1.0
 		stops_under_flags()
 
@@ -768,8 +1029,13 @@ func stops_under_flags() -> void:
 		race.next_compound[i] = race.suited_tyre(Tyres.SOFT if laps_left-1<=Tyres.estimated_laps(Tyres.SOFT) else Tyres.HARD)
 		race.pit_called[i] = true
 
-# A safety-car position can be returned within five seconds. Yellow and VSC passes are immediate.
+const YELLOW_PASS := "overtaking under yellow flags"
+
+# A position gained under the safety car or a yellow flag can be handed back within RETURN_TIME
+# seconds. A pass under the VSC is penalised at once.
 func judge_passes(previous_sc_s: float = sc_s) -> void:
+	# The order is already settled when the race is stopped.
+	if state==RED: return
 	var cars: Array = race.cars
 	if previous_s.size()!=cars.size():
 		previous_s.resize(cars.size())
@@ -785,8 +1051,11 @@ func judge_passes(previous_sc_s: float = sc_s) -> void:
 		elif cars[pair.x].s<cars[pair.y].s+return_due[pair].offset:
 			# Keep the exemption through the reverse crossing on this tick.
 			return_due[pair].returned = true
+		elif return_due[pair].reason==YELLOW_PASS and cars[pair.y].speed<SLOW_CAR:
+			# The car it passed has since slowed to a crawl and may be passed.
+			return_due.erase(pair)
 		elif race.elapsed>=return_due[pair].deadline or not eligible(pair.x):
-			race.add_penalty(pair.x,"overtaking under the safety car")
+			race.add_penalty(pair.x,return_due[pair].reason)
 			return_due.erase(pair)
 	if state==GREEN and hazards.is_empty() and restart_lines.is_empty() and return_due.is_empty():
 		for i in range(cars.size()): previous_s[i] = cars[i].s
@@ -804,10 +1073,12 @@ func judge_passes(previous_sc_s: float = sc_s) -> void:
 			var before: float = fposmod(previous_s[a]-previous_s[b]+half_len,len_m)-half_len
 			var now: float = fposmod(cars[a].s-cars[b].s+half_len,len_m)-half_len
 			if before<0.0 and now>0.0 and now<PASS_WINDOW and cars[b].speed>=SLOW_CAR and restricted(a,cars[b].s):
-				if state==SAFETY_CAR or restart_lines.has(a):
-					return_due[Vector2i(a,b)] = {"deadline":race.elapsed+5.0,"offset":roundf((cars[a].s-cars[b].s)/len_m)*len_m}
-					if a==0: race.notify_driver("SAFETY CAR - give position back")
-				else: race.add_penalty(a,pass_reason())
+				var behind_sc: bool = state==SAFETY_CAR or restart_lines.has(a)
+				if behind_sc or state==GREEN:
+					return_due[Vector2i(a,b)] = {"deadline":race.elapsed+RETURN_TIME,"offset":roundf((cars[a].s-cars[b].s)/len_m)*len_m,
+						"reason":"overtaking under the safety car" if behind_sc else YELLOW_PASS}
+					if a==0: race.notify_driver("SAFETY CAR - give position back" if behind_sc else "YELLOW FLAG - give position back")
+				else: race.add_penalty(a,"overtaking under the VSC")
 		if sc_out and not released.has(a) and not passed_sc.has(a):
 			var ahead: float = fposmod(cars[a].s-sc_s+half_len,len_m)-half_len
 			var was: float = fposmod(previous_s[a]-previous_sc_s+half_len,len_m)-half_len
@@ -817,12 +1088,6 @@ func judge_passes(previous_sc_s: float = sc_s) -> void:
 	for pair in return_due.keys():
 		if return_due[pair].get("returned",false): return_due.erase(pair)
 	for i in range(cars.size()): previous_s[i] = cars[i].s
-
-func pass_reason() -> String:
-	match state:
-		SAFETY_CAR: return "overtaking under the safety car"
-		VSC: return "overtaking under the VSC"
-	return "overtaking under yellow flags"
 
 # A wing that breaks off leaves carbon pieces where it fell. On the road in a race they are
 # a hazard under yellow flags until cleared; anywhere, they can puncture a tyre.
@@ -883,6 +1148,7 @@ func flag_text(car: Car) -> String:
 		if pair.x==i: return "GIVE POSITION BACK  %.1f s" % (return_due[pair].deadline-race.elapsed)
 	if restart_lines.has(i): return "NO PASSING TO LINE"
 	match state:
+		RED: return "RED FLAG - SLOW DOWN, NO PASSING"
 		SAFETY_CAR:
 			if sc_gone: return "LEADER CONTROLS PACE - HOLD POSITION"
 			if ending: return "SAFETY CAR IN THIS LAP"
@@ -893,4 +1159,7 @@ func flag_text(car: Car) -> String:
 			if collected_at>=0 and player_gap<=40.0: return "SAFETY CAR - MAINTAIN GAP %.0f m" % player_gap
 			return "SAFETY CAR - %s  %+.1f s" % ["REDUCE SPEED" if vsc_delta<0 else "CATCH QUEUE",vsc_delta]
 		VSC: return "VSC ENDING" if ending else "VSC  DELTA %s%.1f" % ["+" if vsc_delta>=0 else "-",absf(vsc_delta)]
-	return "YELLOW FLAG" if yellow_at(car.s) else ""
+	var ahead := yellow_ahead(car.s,i)
+	if ahead>YELLOW_WARNING: return ""
+	if ahead>0.0: return "YELLOW FLAG AHEAD  %.0f m" % (ceilf(ahead/10.0)*10.0)
+	return "YELLOW FLAG - SLOW DOWN" if car.speed>yellow_speed(car.s) else "YELLOW FLAG - NO PASSING"

@@ -148,7 +148,21 @@ func circuit() -> void:
 	check(race.clocks[0].penalty==penalty,"passing under green is no penalty")
 	control.add_hazard(FAR+50.0,0.0,30.0,"debris")
 	pass_once(race,20.0)
-	check(race.clocks[0].penalty==penalty+Race.PENALTY_SECONDS,"passing in a yellow zone is a penalty")
+	check(race.clocks[0].penalty==penalty and control.return_due.has(Vector2i(0,1)),"passing in a yellow zone opens a return window")
+	check(control.flag_text(race.cars[0]).begins_with("GIVE POSITION BACK"),"the dashboard asks for the position back")
+	race.cars[0].speed = 20.0
+	race.cars[1].s = FAR+3.0
+	control.judge_passes()
+	check(control.return_due.is_empty() and race.clocks[0].penalty==penalty,"handing it back under yellow costs nothing")
+	race.cars[1].s = saved[1]
+	control.previous_s[1] = saved[1]
+	pass_once(race,20.0)
+	control.return_due[Vector2i(0,1)].deadline = race.elapsed
+	race.cars[1].speed = 20.0
+	control.judge_passes()
+	check(race.clocks[0].penalty==penalty+Race.PENALTY_SECONDS,"keeping a place gained under yellow is a penalty")
+	race.cars[1].s = saved[1]
+	control.previous_s[1] = saved[1]
 	pass_once(race,5.0)
 	check(race.clocks[0].penalty==penalty+Race.PENALTY_SECONDS,"passing a crawling car in a yellow zone is allowed")
 	# Lapped-car regression: leader lapping a backmarker inside a yellow zone must still be penalised.
@@ -161,6 +175,8 @@ func circuit() -> void:
 	race.cars[1].s = FAR+0.5
 	race.cars[1].speed = 20.0
 	var p_before_lap := race.clocks[0].penalty
+	control.judge_passes()
+	control.return_due[Vector2i(0,1)].deadline = race.elapsed
 	control.judge_passes()
 	check(race.clocks[0].penalty==p_before_lap+Race.PENALTY_SECONDS,"leader lapping a backmarker in a yellow zone is a penalty")
 	# Lapped car passing the Safety Car must still be penalised.
@@ -202,6 +218,7 @@ func circuit() -> void:
 	race.cars[0].s = saved[0]
 	race.cars[1].s = saved[1]
 	control.reset()
+	check_yellow(race)
 	check_rules(race)
 	# Debris on a straight far ahead of the field, in the paths of the player's front wheels.
 	var s := straight_after(track,track.LINE+1500.0)
@@ -364,6 +381,78 @@ func circuit() -> void:
 	check(race.message.contains("stuck in the gravel"),"the driver is told why the race ended")
 
 # Scripted snapshots keep the full grid and isolate decisions from the physics tick.
+# The driver's side of a yellow zone: the warning, the speed rule, a car that spun without
+# retiring, and which light panels flash.
+func check_yellow(race: Race) -> void:
+	var c := race.control
+	var track := race.track
+	var player := race.cars[0]
+	var clock := race.clocks[0]
+	var kept := [player.s,player.speed,player.lane,clock.penalty]
+	var at := straight_after(track,track.LINE+1500.0)
+	# Announced 250 m before the zone, which starts 200 m before the hazard.
+	player.s = at-600.0
+	player.speed = 60.0
+	c.add_hazard(at,3.0,30.0,"car",3)
+	c.hazards[0].car = -1
+	c.watch_yellow(DT)
+	check(not c.yellow_told and c.flag_text(player)=="","no warning 400 m before the zone")
+	player.s = at-400.0
+	c.watch_yellow(DT)
+	check(c.yellow_told and race.message.contains("stopped car ahead on the right"),"the driver is told what is ahead and on which side (%s)" % race.message)
+	check(race.radio.pending_calls.has("race_control"),"the engineer calls the yellow flag")
+	check(c.flag_text(player)=="YELLOW FLAG AHEAD  200 m","the dashboard counts down to the zone (%s)" % c.flag_text(player))
+	# Flat out through the zone: one penalty, after the grace time.
+	player.s = at-150.0
+	player.speed = track.target_speed(player.s)
+	check(c.flag_text(player)=="YELLOW FLAG - SLOW DOWN","the dashboard asks for less speed")
+	for i in range(ceili(1.4/DT)): c.watch_yellow(DT)
+	check(clock.penalty==kept[3],"time to slow down is not penalised")
+	for i in range(ceili(3.0/DT)): c.watch_yellow(DT)
+	check(clock.penalty==kept[3]+Race.PENALTY_SECONDS,"driving flat out through a yellow zone is one penalty")
+	# At the rivals' speed for the zone there is none.
+	player.s = at-600.0
+	c.watch_yellow(DT)
+	player.s = at-150.0
+	player.speed = c.rival_speed(player.s,track.target_speed(player.s))
+	check(c.flag_text(player)=="YELLOW FLAG - NO PASSING","slow enough, the dashboard says no passing")
+	for i in range(ceili(4.0/DT)): c.watch_yellow(DT)
+	check(clock.penalty==kept[3]+Race.PENALTY_SECONDS,"the speed the rivals keep in the zone is allowed")
+	c.reset()
+	# A zone that appears around the car allows twice the time.
+	player.speed = track.target_speed(player.s)
+	c.add_hazard(at,0.0,30.0,"debris")
+	for i in range(ceili(2.8/DT)): c.watch_yellow(DT)
+	check(clock.penalty==kept[3]+Race.PENALTY_SECONDS,"a zone that appears around the car allows longer to slow down")
+	c.reset()
+	# A car that spun and sits on the road, still in the race.
+	player.speed = 0.0
+	player.lane = 0.0
+	var clock_time := race.elapsed
+	race.elapsed += 20.0
+	c.watch_stopped()
+	check(c.hazards.is_empty(),"a car that only just stopped shows no flag")
+	race.elapsed += 1.1
+	c.watch_stopped()
+	check(c.hazards.size()==1 and c.yellow_at(player.s-150.0),"a spun car on the road shows yellow flags")
+	c.watch_yellow(DT)
+	check(c.flag_text(player)=="" and not c.yellow_told,"the driver is not warned about their own stopped car")
+	c.assess_stopped()
+	check(c.state==RaceControl.GREEN,"a spun car alone needs no safety car")
+	var zones := c.panel_zones()
+	track.update_flag_panels(1,0.0,zones)
+	var share: Vector2 = track.flag_panel_material.get_shader_parameter("zones")[0]
+	check(zones.size()==1 and fposmod((player.s-100.0)/track.length_m-share.x,1.0)<share.y and fposmod((player.s+1500.0)/track.length_m-share.x,1.0)>share.y,"only the panels before the hazard flash yellow")
+	player.speed = 20.0
+	c.update(DT)
+	check(c.hazards.is_empty(),"the flags go in when the car drives off")
+	race.elapsed = clock_time
+	player.s = kept[0]
+	player.speed = kept[1]
+	player.lane = kept[2]
+	clock.penalty = kept[3]
+	c.reset()
+
 func check_rules(race: Race) -> void:
 	var c := race.control
 	var first := c.leader()

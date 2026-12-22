@@ -212,7 +212,7 @@ func build_marshal_posts() -> void:
 			put(panel_pose,Vector3.ZERO,Vector3(0.14,0.86,0.92),Color("#1b1f23"))
 			put(panel_pose,Vector3(0,-1.0,0),Vector3(0.10,1.25,0.10),Color("#5c646a"),true)
 			track.scenery.add_box(Vector3(0.05,0.66,0.74),panel_pose*Transform3D(Basis.IDENTITY,Vector3(-0.07,0,0)),track.flag_panel_material,
-				GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,Color.WHITE,false,cell)
+				GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,Color(fposmod(s,track.length_m)/track.length_m,0,0),false,cell)
 			break
 
 # A run of boards behind the tyre wall on the outside of a bend, from the braking zone to the exit.

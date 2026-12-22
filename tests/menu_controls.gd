@@ -121,7 +121,7 @@ func check_settings_navigation() -> void:
 		"driving_aids":["steering_aid","traction_aid","abs","stability_aid","aero_aid","racing_line","back"],
 		"controls":["sensitivity","dead_zone","vibration","remap","calibrate","back"],
 		"audio":["engine","radio_volume","radio_frequency","effects","music","back"],
-		"graphics":["detail","fullscreen","frame_limit","camera","field_of_view","camera_shake","back"],
+		"graphics":["detail","fullscreen","frame_limit","camera","field_of_view","camera_shake","frame_rates","back"],
 		"hud":["fps_counter","wall_clock","name_tags","ghost","back"],
 	}
 	for category: String in categories:

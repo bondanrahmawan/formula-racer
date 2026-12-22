@@ -266,10 +266,10 @@ Open **Settings** from Home or the pause menu and select a category. Changes sav
 | Driving aids | Steering, traction control, anti-lock brakes, stability, active aero assist and the racing line |
 | Controls | Steering response, stick dead zone, controller vibration, **Remap driving controls** and **Calibrate pedals** (where each controller trigger rests and how far it presses, saved per controller) |
 | Audio | Engine volume, engineer voice, radio frequency, effects and menu music |
-| Graphics | Quality, fullscreen, frame limit and camera shake |
+| Graphics | Quality, fullscreen, frame limit, camera shake and recorded frame rates |
 | HUD | Frame counter, rival name tags and Time Trial ghost |
 
-When assigning a binding, Escape or controller Start cancels capture. The frame counter shows FPS along with the average and slowest frame time over the last two seconds.
+When assigning a binding, Escape or controller Start cancels capture. The frame counter shows FPS along with the average and slowest frame time over the last two seconds. Frame rates are also recorded by themselves while you drive or watch a race: open **Settings → Graphics → Recorded frame rates** for each circuit and graphics level, then **Corners** for the slowest parts of the lap.
 
 The aids are on by default. The steering aid limits steering to what the front tyres can grip at the current speed. Traction control trims power when the rear wheels spin. Anti-lock brakes stop the wheels from locking. The stability aid counter-steers and brakes one front wheel when the car starts to spin. With the 2026 hybrid, the active aero assist opens the wing flaps by itself in the active aero zones. Rivals always drive with every aid. Standard graphics casts real shadows. Low graphics turns shadows off, shows a dark pad under each car, and reduces the internal 3D resolution while keeping the dashboard at the window resolution. It also leaves out most of the trees, the standing spectators, the paddock, the car park, the lamp posts on the service roads, the far blocks of the towns at Monaco and Jeddah, and about a third of the distant towers.
 

@@ -199,10 +199,12 @@ const TREE_SHADER := preload("res://src/tracks/tree.gdshader")
 const WATER_SHADER := preload("res://src/tracks/water.gdshader")
 const HALO_SHADER := preload("res://src/tracks/halo.gdshader")
 const BOARD_SHADER := preload("res://src/tracks/sponsor_board.gdshader")
+const FLAG_PANEL_SHADER := preload("res://src/tracks/flag_panel.gdshader")
 var tree_material := ShaderMaterial.new()
 var board_material := ShaderMaterial.new()
-var flag_panel_material := StandardMaterial3D.new()
-var _last_flag_mode := -1
+var flag_panel_material := ShaderMaterial.new()
+# What the panels last showed: mode, blink, night and the hazard zones.
+var _last_flag_state := []
 var ultra_extras := Node3D.new()
 var batches := {}
 var materials := {}
@@ -233,11 +235,7 @@ func _ready() -> void:
 	scenery = SceneryBatch.new()
 	board_material.shader = BOARD_SHADER
 	board_material.set_shader_parameter("wet",wet)
-	flag_panel_material.albedo_color = Color("#18d854")
-	flag_panel_material.emission_enabled = true
-	flag_panel_material.emission = Color("#18e05a")
-	flag_panel_material.emission_energy_multiplier = 1.6
-	flag_panel_material.roughness = 0.25
+	flag_panel_material.shader = FLAG_PANEL_SHADER
 	ultra_extras.name = "UltraExtras"
 	ultra_extras.visible = false
 	add_child(ultra_extras)
@@ -438,6 +436,10 @@ func styled_driver(width: float, apex_shift: float, grip: float, braking: float,
 
 # Named corners as [station, name], for the Time Trial debrief.
 func corner_marks() -> Array:
+	return []
+
+# Where each named corner begins as [station from 0 to length_m, name], in station order.
+func corner_starts() -> Array:
 	return []
 
 # The first named corner between two stations, or "" when there is none.
@@ -2812,21 +2814,31 @@ func set_ultra_scenery(on: bool) -> void:
 	ultra_extras.visible = on
 
 # Updates all FIA LED marshal light panels on the circuit in one material write.
-# mode: 0 green, 1 local yellow hazard, 2 safety car, 3 virtual safety car.
-func update_flag_panels(mode: int, clock: float) -> void:
-	if mode==0:
-		if _last_flag_mode!=0:
-			_last_flag_mode = 0
-			flag_panel_material.albedo_color = Color("#18c852")
-			flag_panel_material.emission = Color("#18e05a")
-			flag_panel_material.emission_energy_multiplier = 1.4 if night else 0.9
-		return
-	_last_flag_mode = mode
-	var blink := fmod(clock*3.2,1.0)<0.55
-	var col := Color("#ffd018") if mode==1 else (Color("#ff9a14") if mode==2 else (Color("#ffe64d") if blink else Color("#f4f6f8")))
-	flag_panel_material.albedo_color = col
-	flag_panel_material.emission = col
-	flag_panel_material.emission_energy_multiplier = (3.2 if night else 2.2) if blink else 0.35
+# mode: 0 green, 1 local yellow hazard, 2 safety car, 3 virtual safety car, 4 red flag. Under
+# mode 1 only the panels inside a zone flash yellow: each zone is its first station and its
+# length, in metres, and at most PANEL_ZONES are shown.
+const PANEL_ZONES := 8
+func update_flag_panels(mode: int, clock: float, zones := PackedVector2Array()) -> void:
+	var blink := mode==0 or fmod(clock*3.2,1.0)<0.55
+	var shown := [mode,blink,night,zones]
+	if shown==_last_flag_state: return
+	_last_flag_state = shown
+	var flashing := (3.2 if night else 2.2) if blink else 0.35
+	var col := Color("#18c852")
+	match mode:
+		2: col = Color("#ff9a14")
+		3: col = Color("#ffe64d") if blink else Color("#f4f6f8")
+		4: col = Color("#ff1a12")
+	flag_panel_material.set_shader_parameter("lap_color",col)
+	flag_panel_material.set_shader_parameter("lap_energy",flashing if mode>1 else (1.4 if night else 0.9))
+	flag_panel_material.set_shader_parameter("zone_energy",flashing)
+	var count := mini(zones.size(),PANEL_ZONES) if mode==1 else 0
+	flag_panel_material.set_shader_parameter("zone_count",count)
+	if count==0: return
+	var shares := PackedVector2Array()
+	shares.resize(PANEL_ZONES)
+	for i in range(count): shares[i] = Vector2(fposmod(zones[i].x,length_m),zones[i].y)/length_m
+	flag_panel_material.set_shader_parameter("zones",shares)
 
 # Floodlight masts appear only at night. They are built the first time night is asked for, and
 # hidden by day, so a day session costs nothing. The race lights the scene; the masts show where

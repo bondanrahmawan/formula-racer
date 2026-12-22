@@ -8,6 +8,7 @@ signal setup_changed(circuit: String)
 
 const Profile := preload("res://src/data/driver_profile.gd")
 const RaceStats := preload("res://src/data/player_race_stats.gd")
+const FrameStats := preload("res://src/race/frame_stats.gd")
 const Timing := preload("res://src/race/lap_timing.gd")
 const Sound := preload("res://src/car/motor_sound.gd")
 const CarSetup := preload("res://src/car/car_setup.gd")
@@ -31,6 +32,7 @@ const RESULTS_WIDTH := 640
 const DOTD_BADGE := "DOTD"
 const CIRCUIT_RESULTS_PER_PAGE := 6
 const PERFORMANCE_ROWS_PER_PAGE := 8
+const FRAME_ROWS_PER_PAGE := 7
 const PERFORMANCE_VIEWS := ["Recent form","Difficulty","Team","Power unit","Conditions"]
 const PERFORMANCE_GROUPS := ["","difficulty","team","power_unit","conditions"]
 const CONFIRMATIONS := {
@@ -43,7 +45,7 @@ const CONFIRMATIONS := {
 }
 # Breaks a report's table cell into lines, as a line break would end the table row.
 const CELL_BREAK := " "
-const TITLES := {"home":"Race weekend","history":"Championship history","standings":"Championship standings","pause":"Paused","settings":"Settings","remap":"Remap driving controls","calibrate":"Calibrate pedals","restore_controls":"Restore default controls","results":"Results","season_final":"Championship","credits":"Credits","school":"Driving school","driver":"Driver & records","circuits":"Circuit","circuit_stats":"Circuit stats","recent_performance":"Recent performance","lap_records":"All circuit records","circuit_records":"Championship lap records","lap_details":"Lap details","teams":"Team car","pit_tyres":"Choose pit tyres","setup":"Car setup","round_setup":"Round setup","race_options":"Race options","new_season":"Championship","championship_details":"Championship details","season_calendar":"Season calendar","more":"More ways to drive","garage":"Garage"}
+const TITLES := {"home":"Race weekend","history":"Championship history","standings":"Championship standings","pause":"Paused","settings":"Settings","remap":"Remap driving controls","calibrate":"Calibrate pedals","restore_controls":"Restore default controls","results":"Results","season_final":"Championship","credits":"Credits","school":"Driving school","driver":"Driver & records","circuits":"Circuit","circuit_stats":"Circuit stats","recent_performance":"Recent performance","frame_rates":"Recorded frame rates","frame_corners":"Frame rates by corner","lap_records":"All circuit records","circuit_records":"Championship lap records","lap_details":"Lap details","teams":"Team car","pit_tyres":"Choose pit tyres","setup":"Car setup","round_setup":"Round setup","race_options":"Race options","new_season":"Championship","championship_details":"Championship details","season_calendar":"Season calendar","more":"More ways to drive","garage":"Garage"}
 # Each saved option's row title and the help shown while it has focus.
 const OPTIONS := {
 	"grid_size":["Cars including you","Cars in a Quick Race, sprint or new championship, yours included: 11, one from each team, or 22, two from each team. A championship in progress keeps the field and team it started with; continuing it after a change offers a new one."],
@@ -100,7 +102,7 @@ const SETTINGS_CATEGORIES := {
 	},
 	"graphics": {
 		"title":"Graphics",
-		"hint":"Graphics quality, fullscreen, frame limit and camera shake.",
+		"hint":"Graphics quality, fullscreen, frame limit, camera shake and recorded frame rates.",
 		"options":["detail","fullscreen","frame_limit","camera","field_of_view","camera_shake"],
 	},
 	"hud": {
@@ -110,7 +112,7 @@ const SETTINGS_CATEGORIES := {
 	},
 }
 # The row on the parent page that a page is reached from, for Back when no page opened it.
-const PARENT_ROW := {"settings":"settings","remap":"remap","calibrate":"calibrate","restore_controls":"restore","circuits":"circuit","teams":"team","setup":"setup","round_setup":"round_setup","driver":"driver","lap_records":"lap_records","race_options":"race_options","credits":"credits","school":"school","history":"history","standings":"standings","new_season":"championship","championship_details":"championship_details","season_calendar":"season_calendar","more":"more","garage":"garage"}
+const PARENT_ROW := {"settings":"settings","remap":"remap","calibrate":"calibrate","restore_controls":"restore","circuits":"circuit","teams":"team","setup":"setup","round_setup":"round_setup","driver":"driver","lap_records":"lap_records","frame_rates":"frame_rates","race_options":"race_options","credits":"credits","school":"school","history":"history","standings":"standings","new_season":"championship","championship_details":"championship_details","season_calendar":"season_calendar","more":"more","garage":"garage"}
 const CREDITS := "Car models, scenery and audio created for Formula Racer. Monza, Spa, Suzuka, Imola, Interlagos, Silverstone, Monaco, Zandvoort, Mexico City, Bahrain, Jeddah, Red Bull Ring, Circuit of the Americas, Hungaroring, Barcelona-Catalunya, Montreal, Albert Park, Las Vegas, Baku, Singapore, Abu Dhabi, Shanghai, Portimão, Sepang and Miami layouts adapted from Tomislav Bacinger’s f1-circuits maps. Spa elevations follow the circuit operator’s published altitude markers. Imola and Portimão elevations and the altitudes of Monza and Silverstone come from EU-DEM, produced using Copernicus data and information funded by the European Union. Zandvoort elevations come from AHN, the Dutch national height model (Rijkswaterstaat and the water boards, CC0), read through PDOK. Interlagos, Mexico City, Bahrain, Albert Park, Baku and Sepang elevations and Suzuka's altitude come from NASA SRTM data. Red Bull Ring elevations come from the Austrian digital terrain model, © offene Daten Österreichs – Digitales Geländemodell (DGM) Österreich, CC BY 4.0, read through the Mapzen terrain tiles. Circuit of the Americas, Las Vegas and Miami elevations come from USGS 3DEP. Hungaroring elevations come from EU-DEM. Barcelona-Catalunya elevations come from the Spanish national terrain model MDT05, © Instituto Geográfico Nacional, CC BY 4.0. Montreal's height comes from the Canadian Digital Elevation Model (Natural Resources Canada, Open Government Licence – Canada), and its shoreline, lakes and buildings from OpenStreetMap, © OpenStreetMap contributors, ODbL. The outline of Albert Park Lake, the buildings of Las Vegas, Baku's coastline and the outlines of its Old City, Maiden Tower and Government House, the buildings and water of Singapore, the buildings, water and pontoons around Yas Marina, the buildings and lakes around the Shanghai International Circuit, the buildings of the Algarve circuit, the buildings, grandstand and start line at Sepang, and the buildings, stadium outlines and motorway ramps around Miami also come from OpenStreetMap. EU-DEM, SRTM and 3DEP were sampled through OpenTopoData."
 var profile: Profile
 var save_notice := HBoxContainer.new()
@@ -211,6 +213,8 @@ var championship := false
 var replay_ready := func() -> bool: return false
 var crash_ready := func() -> bool: return false
 var pit_summary := func() -> String: return ""
+# Set while the pit_tyres page chooses tyres for the restart after a red flag, not for a stop.
+var restart_note := ""
 var season_next := ""
 # Set by the race after a podium: the championship finale can follow (last round), a clean
 # picture of the podium can be saved, and where the last one went. season_report is the
@@ -232,7 +236,7 @@ const CORNER_STEP := 56
 var carding := false
 const PICTURE_MARGIN := 24
 const PICTURE_PAGES := ["results","season_final"]
-const SCROLLABLE_REPORTS := ["results","season_final","history","standings","lap_details","recent_performance","circuit_stats","lap_records","circuit_records"]
+const SCROLLABLE_REPORTS := ["results","season_final","history","standings","lap_details","recent_performance","circuit_stats","lap_records","circuit_records","frame_rates","frame_corners"]
 var season_report := ""
 var history_return := "home"
 var history_index := 0
@@ -636,7 +640,7 @@ func rows() -> Array[Button]:
 		if child is Button: found.append(child)
 		elif child is HBoxContainer or child is GridContainer:
 			for inner in child.get_children(): if inner is Button: found.append(inner)
-	if page in ["circuit_stats","recent_performance"] and is_instance_valid(details) and column.is_ancestor_of(details):
+	if page in ["circuit_stats","recent_performance","frame_rates"] and is_instance_valid(details) and column.is_ancestor_of(details):
 		for action in details.find_children("*","Button",true,false): found.append(action)
 	if page in PICTURE_PAGES:
 		for item in report_actions.find_children("*","Button",true,false): found.append(item)
@@ -729,6 +733,7 @@ func page_header(into: Container = null) -> Label:
 	var caption: String = TITLES.get(page,extra_titles.get(page,"Formula Racer"))
 	if SETTINGS_CATEGORIES.has(page): caption = SETTINGS_CATEGORIES[page].title
 	if page=="circuit_jump": caption = "Jump by name"
+	if page=="pit_tyres" and not restart_note.is_empty(): caption = "Choose restart tyres"
 	if page=="season_final": caption = "Championship standings"
 	if page=="licenses": caption = "Licenses"
 	if round_options_open(): caption = "Round options"
@@ -758,6 +763,8 @@ func parent_page() -> String:
 		"online_join": return "online"
 		"licenses": return "credits"
 		"remap","calibrate": return "controls"
+		"frame_rates": return "graphics"
+		"frame_corners": return "frame_rates"
 		"restore_controls": return "remap"
 		"circuit_stats","circuit_jump": return "circuits"
 		"lap_records": return "driver"
@@ -804,7 +811,7 @@ func build(which: String, restore_scroll := -1) -> void:
 	circuit_actions.visible = which=="circuits"
 	var compact := which in ["pause","pit_tyres"] or CONFIRMATIONS.has(which)
 	# Results tables need more room than the menu column.
-	set_pane_width(900 if which in ["history","circuit_stats","circuit_jump","lap_records","circuit_records"] else (RESULTS_WIDTH if which=="results" else (STANDINGS_WIDTH if which in ["standings","season_final","lap_details","recent_performance"] else (PAUSE_WIDTH if compact else WIDTH))))
+	set_pane_width(900 if which in ["history","circuit_stats","circuit_jump","lap_records","circuit_records","frame_rates","frame_corners"] else (RESULTS_WIDTH if which=="results" else (STANDINGS_WIDTH if which in ["standings","season_final","lap_details","recent_performance"] else (PAUSE_WIDTH if compact else WIDTH))))
 	# The short pause list sits in the middle of the screen's height.
 	column.alignment = BoxContainer.ALIGNMENT_CENTER if compact else BoxContainer.ALIGNMENT_BEGIN
 	column.custom_minimum_size.y = scroll.size.y if compact else 0.0
@@ -884,6 +891,8 @@ func build(which: String, restore_scroll := -1) -> void:
 		"circuit_stats": draw_circuit_stats()
 		"recent_performance": draw_recent_performance()
 		"lap_records": draw_lap_records()
+		"frame_rates": draw_frame_rates()
+		"frame_corners": draw_frame_corners()
 		"circuit_records": draw_circuit_records()
 		"lap_details": draw_lap_details()
 		"school":
@@ -1234,9 +1243,13 @@ func build_pause() -> void:
 	if crash: command("Replay the last crash","replay_crash")
 
 func build_pit_tyres() -> void:
-	text_row(pit_summary.call(),17,CREAM)
 	default_focus = "resume"
-	command("Stay out","resume","","Resume driving without booking a stop.")
+	if restart_note.is_empty():
+		text_row(pit_summary.call(),17,CREAM)
+		command("Stay out","resume","","Resume driving without booking a stop.")
+	else:
+		text_row(restart_note,17,CREAM)
+		command("Keep these tyres","resume","","Go to the grid on the tyres already fitted.")
 	command(Profile.Tyres.description(Profile.Tyres.SOFT),"box_soft")
 	command(Profile.Tyres.description(Profile.Tyres.HARD),"box_hard")
 	command(Profile.Tyres.description(Profile.Tyres.INTER),"box_inter")
@@ -1269,6 +1282,8 @@ func build_settings_category() -> void:
 		link("Calibrate pedals   ›","calibrate","calibrate","Measure where the controller's throttle and brake triggers rest and how far they press.")
 		for action: String in Pedals.ACTIONS:
 			if pedals.worn(action): text_row("The %s trigger rests at %d%% pressed. The car measures it from there; Calibrate pedals also records how far it presses. If it gets worse, check the controller." % [pedal_name(action),roundi(pedals.rest[action]*100.0)],15,GOLD)
+	if page=="graphics":
+		link("Recorded frame rates   ›","frame_rates","frame_rates","FPS recorded while you drive, for each circuit and graphics level, and by corner.")
 	button("Back",back,"back")
 
 func build_setup() -> void:
@@ -1884,7 +1899,7 @@ func fill_report(target: Container, content: String, races: Array = []) -> void:
 			rows.append(lines[k].split("	"))
 			columns = maxi(columns,rows[rows.size()-1].size())
 			k += 1
-		var header := rows[0][0] in ["Pos","Sector","Round","Date (UTC)","Lap","Group","Record","Circuit"]
+		var header := rows[0][0] in ["Pos","Sector","Round","Date (UTC)","Lap","Group","Record","Circuit","Corner"]
 		var numeric: Array[bool] = []
 		for c in range(columns):
 			var all_numbers := c>0
@@ -1903,7 +1918,7 @@ func fill_report(target: Container, content: String, races: Array = []) -> void:
 			while grid.get_child_count()>columns*rows.size():
 				grid.get_child(-1).free()
 		else:
-			grid.add_theme_constant_override("h_separation",12 if compact_table else 18)
+			grid.add_theme_constant_override("h_separation",12 if compact_table or page=="frame_rates" else 18)
 			grid.add_theme_constant_override("v_separation",3)
 			var card := table_card()
 			card.add_child(grid)
@@ -1915,7 +1930,9 @@ func fill_report(target: Container, content: String, races: Array = []) -> void:
 			for c in range(columns):
 				if not races.is_empty() and r>0 and c==columns-1:
 					var race_record: Dictionary = races[r-1]
-					var action := button("Lap details   ›",open_lap_details.bind(race_record),"race_"+race_record.id,"",grid)
+					var action: Button
+					if page=="frame_rates": action = button("Corners   ›",open_frame_corners.bind(race_record),"frames_"+FrameStats.key(race_record),"",grid)
+					else: action = button("Lap details   ›",open_lap_details.bind(race_record),"race_"+race_record.id,"",grid)
 					action.custom_minimum_size.y = 24 if page=="recent_performance" else 28
 					action.add_theme_font_size_override("font_size",15)
 					action.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
@@ -2756,6 +2773,92 @@ func step_performance_page(direction: int, page_count: int) -> void:
 	performance_page = posmod(performance_page+direction,page_count)
 	focus_key = "performance_page"
 	show_page("recent_performance")
+
+# Set by the race: adds the frames of the session under way to the records.
+var gather_frames := func() -> void: pass
+var frame_page := 0
+var frame_record := {}
+
+func step_frame_page(direction: int, page_count: int) -> void:
+	frame_page = posmod(frame_page+direction,page_count)
+	focus_key = "frame_page"
+	build(page)
+
+# Every recorded circuit and graphics level, the selected circuit first.
+func draw_frame_rates() -> void:
+	gather_frames.call()
+	var records: Array[Dictionary] = []
+	for record: Dictionary in profile.frame_records().values():
+		if Profile.CIRCUITS.has(record.circuit) and record.detail>=0 and record.detail<Profile.DETAIL_NAMES.size() \
+			and record.limit>=0 and record.limit<Profile.FRAME_NAMES.size(): records.append(record)
+	if records.is_empty():
+		text_row("Nothing recorded yet. Frame rates are recorded by themselves while you drive.",17,CREAM)
+		button("Back",back,"back")
+		return
+	var order := Profile.CIRCUITS.keys()
+	order.erase(profile.circuit)
+	order.push_front(profile.circuit)
+	records.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a.circuit!=b.circuit: return order.find(a.circuit)<order.find(b.circuit)
+		if a.detail!=b.detail: return a.detail<b.detail
+		return FrameStats.key(a)<FrameStats.key(b))
+	text_row("Frames per second, higher is better. 90% and 99%: the rate that share of frames reach or beat. Lowest and highest are single frames.",15,MUTED)
+	var page_count := ceili(float(records.size())/FRAME_ROWS_PER_PAGE)
+	frame_page = clampi(frame_page,0,page_count-1)
+	if page_count>1:
+		choice("Page",func(): return "%d of %d" % [frame_page+1,page_count],step_frame_page.bind(page_count),"frame_page")
+	var shown := records.slice(frame_page*FRAME_ROWS_PER_PAGE,(frame_page+1)*FRAME_ROWS_PER_PAGE)
+	var lines := PackedStringArray(["Circuit\tGraphics\tAverage\t90%\t99%\tLowest\tHighest\tFrames\t"])
+	for record: Dictionary in shown:
+		lines.append("%s%s%s\t%s\t%s\t" % [Profile.CIRCUITS[record.circuit],CELL_BREAK,frame_conditions(record),
+			Profile.DETAIL_NAMES[record.detail],"\t".join(frame_cells(FrameStats.figures(FrameStats.whole_lap(record))))])
+	details = VBoxContainer.new()
+	column.add_child(details)
+	draw_report("\n".join(lines),shown)
+	button("Back",back,"back")
+
+func frame_conditions(record: Dictionary) -> String:
+	return "%d×%d · %s · %d %s · %s, %s" % [record.size.x,record.size.y,"No limit" if record.limit==3 else Profile.FRAME_NAMES[record.limit],
+		record.cars,"car" if record.cars==1 else "cars","night" if record.night else "day","wet" if record.wet else "dry"]
+
+func frame_cells(row: Dictionary) -> PackedStringArray:
+	var cells := PackedStringArray()
+	for field: String in ["average","p90","p99","lowest","highest"]: cells.append("%d" % roundi(row[field]))
+	cells.append(("%d*" if row.frames<FrameStats.ENOUGH_FRAMES else "%d") % row.frames)
+	return cells
+
+func open_frame_corners(record: Dictionary) -> void:
+	frame_record = record
+	open("frame_corners","frames_"+FrameStats.key(record))
+
+func draw_frame_corners() -> void:
+	if frame_record.is_empty():
+		button("Back",back,"back")
+		return
+	text_row("%s   ·   %s" % [Profile.CIRCUITS[frame_record.circuit],Profile.DETAIL_NAMES[frame_record.detail]],25,GOLD)
+	text_row("%s   ·   %s" % [frame_conditions(frame_record),frame_record.gpu],17,CREAM)
+	text_row("Frames per second, higher is better. 90% and 99%: the rate that share of frames reach or beat. Lowest and highest are single frames. Slow: frames over 16.7 ms, too long for 60 FPS; lower is better.",15,MUTED)
+	button("Back",back,"back")
+	var head := "\tAverage\t90%\t99%\tLowest\tHighest\tFrames\tSlow"
+	var lines := PackedStringArray(["Sector"+head,frame_line("Whole lap",FrameStats.figures(FrameStats.whole_lap(frame_record)))])
+	for k in range(FrameStats.SECTORS):
+		lines.append(frame_line("Sector %d" % (k+1),FrameStats.figures(frame_record.parts[frame_record.names.size()+k])))
+	details = VBoxContainer.new()
+	column.add_child(details)
+	draw_report("\n".join(lines))
+	section("CORNERS, SLOWEST 99% FIRST")
+	var corners := FrameStats.slowest_corners(frame_record)
+	var few := ""
+	if not corners.is_empty() and corners.back()[1].frames<FrameStats.ENOUGH_FRAMES:
+		few = " * Under %d frames: the 99%% figure is not reliable yet, so these come last." % FrameStats.ENOUGH_FRAMES
+	text_row("Each corner includes the road after it, up to the next corner."+few,15,MUTED)
+	lines = PackedStringArray(["Corner"+head])
+	for row: Array in corners: lines.append(frame_line(row[0],row[1]))
+	fill_report(column,"\n".join(lines))
+
+func frame_line(title: String, row: Dictionary) -> String:
+	if row.is_empty(): return title+"\t—".repeat(7)
+	return "%s\t%s\t%.1f%%" % [title,"\t".join(frame_cells(row)),row.late*100.0]
 
 func draw_circuit_stats() -> void:
 	var id := stats_circuit if Profile.CIRCUITS.has(stats_circuit) else profile.circuit

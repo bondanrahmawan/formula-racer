@@ -54,7 +54,7 @@ var last_race: String:
 	get: return race_results.get(circuit,"")
 	set(value): race_results[circuit] = value
 var save_error: bool:
-	get: return driver_save_error or telemetry_save_error
+	get: return driver_save_error or telemetry_save_error or _failed_saves.has("frames")
 var driver_save_error: bool:
 	get: return _failed_saves.has("driver")
 var telemetry_save_error: bool:
@@ -117,6 +117,11 @@ var best_telemetry := {}
 var _telemetry_laps := {}
 const TELEMETRY_LAP_ID := "_lap_id"
 const NO_LAP_TELEMETRY := "-"
+# Frame rates recorded while driving (frame_stats.gd), in a file of their own beside the profile.
+const FrameStats := preload("res://src/race/frame_stats.gd")
+var _frame_records := {}
+var _frames_loaded := false
+var _frames_unsaved := false
 var school_best := {}
 # Per controller model (Godot's joypad id): where its throttle and brake triggers rest and reach
 # pressed fully, from the Calibrate pedals page: {"gas_rest", "gas_full", "brake_rest", "brake_full"}.
@@ -208,14 +213,16 @@ func flush_io() -> void:
 
 func retry_failed_io() -> void:
 	if not persist: return
-	for kind: String in ["driver","telemetry"]:
+	for kind: String in ["driver","telemetry","frames"]:
 		if _failed_saves.has(kind) and not _save_pending(kind):
 			var request: Dictionary = _failed_saves[kind]
-			var path := file if kind=="driver" else telemetry_file()
+			var path: String = {"driver":file,"telemetry":telemetry_file(),"frames":frames_file()}[kind]
 			if request.path!=ProjectSettings.globalize_path(path):
 				_failed_saves.erase(kind)
 			elif kind=="driver":
 				save_driver_async()
+			elif kind=="frames":
+				_enqueue_save(kind,path,_frame_records.duplicate())
 			else:
 				# A newer lap can supersede the failed snapshot before Retry is pressed.
 				var record_id: String = request.requires.get("record_id","")
@@ -237,6 +244,9 @@ func load_driver() -> void:
 	_committed_player_race_sequence = 0
 	_issued_player_race_sequence = 0
 	_telemetry_laps.clear()
+	_frame_records.clear()
+	_frames_loaded = false
+	_frames_unsaved = false
 	var cfg := _parse_driver(_read_bytes(file))
 	if cfg==null:
 		cfg = _parse_driver(_read_bytes(file+".bak"))
@@ -468,6 +478,30 @@ func save_telemetry() -> bool:
 func save_telemetry_async() -> int:
 	if not persist: return 0
 	return _enqueue_save("telemetry",telemetry_file(),_telemetry_snapshot())
+
+func frames_file() -> String:
+	return file.get_basename()+"_frames.bin"
+
+# The recorded frame rates by frame_stats.gd key(), read from the file when first asked for.
+func frame_records() -> Dictionary:
+	if _frames_loaded or not persist: return _frame_records
+	_frames_loaded = true
+	var data: Variant = _parse_telemetry(_read_bytes(frames_file()))
+	if data==null: data = _parse_telemetry(_read_bytes(frames_file()+".bak"))
+	if data is Dictionary:
+		for id: Variant in data:
+			if FrameStats.valid(data[id]) and FrameStats.key(data[id])==id: _frame_records[id] = data[id]
+	return _frame_records
+
+func add_frames(fresh: Dictionary) -> void:
+	if fresh.is_empty(): return
+	FrameStats.keep(frame_records(),fresh)
+	_frames_unsaved = true
+
+func save_frames_async() -> int:
+	if not persist or not _frames_unsaved: return 0
+	_frames_unsaved = false
+	return _enqueue_save("frames",frames_file(),_frame_records.duplicate())
 
 static func empty_player_race_totals() -> Dictionary:
 	return {"recorded":0,"wins":0,"podiums":0,"dnf":0,"best_finish":0}

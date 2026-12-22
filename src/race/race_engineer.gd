@@ -422,8 +422,10 @@ func grid_plan() -> void:
 		plan = "%s fitted. Expect less grip at launch." % Tyres.NAMES[compound]
 	elif Tyres.is_slick(compound):
 		var stint := Tyres.estimated_laps(compound)
-		if race.race_laps<=stint: plan = "%s tyres. Aim for a no-stop." % Tyres.NAMES[compound]
-		else: plan = "%s tyres. Plan to box around lap %d." % [Tyres.NAMES[compound],stint]
+		# The laps already done: none at the start, some at a restart after a red flag.
+		var done: int = race.clocks[0].lap
+		if race.race_laps-done<=stint: plan = "%s tyres. Aim for a no-stop." % Tyres.NAMES[compound]
+		else: plan = "%s tyres. Plan to box around lap %d." % [Tyres.NAMES[compound],done+stint]
 	queue_call("grid",plan,PRIORITY_ROUTINE,5.0)
 
 func race_finished(position: int) -> void:

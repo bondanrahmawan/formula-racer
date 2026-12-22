@@ -251,6 +251,12 @@ func corner_marks() -> Array:
 	for k in range(bends.size()): marks.append([(bends[k].x+bends[k].y)*0.5,bend_names[k]])
 	return marks
 
+func corner_starts() -> Array:
+	var starts := []
+	for k in range(bends.size()): starts.append([fposmod(bends[k].x,length_m),bend_names[k]])
+	starts.sort_custom(func(a: Array, b: Array) -> bool: return a[0]<b[0])
+	return starts
+
 func has_curb(station: float) -> bool:
 	var s := fposmod(station,length_m)
 	for bend in bends:

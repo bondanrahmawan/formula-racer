@@ -35,6 +35,8 @@ var was_outside := false
 # Every completed lap's time, and whether it was clean.
 var lap_times := PackedFloat32Array()
 var lap_clean: Array[bool] = []
+# The places in lap_times of laps a red flag cut short: they say nothing about the car's pace.
+var cut_laps := PackedInt32Array()
 # The best clean lap on a dry and on a wet road, for the championship's lap records; 0 for none.
 var road_best: Array[float] = [0.0,0.0]
 var lap_began_wet := false
@@ -107,6 +109,30 @@ func advance(previous: float, current: float, line: float, length_m: float, time
 	sectors.fill(0.0)
 	valid = true
 	return true
+
+# After a red flag the car restarts at the end of lap target, from station s on the grid. The
+# rest of that lap counts as driven, and so does any lap between: the car keeps only the laps
+# it was behind the car in front.
+func restart_in_lap(target: int, s: float, time: float) -> void:
+	while lap<target:
+		if lap>0:
+			cut_laps.append(lap_times.size())
+			lap_times.append(maxf(0.001,time-lap_start))
+			lap_clean.append(false)
+			if capture_lap_details: lap_sectors.append(sectors.duplicate())
+		lap += 1
+		lap_start = time
+		sector_mark = time
+		sectors.fill(0.0)
+	if lap>0 and not cut_laps.has(lap_times.size()): cut_laps.append(lap_times.size())
+	next_gate = lap*GATES
+	last_legal = s
+	valid = false
+	off_time = 0.0
+	off_travel = 0.0
+	stalled = 0.0
+	beached = 0.0
+	was_outside = false
 
 # Call when advance() reports the line, with whether the road there is wet. A lap is wet when
 # the road was at both its start and its end: one that caught only some rain counts as dry, so
