@@ -12,7 +12,7 @@ const KEYS := {"gas":KEY_W,"brake":KEY_S,"left":KEY_A,"right":KEY_D,"restart":KE
 const PEDAL_DEAD_ZONE := 0.15
 # Axes are encoded above the controller button range, with direction in the low binary digit.
 const PADS := {"gas":111,"brake":109,"left":100,"right":101,"restart":JOY_BUTTON_X,"recover":JOY_BUTTON_Y,"camera":JOY_BUTTON_RIGHT_SHOULDER,"pit":JOY_BUTTON_LEFT_SHOULDER,"radio":JOY_BUTTON_RIGHT_STICK,"ers_mode":JOY_BUTTON_DPAD_RIGHT,"boost":JOY_BUTTON_A,"override":JOY_BUTTON_B,"aero":JOY_BUTTON_LEFT_STICK}
-const TITLES := {"gas":"Accelerate","brake":"Brake","left":"Steer left","right":"Steer right","restart":"Restart","recover":"Return to track","camera":"Change camera","radio":"Team radio","pit":"Pit stop","ers_mode":"Energy mode","boost":"Boost (hold)","override":"Manual Override","aero":"Straight Mode"}
+const TITLES := {"gas":"Accelerate","brake":"Brake","left":"Steer left","right":"Steer right","restart":"Restart (hold)","recover":"Return to track","camera":"Change camera","radio":"Team radio","pit":"Pit stop","ers_mode":"Energy mode","boost":"Boost (hold)","override":"Manual Override","aero":"Straight Mode"}
 const ARROWS := {"gas":KEY_UP,"brake":KEY_DOWN,"left":KEY_LEFT,"right":KEY_RIGHT}
 const SKILL_NAMES := ["Easy","Medium","Hard","Expert"]
 const LAP_CHOICES := [1,3,8,12,20]
@@ -67,6 +67,9 @@ const PLAYER_RACE_HISTORY_LIMIT := 20
 var player_race_history: Array[Dictionary] = []
 var player_race_totals := empty_player_race_totals()
 var player_circuit_totals := {}
+# The player's totals by rival skill, and the best clean championship laps (see commit_lap_records).
+var player_difficulty_totals := {}
+var lap_records := {}
 # A single offline player race can advance the committed sequence. It stays in the profile
 # with the counters, including after the corresponding result falls off the history.
 var _committed_player_race_sequence := 0
@@ -229,6 +232,8 @@ func load_driver() -> void:
 	player_race_history.clear()
 	player_race_totals = empty_player_race_totals()
 	player_circuit_totals.clear()
+	player_difficulty_totals.clear()
+	lap_records.clear()
 	_committed_player_race_sequence = 0
 	_issued_player_race_sequence = 0
 	_telemetry_laps.clear()
@@ -310,8 +315,11 @@ func load_driver() -> void:
 				# Who won a title at this round, on the round that settled it.
 				if row.has("drivers_title") and not _valid_race_int(row.drivers_title,0,Teams.MOST-1): row.erase("drivers_title")
 				if row.has("teams_title") and not _valid_race_int(row.teams_title,0,Teams.NAMES.size()-1): row.erase("teams_title")
+				# The rival skill the round was driven at, -1 where it is unknown.
+				if row.has("difficulty") and not _valid_race_int(row.difficulty,-1,SKILL_NAMES.size()-1): row.erase("difficulty")
 				rows.append(row)
 			championship_history.append(rows)
+	_load_lap_records(cfg)
 	running_details.clear()
 	var round: Variant = cfg.get_value("championship","round",0)
 	var points: Variant = cfg.get_value("championship","points",[])
@@ -589,6 +597,14 @@ func _load_player_races(cfg: ConfigFile) -> void:
 		if not player_race_history.is_empty():
 			_committed_player_race_sequence = maxi(_committed_player_race_sequence,player_race_history[0].sequence)
 			player_race_history.resize(mini(player_race_history.size(),PLAYER_RACE_HISTORY_LIMIT))
+	if cfg.has_section_key("player_races","difficulties"):
+		var difficulties: Variant = cfg.get_value("player_races","difficulties")
+		if difficulties is Dictionary:
+			for skill in range(SKILL_NAMES.size()):
+				if difficulties.has(skill): player_difficulty_totals[skill] = _read_player_race_totals(difficulties[skill])
+	else:
+		# Saves from before these totals still know the difficulty of the races they kept.
+		for row in player_race_history: _count_difficulty(row)
 	_issued_player_race_sequence = _committed_player_race_sequence
 
 static func _count_player_race(totals: Dictionary, result: Dictionary) -> void:
@@ -603,6 +619,10 @@ static func _count_player_race(totals: Dictionary, result: Dictionary) -> void:
 	if finish<=3: totals.podiums += 1
 	if totals.best_finish==0 or finish<totals.best_finish: totals.best_finish = finish
 
+func _count_difficulty(row: Dictionary) -> void:
+	if not player_difficulty_totals.has(row.difficulty): player_difficulty_totals[row.difficulty] = empty_player_race_totals()
+	_count_player_race(player_difficulty_totals[row.difficulty],row)
+
 func commit_player_race(result: Dictionary) -> void:
 	if not _valid_player_race(result) or result.sequence<=_committed_player_race_sequence: return
 	_committed_player_race_sequence = result.sequence
@@ -614,6 +634,113 @@ func commit_player_race(result: Dictionary) -> void:
 		player_circuit_totals[result.circuit] = empty_player_race_totals()
 	_count_player_race(player_race_totals,record)
 	_count_player_race(player_circuit_totals[result.circuit],record)
+	_count_difficulty(record)
+
+# The best clean championship laps, kept for good: by circuit, then by power unit, rival skill
+# and road ("hybrid/0/dry"), then "race" or "qualify" with "_you" or "_rival". Each is
+# [seconds, driver number, Unix time, laps in the race]; a qualifying lap has 0 laps.
+const RECORD_KINDS := ["race","qualify"]
+const RECORD_UNITS := ["standard","hybrid"]
+
+static func record_group(unit: String, difficulty: int, on_wet: bool) -> String:
+	return "%s/%d/%s" % [unit,difficulty,"wet" if on_wet else "dry"]
+
+# The record held by "you" or the fastest "rival", or [] when there is none.
+func lap_record(id: String, group: String, kind: String, who: String) -> Array:
+	return lap_records.get(id,{}).get(group,{}).get(kind+"_"+who,[])
+
+# The fastest of the player's lap and the rivals', whoever drove it, and whether the player did.
+# Empty until a rival's lap is known: laps recovered from an older save have none to compare with.
+func track_record(id: String, group: String, kind: String) -> Dictionary:
+	var you := lap_record(id,group,kind,"you")
+	var rival := lap_record(id,group,kind,"rival")
+	if rival.is_empty(): return {"lap":[],"own":false}
+	var own: bool = not you.is_empty() and you[0]<=rival[0]
+	return {"lap":you if own else rival,"own":own}
+
+static func _valid_lap_record(value: Variant) -> bool:
+	return value is Array and value.size()==4 and _valid_race_time(value[0],0.001) \
+		and _valid_race_int(value[1],0,Teams.MOST-1) and _valid_race_time(value[2],1.0) \
+		and _valid_race_int(value[3],0,LAP_CHOICES.max())
+
+# Takes every driver's best dry and wet lap of one session, {circuit, power_unit, difficulty,
+# laps, player, cars: [[driver number, dry seconds, wet seconds], ...]} with 0 for no lap, and
+# keeps those that beat the records. Returns what the results should announce: the player's own
+# new bests, and a rival's lap that is the new track best.
+func commit_lap_records(kind: String, session: Variant, at: float) -> Array[Dictionary]:
+	var news: Array[Dictionary] = []
+	if not RECORD_KINDS.has(kind) or not session is Dictionary or not CIRCUITS.has(session.get("circuit")): return news
+	if not RECORD_UNITS.has(session.get("power_unit")) or not _valid_race_int(session.get("difficulty"),0,SKILL_NAMES.size()-1): return news
+	if not session.get("cars") is Array: return news
+	var id: String = session.circuit
+	for on_wet: bool in [false,true]:
+		var group := record_group(session.power_unit,session.difficulty,on_wet)
+		var before := {"you":lap_record(id,group,kind,"you"),"track":track_record(id,group,kind).lap}
+		for car: Variant in session.cars:
+			if not car is Array or car.size()!=3: continue
+			var lap := [car[2 if on_wet else 1],car[0],at,session.get("laps")]
+			if not _valid_lap_record(lap): continue
+			var who := "you" if car[0]==session.get("player") else "rival"
+			var held := lap_record(id,group,kind,who)
+			if not held.is_empty() and held[0]<=lap[0]: continue
+			if not lap_records.has(id): lap_records[id] = {}
+			if not lap_records[id].has(group): lap_records[id][group] = {}
+			lap_records[id][group][kind+"_"+who] = lap
+		var track := track_record(id,group,kind)
+		var you := lap_record(id,group,kind,"you")
+		var beaten: bool = track.lap!=before.track
+		if you!=before.you:
+			var top: bool = beaten and track.own
+			var old: Array = before.track if top and not before.track.is_empty() else before.you
+			news.append({"kind":kind,"wet":on_wet,"own":true,"track":top,"lap":you,"previous":0.0 if old.is_empty() else old[0]})
+		if beaten and not track.own:
+			news.append({"kind":kind,"wet":on_wet,"own":false,"track":true,"lap":track.lap,"previous":0.0 if before.track.is_empty() else before.track[0]})
+	return news
+
+func _load_lap_records(cfg: ConfigFile) -> void:
+	if not cfg.has_section_key("lap_records","best"):
+		_recover_from_history()
+		return
+	var saved: Variant = cfg.get_value("lap_records","best")
+	if not saved is Dictionary: return
+	for id: String in CIRCUITS:
+		if not saved.get(id) is Dictionary: continue
+		for unit: String in RECORD_UNITS:
+			for skill in range(SKILL_NAMES.size()):
+				for on_wet: bool in [false,true]:
+					var group := record_group(unit,skill,on_wet)
+					var laps: Variant = saved[id].get(group)
+					if not laps is Dictionary: continue
+					var kept := {}
+					for kind: String in RECORD_KINDS:
+						for who: String in ["you","rival"]:
+							var key := kind+"_"+who
+							if _valid_lap_record(laps.get(key)): kept[key] = laps[key].duplicate()
+					if kept.is_empty(): continue
+					if not lap_records.has(id): lap_records[id] = {}
+					lap_records[id][group] = kept
+
+# The first load after lap records were added: takes the player's from the championship races
+# still in the history, and gives the latest season's matching rounds their difficulty. Those
+# races kept no water per lap. A race that was wet at both ends was wet throughout, as rain
+# starts or stops at most once; the best lap of any other counts as dry.
+func _recover_from_history() -> void:
+	var season := []
+	for rounds: Array in championship_history:
+		if not rounds.is_empty(): season = rounds
+	for race in player_race_history:
+		if race.mode!="championship": continue
+		var best_lap := 0.0
+		for i in range(race.completed_laps):
+			if race.lap_valid[i] and (best_lap<=0 or race.lap_times[i]<best_lap): best_lap = race.lap_times[i]
+		var on_wet: bool = race.wet_start and race.wet_end
+		commit_lap_records("race",{"circuit":race.circuit,"power_unit":race.power_unit,"difficulty":race.difficulty,
+			"laps":race.scheduled_laps,"player":race.team,
+			"cars":[[race.team,0.0 if on_wet else best_lap,best_lap if on_wet else 0.0]]},race.timestamp)
+		var finish: int = 0 if race.finish_position==null else race.finish_position
+		for round: Dictionary in season:
+			if round.round==race.round and round.team==race.team and round.start==race.grid_position \
+				and round.finish==finish and round.stops==race.pit_stops and not round.has("difficulty"): round["difficulty"] = race.difficulty
 
 # Every save owns its containers. Deep duplication also detaches packed arrays nested in
 # them. For a packed array stored directly in the config, duplicate its handle explicitly.
@@ -671,7 +798,9 @@ func _build_driver_config() -> ConfigFile:
 	_set_snapshot_value(cfg,"player_races","history",player_race_history)
 	_set_snapshot_value(cfg,"player_races","totals",player_race_totals)
 	_set_snapshot_value(cfg,"player_races","circuits",player_circuit_totals)
+	_set_snapshot_value(cfg,"player_races","difficulties",player_difficulty_totals)
 	_set_snapshot_value(cfg,"player_races","committed_sequence",_committed_player_race_sequence)
+	_set_snapshot_value(cfg,"lap_records","best",lap_records)
 	for course: String in CIRCUITS:
 		if course=="mexico": _set_snapshot_value(cfg,course,"start_line",MEXICO_LINE)
 		_set_snapshot_value(cfg,course,"best",best_laps.get(course,0.0))

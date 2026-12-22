@@ -17,9 +17,11 @@ void fragment() {
 	vec3 wall = COLOR.rgb;
 	float above = UV.y;
 	float storey = floor(above / STOREY);
-	float bay = floor(UV.x / BAY);
-	vec2 cell = vec2(fract(UV.x / BAY), fract(above / STOREY));
-	float fw_x = fwidth(UV.x) / BAY;
+	float style = hash(vec2(UV2.x, 13.0));
+	float spacing = BAY * mix(0.78,1.22,style);
+	float bay = floor(UV.x / spacing);
+	vec2 cell = fract(vec2(UV.x / spacing,above / STOREY));
+	float fw_x = fwidth(UV.x) / spacing;
 	float fw_y = fwidth(above) / STOREY;
 	float aa_x = clamp(fw_x * 0.75, 0.005, 0.14);
 	float aa_y = clamp(fw_y * 0.75, 0.005, 0.14);
@@ -32,13 +34,29 @@ void fragment() {
 	pane *= upper;
 	// Rows blur smoothly into their average shade once a bay is only a few pixels across.
 	float blur = smoothstep(0.18, 0.55, max(fw_x, fw_y));
+	// A sill, lintel and mullion sit at the face. Behind them the visible
+	// area of the pane shrinks with the viewing angle into the reveal.
+	float face = clamp(dot(NORMAL,VIEW),0.0,1.0);
+	float reveal = mix(0.026,0.11,1.0-face);
+	float inner = smoothstep(0.14,0.14+reveal+aa_x,min(cell.x,1.0-cell.x))
+		* smoothstep(0.14,0.24+aa_y,1.0-cell.y);
+	float mullion = (1.0-smoothstep(0.011,0.011+aa_x,abs(cell.x-0.5))) * step(0.32,style);
+	float sill = (1.0-smoothstep(0.022,0.022+aa_y,abs(cell.y-0.278))) * upper;
+	float joint = 1.0-smoothstep(0.01,0.01+aa_y,cell.y);
+	pane *= 1.0-mullion;
 	float share = mix(pane, 0.4 * upper, blur);
 	// Subtle ground-contact shading on the lowest few metres of a wall.
 	float base_ao = mix(0.82, 1.0, smoothstep(0.0, 4.5, max(above, 0.0)));
 	vec3 glass = wall * 0.30 + vec3(0.05, 0.08, 0.12);
-	ALBEDO = mix(wall * base_ao, glass, share * 0.85);
+	float detail = (1.0-blur)*step(0.0,above);
+	float room = hash(vec2(bay+UV2.x,storey));
+	glass *= mix(1.0, (0.74+0.40*room+0.19*cell.y)*mix(0.44,1.0,inner),detail);
+	glass += vec3(0.08,0.11,0.14)*(1.0-face)*(1.0-face);
+	wall *= 1.0 + detail*(0.19*sill-0.23*joint-0.32*mullion*upper);
+	ALBEDO = mix(wall * base_ao, glass, share * 0.9);
 	if (wet) ALBEDO *= 0.78;
-	ROUGHNESS = mix(0.85, 0.24, share);
+	ROUGHNESS = above<0.0 ? 0.64 : mix(0.89,0.17,share);
+	SPECULAR = mix(0.29,0.78,share);
 	if (wet) ROUGHNESS *= 0.7;
 	if (night) {
 		float seed = hash(vec2(storey, bay) + UV2.x);
@@ -51,7 +69,7 @@ void fragment() {
 		float level = 0.68 + 0.52 * hash(vec2(bay * 3.1, storey * 1.9) + UV2.x);
 		// Slight interior vertical gradient so panes read less flat.
 		float interior = mix(0.78, 1.10, smoothstep(0.30, 0.86, cell.y));
-		float lit_share = mix(pane * lit * level * interior, 0.22 * upper, blur);
+		float lit_share = mix(pane * lit * level * interior * inner, 0.22 * upper, blur);
 		vec3 emit_col = mix(tint, glow, blur * 0.7);
 		EMISSION = emit_col * lit_share * 1.28;
 	}

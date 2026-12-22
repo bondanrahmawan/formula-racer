@@ -29,6 +29,37 @@ const VENUES := {
 	"sepang":["306d72",0.07,0.81,0.72],
 	"miami":["398da2",0.25,0.23,0.87],
 }
+# Pit gallery design in local metres. Window divisions, terrace depth,
+# canopy rise at the track edge and spacing of stair/service bays.
+const GALLERIES := {
+	"monza": Vector4(5,1.18,0.08,5),
+	"spa": Vector4(6,1.52,0.22,4),
+	"suzuka": Vector4(7,1.22,0.12,5),
+	"imola": Vector4(4,1.10,0.05,3),
+	"interlagos": Vector4(5,1.43,0.32,4),
+	"silverstone": Vector4(7,1.82,1.15,3),
+	"monaco": Vector4(4,1.05,0.0,4),
+	"zandvoort": Vector4(5,1.32,0.46,5),
+	"mexico": Vector4(6,1.34,0.16,3),
+	"bahrain": Vector4(5,1.94,0.78,4),
+	"jeddah": Vector4(7,1.77,0.52,5),
+	"spielberg": Vector4(6,1.63,0.37,5),
+	"austin": Vector4(5,1.87,0.65,3),
+	"hungaroring": Vector4(6,1.24,0.26,4),
+	"barcelona": Vector4(5,1.68,0.18,4),
+	"montreal": Vector4(6,1.62,0.49,3),
+	"melbourne": Vector4(4,1.48,0.24,3),
+	"las_vegas": Vector4(8,1.92,0.06,5),
+	"baku": Vector4(4,1.19,0.21,4),
+	"singapore": Vector4(7,1.86,0.29,3),
+	"abu_dhabi": Vector4(8,2.05,0.81,4),
+	"shanghai": Vector4(7,1.57,0.91,5),
+	"portimao": Vector4(5,1.51,0.43,4),
+	"sepang": Vector4(6,2.12,1.04,3),
+	"miami": Vector4(6,1.98,0.38,3)
+}
+var gallery: Vector4
+var urban := false
 const STEEL := Color("#707a7e")
 const DARK := Color("#28353a")
 const IVORY := Color("#e1ded2")
@@ -90,6 +121,8 @@ func _init(id: String) -> void:
 	dryness = spec[1]
 	density = spec[2]
 	occupancy = spec[3]
+	gallery = GALLERIES.get(id,GALLERIES.monza)
+	urban = id in ["monaco","baku","las_vegas","singapore","jeddah","melbourne","montreal","miami"]
 	seed_value = hash(id)
 
 # Locate equipment behind the existing walls, using real bend approach/exit
@@ -119,7 +152,7 @@ func place(owner) -> void:
 		options.append(Vector3(bend.x-34,outside,braking))
 		options.append(Vector3(bend.y+16,-outside,braking*0.45))
 	options.sort_custom(func(a: Vector3,b: Vector3) -> bool: return a.z>b.z)
-	for role in ["crane","medical","tow","power","photo","power","photo"]:
+	for role in ["crane","medical","tow","power","photo","power","photo","terrace","shelter"]:
 		var found := false
 		for candidate in options:
 			if reserve(owner,candidate.x,candidate.y,role):
@@ -132,6 +165,7 @@ func place(owner) -> void:
 func reserve(owner,s: float,side: float,role: String) -> bool:
 	var track = owner.track
 	var half := Vector2(1.8,4.0) if role in ["crane","medical","tow"] else Vector2(1.35,2.2)
+	if role=="terrace": half = Vector2(2.2,4.2)
 	for site in sites:
 		if absf(wrapf(s-site.s,-track.length_m*0.5,track.length_m*0.5))<74: return false
 	var lane: float = side*(track.wall_at(s,side)+half.x+2.6)
@@ -159,6 +193,8 @@ func reserve(owner,s: float,side: float,role: String) -> bool:
 	match role:
 		"power": power(owner,frame)
 		"photo": photo(owner,frame)
+		"terrace": hospitality(owner,frame)
+		"shelter": shelter(owner,frame)
 		_: vehicle(owner,frame,role)
 	return true
 
@@ -223,3 +259,36 @@ func photo(owner,p: Transform3D) -> void:
 			GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,IVORY,0.0,240.0)
 		owner.put(p,Vector3(-0.95,2.91,z),Vector3(0.80,0.17,0.17),DARK)
 		owner.put(p,Vector3(-1.05,2.91,z),Vector3(0.36,0.19,0.19),IVORY)
+
+# Temporary hospitality deck on a level site behind the barrier.
+func hospitality(owner,p: Transform3D) -> void:
+	owner.put(p,Vector3(0,0.34,0),Vector3(4.25,0.6,8.2),DARK)
+	owner.put(p,Vector3(0,0.66,0),Vector3(4.3,0.10,8.3),IVORY)
+	for z: float in [-3.95,0,3.95]:
+		for x: float in [-1.94,1.94]:
+			owner.put(p,Vector3(x,2.03,z),Vector3(0.12,2.72,0.12),STEEL)
+	for x: float in [-1.04,1.04]:
+		var roof := p*Transform3D(Basis(Vector3.BACK,-signf(x)*0.30),Vector3(x,3.66,0))
+		owner.put(roof,Vector3.ZERO,Vector3(2.21,0.12,8.26),IVORY)
+	owner.put(p,Vector3(-2.02,3.27,0),Vector3(0.12,0.31,8.25),accent)
+	owner.put(p,Vector3(1.99,1.98,0),Vector3(0.09,2.6,7.96),GLASS)
+	for h: float in [1.12,1.67]:
+		owner.put(p,Vector3(-1.96,h,0),Vector3(0.06,0.06,8.0),STEEL)
+	for i in 9:
+		var at := Vector3(-1.23+0.47*(i%3),0.72,(i-4)*0.83)
+		owner.track.scenery.add(owner.person,p*Transform3D(Basis(Vector3.UP,PI*0.5),at),owner.people,
+			GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,IVORY if i%3==0 else accent,0.0,240.0)
+
+# Street circuits get a passenger shelter and bollards. Rural sites get
+# a canvas field shelter with a bench and high-visibility end posts.
+func shelter(owner,p: Transform3D) -> void:
+	owner.put(p,Vector3(0.8,1.22,0),Vector3(0.08,2.42,3.94),GLASS if urban else accent.darkened(0.32))
+	owner.put(p,Vector3(0,2.5,0),Vector3(2.2,0.16,4.18),STEEL if urban else IVORY)
+	owner.put(p,Vector3(-1.07,2.4,0),Vector3(0.09,0.22,4.15),accent)
+	owner.put(p,Vector3(0.35,0.54,0),Vector3(0.48,0.11,3.45),STEEL)
+	for z: float in [-1.89,1.89]:
+		for x: float in [-0.9,0.82]:
+			owner.put(p,Vector3(x,1.23,z),Vector3(0.09,2.48,0.09),STEEL)
+		owner.put(p,Vector3(0.34,0.26,z*0.8),Vector3(0.28,0.5,0.12),DARK)
+		owner.put(p,Vector3(-1.20,0.46,z),Vector3(0.15,0.9,0.15),DARK if urban else SAFETY)
+		owner.put(p,Vector3(-1.20,0.82,z),Vector3(0.16,0.09,0.16),IVORY)

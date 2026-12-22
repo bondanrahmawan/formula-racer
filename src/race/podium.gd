@@ -92,6 +92,7 @@ var gold_colours := Gradient.new()
 var key: SpotLight3D
 var cheer_started := false
 var built := false
+var prepared_entries: Array = []
 var font: Font
 var sprays: Array[CPUParticles3D] = []
 var spraying := false
@@ -286,9 +287,60 @@ func label(text: String, size: int) -> Label3D:
 
 # entries: up to three {team, name} in finishing order, with points for the finale. view is
 # the camera the podium moves. An award {team, name, start, finish} opens the race show.
+# Stage one place at a time behind the finish camera. A late change of
+# order invalidates the prepared figures before the ceremony becomes visible.
+func prepare_step(settled: bool, standings: Callable) -> bool:
+	if playing: return false
+	if not built:
+		build()
+		return true
+	if award_layer==null:
+		build_award_card()
+		return true
+	if not settled: return false
+	if prepared_entries.is_empty():
+		prepared_entries = standings.call()
+		if prepared_entries.is_empty(): return false
+		clear_field()
+	if figures.size()>=prepared_entries.size(): return false
+	add_place(prepared_entries[figures.size()],figures.size())
+	return true
+
+func add_place(entry: Dictionary, place: int) -> void:
+	var team: int = entry.team
+	var figure := driver_figure(team,place==0)
+	figure.position = Vector3(STEP_X[place],STEP_HEIGHT[place],STEP_Z)
+	figure.scale = Vector3.ONE*0.001
+	figure.visible = false
+	ceremony.add_child(figure)
+	figures.append(figure)
+	if place>0:
+		var pair: Array = arms[place]
+		var outer := 1.0 if place==2 else -1.0
+		hand_bottle(pair[0 if outer>0 else 1],outer)
+	var caption := str(entry.name)
+	if entry.has("points"): caption += "   ·   %d pts" % int(entry.points)
+	var tag := label(caption,72)
+	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	tag.outline_size = 14
+	tag.modulate = Color("#fff2d2")
+	tag.outline_modulate = Color("#132c30")
+	# The text grows upward from just above the head, so a second line clears the helmet.
+	tag.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	tag.position = tag_spot(place)
+	tag.visible = false
+	ceremony.add_child(tag)
+	name_tags.append(tag)
+	var car := parked_car(team)
+	# Fanned out in front of the steps, noses toward the camera.
+	car.position = Vector3(STEP_X[place]*1.75,0.03,CARS_Z-(0.0 if place==0 else 0.6))
+	car.rotation.y = -STEP_X[place]*0.11
+	ceremony.add_child(car)
+	cars.append(car)
+
 func play(entries: Array, view: Camera3D, heading: String, note: String, cheer_stream: AudioStream, gain: float, is_finale := false, award: Dictionary = {}) -> void:
 	build()
-	clear_field()
+	if prepared_entries.is_empty() or entries!=prepared_entries: clear_field()
 	finale = is_finale
 	picture_name = heading.to_lower().validate_filename().replace(" ","-")
 	note_until = -1.0
@@ -319,37 +371,9 @@ func play(entries: Array, view: Camera3D, heading: String, note: String, cheer_s
 	for place in range(3):
 		steps[place].visible = place<entries.size()
 		steps[place].scale.y = 0.001
-	for place in range(entries.size()):
-		var team: int = entries[place].team
-		var figure := driver_figure(team,place==0)
-		figure.position = Vector3(STEP_X[place],STEP_HEIGHT[place],STEP_Z)
-		figure.scale = Vector3.ONE*0.001
-		figure.visible = false
-		ceremony.add_child(figure)
-		figures.append(figure)
-		if place>0:
-			var pair: Array = arms[place]
-			var outer := 1.0 if place==2 else -1.0
-			hand_bottle(pair[0 if outer>0 else 1],outer)
-		var caption := str(entries[place].name)
-		if entries[place].has("points"): caption += "   ·   %d pts" % int(entries[place].points)
-		var tag := label(caption,72)
-		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		tag.outline_size = 14
-		tag.modulate = Color("#fff2d2")
-		tag.outline_modulate = Color("#132c30")
-		# The text grows upward from just above the head, so a second line clears the helmet.
-		tag.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-		tag.position = tag_spot(place)
-		tag.visible = false
-		ceremony.add_child(tag)
-		name_tags.append(tag)
-		var car := parked_car(team)
-		# Fanned out in front of the steps, noses toward the camera.
-		car.position = Vector3(STEP_X[place]*1.75,0.03,CARS_Z-(0.0 if place==0 else 0.6))
-		car.rotation.y = -STEP_X[place]*0.11
-		ceremony.add_child(car)
-		cars.append(car)
+	for place in range(figures.size(),entries.size()):
+		add_place(entries[place],place)
+	prepared_entries = []
 	confetti.emitting = false
 	spraying = false
 	hide_flashes()
@@ -375,6 +399,7 @@ func play(entries: Array, view: Camera3D, heading: String, note: String, cheer_s
 
 func build_award_card() -> void:
 	award_layer = CanvasLayer.new()
+	award_layer.visible = false
 	award_layer.layer = 1
 	add_child(award_layer)
 	var shade := GradientTexture2D.new()
@@ -687,6 +712,7 @@ func pose_for_picture() -> void:
 
 # Hides the podium and stops its sound; the caller shows what comes next first.
 func stop() -> void:
+	prepared_entries = []
 	playing = false
 	clear_award()
 	if hint_layer!=null: hint_layer.visible = false

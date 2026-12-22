@@ -44,6 +44,12 @@ func run() -> void:
 		var track := race.track
 		check_vegetation(track)
 		var venue := track.venue
+		check(venue.GALLERIES.has(id),"pit gallery profile")
+		var garages := track.garages
+		check(garages.bay_frames.size()==11 and garages.roofs.size()==11,"canopy on every pit box")
+		check(garages.glazing.size()>=33 and garages.glazing.size()==garages.reflections.size(),"recessed glazing")
+		for roof: Transform3D in garages.roofs:
+			check(roof.is_finite() and roof.basis.determinant()>0,"canopy geometry")
 		var roles := {}
 		for site in venue.sites:
 			roles[site.role] = roles.get(site.role,0)+1
@@ -53,6 +59,7 @@ func run() -> void:
 			check(track.tunnel_cover(site.s)==0 and not track.in_pits(site.position,8.0),"tunnel or pit overlap")
 			check(not track.boundaries.at(site.s,side).protected_exit,"blocked exit")
 			check(track.on_dry_ground(site.position),"water overlap")
+		check(roles.has("terrace") and roles.has("shelter"),"hospitality and shelter coverage")
 		check(roles.has("post"),"marshal coverage")
 		check(roles.has("medical") and roles.has("crane") and roles.has("tow"),"recovery coverage")
 		check(roles.has("power") and roles.has("photo"),"support equipment")

@@ -250,6 +250,12 @@ func check_team_champion() -> void:
 	var notes := race.menu.find_children("*","Label",true,false).map(func(label: Label) -> String: return label.text)
 	check(notes.has("Drivers' title won by %s at round 20, %s, with 5 rounds left" % [Teams.driver(winner),Profile.CIRCUITS[Profile.SEASON[19]]])
 		and notes.has("Constructors' title won by %s at round 13, %s, with 12 rounds left" % [Teams.NAMES[team],Profile.CIRCUITS[Profile.SEASON[12]]]),"history says who won each title and when, during the season")
+	check(not notes.any(func(text: String) -> bool: return text.contains("already won")),"a title with its round is not named twice")
+	rounds[19].erase("drivers_title")
+	rounds[12].erase("teams_title")
+	race.menu.show_page("history")
+	notes = race.menu.find_children("*","Label",true,false).map(func(label: Label) -> String: return label.text)
+	check(notes.has("Drivers' title already won by %s, with 3 rounds left" % Teams.driver(winner)) and notes.has("Constructors' title already won by %s, with 3 rounds left" % Teams.NAMES[team]),"titles won before rounds noted them are still named")
 	profile.reset_season()
 	race.menu.history_index = 0
 	race.menu.show_page("history")

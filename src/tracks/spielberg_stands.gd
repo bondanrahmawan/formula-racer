@@ -2,6 +2,7 @@ extends RefCounted
 
 # The mapped tribunes share one small mipmapped crowd atlas. The top strip
 # stays white for the concrete, fascia and roof on the same mesh.
+const Tribune := preload("res://src/tracks/covered_tribune.gd")
 const SHIRTS := [0xe76a22ff,0xf68023ff,0xce4622ff,0x202941ff,0x324666ff,
 	0xb52427ff,0xe7e3daff,0x292630ff,0x52697bff]
 const WALL := Color("#727781")
@@ -10,21 +11,21 @@ const FASCIA := Color("#233149")
 const SOLID := Vector2(0.5,0.05)
 
 static func crowd_texture() -> ImageTexture:
-	var img := Image.create(256,256,false,Image.FORMAT_RGB8)
+	var img := Image.create(768,768,false,Image.FORMAT_RGB8)
 	img.fill(Color.WHITE)
-	img.fill_rect(Rect2i(0,32,256,224),Color("#282731"))
+	img.fill_rect(Rect2i(0,96,768,672),Color("#282731"))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1970
+	var palette := []
+	for tint in SHIRTS: palette.append(Color.hex(tint))
 	for row in 28:
 		for col in 64:
-			var x := col*4
-			var y := 32+row*8
-			if col==0 or col==63:
-				img.fill_rect(Rect2i(x,y,4,7),WALL)
+			var x := col*12
+			var y := 96+row*24
+			if col%32<2:
+				img.fill_rect(Rect2i(x,y,12,22),WALL)
 				continue
-			var shirt := Color.hex(SHIRTS[rng.randi_range(0,SHIRTS.size()-1)])
-			img.fill_rect(Rect2i(x,y+2,4,5),shirt.darkened(rng.randf_range(0.0,0.32)))
-			img.fill_rect(Rect2i(x+1,y,2,3),Color("#dba480").darkened(rng.randf_range(0.0,0.5)))
+			Tribune.draw_fan(img,rng,x,y,FASCIA,palette,0.91+0.06*sin(floorf(col/8.0)+row*0.18))
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
@@ -113,6 +114,7 @@ static func build(track, footprints: Array) -> void:
 			heard[group].append(middle)
 			track.crowd_spots.append(middle)
 		quad(st,a,b,c,d,Color("#d3d6db") if covered else Color("#efebe3"),true)
+		Tribune.aisles(st,a,b,c,d,0.0,1.0)
 		quad(st,a+down,b+down,b,a,FASCIA)
 		quad(st,c,d,a+rear+down,b+rear+down,WALL)
 		quad(st,a,d,a+rear+down,a+down,WALL)
@@ -123,6 +125,16 @@ static func build(track, footprints: Array) -> void:
 			quad(st,a+lip,b+lip,c+beam,d+beam,STEEL)
 			quad(st,a+lip-Vector3.UP,b+lip-Vector3.UP,b+lip,a+lip,STEEL)
 			quad(st,d,c,c+beam,d+beam,FASCIA)
+			var soffit := Vector3.UP*0.46
+			quad(st,a+lip-soffit,b+lip-soffit,c+beam-soffit,d+beam-soffit,WALL)
+			var bays := maxi(1,ceili(rect.size.x/9.0))
+			for k in bays:
+				var t := (k+0.5)/bays
+				var post := d.lerp(c,t)
+				var tip := a.lerp(b,t)+lip
+				var joint := (post+beam).lerp(tip,0.46)
+				quad(st,post,joint,joint-Vector3.UP*0.25,post-Vector3.UP*0.25,STEEL)
+				quad(st,post+beam,tip,tip-Vector3.UP*0.68,post+beam-Vector3.UP*0.68,WALL)
 	for group: String in sections:
 		var stand := MeshInstance3D.new()
 		stand.name = group

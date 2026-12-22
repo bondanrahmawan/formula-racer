@@ -213,6 +213,17 @@ var projection_text := ""
 var current_round := 0
 var awarded := false
 var menu_confirmation := {}
+# Restarting, and returning to the track while driving on it, take a held control: one press
+# only says so. After a hold acts, the control must be released before it can act again.
+const HOLD_SECONDS := 0.8
+const HOLD_HINT_SECONDS := 1.5
+# Slower than this, in m/s, a press alone returns the car to the track.
+const RECOVER_AT_ONCE_BELOW := 5.0
+var hold_action := ""
+var hold_time := 0.0
+var hold_spent := false
+var hold_hint := ""
+var hold_hint_left := 0.0
 var judged := {}
 # Weather for the current session; "Random" rain comes up this often. wet is whether rain is
 # falling now; session_wet whether it fell at the start, which the speed plans are made for.
@@ -1260,16 +1271,20 @@ func capture_backdrop() -> void:
 			pause_shot.texture = ImageTexture.create_from_image(img)
 			pause_layer.visible = true
 
+func podium_entries() -> Array:
+	var entries := []
+	for i in ordered_grid():
+		if entries.size()==3: break
+		if clocks[i].retired.is_empty(): entries.append({"team":team_ids[i],"name":driver_name(i)})
+	return entries
+
 # The top three of a race or sprint whose results are final, on the podium. Retired cars are
 # left off. After the championship's last round the finale follows. Returns false when there
 # is nothing to show: online, or no car classified and no finale.
 func start_podium() -> bool:
 	if not podium_on or not (mode in ["race","sprint"]) or online.shared_race(): return false
 	finale_due = season_complete()
-	var entries := []
-	for i in ordered_grid():
-		if entries.size()==3: break
-		if clocks[i].retired.is_empty(): entries.append({"team":team_ids[i],"name":driver_name(i)})
+	var entries := podium_entries()
 	if entries.is_empty() and not finale_due: return false
 	podium_picture = null
 	menu.picture_note = ""
@@ -1445,6 +1460,7 @@ func unfreeze_world() -> void:
 func open_home() -> void:
 	menu_confirmation.clear()
 	menu.final_player_result = {}
+	menu.new_records = []
 	menu.driver_of_the_day = {}
 	podium.stop()
 	finale_due = false
@@ -1701,6 +1717,7 @@ func reset_grid() -> void:
 	projection_text = ""
 	player_race_start.clear()
 	menu.final_player_result = {}
+	menu.new_records = []
 	menu.driver_of_the_day = {}
 	driver_of_the_day_finalized = false
 	race_grid_positions.clear()
@@ -2347,6 +2364,9 @@ func finish_qualifying() -> void:
 		var best := clocks[i].session_best
 		qualifying_times[i] = best if best>0 else track.estimate_lap()*qualifying_scale()*RIVAL_LAP_FACTOR/cars[i].pace*pace_variation(i,qualifying_rng)
 	show_qualifying(true)
+	if championship:
+		menu.new_records = profile.commit_lap_records("qualify",championship_laps(),Time.get_unix_time_from_system())
+		if not menu.new_records.is_empty(): profile.save_driver_async()
 	hud.visible = false
 	get_tree().paused = true
 	menu.show_page("results")
@@ -2759,6 +2779,7 @@ func build_rain() -> void:
 func open_pause() -> void:
 	if (finish_reveal>=0 and not cooling_lap) or replay.playing or podium.playing: return
 	if session_active and not menu.visible:
+		clear_hold()
 		radio.dismiss()
 		stop_rumble()
 		# An online race runs on behind the menu, and the player's car brakes.
@@ -2839,6 +2860,102 @@ func can_end_shared_race() -> bool:
 func can_restart_session() -> bool:
 	return not (championship and mode=="race") and not online.in_race and not can_end_shared_race() and (spectate or not watching())
 
+# A quick race the player has finished is recorded once every car is classified.
+func result_pending() -> bool:
+	return mode=="race" and finished and not player_race_start.is_empty() and profile.last_player_race.get("id")!=player_race_start.id
+
+# Whether restarting from a menu would lose something: a session under way, a qualifying result
+# or a finished race not recorded yet. Time Trial and the driving school restart at once.
+func restart_needs_confirmation() -> bool:
+	if mode in ["trial","school"]: return false
+	return not finished or mode=="qualify" or result_pending()
+
+func restart_warning() -> String:
+	if mode=="qualify": return "Your qualifying times and grid place are lost."
+	if finished: return "Your result is not saved yet. It is saved once every car is classified. Restarting now loses it."
+	return "Your place and lap times in this race are lost, and it starts again from the grid."
+
+# Leaving for the main menu loses the same things. A watched race has no result of the player's.
+func leave_needs_confirmation() -> bool:
+	return not watching() and restart_needs_confirmation()
+
+func leave_warning() -> String:
+	if mode=="qualify": return "Your qualifying times and grid place are lost."
+	if finished: return "Your result is not saved yet. It is saved once every car is classified. Leaving now loses it."
+	return "This race ends without a result. Your place and lap times are lost."
+
+# Off the road, nearly stopped or facing the wrong way, returning to the track costs little.
+func recovery_due() -> bool:
+	var car := cars[0]
+	return clocks[0].off_time>0 or car.linear_velocity.length()<RECOVER_AT_ONCE_BELOW or car.global_transform.basis.z.dot(track.direction(car.s)) < -0.35
+
+func in_pit_stop() -> bool:
+	return pit_phase[0]==1 or pit_phase[0]==2
+
+func recovery_needs_confirmation() -> bool:
+	if countdown>0 or clocks[0].out_of_race(): return false
+	return in_pit_stop() or not recovery_due()
+
+func recovery_warning() -> String:
+	if in_pit_stop(): return "This ends your pit stop now. Any work the crew has not finished is lost."
+	return "Your car is put back at the side of the track, at a standstill. This lap becomes invalid."
+
+func press_recover() -> void:
+	if hold_action=="recover": return
+	if formation: end_formation()
+	elif cooling_lap: end_return()
+	elif hold_allowed("recover"):
+		begin_hold("recover")
+		if recovery_due():
+			hold_spent = true
+			recover(0)
+	elif countdown<=0 and in_pit_stop() and not clocks[0].out_of_race():
+		hold_hint = "No return to track during a pit stop"
+		hold_hint_left = HOLD_HINT_SECONDS
+
+func begin_hold(action: String) -> void:
+	if hold_action==action: return
+	clear_hold()
+	hold_action = action
+
+func clear_hold() -> void:
+	hold_action = ""
+	hold_time = 0.0
+	hold_spent = false
+	hold_hint_left = 0.0
+	hud.show_hold("",0.0)
+
+func hold_allowed(action: String) -> bool:
+	if menu.visible or replay.playing or (finish_reveal>=0 and not cooling_lap): return false
+	if action=="restart": return can_restart_session()
+	return mode!="school" and countdown<=0 and not watching() and not clocks[0].out_of_race() and not in_pit_stop()
+
+func hold_text(action: String) -> String:
+	var control_name := profile.binding_name("pads" if hud.using_pad else "keys",action)
+	return "Hold %s to %s" % [control_name,"restart" if action=="restart" else "return to track"]
+
+func update_hold(dt: float) -> void:
+	# A slow frame must not turn a press into a hold.
+	dt = minf(dt,0.1)
+	hold_hint_left = maxf(hold_hint_left-dt,0.0)
+	if hold_action!="":
+		if not (Input.is_action_pressed("key_"+hold_action) or Input.is_action_pressed("pad_"+hold_action)):
+			var hint := "" if hold_spent else hold_text(hold_action)
+			clear_hold()
+			if hint!="":
+				hold_hint = hint
+				hold_hint_left = HOLD_HINT_SECONDS
+		elif not hold_spent:
+			if not hold_allowed(hold_action): clear_hold()
+			else:
+				hold_time += dt
+				if hold_time>=HOLD_SECONDS:
+					hold_spent = true
+					if hold_action=="restart": start_session(mode)
+					else: recover(0)
+	if hold_action!="" and not hold_spent: hud.show_hold(hold_text(hold_action),hold_time/HOLD_SECONDS)
+	else: hud.show_hold(hold_hint if hold_hint_left>0 else "",0.0)
+
 func race_exit_action() -> String:
 	if can_end_shared_race(): return "end_shared_race"
 	if online.is_guest() and online.shared_race(): return "leave_shared_race"
@@ -2892,6 +3009,12 @@ func menu_command(action: String) -> void:
 		if Profile.CIRCUITS.has(id) and id!=profile.circuit: select_circuit(id,true)
 		menu.close_page()
 		return
+	if action=="home" and menu.visible and menu.page in ["pause","results"] and leave_needs_confirmation():
+		open_confirmation("leave_confirm","home",leave_warning(),clocks[0].get_instance_id())
+		return
+	if action=="recover" and menu.visible and menu.page=="pause" and recovery_needs_confirmation():
+		open_confirmation("recover_confirm","recover",recovery_warning(),clocks[0].get_instance_id())
+		return
 	match action:
 		"box_soft","box_hard","box_inter","box_wet":
 			if menu.visible and menu.page=="pit_tyres" and not online.shared_race() \
@@ -2915,7 +3038,16 @@ func menu_command(action: String) -> void:
 			menu.visible = false
 			finish_qualifying()
 		"restart":
-			if can_restart_session(): start_session(mode)
+			if can_restart_session():
+				if menu.visible and menu.page in ["pause","results"] and restart_needs_confirmation():
+					open_confirmation("restart_confirm","restart",restart_warning(),clocks[0].get_instance_id())
+				else: start_session(mode)
+		"restart_confirm":
+			if confirm_menu_action(action,can_restart_session(),clocks[0].get_instance_id()): start_session(mode)
+		"leave_confirm":
+			if confirm_menu_action(action,race_exit_action()=="home",clocks[0].get_instance_id()): open_home()
+		"recover_confirm":
+			if confirm_menu_action(action,not clocks[0].out_of_race(),clocks[0].get_instance_id()): menu_command("recover")
 		"championship":
 			# A season started with another field or team: offer a new one with the options.
 			if not session_active and profile.season_differs(): menu.open("new_season","championship")
@@ -3049,11 +3181,9 @@ func _input(event: InputEvent) -> void:
 	elif watching() and not (event.is_action_pressed("key_camera") or event.is_action_pressed("pad_camera") or (event is InputEventKey and event.pressed and event.physical_keycode==KEY_ESCAPE) or (event is InputEventJoypadButton and event.pressed and (event.button_index==JOY_BUTTON_BACK or event.button_index==JOY_BUTTON_START))):
 		return
 	elif event.is_action_pressed("key_restart") or event.is_action_pressed("pad_restart"):
-		if can_restart_session(): start_session(mode)
+		if hold_allowed("restart"): begin_hold("restart")
 	elif event.is_action_pressed("key_recover") or event.is_action_pressed("pad_recover"):
-		if formation: end_formation()
-		elif cooling_lap: end_return()
-		elif countdown<=0: recover(0)
+		press_recover()
 	elif event.is_action_pressed("key_camera") or event.is_action_pressed("pad_camera"):
 		toggle_camera()
 	elif event.is_action_pressed("key_pit") or event.is_action_pressed("pad_pit"):
@@ -3101,7 +3231,7 @@ func control_hints() -> String:
 	if mode=="race": hints += "     %s  Radio" % profile.binding_name(group,"radio")
 	if mode!="school": hints += "     %s  Return to track" % recover
 	if mode!="school" and can_restart_session():
-		hints += "     %s  Restart" % profile.binding_name(group,"restart")
+		hints += "     Hold\u00a0%s\u00a0\u00a0Restart" % profile.binding_name(group,"restart")
 	return hints
 
 func driver(dt: float) -> Vector3:
@@ -3175,6 +3305,7 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 	var half_lap := track.length_m*0.5
 	var station := car.s
 	var position := _wake_positions[index] if use_snapshot else car.global_position
+	var own_drift := car.linear_velocity.dot(car.road_right)*0.4
 	var close_range := 12.0 if in_queue else 40.0
 	for j in range(cars.size()):
 		if j==index: continue
@@ -3213,7 +3344,6 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 		var other := cars[j]
 		var gap := ai_gaps[j]
 		var apart := other.lane-car.lane
-		if absf(gap)<7.0: overlap = true
 		if ai and gap< -4.0 and absf(apart)<5.0 and other.speed>15.0 and pit_phase[j]==0 and not clocks[j].out_of_race():
 			pursuit = maxf(pursuit,1.0-smoothstep(0.20,0.78,-gap/other.speed))
 		if recovering and pit_phase[j]==0 and gap<7.0:
@@ -3224,10 +3354,11 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 		# more on a wet road where they slide. The other car counts where it is now or where its
 		# sideways speed takes it in 0.4 s, whichever is closer.
 		if absf(gap)<7.0:
+			overlap = true
 			var other_left := apart<0.0 if absf(apart)>0.1 else index>j
 			var drift := other.linear_velocity.dot(other.road_right)*0.4
 			# Start leaving room before sideways momentum carries the cars together.
-			var approach := (car.linear_velocity.dot(car.road_right)*0.4-drift)*signf(apart)
+			var approach := (own_drift-drift)*signf(apart)
 			if absf(apart)-maxf(0.0,approach)<room_beside+0.2:
 				if other_left: lowest = maxf(lowest,maxf(other.lane,other.lane+drift)+room_beside)
 				else: highest = minf(highest,minf(other.lane,other.lane+drift)-room_beside)
@@ -3304,7 +3435,7 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 	var reaction := decel*FOLLOW_TIME
 	var spacing := lerpf(6.0,(7.0+buffer)/car.weather_grip,clampf(car.speed/15.0,0.0,1.0))
 	if in_queue and not control.sc_gone:
-		spacing = maxf(spacing,10.0+3.0*smoothstep(0.55,1.5,path_turning(car)))
+		spacing = maxf(spacing,10.0+3.0*smoothstep(0.55,1.5,turning))
 	for j in ai_follow:
 		var other := cars[j]
 		var gap := ai_gaps[j]
@@ -3507,6 +3638,7 @@ func call_pit() -> void:
 	if online.shared_race():
 		radio.open_orders(hud.using_pad)
 		return
+	clear_hold()
 	radio.dismiss()
 	stop_rumble()
 	get_tree().paused = true
@@ -4023,7 +4155,6 @@ func recover(i: int) -> void:
 		return
 	var car := cars[i]
 	var timing := clocks[i]
-	pit_phase[i] = 0
 	var base := minf(timing.last_legal,car.s)
 	if mode!="sprint":
 		base = minf(base,timing.next_station(Track.LINE,track.length_m)-1.0)
@@ -4041,6 +4172,7 @@ func recover(i: int) -> void:
 					break
 			if not clear: continue
 			var original_lane := car.home_lane
+			pit_phase[i] = 0
 			car.place(spot,track.direction(station),station,side,track.surface_up(station))
 			car.home_lane = original_lane
 			passing[i] = -1
@@ -4207,8 +4339,10 @@ func score_round(round: int, finish_order: Array, retired: bool, out := [], deta
 		"stops":details.get("stops",-1), "penalty":details.get("penalty",-1.0),
 		"points":profile.season_points[0]-previous_points, "total":profile.season_points[0],
 		"previous":previous_leader, "leader":ids[standings()[0]],
-		"podium":podium_ids, "driver_of_the_day_team":details.get("driver_of_the_day_team",-1)
+		"podium":podium_ids, "driver_of_the_day_team":details.get("driver_of_the_day_team",-1),
+		"difficulty":details.get("player_result",{}).get("difficulty",-1)
 	})
+	menu.new_records = profile.commit_lap_records("race",details.get("best_laps",{}),Time.get_unix_time_from_system())
 	# A title won at this round is noted on it once.
 	var titles := profile.titles_won(left-1)
 	for title: String in titles:
@@ -4230,7 +4364,19 @@ func score_round(round: int, finish_order: Array, retired: bool, out := [], deta
 
 func round_details() -> Dictionary:
 	var start := grid_order.find(0)+1 if grid_order.size()==cars.size() else cars.size()
-	return {"start":start,"stops":clocks[0].stops,"penalty":clocks[0].penalty,"player_result":player_race_snapshot()}
+	return {"start":start,"stops":clocks[0].stops,"penalty":clocks[0].penalty,"player_result":player_race_snapshot(),"best_laps":championship_laps()}
+
+# Every driver's best clean dry and wet lap of this championship session, for the lap records.
+# Only laps driven count, never a rival's estimated qualifying time.
+func championship_laps() -> Dictionary:
+	if not championship or watching() or online.in_race or online.shared_race(): return {}
+	var laps := []
+	for i in range(clocks.size()):
+		var best := clocks[i].road_best
+		if best[0]>0 or best[1]>0: laps.append([driver_ids[i],best[0],best[1]])
+	return {"circuit":profile.circuit,"power_unit":"hybrid" if hybrid_cars else "standard",
+		"difficulty":int(player_race_start.get("difficulty",profile.options.rival_skill)),
+		"laps":race_laps if mode=="race" else 0,"player":driver_ids[0],"cars":laps}
 
 func begin_player_race_record() -> void:
 	player_race_start = {}
@@ -4446,6 +4592,8 @@ func update_progress(i: int,dt: float) -> void:
 		if has_player_radio(): radio.sector_crossed(clock.sector_done)
 		if championship: mark_running_round()
 	if new_lap:
+		# Wet is where the racing line calls for rain tyres.
+		clock.note_road(line_wetness>=Tyres.INTER_FROM)
 		# The hybrid's lap counters (its harvest allowance) start again at the line.
 		if car.power_unit: car.power_unit.new_lap()
 		if own and has_player_radio(): radio.lap_crossed()
@@ -4709,37 +4857,55 @@ func _physics_process(dt: float) -> void:
 			if finish_crowd!=null: finish_crowd.volume_db += 6.0
 	elif finish_reveal>=0:
 		if cooling_lap and arrivals: update_results()
-		if elapsed>=finish_reveal:
+		if elapsed<finish_reveal:
+			# Prepare hidden nodes over the camera hold, before the podium animation.
+			var ceremony := podium_on and not online.shared_race()
+			if not ceremony or not podium.prepare_step(classification_settled(),podium_entries):
+				menu.prepare_classification(cars.size())
+		else:
 			reset_trackside()
-			menu.show_page("results")
 			hud.hide()
-	elif finished and menu.page in ["results","end_shared_race_confirm"] and mode!="school":
+			# Keep provisional standings for unfinished races. When the podium
+			# can take over directly, only show the final table after it ends.
+			if podium_on and not replay.playing and not online.shared_race() and classification_settled():
+				settle_results(true)
+			else:
+				menu.show_page("results")
+	elif finished and menu.page in ["results","end_shared_race_confirm","restart_confirm","leave_confirm"] and mode!="school":
 		classification_clock += dt
 		if arrivals or classification_clock>=0.5:
 			classification_clock = 0
 			update_results()
 		# Online, a player still driving is waited for: their car is not left standing.
 		# Spectating, the results show once the race is settled (spectate_settled()).
-		var settled := spectate or results.size()==cars.size() or (elapsed-clocks[0].left_at()>60 and not online.shared_race())
-		# The podium and its backdrop take over the camera after the replay returns it.
-		if settled and not replay.playing:
-			if mode=="race" and not online.shared_race():
-				finalize_driver_of_the_day(ordered_grid() if spectate else project_finishes())
-			update_results()
-			if mode=="race" and not spectate:
-				profile.last_race = "Last race · %d %s    %s" % [race_laps,"lap" if race_laps==1 else "laps",menu.summary]
-				if not championship:
-					finalize_player_race(player_race_snapshot(),ordered_grid(),not clocks[0].retired.is_empty(),"retired")
-				profile.save_driver()
-			if championship and mode=="race" and not awarded: award_points(not clocks[0].retired.is_empty())
-			if not player_race_start.is_empty() and profile.last_player_race.get("id")==player_race_start.id:
-				menu.final_player_result = profile.last_player_race
-			get_tree().paused = true
-			if not start_podium():
-				freeze_world()
-				if menu.page=="results":
-					if not menu.final_player_result.is_empty(): menu.show_page("results")
-					elif online.is_host(): menu.refresh()
+		if classification_settled() and not replay.playing: settle_results(false)
+
+func classification_settled() -> bool:
+	return spectate or results.size()==cars.size() or (elapsed-clocks[0].left_at()>60 and not online.shared_race())
+
+func settle_results(direct: bool) -> void:
+	# The result is recorded now, so there is nothing left to confirm.
+	if not direct and mode=="race" and menu.page in ["restart_confirm","leave_confirm"]:
+		menu_confirmation.clear()
+		menu.close_page()
+	if mode=="race" and not online.shared_race():
+		finalize_driver_of_the_day(ordered_grid() if spectate else project_finishes())
+	update_results()
+	if mode=="race" and not spectate:
+		profile.last_race = "Last race · %d %s    %s" % [race_laps,"lap" if race_laps==1 else "laps",menu.summary]
+		if not championship:
+			finalize_player_race(player_race_snapshot(),ordered_grid(),not clocks[0].retired.is_empty(),"retired")
+		profile.save_driver()
+	if championship and mode=="race" and not awarded: award_points(not clocks[0].retired.is_empty())
+	if not player_race_start.is_empty() and profile.last_player_race.get("id")==player_race_start.id:
+		menu.final_player_result = profile.last_player_race
+	get_tree().paused = true
+	if not start_podium():
+		freeze_world()
+		if direct: menu.show_page("results")
+		elif menu.page=="results":
+			if not menu.final_player_result.is_empty(): menu.show_page("results")
+			elif online.is_host(): menu.refresh()
 
 func announce_winner(i: int) -> void:
 	if winner_told or clocks[i].finished_at<0: return
@@ -5075,6 +5241,7 @@ func _process(dt: float) -> void:
 	update_cursor(dt)
 	pedals.watch(dt,session_active and countdown<=0 and not cars.is_empty() and cars[0].speed>15.0)
 	if session_active:
+		update_hold(dt)
 		if finished and radio.visible: radio.dismiss()
 		# The shader warm-up moves the camera round the lap behind the loading screen.
 		if not warmup.busy:

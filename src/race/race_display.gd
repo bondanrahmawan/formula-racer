@@ -34,6 +34,10 @@ var condition_label := Label.new()
 var condition_panel: Control
 # Start lights: five red lamps light one by one and all go out at the start.
 var start_panel := Panel.new()
+# What a held control does, with a bar that fills while it is held.
+var hold_panel := Panel.new()
+var hold_label := Label.new()
+var hold_bar := ColorRect.new()
 var start_lamps: Array[Panel] = []
 var lamp_on := StyleBoxFlat.new()
 var lamp_off := StyleBoxFlat.new()
@@ -301,6 +305,23 @@ func _ready() -> void:
 		start_panel.add_child(lamp)
 		start_lamps.append(lamp)
 	start_panel.visible = false
+	hold_panel.position = Vector2(480,560)
+	hold_panel.size = Vector2(320,50)
+	hold_panel.add_theme_stylebox_override("panel",card_style)
+	hold_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hold_panel.visible = false
+	add_child(hold_panel)
+	hold_label.position = Vector2(8,6)
+	hold_label.size = Vector2(304,26)
+	hold_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hold_label.add_theme_font_size_override("font_size",17)
+	hold_label.add_theme_color_override("font_color",CREAM)
+	hold_panel.add_child(hold_label)
+	hold_bar.position = Vector2(16,37)
+	hold_bar.size = Vector2(0,5)
+	hold_bar.color = ACCENT
+	hold_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hold_panel.add_child(hold_bar)
 	panel(Vector2(24,104),Vector2(331,30),INK)
 	fps_panel = get_child(get_child_count()-1)
 	place_label(fps_label,Vector2(40,109),15,CREAM)
@@ -450,6 +471,13 @@ func show_start_lights(count: int, shown: bool) -> void:
 	lamps_shown = count
 	for k in range(start_lamps.size()):
 		start_lamps[k].add_theme_stylebox_override("panel",lamp_on if k<count else lamp_off)
+
+# The bar fills as progress goes from 0 to 1; no text hides the panel.
+func show_hold(text: String, progress: float) -> void:
+	hold_panel.visible = text!=""
+	if text=="": return
+	if hold_label.text!=text: hold_label.text = text
+	hold_bar.size.x = 288.0*clampf(progress,0.0,1.0)
 
 # The hybrid's energy panel: hidden when car is null or has no power unit. override_key names the
 # Override control, shown while Override is offered.

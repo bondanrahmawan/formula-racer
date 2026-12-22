@@ -2,7 +2,7 @@ extends Node3D
 
 const STEEL := Color("#455460")
 const CONCRETE := Color("#aaa99e")
-const SHIRTS := [Color("#e7ded1"),Color("#474f60"),Color("#b94038"),Color("#447c9c"),Color("#d9a74f")]
+const SHIRTS := [Color("#e7ded1"),Color("#474f60"),Color("#b94038"),Color("#447c9c"),Color("#d9a74f"),Color("#1e3949"),Color("#228c83"),Color("#f28538"),Color("#774b6d"),Color("#c3d5dd")]
 const CROWD_SHADER := preload("res://src/tracks/crowd.gdshader")
 const Trackside := preload("res://src/tracks/trackside.gd")
 
@@ -48,6 +48,8 @@ func populate(length_m: float,rows: int,accent: Color,covered: bool,seed_value: 
 	var seat_tones := [accent,fascia.darkened(0.20),Color("#3a434c")]
 	var bays := maxi(2,ceili(length_m/8.5))
 	var bay := length_m/bays
+	var sections := maxi(1,ceili(length_m/24.0))
+	var aisle_width := length_m/sections
 	var open := rows>=5 and posmod(seed_value,4)!=0
 	for row in range(rows):
 		var x := row*1.45
@@ -64,19 +66,28 @@ func populate(length_m: float,rows: int,accent: Color,covered: bool,seed_value: 
 			piece(Vector3(x,y/2.0-0.5,0),Vector3(1.45,y+1,length_m),CONCRETE.darkened(1.0-roof_shade))
 		for col in range(columns):
 			var z := (col-(columns-1)*0.5)*0.86
-			if absf(z)<0.85: continue
+			var aisle := floori((z+length_m*0.5)/aisle_width)
+			if absf(z+length_m*0.5-(aisle+0.5)*aisle_width)<0.98: continue
 			var block_id := int(floori(float(col)/8.0)+row/3)%seat_tones.size()
 			piece(Vector3(x,y+0.11,z),Vector3(0.50,0.22,0.66),seat_tones[block_id].darkened(1.0-roof_shade))
 			var section := floorf((z+length_m*0.5)/bay)
-			if rng.randf()>occupancy-0.15*absf(sin(section*2.21+seed_value)): continue
+			var group := sin(section*2.21+seed_value+floorf(row/3.0)*0.94)
+			if rng.randf()>occupancy-0.21*maxf(0.0,group): continue
 			var h := rng.randf_range(0.44,0.61)
 			var shirt: Color = accent if rng.randf()<0.32 else SHIRTS[rng.randi_range(0,SHIRTS.size()-1)]
 			piece(Vector3(x-0.23,y+0.20,z),Vector3(0.47,0.20,0.35),Color("#424955").darkened(1.0-roof_shade))
 			# Seated, facing the track: the person mesh turned so its shoulders run along the row.
-			people.append(Transform3D(Basis(Vector3.UP,PI*0.5).scaled(Vector3(1.1,h/0.5,1.05)),Vector3(x,y+0.27,z)))
+			people.append(Transform3D(Basis(Vector3.UP,PI*0.5+rng.randf_range(-0.23,0.23)).scaled_local(Vector3(1.1,h/0.5,1.05)),Vector3(x,y+0.27,z)))
 			shirts.append(shirt)
-		for step in 4:
-			piece(Vector3(x-0.54+step*0.36,y+step*0.18+0.04,0),Vector3(0.37,0.10+step*0.36,1.48),Color("#c8bf9d").darkened(1.0-roof_shade))
+		for aisle in sections:
+			var z := (aisle+0.5)*aisle_width-length_m*0.5
+			for step in 4:
+				var tread := Vector3(x-0.54+step*0.36,y+step*0.09+0.09,z)
+				piece(tread,Vector3(0.37,0.18+step*0.18,1.46),Color("#c8bf9d").darkened(1.0-roof_shade))
+			piece(Vector3(x,y+0.92,z),Vector3(0.055,1.1,0.055),STEEL)
+			var slope := Basis(Vector3.BACK,atan2(0.72,1.45))
+			parts.append(Transform3D(slope.scaled_local(Vector3(1.62,0.06,0.06)),Vector3(x,y+1.45,z)))
+			colors.append(STEEL)
 	var back := depth-0.9
 	var top := 1.05+(rows-1)*0.72
 	piece(Vector3(back,0.035,0),Vector3(1.58,0.07,length_m),CONCRETE.darkened(0.4))
@@ -86,8 +97,13 @@ func populate(length_m: float,rows: int,accent: Color,covered: bool,seed_value: 
 		piece(Vector3(back,rail_height/2,z),Vector3(0.14,rail_height,0.14),STEEL)
 		if covered:
 			piece(Vector3((back-1.1)/2.0,top+2.84,z),Vector3(back+1.1,0.23,0.16),STEEL)
-			var brace := Basis(Vector3.BACK,deg_to_rad(-32.0)).scaled_local(Vector3(2.6,0.16,0.15))
+			var brace := Basis(Vector3.BACK,deg_to_rad(32.0)).scaled_local(Vector3(2.6,0.16,0.15))
 			parts.append(Transform3D(brace,Vector3(back-1.0,top+2.11,z)))
+			colors.append(STEEL)
+		if open and k<bays:
+			var run := bay*0.97
+			var diagonal := Basis(Vector3.RIGHT,-atan2(top-0.5,run))
+			parts.append(Transform3D(diagonal.scaled_local(Vector3(0.12,0.12,Vector2(run,top-0.5).length())),Vector3(back,top*0.5,z+run*0.5)))
 			colors.append(STEEL)
 		piece(Vector3(-0.67,1.55,z),Vector3(0.08,1.0,0.08),STEEL)
 	piece(Vector3(-0.67,2.03,0),Vector3(0.09,0.09,length_m),STEEL)
@@ -95,6 +111,8 @@ func populate(length_m: float,rows: int,accent: Color,covered: bool,seed_value: 
 	if covered:
 		piece(Vector3(depth*0.5-0.8,top+3.03,0),Vector3(depth+0.7,0.18,length_m),Color("#d9d8ce"))
 		piece(Vector3(depth*0.5-0.8,top+2.91,0),Vector3(depth+0.4,0.06,length_m-0.2),Color("#4f575e"))
+		piece(Vector3(-1.02,top+2.71,0),Vector3(0.19,0.16,length_m),STEEL)
+		piece(Vector3(back,top+2.83,0),Vector3(0.25,0.38,length_m),STEEL)
 		piece(Vector3(-1.10,top+2.94,0),Vector3(0.16,0.34,length_m),fascia)
 	if scenery!=null:
 		var stand_mesh := _get_shared_boxes()

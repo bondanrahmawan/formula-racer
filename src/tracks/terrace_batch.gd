@@ -84,7 +84,7 @@ func bank(sections: Array, covered := false, rise := 0.50, gallery := false) -> 
 			var width := last[0].distance_to(front)
 			var v := u+width/39.0
 			front_rows(last[0],front,rear,last[1],u,covered)
-			if track.venue!=null and track.venue.terrace_view==Transform3D.IDENTITY and covered and width>25:
+			if track.venue!=null and track.venue.terrace_view==Transform3D.IDENTITY and covered and width>7:
 				var outward := span.normalized()
 				track.venue.terrace_view = Transform3D(Basis(outward,UP,outward.cross(UP)),front.lerp(last[0],0.5))
 			if track.illumination!=null:
@@ -99,8 +99,11 @@ func bank(sections: Array, covered := false, rise := 0.50, gallery := false) -> 
 				Tribune.panel(surface,last[0],front,right,left,Color.WHITE,u,v)
 				Tribune.panel(surface,left,right,right+deck,left+deck,Tribune.GLASS)
 				Tribune.panel(surface,left+deck,right+deck,rear,last[1],Color.WHITE,u,v)
+				Tribune.aisles(surface,last[0],front,right,left,u,v)
+				Tribune.aisles(surface,left+deck,right+deck,rear,last[1],u,v)
 			else:
 				Tribune.panel(surface,last[0],front,rear,last[1],Color.WHITE,u,v)
+				Tribune.aisles(surface,last[0],front,rear,last[1],u,v)
 			Tribune.panel(surface,last[2],a,front,last[0],fascia)
 			Tribune.panel(surface,last[1],rear,b,last[3],Tribune.CONCRETE)
 			if back_detail or (covered and width>12 and rear.y-ground>5):
@@ -109,6 +112,7 @@ func bank(sections: Array, covered := false, rise := 0.50, gallery := false) -> 
 				Tribune.panel(surface,last[1],rear,roof,last[4],Tribune.GLASS)
 				Tribune.panel(surface,last[4],roof,lip,last[5],roof_tint)
 				Tribune.panel(surface,last[5],lip,lip-UP*0.8,last[5]-UP*0.8,fascia)
+				Tribune.panel(surface,last[4]-UP*0.34,roof-UP*0.34,lip-UP*0.46,last[5]-UP*0.46,Color("#929ba0"))
 				var supports := maxi(1,ceili(width/10.0))
 				for k in supports:
 					var t := (k+0.5)/supports

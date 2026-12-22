@@ -93,12 +93,16 @@ func step() -> void:
 		key(KEY_R,true)
 		key(KEY_R,false)
 	if ticks==2590:
+		check(race.countdown<=0,"one press of R does not restart")
+		key(KEY_R,true)
+	if ticks==2690:
+		key(KEY_R,false)
 		check(race.countdown>2.5 and race.results.is_empty(),"restart restores countdown and clears results")
 		check(absf(car.s-start)<0.25 and car.speed<0.3,"restart returns player to stationary grid slot")
 		axis(JOY_AXIS_LEFT_X,0.08)
 		Input.flush_buffered_events()
 		check(is_zero_approx(race.driver(1.0/60).x),"small controller stick drift stays inside dead zone")
-	if ticks>2590 and ticks<5100:
+	if ticks>2690 and ticks<5200:
 		var command := race.rival_input(car)
 		axis(JOY_AXIS_LEFT_X,command.x)
 		axis(JOY_AXIS_TRIGGER_RIGHT,command.y)
@@ -106,7 +110,7 @@ func step() -> void:
 		Input.flush_buffered_events()
 		player_peak_speed = maxf(player_peak_speed,car.speed)
 		highest_gear = maxi(highest_gear,car.gear)
-	if ticks==5100:
+	if ticks==5200:
 		check(race.finished and race.results.has(0),"controller axis events drive the player through the sector finish")
 		check(player_peak_speed>16.0 and highest_gear>=2,"player reaches racing speed through automatic gears")
 		check(race.frozen_result>=1 and race.frozen_result<=race.cars.size(),"sector result records a valid finishing place")
@@ -115,6 +119,6 @@ func step() -> void:
 		restart.pressed = true
 		Input.parse_input_event(restart)
 		Input.flush_buffered_events()
-	if ticks==5110:
+	if ticks==5210:
 		check(not race.finished and race.countdown>2.5,"the controller restart button resets the completed sector")
 		quit(1 if failures else 0)

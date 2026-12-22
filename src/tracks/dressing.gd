@@ -222,7 +222,17 @@ func low_building(place: Transform3D, random: RandomNumberGenerator, wall: Color
 	put(place,Vector3(0,size.y*0.5-1.0,0),Vector3(size.x,size.y+2.0,size.z),wall,true)
 	put(place,Vector3(0,size.y+0.25,0),Vector3(size.x+0.6,0.5,size.z+0.6),Color("#7b858c") if random.randf()<0.5 else roof)
 	for face: float in [-1.0,1.0]:
-		put(place,Vector3(face*(size.x*0.5+0.03),size.y*0.55,0),Vector3(0.06,1.2,size.z*0.85),Color("#4f636c"))
+		var x := size.x*0.5
+		var span := size.z*0.85
+		var mid := size.y*0.55
+		var bays := roundi(span/3.0)
+		put(place,Vector3(face*(x+0.03),mid,0),Vector3(0.06,1.4,span),Color("#485e6d"))
+		for k in bays+1:
+			put(place,Vector3(face*(x+0.13),mid,span*(float(k)/bays-0.5)),Vector3(0.25,1.52,0.12),wall)
+		put(place,Vector3(face*(x+0.22),mid+0.82,0),Vector3(0.52,0.18,span+0.4),roof)
+		put(place,Vector3(face*(x+0.14),mid-0.74,0),Vector3(0.27,0.10,span+0.15),wall.lightened(0.12))
+	put(place,Vector3(0,size.y+0.92,size.z*0.26),Vector3(2.7,0.85,3.1),Color("#858f93"))
+	put(place,Vector3(0,size.y+1.38,size.z*0.26),Vector3(2.85,0.12,3.22),Color("#bcc1be"))
 
 # A grove of palms with low bushes between them, radius metres about a point.
 var woodland: Woodland

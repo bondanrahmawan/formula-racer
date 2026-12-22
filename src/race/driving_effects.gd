@@ -498,16 +498,19 @@ func update_car(car: Car,view := Vector3.INF, remote := false) -> void:
 	if throwing or spray.has(car):
 		var cloud := spray_for(car)
 		if throwing:
-			cloud.visible = true
+			if not cloud.visible: cloud.visible = true
+			var pose := car.global_transform
+			var material := motion(cloud)
 			# High enough that the puffs do not cut a hard line into the road.
-			cloud.global_position = car.global_transform*Vector3(0,0.6,-1.5)
-			motion(cloud).direction = car.global_transform.basis*Vector3(0,0.35,-1)
+			cloud.global_position = pose*Vector3(0,0.6,-1.5)
+			material.direction = pose.basis*Vector3(0,0.35,-1)
 			var density := 0.50
 			if view.is_finite():
 				var offset := car.to_local(view)
 				var overlap := (1.0-smoothstep(0.9,3.6,absf(offset.x)))*(1.0-smoothstep(2.5,5.0,absf(offset.y)))
 				density += 0.44*overlap*smoothstep(1.0,6.0,-offset.z)*(1.0-smoothstep(20.0,55.0,-offset.z))
-			motion(cloud).color = Color(0.82,0.85,0.88,density*smoothstep(9.0,48.0,car.speed)*smoothstep(0.04,0.65,water))
-		elif far_from_view:
+			var tint := Color(0.82,0.85,0.88,density*smoothstep(9.0,48.0,car.speed)*smoothstep(0.04,0.65,water))
+			if material.color!=tint: material.color = tint
+		elif far_from_view and cloud.visible:
 			cloud.visible = false
-		cloud.emitting = throwing
+		if cloud.emitting!=throwing: cloud.emitting = throwing

@@ -245,8 +245,9 @@ func check_championship() -> void:
 	check(round_scroll>0 and menu.scroll.scroll_vertical==round_scroll and focus_is("history") and fixed(menu.find_row("home")),
 		"Back from History restores the Finale's report position and invoking action")
 
-func check_finish_camera() -> void:
+func check_finish_camera(with_podium: bool) -> void:
 	race.open_home()
+	race.podium_on = with_podium
 	race.profile.options.grid_size = 22
 	race.profile.options.laps = 1
 	race.start_spectating()
@@ -262,12 +263,29 @@ func check_finish_camera() -> void:
 	race._physics_process(1.0/60.0)
 	check(race.results.size()==22 and race.finished and not menu.visible and menu.builds==before,
 		"22 finishers classified without building a hidden page")
+	for tick in 32: race._physics_process(1.0/60.0)
+	var grid := menu.classification_grid
+	check(not menu.visible and grid.get_child_count()==23*7,
+		"the finish camera prepares a header and 22 hidden rows")
+	var first := grid.get_child(1)
 	var report := menu.report
 	race.elapsed = race.finish_reveal
 	race._physics_process(1.0/60.0)
+	if with_podium:
+		check(race.podium.playing and race.podium.figures.size()==3 and not menu.visible and menu.builds==before,
+			"the settled field goes straight to the podium")
+		report = menu.report
+		race.podium.finish()
 	await settle()
 	check(menu.visible and menu.page=="results" and menu.builds==before+1 and not report.is_empty() and menu.report==report,
 		"the finish camera reveals the same report in one page build")
+	check(grid.get_child(1)==first and menu.details.is_ancestor_of(first),
+		"the visible results use the prepared cells")
+	race.clocks[0].stops = 2
+	race.update_results()
+	check(grid.get_child(1)==first and menu.details.find_children("*","Label",true,false).any(
+		func(cell: Label) -> bool: return cell.text.contains("2 stops")),
+		"late notes update in place without rebuilding the classification")
 
 func run() -> void:
 	root.size = VIEWPORT_SIZE
@@ -293,5 +311,6 @@ func run() -> void:
 	await check_other_modes()
 	await check_watched_award()
 	await check_championship()
-	await check_finish_camera()
+	await check_finish_camera(false)
+	await check_finish_camera(true)
 	quit(1 if failures else 0)

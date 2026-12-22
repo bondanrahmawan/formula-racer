@@ -35,6 +35,9 @@ var was_outside := false
 # Every completed lap's time, and whether it was clean.
 var lap_times := PackedFloat32Array()
 var lap_clean: Array[bool] = []
+# The best clean lap on a dry and on a wet road, for the championship's lap records; 0 for none.
+var road_best: Array[float] = [0.0,0.0]
+var lap_began_wet := false
 var capture_lap_details := false
 var lap_sectors: Array[PackedFloat32Array] = []
 var pit_laps := PackedInt32Array()
@@ -104,6 +107,15 @@ func advance(previous: float, current: float, line: float, length_m: float, time
 	sectors.fill(0.0)
 	valid = true
 	return true
+
+# Call when advance() reports the line, with whether the road there is wet. A lap is wet when
+# the road was at both its start and its end: one that caught only some rain counts as dry, so
+# it cannot stand as a wet record that a properly wet lap could never reach.
+func note_road(wet: bool) -> void:
+	if lap>1 and last_was_valid:
+		var road := int(lap_began_wet and wet)
+		if road_best[road]<=0 or last_lap<road_best[road]: road_best[road] = last_lap
+	lap_began_wet = wet
 
 # Average speed over the completed laps, in metres a second; 0 before the first.
 func average_speed(length_m: float) -> float:

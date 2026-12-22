@@ -15,6 +15,9 @@ var teamed: Array[Vector3i] = []
 var truck_teamed: Array[Vector3i] = []
 var truck_boxes: Array[Transform3D] = []
 var truck_tints: Array[Color] = []
+var glazing: Array[Transform3D] = []
+var reflections: Array[Color] = []
+var roofs: Array[Transform3D] = []
 var panels: MultiMesh
 var trucks: MultiMesh
 var engineers_mm: MultiMesh
@@ -65,8 +68,6 @@ func bay(frame: Transform3D, width: float, index: int, accent: Color, venue = nu
 	if venue!=null:
 		shell = shell.lerp(venue.accent,0.11)
 		var trim: Color = venue.accent
-		var projection := 0.45+0.18*posmod(venue.seed_value,4)
-		piece(frame,Vector3(0.08,5.42,0),Vector3(projection,0.18,width),trim)
 		piece(frame,Vector3(6.76,2.17,0),Vector3(0.17,0.20,width-0.6),trim)
 		for k in 3:
 			piece(frame,Vector3(6.35,0.65,(k-1)*width*0.21),Vector3(0.88,1.30,width*0.19),steel)
@@ -90,11 +91,7 @@ func bay(frame: Transform3D, width: float, index: int, accent: Color, venue = nu
 	piece(frame,Vector3(-2.68,3.22,0),Vector3(0.24,0.34,1.35),marker,index,BASE)
 	piece(frame,Vector3(-2.78,3.02,0),Vector3(0.08,0.08,1.15),shell,index,ACCENT)
 	strips.append(frame*Transform3D(Basis.from_scale(Vector3(0.12,0.06,0.95)),Vector3(-2.55,3.06,0)))
-	piece(frame,Vector3(3.9,4.72,0),Vector3(6.8,1.30,width),shell)
-	piece(frame,Vector3(0.44,4.74,0),Vector3(0.13,0.85,width-0.5),Color("#243844"))
-	for z: float in [-0.25,0.0,0.25]:
-		piece(frame,Vector3(0.34,4.75,z*width),Vector3(0.12,0.94,0.09),shell)
-	piece(frame,Vector3(3.75,5.45,0),Vector3(7.55,0.18,width),shell)
+	gallery(frame,width,index,shell,steel,venue)
 	strips.append(frame*Transform3D(Basis.from_scale(Vector3(0.22,0.08,width*0.72)),Vector3(1.0,3.50,0)))
 	# Tool chest, worktop and telemetry screen stay inside the service opening.
 	piece(frame,Vector3(4.0,0.58,-width*0.26),Vector3(1.0,1.16,1.65),marker,index,BASE)
@@ -125,6 +122,49 @@ func bay(frame: Transform3D, width: float, index: int, accent: Color, venue = nu
 # an awning on two posts. frame stands on the pit wall's line at road level, +X toward the
 # garages; the wall is 0.9 m high and 0.5 m thick. Nothing reaches more than 0.4 m into the
 # pit lane, and only the awning, above the cars, more than that toward the track.
+# The terrace sits on the existing slab. +X runs away from the pit lane.
+func gallery(frame: Transform3D,width: float,index: int,shell: Color,steel: Color,venue) -> void:
+	var spec: Vector4 = venue.gallery if venue!=null else Vector4(5,1.4,0.2,4)
+	var trim: Color = venue.accent if venue!=null else steel
+	var divisions := int(spec.x)
+	var setback := spec.y
+	var span := (width-0.4)/divisions
+	var service := index%int(spec.w)==0
+	var rise := spec.z*(0.60 if service else 1.0)
+	var eave := 6.72
+	piece(frame,Vector3((7.4+setback)*0.5,5.4,0),Vector3(7.4-setback,2.56,width),shell)
+	piece(frame,Vector3(setback-0.09,6.53,0),Vector3(0.32,0.38,width),steel)
+	piece(frame,Vector3(0.04,4.21,0),Vector3(0.22,0.2,width),trim)
+	piece(frame,Vector3(0.07,5.15,0),Vector3(0.07,0.07,width),steel)
+	piece(frame,Vector3(0.07,4.74,0),Vector3(0.04,0.04,width),steel)
+	for j in divisions+1:
+		var z := (j-divisions*0.5)*span
+		piece(frame,Vector3(setback-0.14,5.28,z),Vector3(0.19,2.24,0.09),steel)
+		piece(frame,Vector3(0.07,4.65,z),Vector3(0.07,1.04,0.07),steel)
+		if j==divisions: break
+		var centre := z+span*0.5
+		if service and j==0:
+			piece(frame,Vector3(setback-0.13,5.22,centre),Vector3(0.23,2.2,span),trim)
+			for h in 5:
+				piece(frame,Vector3(setback-0.27,5.36+h*0.13,centre),Vector3(0.11,0.065,span*0.74),steel)
+		else:
+			glazing.append(frame*Transform3D(Basis.from_scale(Vector3(0.06,1.94,span-0.06)),Vector3(setback-0.05,5.33,centre)))
+			reflections.append(Color("#405d70").lerp(Color("#8097a3"),0.11*posmod(index*3+j*7,5)))
+	for side: float in [-1.0,1.0]:
+		var z := side*(width*0.5-0.12)
+		piece(frame,Vector3(0.34,5.41,z),Vector3(0.18,2.62,0.2),shell)
+		piece(frame,Vector3(setback*0.5,5.15,z),Vector3(setback,0.08,0.07),steel)
+	# Inclined canopy with a deep folded edge and shaded soffit.
+	var reach := setback+0.62
+	var pitch := Basis(Vector3.BACK,-atan2(rise,reach))
+	roofs.append(frame*Transform3D(pitch.scaled_local(Vector3(Vector2(reach,rise).length(),0.2,width)),Vector3(setback-reach*0.5,eave+rise*0.5,0)))
+	piece(frame,Vector3(-0.60,eave+rise-0.04,0),Vector3(0.14,0.31,width),shell)
+	piece(frame,Vector3(-0.59,eave+rise-0.23,0),Vector3(0.13,0.08,width),trim)
+	piece(frame,Vector3((7.55+setback)*0.5,eave,0),Vector3(7.55-setback,0.20,width),shell)
+	if service:
+		piece(frame,Vector3(4.6,7.22,0),Vector3(2.5,0.84,width*0.46),steel)
+		piece(frame,Vector3(4.6,7.68,0),Vector3(2.68,0.1,width*0.48),shell)
+
 func stand(frame: Transform3D, index: int, accent: Color) -> void:
 	var steel := Color("#414a50")
 	for z: float in [-1.55,1.55]:
@@ -148,6 +188,21 @@ func finish() -> void:
 	var panel := BoxMesh.new()
 	panel.material = paint
 	panels = batch(panel,boxes,tints,self)
+	var window_mesh := BoxMesh.new()
+	var pane := StandardMaterial3D.new()
+	pane.vertex_color_use_as_albedo = true
+	pane.vertex_color_is_srgb = true
+	pane.roughness = 0.14
+	pane.metallic_specular = 0.85
+	window_mesh.material = pane
+	batch(window_mesh,glazing,reflections,self)
+	var sheet := BoxMesh.new()
+	var metal := StandardMaterial3D.new()
+	metal.albedo_color = Color("#a4b1b7")
+	metal.metallic = 0.54
+	metal.roughness = 0.38
+	sheet.material = metal
+	batch(sheet,roofs,[],self)
 	var wheel := TorusMesh.new()
 	wheel.inner_radius = 0.19
 	wheel.outer_radius = 0.52

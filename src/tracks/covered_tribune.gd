@@ -12,30 +12,44 @@ func _init(accent: Color) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = accent.to_rgba32()
 	var colours := [accent,accent,Color("#262833"),Color("#284975"),Color("#d9dce2"),
-		Color("#b32925"),Color("#e97929"),Color("#424651")]
-	var image := Image.create(256,160,false,Image.FORMAT_RGB8)
-	# A white band at the top supplies the solid panels in the same atlas.
+		Color("#b32925"),Color("#e97929"),Color("#424651"),Color("#007f82"),Color("#edbc4b"),Color("#96bfd0")]
+	var image := Image.create(768,480,false,Image.FORMAT_RGB8)
+	# One crowd member occupies 12 by 24 pixels. A white strip supplies
+	# the solid panels in the same atlas. Rows run from back to front.
 	image.fill(Color.WHITE)
-	image.fill_rect(Rect2i(0,32,256,128),GLASS)
+	image.fill_rect(Rect2i(0,96,768,384),Color("#242d34"))
 	for row in 16:
 		for col in 64:
-			var x := col*4
-			var y := 32+row*8
+			var x := col*12
+			var y := 96+row*24
 			if col%32<2:
-				image.fill_rect(Rect2i(x,y,4,7),CONCRETE)
+				image.fill_rect(Rect2i(x,y,12,22),CONCRETE)
 				continue
 			var turnout := 0.84+0.12*sin(floorf(col/8.0)*2.4+accent.h*TAU+row*0.15)
-			if rng.randf()>turnout:
-				image.fill_rect(Rect2i(x,y+3,4,4),accent.darkened(0.32))
-				continue
-			var shirt: Color = colours[rng.randi_range(0,colours.size()-1)]
-			image.fill_rect(Rect2i(x,y+2,4,5),shirt.darkened(rng.randf_range(0,0.3)))
-			image.fill_rect(Rect2i(x+1,y,2,3),Color("#d59c76").darkened(rng.randf_range(0,0.52)))
+			draw_fan(image,rng,x,y,accent,colours,turnout)
 	image.generate_mipmaps()
 	mat.albedo_texture = ImageTexture.create_from_image(image)
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mat.vertex_color_use_as_albedo = true
 	mat.vertex_color_is_srgb = true
+
+static func draw_fan(image: Image,rng: RandomNumberGenerator,x: int,y: int,seat: Color,colours: Array,turnout: float) -> void:
+	image.fill_rect(Rect2i(x+1,y+9,10,12),seat.darkened(0.46))
+	image.fill_rect(Rect2i(x+1,y+9,10,2),seat.darkened(0.23))
+	if rng.randf()>turnout: return
+	var shirt: Color = colours[rng.randi_range(0,colours.size()-1)].darkened(rng.randf_range(0.04,0.36))
+	var skin := Color("#efb897").darkened(rng.randf_range(0,0.55))
+	var cap := shirt if rng.randf()<0.34 else Color("#3c2e27").lightened(rng.randf_range(0,0.24))
+	var top := y+rng.randi_range(1,5)
+	var head := x+rng.randi_range(3,5)
+	image.fill_rect(Rect2i(head,top+1,4,5),skin)
+	image.fill_rect(Rect2i(head,top,4,2),cap)
+	image.fill_rect(Rect2i(x+2,top+6,8,10),shirt)
+	image.fill_rect(Rect2i(x+1,top+7,10,4),shirt)
+	image.fill_rect(Rect2i(x+2,top+13,8,3),shirt.darkened(0.24))
+	image.fill_rect(Rect2i(x+1,top+11,2,4),skin.darkened(0.15))
+	image.fill_rect(Rect2i(x+9,top+11,2,4),skin.darkened(0.15))
+	if rng.randf()<0.22: image.fill_rect(Rect2i(x+3,top+9,6,2),Color("#c6cbca"))
 
 static func panel(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, tint: Color, u := 0.0, v := 0.0) -> void:
 	var normal := (b-a).cross(d-a).normalized()
@@ -47,6 +61,29 @@ static func panel(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector
 		st.set_normal(normal)
 		st.set_uv(uv[i] if v>u else Vector2(0.5,0.1))
 		st.add_vertex(points[i])
+
+# Align the raised steps with the two concrete aisles on the crowd atlas.
+static func aisles(st: SurfaceTool,a: Vector3,b: Vector3,c: Vector3,d: Vector3,u: float,v: float) -> void:
+	if v-u<0.0001: return
+	for strip in range(floori(u*2),ceili(v*2)):
+		var t0 := clampf((strip*0.5-u)/(v-u),0.0,1.0)
+		var t1 := clampf((strip*0.5+0.03125-u)/(v-u),0.0,1.0)
+		if t1<=t0: continue
+		var left := a.lerp(b,t0)
+		var right := a.lerp(b,t1)
+		var run := d.lerp(c,t0)-left
+		var other := d.lerp(c,t1)-right
+		var steps := clampi(ceili(run.y/0.19),1,96)
+		var lift := UP*(run.y/steps)
+		for k in steps:
+			var l := left+run*(float(k)/steps)+UP*0.02
+			var r := right+other*(float(k)/steps)+UP*0.02
+			panel(st,l,r,r+lift,l+lift,Color("#656a6b"))
+			panel(st,l+lift,r+lift,r+other/steps,l+run/steps,Color("#c5c1ad"))
+		panel(st,left+UP*0.96,left+run+UP*0.96,left+run+UP*1.04,left+UP*1.04,GLASS)
+		for post in range(0,steps,8):
+			var p := left+run*(float(post)/steps)
+			panel(st,p,p+UP,p+UP+run.normalized()*0.08,p+run.normalized()*0.08,GLASS)
 
 # Cross sections run from the track to the back of the stand. The roof
 # shelters the upper deck, leaving the lower terrace open to the sky.
@@ -96,6 +133,10 @@ func build(track, label: String, start: float, end: float, lane: float, depth: f
 				panel(st,last[1],a,b,last[2],Color.WHITE,u,v)
 				panel(st,last[2],b,c,last[3],GLASS)
 			panel(st,last[3],c,d,last[4],Color("#c3c6ca"),u,v)
+			aisles(st,last[3],c,d,last[4],u,v)
+			if lower>0: aisles(st,last[1],a,b,last[2],u,v)
+			panel(st,last[5]-UP*0.38,e-UP*0.38,row[7],last[7],Color("#818d95"))
+			panel(st,last[4],d,d+UP*0.24,last[4]+UP*0.24,CONCRETE)
 			panel(st,last[4],d,e,last[5],GLASS)
 			panel(st,last[5],e,lip,last[6],LIGHT)
 			panel(st,last[6],lip,row[7],last[7],fascia)

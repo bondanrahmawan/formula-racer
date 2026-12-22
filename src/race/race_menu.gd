@@ -35,12 +35,15 @@ const PERFORMANCE_VIEWS := ["Recent form","Difficulty","Team","Power unit","Cond
 const PERFORMANCE_GROUPS := ["","difficulty","team","power_unit","conditions"]
 const CONFIRMATIONS := {
 	"retire_confirm":["Retire from round?","Keep racing","keep_racing","Retire from round"],
+	"restart_confirm":["Restart race?","Keep racing","keep_racing","Restart"],
+	"leave_confirm":["Leave race?","Keep racing","keep_racing","Main menu"],
+	"recover_confirm":["Return to track?","Keep driving","keep_driving","Return to track"],
 	"replace_season_confirm":["Replace this season?","Keep season","keep_season","Replace season"],
 	"end_shared_race_confirm":["End shared race?","Keep race open","keep_race_live","End race for everyone"],
 }
 # Breaks a report's table cell into lines, as a line break would end the table row.
 const CELL_BREAK := " "
-const TITLES := {"home":"Race weekend","history":"Championship history","standings":"Championship standings","pause":"Paused","settings":"Settings","remap":"Remap driving controls","calibrate":"Calibrate pedals","restore_controls":"Restore default controls","results":"Results","season_final":"Championship","credits":"Credits","school":"Driving school","driver":"Driver & records","circuits":"Circuit","circuit_stats":"Circuit stats","recent_performance":"Recent performance","lap_details":"Lap details","teams":"Team car","pit_tyres":"Choose pit tyres","setup":"Car setup","round_setup":"Round setup","race_options":"Race options","new_season":"Championship","championship_details":"Championship details","season_calendar":"Season calendar","more":"More ways to drive","garage":"Garage"}
+const TITLES := {"home":"Race weekend","history":"Championship history","standings":"Championship standings","pause":"Paused","settings":"Settings","remap":"Remap driving controls","calibrate":"Calibrate pedals","restore_controls":"Restore default controls","results":"Results","season_final":"Championship","credits":"Credits","school":"Driving school","driver":"Driver & records","circuits":"Circuit","circuit_stats":"Circuit stats","recent_performance":"Recent performance","lap_records":"All circuit records","circuit_records":"Championship lap records","lap_details":"Lap details","teams":"Team car","pit_tyres":"Choose pit tyres","setup":"Car setup","round_setup":"Round setup","race_options":"Race options","new_season":"Championship","championship_details":"Championship details","season_calendar":"Season calendar","more":"More ways to drive","garage":"Garage"}
 # Each saved option's row title and the help shown while it has focus.
 const OPTIONS := {
 	"grid_size":["Cars including you","Cars in a Quick Race, sprint or new championship, yours included: 11, one from each team, or 22, two from each team. A championship in progress keeps the field and team it started with; continuing it after a change offers a new one."],
@@ -107,7 +110,7 @@ const SETTINGS_CATEGORIES := {
 	},
 }
 # The row on the parent page that a page is reached from, for Back when no page opened it.
-const PARENT_ROW := {"settings":"settings","remap":"remap","calibrate":"calibrate","restore_controls":"restore","circuits":"circuit","teams":"team","setup":"setup","round_setup":"round_setup","driver":"driver","race_options":"race_options","credits":"credits","school":"school","history":"history","standings":"standings","new_season":"championship","championship_details":"championship_details","season_calendar":"season_calendar","more":"more","garage":"garage"}
+const PARENT_ROW := {"settings":"settings","remap":"remap","calibrate":"calibrate","restore_controls":"restore","circuits":"circuit","teams":"team","setup":"setup","round_setup":"round_setup","driver":"driver","lap_records":"lap_records","race_options":"race_options","credits":"credits","school":"school","history":"history","standings":"standings","new_season":"championship","championship_details":"championship_details","season_calendar":"season_calendar","more":"more","garage":"garage"}
 const CREDITS := "Car models, scenery and audio created for Formula Racer. Monza, Spa, Suzuka, Imola, Interlagos, Silverstone, Monaco, Zandvoort, Mexico City, Bahrain, Jeddah, Red Bull Ring, Circuit of the Americas, Hungaroring, Barcelona-Catalunya, Montreal, Albert Park, Las Vegas, Baku, Singapore, Abu Dhabi, Shanghai, Portimão, Sepang and Miami layouts adapted from Tomislav Bacinger’s f1-circuits maps. Spa elevations follow the circuit operator’s published altitude markers. Imola and Portimão elevations and the altitudes of Monza and Silverstone come from EU-DEM, produced using Copernicus data and information funded by the European Union. Zandvoort elevations come from AHN, the Dutch national height model (Rijkswaterstaat and the water boards, CC0), read through PDOK. Interlagos, Mexico City, Bahrain, Albert Park, Baku and Sepang elevations and Suzuka's altitude come from NASA SRTM data. Red Bull Ring elevations come from the Austrian digital terrain model, © offene Daten Österreichs – Digitales Geländemodell (DGM) Österreich, CC BY 4.0, read through the Mapzen terrain tiles. Circuit of the Americas, Las Vegas and Miami elevations come from USGS 3DEP. Hungaroring elevations come from EU-DEM. Barcelona-Catalunya elevations come from the Spanish national terrain model MDT05, © Instituto Geográfico Nacional, CC BY 4.0. Montreal's height comes from the Canadian Digital Elevation Model (Natural Resources Canada, Open Government Licence – Canada), and its shoreline, lakes and buildings from OpenStreetMap, © OpenStreetMap contributors, ODbL. The outline of Albert Park Lake, the buildings of Las Vegas, Baku's coastline and the outlines of its Old City, Maiden Tower and Government House, the buildings and water of Singapore, the buildings, water and pontoons around Yas Marina, the buildings and lakes around the Shanghai International Circuit, the buildings of the Algarve circuit, the buildings, grandstand and start line at Sepang, and the buildings, stadium outlines and motorway ramps around Miami also come from OpenStreetMap. EU-DEM, SRTM and 3DEP were sampled through OpenTopoData."
 var profile: Profile
 var save_notice := HBoxContainer.new()
@@ -156,6 +159,10 @@ var details: VBoxContainer
 # is not torn down and built again.
 var drawn_report := ""
 var drawn_details := 0
+# The first classification table stays attached while places and times change.
+var classification_details: VBoxContainer
+var classification_card: PanelContainer
+var classification_grid: GridContainer
 var summary_row: Label
 var pane := PanelContainer.new()
 var heading: Label
@@ -182,6 +189,12 @@ var performance_circuit := ""
 var performance_view := 0
 var performance_page := 0
 var final_player_result := {}
+# Set by the race: the championship lap records the finished session set (Profile.commit_lap_records).
+var new_records := []
+# Which lap records the records pages show; -1 follows Race options until one is chosen.
+var records_skill := -1
+var records_hybrid := -1
+var records_wet := false
 var driver_of_the_day := {}
 var lap_detail_result := {}
 var card_outline: CourseOutline
@@ -219,7 +232,7 @@ const CORNER_STEP := 56
 var carding := false
 const PICTURE_MARGIN := 24
 const PICTURE_PAGES := ["results","season_final"]
-const SCROLLABLE_REPORTS := ["results","season_final","history","standings","lap_details","recent_performance","circuit_stats"]
+const SCROLLABLE_REPORTS := ["results","season_final","history","standings","lap_details","recent_performance","circuit_stats","lap_records","circuit_records"]
 var season_report := ""
 var history_return := "home"
 var history_index := 0
@@ -720,6 +733,8 @@ func page_header(into: Container = null) -> Label:
 	if page=="licenses": caption = "Licenses"
 	if round_options_open(): caption = "Round options"
 	if CONFIRMATIONS.has(page): caption = CONFIRMATIONS[page][0]
+	if page=="restart_confirm" and mode=="qualify": caption = "Restart qualifying?"
+	if page=="leave_confirm" and mode=="qualify": caption = "Leave qualifying?"
 	if page=="pause" and live.call(): caption = "Race live"
 	var title := text_row(caption,40,CREAM,into)
 	title.add_theme_font_override("font",italic)
@@ -745,6 +760,8 @@ func parent_page() -> String:
 		"remap","calibrate": return "controls"
 		"restore_controls": return "remap"
 		"circuit_stats","circuit_jump": return "circuits"
+		"lap_records": return "driver"
+		"circuit_records": return "circuit_stats"
 		"recent_performance": return "driver" if performance_circuit.is_empty() else "circuit_stats"
 		"lap_details": return "results"
 		"settings": return return_page
@@ -787,7 +804,7 @@ func build(which: String, restore_scroll := -1) -> void:
 	circuit_actions.visible = which=="circuits"
 	var compact := which in ["pause","pit_tyres"] or CONFIRMATIONS.has(which)
 	# Results tables need more room than the menu column.
-	set_pane_width(900 if which in ["history","circuit_stats","circuit_jump"] else (RESULTS_WIDTH if which=="results" else (STANDINGS_WIDTH if which in ["standings","season_final","lap_details","recent_performance"] else (PAUSE_WIDTH if compact else WIDTH))))
+	set_pane_width(900 if which in ["history","circuit_stats","circuit_jump","lap_records","circuit_records"] else (RESULTS_WIDTH if which=="results" else (STANDINGS_WIDTH if which in ["standings","season_final","lap_details","recent_performance"] else (PAUSE_WIDTH if compact else WIDTH))))
 	# The short pause list sits in the middle of the screen's height.
 	column.alignment = BoxContainer.ALIGNMENT_CENTER if compact else BoxContainer.ALIGNMENT_BEGIN
 	column.custom_minimum_size.y = scroll.size.y if compact else 0.0
@@ -807,6 +824,9 @@ func build(which: String, restore_scroll := -1) -> void:
 	building = true
 	for container in [column,report_header,report_actions]:
 		for child in container.get_children():
+			if is_instance_valid(classification_details) and child==classification_details:
+				if which=="results" and report.begins_with("Pos\tDriver\t"): continue
+				classification_details = null
 			container.remove_child(child)
 			child.queue_free()
 	report_header.visible = page in PICTURE_PAGES
@@ -834,10 +854,11 @@ func build(which: String, restore_scroll := -1) -> void:
 		"garage": build_garage()
 		"race_options": build_race_options()
 		"pause": build_pause()
-		"retire_confirm","replace_season_confirm","end_shared_race_confirm":
+		"retire_confirm","restart_confirm","leave_confirm","recover_confirm","replace_season_confirm","end_shared_race_confirm":
 			var confirmation: Array = CONFIRMATIONS[page]
 			text_row(confirmation_message,17,CREAM)
-			button(confirmation[1],back,confirmation[2])
+			var from_results: bool = not trail.is_empty() and trail.back().page=="results"
+			button("Keep this result" if page in ["restart_confirm","leave_confirm"] and from_results else confirmation[1],back,confirmation[2])
 			command(confirmation[3],page)
 		"settings": build_settings()
 		"driving_aids","controls","audio","graphics","hud": build_settings_category()
@@ -862,6 +883,8 @@ func build(which: String, restore_scroll := -1) -> void:
 		"circuit_jump": build_circuit_jump()
 		"circuit_stats": draw_circuit_stats()
 		"recent_performance": draw_recent_performance()
+		"lap_records": draw_lap_records()
+		"circuit_records": draw_circuit_records()
 		"lap_details": draw_lap_details()
 		"school":
 			text_row("Short challenges on "+str(Profile.CIRCUITS[profile.circuit])+". Beat the target time without leaving the track. Driven in the dry.",16,CREAM)
@@ -912,9 +935,11 @@ func build(which: String, restore_scroll := -1) -> void:
 			register_text_entry(said,"spoken_name","Spell your name the way it sounds, such as Oh con for Ocon, so other players' engineers say it right. Leave empty to have it read as written. Tab moves to Recent performance.")
 			default_focus = "driver_name"
 			draw_race_totals(profile.player_race_totals)
+			draw_difficulty_totals()
 			button("Recent performance   ›",open_recent_performance.bind(""),"recent_performance",
 				"Review your last %d races or compare teams, difficulty, power units and conditions." % Profile.PLAYER_RACE_HISTORY_LIMIT)
-			button("Circuit records   ›",open_selected_circuit_records,"circuit_records",func(): return "Time Trial best and race results for %s." % Profile.CIRCUITS[profile.circuit])
+			button("Circuit records   ›",open_selected_circuit_records,"circuit_records",func(): return "Time Trial best, championship lap records and race results for %s." % Profile.CIRCUITS[profile.circuit])
+			button("All circuit records   ›",open_lap_records,"lap_records","Your best laps and the track records at every circuit.")
 			if not profile.championship_history.is_empty():
 				button("Championship history   ›",open_history,"history","Review each season's points and round results.")
 			button("Back",back,"back")
@@ -1268,9 +1293,16 @@ func build_results() -> void:
 	summary_row = text_row(summary,22,GOLD,report_header)
 	if not final_player_result.is_empty():
 		text_row(grid_to_finish(final_player_result),17,CREAM,report_header)
-	details = VBoxContainer.new()
-	details.add_theme_constant_override("separation",4)
-	column.add_child(details)
+	if not new_records.is_empty():
+		text_row("\n".join(new_records.map(new_record_text)),17,GOLD,report_header)
+	if report.begins_with("Pos\tDriver\t"):
+		ensure_classification()
+		details = classification_details
+		details.show()
+	else:
+		details = VBoxContainer.new()
+		details.add_theme_constant_override("separation",4)
+		column.add_child(details)
 	refresh_report()
 	var telemetry_panel: TelemetryGraph
 	if not graph.is_empty():
@@ -1565,6 +1597,16 @@ func draw_history() -> void:
 		for row: Dictionary in rounds:
 			if row.has("drivers_title"): text_row(title_won_text("Drivers'",race_driver(row.drivers_title,row.team),row.round),17,CREAM)
 			if row.has("teams_title"): text_row(title_won_text("Constructors'",Profile.Teams.NAMES[row.teams_title],row.round),17,CREAM)
+		# The season in progress may have been settled before rounds noted it: then the round is unknown.
+		if history_index==profile.championship_history.size()-1 and profile.season_round==last.round+1:
+			var titles := profile.titles_won(profile.rounds_left())
+			var remaining := "with %d %s left" % [profile.rounds_left(),"round" if profile.rounds_left()==1 else "rounds"]
+			if titles.drivers>=0 and not rounds.any(func(row: Dictionary) -> bool: return row.has("drivers_title")):
+				text_row("Drivers' title already won by %s, %s" % [race_driver(titles.drivers,last.team),remaining],17,CREAM)
+			if titles.teams>=0 and not rounds.any(func(row: Dictionary) -> bool: return row.has("teams_title")):
+				text_row("Constructors' title already won by %s, %s" % [Profile.Teams.NAMES[titles.teams],remaining],17,CREAM)
+		var difficulty := season_difficulty_text(rounds)
+		if difficulty!="": text_row(difficulty,17,CREAM)
 		if rounds[0].round>1: text_row("Results recorded from round %d." % rounds[0].round,16,CREAM)
 		var awards := season_awards_report(rounds)
 		if not awards.is_empty(): text_row(awards,17,CREAM)
@@ -1586,6 +1628,22 @@ func draw_history() -> void:
 		for row: Dictionary in rounds:
 			if row.previous>=0 and row.previous!=row.leader:
 				text_row("Round %d   ·   %s took the lead from %s." % [row.round,race_driver(row.leader,row.team),race_driver(row.previous,row.team)],16,CREAM)
+
+# The rival skill a season was driven at, by runs of rounds where it changed; "" when no round
+# recorded it.
+func season_difficulty_text(rounds: Array) -> String:
+	var runs := []
+	for row: Dictionary in rounds:
+		var skill: int = row.get("difficulty",-1)
+		if runs.is_empty() or runs[-1][0]!=skill: runs.append([skill,row.round,row.round])
+		else: runs[-1][2] = row.round
+	if runs.all(func(run: Array) -> bool: return run[0]<0): return ""
+	if runs.size()==1: return "Difficulty   ·   "+Profile.SKILL_NAMES[runs[0][0]]
+	var parts := PackedStringArray(["Difficulty"])
+	for run: Array in runs:
+		parts.append("%s, %s" % [Profile.SKILL_NAMES[run[0]] if run[0]>=0 else "Not recorded",
+			"round %d" % run[1] if run[1]==run[2] else "rounds %d–%d" % [run[1],run[2]]])
+	return "   ·   ".join(parts)
 
 func season_awards_report(season: Array) -> String:
 	var counts := {}
@@ -1706,6 +1764,50 @@ func draw_standings() -> void:
 func standings_name(i: int) -> String:
 	return profile.shown_name() if i==0 else Profile.Teams.driver(Profile.Teams.driver_ids(profile.season_teams)[i])
 
+func ensure_classification() -> void:
+	if is_instance_valid(classification_details): return
+	classification_details = VBoxContainer.new()
+	classification_details.add_theme_constant_override("separation",4)
+	classification_details.hide()
+	column.add_child(classification_details)
+	classification_card = table_card()
+	classification_grid = GridContainer.new()
+	classification_grid.add_theme_constant_override("h_separation",12)
+	classification_grid.add_theme_constant_override("v_separation",3)
+	classification_card.add_child(classification_grid)
+	classification_details.add_child(classification_card)
+
+# Attach one row per finish-camera tick. No times or placings are frozen here.
+func prepare_classification(drivers: int) -> void:
+	if visible or not report.begins_with("Pos\tDriver\t"): return
+	ensure_classification()
+	var first := classification_grid.get_child_count()
+	if first==0: classification_grid.columns = report.get_slice("\n",0).count("\t")+1
+	var columns := classification_grid.columns
+	var row := first/columns
+	if row>drivers: return
+	var values := report.get_slice("\n",row).split("\t")
+	if values.size()!=columns: return
+	var own := row>0 and values.has(profile.shown_name())
+	for c in range(columns):
+		var cell := Label.new()
+		cell.text = values[c].replace(CELL_BREAK,"\n")
+		style_cell(cell,row==0,own,c>=2 and c<columns-1,c==1 or c==columns-1)
+		classification_grid.add_child(cell)
+
+func style_cell(cell: Label, heading_cell: bool, own: bool, numeric: bool, wrap: bool) -> void:
+	var colour := GOLD if heading_cell else (OWN_ROW if own else CREAM)
+	if not cell.has_theme_font_size_override("font_size"):
+		cell.add_theme_font_size_override("font_size",14 if heading_cell else 17)
+		if heading_cell: cell.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+		if wrap:
+			cell.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if not cell.has_theme_color_override("font_color") or cell.get_theme_color("font_color")!=colour:
+		cell.add_theme_color_override("font_color",colour)
+	var alignment := HORIZONTAL_ALIGNMENT_RIGHT if numeric else HORIZONTAL_ALIGNMENT_LEFT
+	if cell.horizontal_alignment!=alignment: cell.horizontal_alignment = alignment
+
 func refresh_report() -> void:
 	draw_report(report)
 
@@ -1755,6 +1857,7 @@ func draw_report(content: String, races: Array = []) -> void:
 	drawn_details = details.get_instance_id()
 	drawn_report = content
 	for child in details.get_children():
+		if details==classification_details and child==classification_card: continue
 		details.remove_child(child)
 		child.queue_free()
 	fill_report(details,content,races)
@@ -1781,7 +1884,7 @@ func fill_report(target: Container, content: String, races: Array = []) -> void:
 			rows.append(lines[k].split("	"))
 			columns = maxi(columns,rows[rows.size()-1].size())
 			k += 1
-		var header := rows[0][0] in ["Pos","Sector","Round","Date (UTC)","Lap","Group"]
+		var header := rows[0][0] in ["Pos","Sector","Round","Date (UTC)","Lap","Group","Record","Circuit"]
 		var numeric: Array[bool] = []
 		for c in range(columns):
 			var all_numbers := c>0
@@ -1789,14 +1892,22 @@ func fill_report(target: Container, content: String, races: Array = []) -> void:
 				var cell := rows[r][c] if c<rows[r].size() else ""
 				if cell!="" and not (cell[0] in "0123456789+-—" or cell in ["On course","No time"] or cell.begins_with("DNF") or cell.begins_with("Lap ")): all_numbers = false
 			numeric.append(all_numbers)
-		var grid := GridContainer.new()
+		var reuse := target==classification_details and k==rows.size()
+		var grid := classification_grid if reuse else GridContainer.new()
+		if reuse and grid.columns!=columns:
+			for child in grid.get_children(): child.free()
 		grid.columns = columns
 		var compact_table := page in PICTURE_PAGES or (header and rows[0].has("Driver of the Day"))
-		grid.add_theme_constant_override("h_separation",12 if compact_table else 18)
-		grid.add_theme_constant_override("v_separation",3)
-		var card := table_card()
-		card.add_child(grid)
-		target.add_child(card)
+		if reuse:
+			target.move_child(classification_card,-1)
+			while grid.get_child_count()>columns*rows.size():
+				grid.get_child(-1).free()
+		else:
+			grid.add_theme_constant_override("h_separation",12 if compact_table else 18)
+			grid.add_theme_constant_override("v_separation",3)
+			var card := table_card()
+			card.add_child(grid)
+			target.add_child(card)
 		# The player's own row is picked out in a pale gold.
 		var own_name := profile.shown_name() if profile!=null else ""
 		for r in range(rows.size()):
@@ -1811,26 +1922,29 @@ func fill_report(target: Container, content: String, races: Array = []) -> void:
 					continue
 				var cell_text := (rows[r][c] if c<rows[r].size() else "").replace(CELL_BREAK,"\n")
 				var cell_parent: Container = grid
-				if has_award and c==columns-1 and cell_text.get_slice("\n",0)==DOTD_BADGE:
+				var slot := r*columns+c
+				var badge := has_award and c==columns-1 and cell_text.get_slice("\n",0)==DOTD_BADGE
+				var existing: Label
+				if reuse and slot<grid.get_child_count():
+					var old := grid.get_child(slot)
+					if badge or not old is Label: old.free()
+					else: existing = old
+				if badge:
 					var notes := VBoxContainer.new()
 					notes.add_theme_constant_override("separation",2)
 					grid.add_child(notes)
+					if reuse: grid.move_child(notes,slot)
 					add_driver_of_the_day_badge(notes)
 					cell_parent = notes
 					cell_text = cell_text.substr(DOTD_BADGE.length()+1)
 					if cell_text.is_empty(): continue
-				var cell := Label.new()
-				cell.text = cell_text
-				var heading_cell := header and r==0
-				cell.add_theme_font_size_override("font_size",14 if heading_cell else 17)
-				cell.add_theme_color_override("font_color",GOLD if heading_cell else (OWN_ROW if own_row else CREAM))
-				if numeric[c]: cell.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-				if compact_table and ((header and c<rows[0].size() and rows[0][c] in ["Driver","Circuit","P1","P2","P3","Driver of the Day",""]) or (not header and c==1)):
-					cell.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-					cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				# A heading on two lines keeps the others on its bottom line, over the column.
-				if heading_cell: cell.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-				cell_parent.add_child(cell)
+				var cell := existing if existing!=null else Label.new()
+				if cell.text!=cell_text: cell.text = cell_text
+				var wrap := compact_table and ((header and c<rows[0].size() and rows[0][c] in ["Driver","Circuit","P1","P2","P3","Driver of the Day",""]) or (not header and c==1))
+				style_cell(cell,header and r==0,own_row,numeric[c],wrap)
+				if existing==null:
+					cell_parent.add_child(cell)
+					if reuse and cell_parent==grid: grid.move_child(cell,slot)
 
 # A saved option as a choice row, named and explained by OPTIONS.
 func option(key: String) -> Button:
@@ -1948,7 +2062,7 @@ func back() -> void:
 	match page:
 		"home": pass
 		"pause","pit_tyres": requested.emit("resume")
-		"retire_confirm","replace_season_confirm","end_shared_race_confirm": requested.emit("cancel_confirmation")
+		"retire_confirm","restart_confirm","leave_confirm","recover_confirm","replace_season_confirm","end_shared_race_confirm": requested.emit("cancel_confirmation")
 		"results":
 			if is_instance_valid(session_exit_row): requested.emit(session_exit.call())
 		"season_final": requested.emit("home")
@@ -2413,11 +2527,13 @@ func circuit_stats_caption() -> String:
 	return "Stats for %s   ›" % Profile.CIRCUITS[focused_circuit]
 
 func open_circuit_stats() -> void:
+	reset_records_view()
 	stats_circuit = focused_circuit
 	circuit_results_page = 0
 	open("circuit_stats","circuit_"+stats_circuit)
 
 func open_selected_circuit_records() -> void:
+	reset_records_view()
 	stats_circuit = profile.circuit
 	circuit_results_page = 0
 	open("circuit_stats","circuit_records")
@@ -2431,6 +2547,127 @@ func draw_race_totals(totals: Dictionary) -> void:
 	text_row("Win %s   ·   Podium %s   ·   DNF %s   ·   Finish %s" % [
 		stat_value(stats.win_pct,"%.1f%%"),stat_value(stats.podium_pct,"%.1f%%"),
 		stat_value(stats.dnf_pct,"%.1f%%"),stat_value(stats.finish_pct,"%.1f%%")],17,CREAM)
+
+func draw_difficulty_totals() -> void:
+	var counted := 0
+	for skill in range(Profile.SKILL_NAMES.size()):
+		var totals: Dictionary = profile.player_difficulty_totals.get(skill,{})
+		if totals.is_empty() or totals.recorded==0: continue
+		if counted==0: section("LIFETIME RACES BY DIFFICULTY")
+		counted += totals.recorded
+		text_row("%s  ·  %d recorded  ·  %d wins  ·  %d podiums  ·  %d DNF  ·  Best %s" % [
+			Profile.SKILL_NAMES[skill],totals.recorded,totals.wins,totals.podiums,totals.dnf,
+			"P%d" % totals.best_finish if totals.best_finish>0 else "—"],17,CREAM)
+	var unknown: int = profile.player_race_totals.recorded-counted
+	if counted>0 and unknown>0:
+		text_row("%d earlier %s recorded without a difficulty." % [unknown,"race was" if unknown==1 else "races were"],15,MUTED)
+
+func reset_records_view() -> void:
+	records_skill = -1
+	records_hybrid = -1
+	records_wet = false
+
+func open_lap_records() -> void:
+	reset_records_view()
+	open("lap_records","lap_records")
+
+func shown_skill() -> int:
+	return records_skill if records_skill>=0 else int(profile.options.rival_skill)
+
+func shown_unit() -> String:
+	return "hybrid" if (records_hybrid==1 if records_hybrid>=0 else bool(profile.options.hybrid)) else "standard"
+
+func records_choices() -> void:
+	choice("Difficulty",func(): return Profile.SKILL_NAMES[shown_skill()],func(direction: int) -> void:
+		records_skill = posmod(shown_skill()+direction,Profile.SKILL_NAMES.size())
+		redraw_records("records_skill")
+	,"records_skill","Championship records are kept apart for each rival skill.")
+	choice("Power unit",func(): return power_unit_name(shown_unit()),func(_direction: int) -> void:
+		records_hybrid = 0 if shown_unit()=="hybrid" else 1
+		redraw_records("records_unit")
+	,"records_unit","The 2026 Hybrid and Standard cars have separate records.")
+
+func redraw_records(key: String) -> void:
+	focus_key = key
+	show_page(page)
+
+func trial_best(id: String) -> float:
+	return profile.best_laps.get(id+(Profile.HYBRID_RECORDS if shown_unit()=="hybrid" else ""),0.0)
+
+func record_holder(lap: Array, own: bool) -> String:
+	return profile.shown_name() if own else Profile.Teams.driver(lap[1])
+
+# One record set in the finished session, for the results.
+func new_record_text(news: Dictionary) -> String:
+	var title := "New championship best"
+	if news.kind=="qualify": title = "New qualifying record" if news.track else "New qualifying best"
+	elif news.track: title = "New track best"
+	var text := "%s%s   ·   %s   ·   %s" % [title," in the wet" if news.wet else "",Profile.clock_time(news.lap[0]),record_holder(news.lap,news.own)]
+	if news.previous>0: text += "   ·   %.3f s faster" % (news.previous-news.lap[0])
+	return text
+
+# The dry championship laps at the difficulty shown, or the wet ones where none is dry.
+func circuit_records_summary(id: String) -> String:
+	for on_wet: bool in [false,true]:
+		var group := Profile.record_group(shown_unit(),shown_skill(),on_wet)
+		var track := profile.track_record(id,group,"race")
+		var you := profile.lap_record(id,group,"race","you")
+		if track.lap.is_empty() and you.is_empty(): continue
+		return "Championship   ·   %s, %s   ·   Your best %s   ·   Track best %s" % [Profile.SKILL_NAMES[shown_skill()],
+			"wet" if on_wet else "dry",Profile.clock_time(you[0]) if not you.is_empty() else "—",
+			Profile.clock_time(track.lap[0])+", "+record_holder(track.lap,track.own) if not track.lap.is_empty() else "—"]
+	return "Championship   ·   %s   ·   No lap recorded" % Profile.SKILL_NAMES[shown_skill()]
+
+# This circuit's championship laps at the chosen difficulty and power unit, dry then wet.
+func draw_circuit_records() -> void:
+	var id := stats_circuit if Profile.CIRCUITS.has(stats_circuit) else profile.circuit
+	text_row(Profile.CIRCUITS[id],25,GOLD)
+	records_choices()
+	var lines := PackedStringArray(["Record\tRoad\tTime\tDriver\tTeam\tDate (UTC)\tRace laps"])
+	for kind: String in Profile.RECORD_KINDS:
+		for on_wet: bool in [false,true]:
+			var group := Profile.record_group(shown_unit(),shown_skill(),on_wet)
+			var track := profile.track_record(id,group,kind)
+			var names := ["Your best lap","Track best","Fastest rival"] if kind=="race" else ["Your qualifying best","Qualifying record","Fastest rival in qualifying"]
+			var entries := [[names[0],profile.lap_record(id,group,kind,"you"),true],[names[1],track.lap,track.own]]
+			# When a rival holds the track best, it is the fastest rival's lap already.
+			if track.own: entries.append([names[2],profile.lap_record(id,group,kind,"rival"),false])
+			for entry: Array in entries:
+				var lap: Array = entry[1]
+				if lap.is_empty(): continue
+				lines.append("%s\t%s\t%s\t%s\t%s\t%s\t%s" % [entry[0],"Wet" if on_wet else "Dry",Profile.clock_time(lap[0]),
+					record_holder(lap,entry[2]),Profile.Teams.NAMES[int(lap[1])%Profile.Teams.NAMES.size()],
+					Time.get_date_string_from_unix_time(int(lap[2])),str(lap[3]) if lap[3]>0 else "—"])
+	if lines.size()==1:
+		text_row("No championship laps recorded at this difficulty with this power unit.",17,CREAM)
+	else:
+		details = VBoxContainer.new()
+		column.add_child(details)
+		draw_report("\n".join(lines))
+	button("Back",back,"back")
+
+func draw_lap_records() -> void:
+	records_choices()
+	choice("Road",func(): return "Wet" if records_wet else "Dry",func(_direction: int) -> void:
+		records_wet = not records_wet
+		redraw_records("records_road")
+	,"records_road","A lap is wet when the racing line needed rain tyres at its start and its end.")
+	text_row("Championship laps at %s. Time Trial has no rivals and its bests are set in the dry." % Profile.SKILL_NAMES[shown_skill()],15,MUTED)
+	var lines := PackedStringArray(["Circuit\tTime Trial\tYour best\tTrack best\tDriver\tQualifying record\tDriver"])
+	var group := Profile.record_group(shown_unit(),shown_skill(),records_wet)
+	for id: String in Profile.SEASON:
+		var cells := PackedStringArray([Profile.CIRCUITS[id],"—" if records_wet else Profile.clock_time(trial_best(id))])
+		var you := profile.lap_record(id,group,"race","you")
+		cells.append(Profile.clock_time(you[0]) if not you.is_empty() else "—")
+		for kind: String in Profile.RECORD_KINDS:
+			var track := profile.track_record(id,group,kind)
+			cells.append(Profile.clock_time(track.lap[0]) if not track.lap.is_empty() else "—")
+			cells.append(record_holder(track.lap,track.own) if not track.lap.is_empty() else "—")
+		lines.append("\t".join(cells))
+	details = VBoxContainer.new()
+	column.add_child(details)
+	draw_report("\n".join(lines))
+	button("Back",back,"back")
 
 func stat_value(value: Variant, format: String) -> String:
 	return format % value if value!=null else "—"
@@ -2522,12 +2759,22 @@ func step_performance_page(direction: int, page_count: int) -> void:
 
 func draw_circuit_stats() -> void:
 	var id := stats_circuit if Profile.CIRCUITS.has(stats_circuit) else profile.circuit
-	text_row(Profile.CIRCUITS[id],25,GOLD)
-	var best: float = profile.best_laps.get(profile.record_key(id),0.0)
-	var unit := "2026 Hybrid" if profile.options.hybrid else "Standard"
-	text_row("Time Trial PB   ·   %s   ·   %s" % [unit,Profile.clock_time(best) if best>0 else "No lap set"],18,CREAM)
+	# The championship laps share the title's line, so a full page of results still fits at 720p.
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation",18)
+	column.add_child(top)
+	text_row(Profile.CIRCUITS[id],25,GOLD,top).autowrap_mode = TextServer.AUTOWRAP_OFF
+	var laps := text_row(circuit_records_summary(id),17,CREAM,top)
+	laps.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	laps.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	laps.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	var best := trial_best(id)
+	text_row("Time Trial PB   ·   %s   ·   %s" % [power_unit_name(shown_unit()),Profile.clock_time(best) if best>0 else "No lap set"],18,CREAM)
 	draw_race_totals(profile.player_circuit_totals.get(id,{}))
+	side_by_side()
 	button("Recent performance   ›",open_recent_performance.bind(id),"recent_performance")
+	link("Championship lap records   ›","circuit_records","championship_records","Your best laps, the track best and qualifying records here at each difficulty.")
+	strip = null
 	var history := profile.player_race_history.filter(func(row: Dictionary) -> bool: return row.circuit==id)
 	section("RECENT RESULTS")
 	if history.is_empty():

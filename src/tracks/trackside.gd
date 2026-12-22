@@ -48,17 +48,34 @@ func _init(owner) -> void:
 static func person_mesh(body: float) -> ArrayMesh:
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var box := BoxMesh.new()
-	var parts := [[Vector3(0.42,body,0.28),Vector3(0,body*0.5,0),0.0],[Vector3(0.22,0.24,0.22),Vector3(0,body+0.14,0),1.0]]
-	for part: Array in parts:
-		var arrays := box.get_mesh_arrays()
-		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
-		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
-		for index in indices:
-			surface.set_uv(Vector2(0,part[2]))
-			surface.set_normal(normals[index])
-			surface.add_vertex(vertices[index]*part[0]+part[1])
+	# Tapered jacket, shoulder line and chamfered head. No hidden bottom
+	# caps. The shader handles collars, sleeves and hair on the same mesh.
+	var waist := 0.18
+	var rings := [
+		[0.0,waist*0.90,0.13,0.0],
+		[body-0.09,0.235,0.146,0.0],
+		[body,0.115,0.096,0.0],
+		[body,0.09,0.091,1.0],
+		[body+0.19,0.112,0.116,1.0],
+		[body+0.245,0.074,0.082,1.0]]
+	var last := PackedVector3Array()
+	for ring: Array in rings:
+		var points := PackedVector3Array()
+		for corner in [Vector2(-1,-1),Vector2(1,-1),Vector2(1,1),Vector2(-1,1)]:
+			points.append(Vector3(corner.x*ring[1],ring[0],corner.y*ring[2]))
+		if not last.is_empty():
+			for i in 4:
+				var j := (i+1)%4
+				var normal := (points[i]-last[i]).cross(last[j]-last[i]).normalized()
+				for v: Vector3 in [last[i],last[j],points[j],last[i],points[j],points[i]]:
+					surface.set_normal(normal)
+					surface.set_uv(Vector2(v.x,(1.0+(v.y-body)) if ring[3]>0 else (v.y/body)*0.45))
+					surface.add_vertex(v)
+		last = points
+	for i in [0,1,2,0,2,3]:
+		surface.set_normal(Vector3.UP)
+		surface.set_uv(Vector2(0,1.245))
+		surface.add_vertex(last[i])
 	return surface.commit()
 
 func build() -> void:

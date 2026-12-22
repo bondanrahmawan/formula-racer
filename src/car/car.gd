@@ -312,6 +312,8 @@ var _axis_forward := PackedVector3Array([Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,
 var _axis_left := PackedVector3Array([Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,Vector3.ZERO])
 # Keep the substep inputs at the precision of the original scalar calculations.
 var _reference_speed := PackedFloat64Array([0,0,0,0])
+var _tread_water := PackedFloat64Array([0,0,0,0])
+var _tread_factor := PackedFloat64Array([0,0,0,0])
 var _lateral_slip := PackedFloat64Array([0,0,0,0])
 var _effective_inertia := PackedFloat64Array([0,0,0,0])
 var _peak_grip := PackedFloat32Array([0,0,0,0])
@@ -947,13 +949,14 @@ func axle_temperatures() -> Vector2:
 # toward the road temperature, faster at speed and on a wet road.
 func heat_tyres(grounded: Array, dt: float) -> void:
 	var heat_share: float = Tyres.HEAT[compound]
+	var air_cooling := 1.0+speed/TYRE_COOLING_SPEED
 	for i in range(4):
 		var gained := 0.0
 		if grounded[i]:
 			var load := loads[i]/tyre_load
 			var slide := minf(wheel_slide[i],3.0)
 			gained = (TYRE_ROLL_HEAT+TYRE_SLIDE_HEAT*slide*slide*load)*speed*heat_share
-		var lost := TYRE_COOLING*(tyre_temp[i]-road_c)*(1.0+speed/TYRE_COOLING_SPEED)*(1.0+WATER_COOLING*wheel_water[i])
+		var lost := TYRE_COOLING*(tyre_temp[i]-road_c)*air_cooling*(1.0+WATER_COOLING*wheel_water[i])
 		tyre_temp[i] += (gained-lost)*dt
 
 # Sets all four tyres to one temperature: a session start, or out of the blankets.
@@ -1285,7 +1288,10 @@ func wheel_station(offset: Vector3) -> float:
 	return s+offset.x*road_right.z-offset.z*road_right.x
 
 func tread_grip(i: int, water: float) -> float:
-	return Tyres.road_grip(compound,water)*Tyres.aquaplane_keep(compound,water,speed)*Tyres.temperature_keep(compound,tyre_temp[i])*(1.0-wear_loss(wear[i]))*wheel_keep(i)*(1.0-0.14*debris[i]-0.04*flat_spot[i])*surface_grip[i]
+	return tread_factor(i,water)*surface_grip[i]
+
+func tread_factor(i: int, water: float) -> float:
+	return Tyres.road_grip(compound,water)*Tyres.aquaplane_keep(compound,water,speed)*Tyres.temperature_keep(compound,tyre_temp[i])*(1.0-wear_loss(wear[i]))*wheel_keep(i)*(1.0-0.14*debris[i]-0.04*flat_spot[i])
 
 # Horizontal cornering acceleration the tyres allow at the current speed, in m/s². On a banked
 # road (the wheels' average contact normal leans) the slope carries part of the turn and adds
@@ -1304,7 +1310,10 @@ func axle_cornering() -> Vector2:
 	for i in range(4):
 		var water := wheel_water[i] if wheel_grounded[i] else line_wetness
 		var surface := wheel_surface[i] if wheel_grounded[i] else ROAD
-		axle_grip[i/2] += tread_grip(i,water)*SURFACE_GRIP[surface]*0.5
+		# Store only the tyre factors. The contact pass refreshes surface grip.
+		_tread_water[i] = water
+		_tread_factor[i] = tread_factor(i,water)
+		axle_grip[i/2] += _tread_factor[i]*surface_grip[i]*SURFACE_GRIP[surface]*0.5
 	var airspeed := maxf((linear_velocity-wind).dot(global_transform.basis.z),0.0)
 	var downforce := DOWNFORCE*downforce_scale*air_density*(1.0-wake)*aero_downforce_share()*(1.0-FLOOR_DOWNFORCE*floor_damage)*airspeed*airspeed
 	var front_share := DOWNFORCE_FRONT_SHARE-WAKE_BALANCE*wake
@@ -1672,7 +1681,8 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 	# limits at this tick's speed; nothing they depend on changes in between, so they are worked
 	# out once for both.
 	var limits := Vector2.ZERO
-	if aids.steering or (aids.stability and speed>5.0): limits = axle_cornering()
+	var used_limits: bool = aids.steering or (aids.stability and speed>5.0)
+	if used_limits: limits = axle_cornering()
 	var target := -turn_right*(maxf(limit_lock(limits),0.05) if aids.steering else steer_limit())
 	if aids.stability and absf(body_slip)>0.06:
 		# Steer toward the direction of travel once the car slides beyond about 3.4 degrees.
@@ -1835,7 +1845,8 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 			water = Evolution.water(patch,water,wetness,film.g)
 			surface_grip[i] = Evolution.grip(patch,water,film.r)
 		wheel_water[i] = water
-		_peak_grip[i] = GRIP*tread_grip(i,water)*SURFACE_GRIP[wheel_surface[i]]*sensitivity*loads[i]*(REAR_GRIP_BIAS if i>=2 else 1.0)
+		var tread := _tread_factor[i] if used_limits and water==_tread_water[i] else tread_factor(i,water)
+		_peak_grip[i] = GRIP*(tread*surface_grip[i])*SURFACE_GRIP[wheel_surface[i]]*sensitivity*loads[i]*(REAR_GRIP_BIAS if i>=2 else 1.0)
 		# Contact speed and load stay fixed while wheel spin changes over the substeps.
 		var reference := maxf(absf(_long_speed[i]),SLIP_REFERENCE_SPEED)
 		_reference_speed[i] = reference
@@ -1862,6 +1873,9 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 	var abs_factor := abs_release() if abs_enabled else 1.0
 	var cooling_keep := 1.0-COOLING_TORQUE*cooling
 	var heat_keep := 1.0-0.35*engine_heat
+	var use_ers := clutch>=1.0 and ers_working()
+	var flat_out := command>DEPLOY_THROTTLE and not dry and pedal<REGEN_PEDAL
+	var brake_response := minf(1.0,h/BRAKE_BY_WIRE_LAG)
 	for step in range(steps):
 		var wheel_rpm := (spin[2]+spin[3])*0.5*60.0/TAU
 		rpm = maxf(maxf(IDLE_RPM,launch_rpm),wheel_rpm*ratio)
@@ -1872,7 +1886,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 		var engine_drag := (1.0-command)*(30.0+rpm*0.004) if wheel_rpm*ratio>IDLE_RPM else 0.0
 		var k := 0.0
 		var regen_now := 0.0
-		if clutch>=1.0 and ers_working():
+		if use_ers:
 			# One MGU-K call a substep, at the crankshaft, so traction control trims its torque
 			# with the engine's. Braking: brake-by-wire asks it for the rear axle's share of the
 			# pedal, less when anti-lock releases a rear wheel. Flat out: it drives, filling part
@@ -1881,7 +1895,6 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 			var request := 0.0
 			var shaft := crank_omega
 			var source := -1
-			var flat_out := command>DEPLOY_THROTTLE and not dry and pedal<REGEN_PEDAL
 			if pedal>=REGEN_PEDAL:
 				var release := abs_factor if abs_enabled and minf(slip_ratios[2],slip_ratios[3])<-PEAK_SLIP_RATIO*1.3 else 1.0
 				request = -rear_request*release/(ratio*DRIVELINE_EFFICIENCY)
@@ -1912,7 +1925,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float) -> void:
 			elif source==HARVEST_BRAKING: regen_now = -k*ratio*DRIVELINE_EFFICIENCY
 			ers_power += power_unit.power/steps
 		# The friction brakes follow the regen they make up for a moment late, as brake-by-wire does.
-		regen_brake = lerpf(regen_brake,regen_now,minf(1.0,h/BRAKE_BY_WIRE_LAG))
+		regen_brake = lerpf(regen_brake,regen_now,brake_response)
 		if pedal>0.0: regen_share += minf(1.0,regen_brake/(pedal*brake_torque))/steps
 		ice_power += engine_out*crank_omega/steps
 		var torque := engine_out+k-engine_drag
