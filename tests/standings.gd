@@ -96,27 +96,32 @@ func run() -> void:
 	var order: Array[int] = []
 	order.assign(range(race.cars.size()))
 	var before: Array = profile.season_places.duplicate(true)
+	race.championship = true
+	race.awarded = false
 	var projection := race.projected_championship(order)
-	check(projection.contains("PROJECTED P1 · 32 PTS") and projection.contains("TIED"),"equal points and places use the projected finishing order")
+	check(projection.place==1 and projection.points==32 and projection.lead==0,"equal points and places use the projected finishing order")
 	for i in order:
 		race.cars[i].s = 1000.0-100.0*i
 		race.cars[i].speed = 50.0
 	race.clocks[0].penalty = 5.0
-	check(race.projected_championship(order).contains("PROJECTED P2 · 27 PTS"),"live penalties can reverse the projected championship")
+	projection = race.projected_championship(order)
+	check(projection.place==2 and projection.points==27 and projection.lead<0,"live penalties can reverse the projected championship")
 	race.clocks[0].penalty = 0.0
 	race.elapsed = 10.0
 	race.countdown = 0.0
 	race.hud.visible = true
 	race.refresh_hud()
-	check(race.hud.gap_label.text.contains("PROJECTED P"),"the championship HUD shows the projection alongside race gaps")
+	check(not race.hud.gap_label.text.contains("PTS") and race.hud.gap_label.text.count("\n")<2,"the gap panel shows only the gaps in a championship round")
+	check(race.radio.answer(10)==spoken_projection(),"the engineer gives the projected championship: "+race.radio.answer(10))
+	check_race_hud()
 	race.championship = false
-	race.refresh_hud()
-	check(not race.hud.gap_label.text.contains("PROJECTED"),"quick race keeps the ordinary gap panel")
+	check(race.radio.answer(10)=="This race doesn't count towards a championship.","outside a championship the engineer has no projection")
 	race.championship = true
 	race.clocks[2].retired = "engine"
 	order.erase(2)
 	order.append(2)
-	check(race.projected_championship(order).contains("PROJECTED P1 · 32 PTS"),"a retired championship leader earns no points")
+	projection = race.projected_championship(order)
+	check(projection.place==1 and projection.points==32,"a retired championship leader earns no points")
 	race.clocks[2].retired = ""
 	check(profile.season_points[0]==22 and profile.season_places==before,"projections leave championship scores unchanged")
 	race.open_pause()
@@ -136,3 +141,49 @@ func run() -> void:
 	check(texts().contains("Final standings   ·   Champion   "+race.menu.standings_name(2)),"they show the champion")
 	print("Standings checks finished with %d failures" % failures)
 	quit(1 if failures>0 else 0)
+
+func spoken_projection() -> String:
+	var now := race.projected_championship(race.ordered_grid())
+	return "As it stands, P%d in the championship on %d points, %s." % [now.place,now.points,race.radio.championship_margin(now.lead,now.rival)]
+
+# The race's own calls on the display: gap colours, control hints, the lap clock and the banner.
+func check_race_hud() -> void:
+	var hud := race.hud
+	race.gap_trends.clear()
+	race.gap_color(1,2.0,true)
+	check(race.gap_color(1,2.05,true)==hud.CREAM,"a gap that holds stays plain")
+	check(race.gap_color(1,1.8,true)==hud.AHEAD_GREEN,"closing on the car ahead is green")
+	check(race.gap_color(1,2.1,true)==hud.BEHIND_RED,"the car ahead pulling away is red")
+	race.gap_color(2,2.0,false)
+	check(race.gap_color(2,1.8,false)==hud.BEHIND_RED,"the car behind closing is red")
+	check(race.gap_color(2,2.1,false)==hud.AHEAD_GREEN,"the car behind dropping back is green")
+	race.elapsed += race.GAP_HOLD+1.0
+	check(race.gap_color(2,2.1,false)==hud.CREAM,"the colour goes once the gap has held")
+	race.elapsed = 100.0
+	race.clocks[0].lap_start = 60.0
+	race.cars[0].speed = 50.0
+	race.countdown = 0.0
+	race.grid_intro = 0.0
+	race.control.started_at = 0.0
+	race.refresh_hud()
+	check(hud.clock_label.text==Profile.clock_time(40.0),"a race times the lap under way: "+hud.clock_label.text)
+	check(not hud.inputs_panel.visible and not hud.circuit_label.visible,"the hints and the circuit are hidden while racing")
+	race.cars[0].speed = 0.0
+	race.refresh_hud()
+	check(hud.inputs_panel.visible and hud.inputs_label.text!="","the hints show for a stopped car")
+	race.cars[0].speed = 50.0
+	race.message = "GREEN FLAG - racing resumes"
+	race.message_until = race.elapsed+2.5
+	race.refresh_hud()
+	check(hud.flag_label.text==race.message and hud.flag_panel.visible and not hud.message_panel.visible,"a green flag shows on the flag card only")
+	race.message = "Save failed"
+	race.clocks[0].penalty = 5.0
+	race.refresh_hud()
+	check(not hud.flag_panel.visible and hud.signal_label.text=="Save failed" and hud.message_panel.visible,"other news keeps the banner")
+	check(hud.penalty_panel.visible and hud.penalty_label.text=="PENALTY +5 S" and not hud.condition_text.contains("PENALTY"),"a penalty has its own card")
+	race.clocks[0].penalty = 0.0
+	race.message_until = 0.0
+	race.clocks[0].lap_start = 0.0
+	race.elapsed = 10.0
+	race.refresh_hud()
+	check(not hud.penalty_panel.visible,"the penalty card goes with the penalty")

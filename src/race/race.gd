@@ -208,8 +208,6 @@ const PENALTY_SECONDS := 5.0
 const STRIKES_BEFORE_PENALTY := 3
 # Championship: a round is in progress, which round it is, and whether its points are counted.
 var championship := false
-var projection_at := 0.0
-var projection_text := ""
 var current_round := 0
 var awarded := false
 var menu_confirmation := {}
@@ -1728,8 +1726,6 @@ func reset_grid() -> void:
 	restart_stations.clear()
 	restart_tyres = false
 	menu.restart_note = ""
-	projection_at = 0.0
-	projection_text = ""
 	player_race_start.clear()
 	menu.final_player_result = {}
 	menu.new_records = []
@@ -1737,6 +1733,7 @@ func reset_grid() -> void:
 	driver_of_the_day_finalized = false
 	race_grid_positions.clear()
 	radio.reset()
+	gap_trends.clear()
 	countdown_total = 3.0+(start_rng.randf_range(0.2,1.2) if mode=="race" or mode=="sprint" else 0.0)
 	countdown_total = float(online_setup.get("countdown",countdown_total))
 	countdown = countdown_total
@@ -1881,7 +1878,8 @@ func reset_grid() -> void:
 			remotes[i] = RemoteDriver.new()
 			remotes[i].push(car.snapshot(race_clock()))
 		var times := PackedFloat32Array()
-		times.resize(maxi(floori(station/GAP_BIN)+1,1))
+		# A car that starts behind the 0 m mark has yet to pass it, so it has no times.
+		times.resize(maxi(floori(station/GAP_BIN)+1,0))
 		times.fill(0.0)
 		passes.append(times)
 		# Races start with fuel for the distance and new tyres; other sessions carry a
@@ -2195,7 +2193,8 @@ func record_passes(i: int, previous: float, dt: float) -> void:
 		passes[i] = PackedFloat32Array()
 		while times.size()*GAP_BIN<=s:
 			var mark := times.size()*GAP_BIN
-			times.append(maxf(elapsed-dt+dt*clampf((mark-previous)/(s-previous),0.0,1.0),times[times.size()-1]))
+			var when := elapsed-dt+dt*clampf((mark-previous)/(s-previous),0.0,1.0)
+			times.append(when if times.is_empty() else maxf(when,times[times.size()-1]))
 		passes[i] = times
 
 static func time_at(times: PackedFloat32Array, distance: float, bin: float) -> float:
@@ -2203,27 +2202,60 @@ static func time_at(times: PackedFloat32Array, distance: float, bin: float) -> f
 	if k<0 or k+1>=times.size(): return NAN
 	return lerpf(times[k],times[k+1],distance/bin-k)
 
-# Seconds the car ahead is up the road and the car behind is down it, in race order. A caller
-# that has just worked out the order passes it in, so it is not sorted twice.
-func live_gaps(order: Array[int] = []) -> String:
-	if order.is_empty(): order = ordered_grid()
+# Seconds from the car ahead to the car behind it, or NAN when unknown. Within one bin, and for
+# a moving car still behind the 0 m mark, there is no pass time yet: the gap is then the distance
+# at the following car's speed.
+func gap_seconds(leader: int, follower: int) -> float:
+	var when := time_at(passes[leader],cars[follower].s,GAP_BIN)
+	if not is_nan(when): return elapsed-when
+	var metres := maxf(0.0,cars[leader].s-cars[follower].s)
+	var speed := cars[follower].speed
+	return metres/maxf(speed,1.0) if metres<GAP_BIN*2.0 or (cars[follower].s<0.0 and speed>8.0) else NAN
+
+# The cars ahead and behind in race order as [text, rival, seconds]: how far up the road the one
+# ahead is and how far down it the one behind. The leader's first row has no rival.
+func gap_rows(order: Array[int]) -> Array:
 	var place := order.find(0)
-	var player := cars[0]
-	var rows := PackedStringArray()
-	if place==0: rows.append("LEADING")
+	var rows := []
+	if place==0: rows.append(["LEADING",-1,NAN])
 	else:
 		var ahead := order[place-1]
-		var when := time_at(passes[ahead],player.s,GAP_BIN)
-		# Within one bin there is no pass time yet: the gap is the distance at the player's speed.
-		if is_nan(when) and cars[ahead].s-player.s<GAP_BIN*2.0: when = elapsed-maxf(0.0,cars[ahead].s-player.s)/maxf(player.speed,1.0)
-		if not is_nan(when): rows.append("AHEAD    %s    %.1f S" % [driver_name(ahead).to_upper(),elapsed-when])
+		var gap := gap_seconds(ahead,0)
+		if not is_nan(gap): rows.append(["AHEAD  "+driver_name(ahead).to_upper(),ahead,gap])
 	if place+1<order.size():
 		var behind := order[place+1]
 		if not clocks[behind].out_of_race() and cars[behind].visible:
-			var when := time_at(passes[0],cars[behind].s,GAP_BIN)
-			if is_nan(when) and player.s-cars[behind].s<GAP_BIN*2.0: when = elapsed-maxf(0.0,player.s-cars[behind].s)/maxf(cars[behind].speed,1.0)
-			if not is_nan(when): rows.append("BEHIND    %s    %.1f S" % [driver_name(behind).to_upper(),elapsed-when])
-	return "\n".join(rows)
+			var gap := gap_seconds(0,behind)
+			if not is_nan(gap): rows.append(["BEHIND  "+driver_name(behind).to_upper(),behind,gap])
+	return rows
+
+# How each gap has moved, by rival: [seconds, when they were read, direction]. The colour follows
+# the last change of GAP_STEP seconds and goes once the gap has held for GAP_HOLD seconds.
+const GAP_STEP := 0.1
+const GAP_HOLD := 20.0
+var gap_trends := {}
+
+# Green while the gap changes in the player's favour, red while it changes against them.
+func gap_color(rival: int, seconds: float, ahead: bool) -> Color:
+	if not gap_trends.has(rival): gap_trends[rival] = [seconds,elapsed,0.0]
+	var trend: Array = gap_trends[rival]
+	var change: float = seconds-trend[0]
+	if absf(change)>=GAP_STEP: gap_trends[rival] = [seconds,elapsed,signf(change)]
+	elif elapsed-trend[1]>GAP_HOLD: gap_trends[rival] = [seconds,elapsed,0.0]
+	var direction: float = gap_trends[rival][2]
+	if direction==0.0: return hud.CREAM
+	return hud.AHEAD_GREEN if (direction<0.0)==ahead else hud.BEHIND_RED
+
+func show_live_gaps(order: Array[int]) -> void:
+	var rows := gap_rows(order)
+	var shown := []
+	var rivals := []
+	for row in rows:
+		rivals.append(row[1])
+		shown.append([row[0],"" if row[1]<0 else "%.1f S" % row[2],hud.CREAM if row[1]<0 else gap_color(row[1],row[2],order.find(row[1])<order.find(0))])
+	for rival in gap_trends.keys():
+		if not rivals.has(rival): gap_trends.erase(rival)
+	hud.show_gap_rows(shown)
 
 # Race log: one line per player lap in user://race_log.txt (tyre wear and temperature, grip,
 # damage, fuel, road water, contacts), to see why a lap felt different. Not written when the
@@ -2987,10 +3019,12 @@ func can_end_shared_race() -> bool:
 		if peer.seat>0 or (peer.greeted and peer.watching): return true
 	return false
 
+# A championship race may be run again until its round is scored; the championship then moves on.
 func can_restart_session() -> bool:
-	return not (championship and mode=="race") and not online.in_race and not can_end_shared_race() and (spectate or not watching())
+	var scored := championship and mode=="race" and (awarded or current_round!=profile.season_round)
+	return not scored and not online.in_race and not can_end_shared_race() and (spectate or not watching())
 
-# A quick race the player has finished is recorded once every car is classified.
+# A race the player has finished is recorded once every car is classified.
 func result_pending() -> bool:
 	return mode=="race" and finished and not player_race_start.is_empty() and profile.last_player_race.get("id")!=player_race_start.id
 
@@ -3002,6 +3036,9 @@ func restart_needs_confirmation() -> bool:
 
 func restart_warning() -> String:
 	if mode=="qualify": return "Your qualifying times and grid place are lost."
+	if championship:
+		if finished: return "Round %d is not scored yet. Restarting drops this result and runs the race again from the same grid place." % current_round
+		return "Round %d starts again from the same grid place. Your place and lap times in this race are lost. No points have been given yet." % current_round
 	if finished: return "Your result is not saved yet. It is saved once every car is classified. Restarting now loses it."
 	return "Your place and lap times in this race are lost, and it starts again from the grid."
 
@@ -3081,10 +3118,19 @@ func update_hold(dt: float) -> void:
 				hold_time += dt
 				if hold_time>=HOLD_SECONDS:
 					hold_spent = true
-					if hold_action=="restart": start_session(mode)
+					if hold_action=="restart":
+						if championship and mode=="race": ask_restart_from_track()
+						else: start_session(mode)
 					else: recover(0)
 	if hold_action!="" and not hold_spent: hud.show_hold(hold_text(hold_action),hold_time/HOLD_SECONDS)
 	else: hud.show_hold(hold_hint if hold_hint_left>0 else "",0.0)
+
+# A championship race asks even after a hold. Keeping it goes straight back to the track.
+func ask_restart_from_track() -> void:
+	open_pause()
+	if not menu.visible or menu.page!="pause": return
+	menu_command("restart")
+	menu_confirmation.resume = true
 
 func race_exit_action() -> String:
 	if can_end_shared_race(): return "end_shared_race"
@@ -3216,8 +3262,10 @@ func menu_command(action: String) -> void:
 			if menu.visible and menu.page in ["pause","results"] and race_exit_action()==action: open_home()
 		"cancel_confirmation":
 			if menu.visible and menu.page in menu.CONFIRMATIONS:
+				var resume: bool = menu_confirmation.get("resume",false)
 				menu_confirmation.clear()
 				menu.close_page()
+				if resume: menu_command("resume")
 		"school_menu": open_school()
 		"school_next": start_school(school_index+1)
 		"resume","recover":
@@ -4984,8 +5032,8 @@ func _physics_process(dt: float) -> void:
 				if clocks[runner].finished_at>=0:
 					gap = "%.3f s ahead" % (clocks[runner].total_time()-clocks[0].total_time())
 				else:
-					var behind := live_gaps().replace("LEADING","").strip_edges()
-					if not behind.is_empty(): gap = behind
+					for row in gap_rows(ordered_grid()):
+						if row[1]>=0: gap = "%s  %.1f S" % [row[0],row[2]]
 			if championship and results.size()<cars.size(): gap += "   Provisional"
 			if clocks[0].retired.is_empty(): notify_driver("Chequered flag   P%d   %s" % [frozen_result,gap])
 			else: notify_driver("Retired   ·   %s" % RETIRE_REASONS[clocks[0].retired])
@@ -5661,6 +5709,9 @@ func refresh_watch_hud() -> void:
 	hud.show_gaps(_watch_standings(order))
 	hud.update_map(cars,elapsed,watch_car)
 	hud.show_side(false,false)
+	hud.show_flag("")
+	hud.show_penalty(0)
+	hud.show_circuit = before_start()
 	hud.show_hints("")
 	var keys := "pads" if hud.using_pad else "keys"
 	var condition := "WATCHING   %s / %s  CHANGE CAR     %s" % [profile.binding_name(keys,"left"),profile.binding_name(keys,"right"),Tyres.SHORT_NAMES[car.compound]]
@@ -5671,9 +5722,11 @@ func refresh_watch_hud() -> void:
 	hud.show_race("P%d / %d" % [order.find(watch_car)+1,cars.size()],"LAP %d / %d" % [lap,race_laps],Profile.clock_time(maxf(elapsed,0.0)),
 		driver_name(watch_car).to_upper(),banner,car.speed,car.gear,car.rpm,condition)
 
-# Estimate the result at the current gaps. Keep the race position on the HUD physical.
-func projected_championship(order: Array[int]) -> String:
-	if order.size()!=profile.season_points.size() or order.size()<2: return ""
+# Where the championship would stand if the race ended at the current gaps: the player's place,
+# points and lead over the nearest rival (negative when behind), and the same for their team while
+# there is a constructors' championship. Empty outside a championship round.
+func projected_championship(order: Array[int]) -> Dictionary:
+	if not championship or awarded or order.size()!=profile.season_points.size() or order.size()<2: return {}
 	var finish := order.duplicate()
 	var out := retired_cars()
 	if clocks.any(func(c: Timing) -> bool: return c.penalty>0):
@@ -5691,19 +5744,21 @@ func projected_championship(order: Array[int]) -> String:
 	var table := Profile.rank_drivers(points,places,finish)
 	var rank := table.find(0)
 	var rival := table[rank-1 if rank>0 else 1]
-	var text := "PROJECTED P%d · %d PTS\n%s %s" % [rank+1,points[0],projected_margin(points[0]-points[rival],rank),driver_name(rival).to_upper()]
-	if not profile.has_team_championship(): return text
+	var projection := {"place":rank+1,"points":points[0],"lead":points[0]-points[rival],"rival":driver_name(rival)}
+	if not profile.has_team_championship(): return projection
 	var teams := Profile.rank_teams(profile.season_teams,points,places,finish)
 	var team_rank := 0
 	while teams[team_rank][0]!=profile.season_teams[0]: team_rank += 1
 	var rival_team: Array = teams[team_rank-1 if team_rank>0 else 1]
-	var team_points: int = teams[team_rank][1]
-	return text+"\nTEAM P%d · %d PTS\n%s %s" % [team_rank+1,team_points,projected_margin(team_points-rival_team[1],team_rank),Teams.NAMES[rival_team[0]].to_upper()]
+	projection.team_place = team_rank+1
+	projection.team_points = teams[team_rank][1]
+	projection.team_lead = teams[team_rank][1]-rival_team[1]
+	projection.team_rival = Teams.NAMES[rival_team[0]]
+	return projection
 
-# The projected points lead over the nearest rival, from a place counted from 0.
-static func projected_margin(lead: int, rank: int) -> String:
-	if lead==0: return "TIED WITH"
-	return "%d %s" % [absi(lead),"BEHIND" if rank>0 else "AHEAD OF"]
+# Until just after the start, when the display names the circuit and the driving controls.
+func before_start() -> bool:
+	return grid_intro>0 or countdown>0 or since_start()<2.0
 
 func refresh_hud() -> void:
 	if clocks.is_empty() or not hud.visible: return
@@ -5729,19 +5784,16 @@ func refresh_hud() -> void:
 	var banner := ""
 	if countdown>0: banner = str(challenges[school_index].cue) if mode=="school" else start_banner()
 	elif since_start()<0.8: banner = "GO"
-	elif message_until>elapsed: banner = message
+	elif message_until>elapsed and not on_flag_card(message): banner = message
 	elif mode=="race" and player.burn_per_metre>0.0 and player.fuel<=0.0 and clock.finished_at<0 and clock.retired.is_empty(): banner = "Out of fuel"
 	elif player.speed>2 and player.global_transform.basis.z.dot(track.direction(player.s))< -0.5: banner = "Wrong way"
-	var timing := elapsed-clock.lap_start if mode=="trial" or mode=="qualify" else elapsed
+	# The lap under way; after the flag the race time, and in a sprint or a challenge the time so far.
+	var timing := elapsed
+	if clock.finished_at>=0: timing = clock.total_time()
+	elif mode in ["race","trial","qualify"]: timing = elapsed-clock.lap_start
 	refresh_start_lights()
 	if mode=="race" and elapsed>4.0 and clock.finished_at<0:
-		var gaps := live_gaps(order)
-		if championship and not awarded and clock.retired.is_empty():
-			if elapsed>=projection_at:
-				projection_text = projected_championship(order)
-				projection_at = elapsed+0.5
-			if not projection_text.is_empty(): gaps += "\n"+projection_text
-		hud.show_gaps(gaps)
+		show_live_gaps(order)
 	elif (mode=="trial" or mode=="qualify") and not is_nan(delta):
 		hud.show_gaps("DELTA    %s%.2f S\nTO BEST LAP" % ["+" if delta>=0 else "-",absf(delta)],hud.BEHIND_RED if delta>0.005 else hud.AHEAD_GREEN)
 	else: hud.show_gaps("")
@@ -5757,20 +5809,30 @@ func refresh_hud() -> void:
 		record = "TARGET  "+Profile.clock_time(challenges[school_index].target)
 	elif clock.last_lap>0:
 		record = "LAST LAP  "+Profile.clock_time(clock.last_lap)
-	hud.show_hints(control_hints())
+	hud.show_circuit = before_start()
+	# The hints are for the start, and for a car that is stopped or off the track.
+	hud.show_hints(control_hints(),before_start() or player.speed<3.0 or clock.off_time>0.5)
 	# The weather, then the tyres: front and rear temperatures, marked when outside the window.
 	var condition := "RAIN" if wet else ("DRYING" if wetness>0.05 else "")
 	var heat := player.axle_temperatures()
 	var window: Vector2 = Tyres.WINDOW[player.compound]
 	var temperatures := "%d/%d °C" % [roundi(heat.x),roundi(heat.y)]
-	if minf(heat.x,heat.y)<window.x-3.0: temperatures += " COLD"
-	elif maxf(heat.x,heat.y)>window.y+3.0: temperatures += " HOT"
+	var warnings := {}
+	if minf(heat.x,heat.y)<window.x-3.0:
+		temperatures += " COLD"
+		warnings[temperatures] = hud.COLD_BLUE
+	elif maxf(heat.x,heat.y)>window.y+3.0:
+		temperatures += " HOT"
+		warnings[temperatures] = hud.BEHIND_RED
 	if mode!="race": condition += ("     " if not condition.is_empty() else "")+"TYRES "+temperatures
 	if mode=="race":
 		# Tyre life left, as the average of the four tyres.
 		var tread := 1.0-(player.wear[0]+player.wear[1]+player.wear[2]+player.wear[3])*0.25
-		condition += ("     " if not condition.is_empty() else "")+"%s %d%% %s     FUEL %.1f KG%s" % [Tyres.SHORT_NAMES[player.compound],roundi(tread*100.0),temperatures,player.fuel,fuel_warning(player,clock)]
-		if clock.penalty>0: condition += "     PENALTY +%d S" % roundi(clock.penalty)
+		condition += ("     " if not condition.is_empty() else "")+"%s %d%% %s" % [Tyres.SHORT_NAMES[player.compound],roundi(tread*100.0),temperatures]
+		var fuel_left := fuel_warning(player,clock)
+		var fuel := "FUEL %.1f KG%s" % [player.fuel,fuel_left]
+		if not fuel_left.is_empty(): warnings[fuel] = hud.BEHIND_RED
+		condition += "     "+fuel
 		if pit_phase[0]==2 and pit_timer[0]<=0.0: condition += "     HOLD · CAR IN PIT LANE"
 		elif pit_phase[0]==2: condition += "     FIT %s%s %.1f S" % [Tyres.SHORT_NAMES[next_compound[0]]," + WING" if pit_wing[0] else "",pit_timer[0]]
 		elif pit_phase[0]>0: condition += "     PIT LANE 80 KM/H" if track.pit_approach(player.s)>=track.pit_taper else "     PIT ASSIST"
@@ -5782,8 +5844,11 @@ func refresh_hud() -> void:
 				if approach<0.0: condition += " %d m" % ceili(-approach)
 		elif (tread<0.45 or player.needs_repair() or (control.state!=RaceControl.GREEN and tread<0.70) or not tyre_suits(player.compound)) and clock.lap<race_laps: condition += "     %s  PIT" % profile.binding_name("pads" if hud.using_pad else "keys","pit")
 	var flag := control.flag_text(player) if mode=="race" or mode=="sprint" else ""
-	if not flag.is_empty() and clock.out_of_race(): flag = ""
-	if not flag.is_empty(): condition = flag+("     " if not condition.is_empty() else "")+condition
+	if clock.out_of_race(): flag = ""
+	elif flag.is_empty() and message_until>elapsed and message.begins_with("GREEN FLAG"): flag = message
+	if formation or manual_start: flag = ""
+	hud.show_flag(flag)
+	hud.show_penalty(roundi(clock.penalty) if mode=="race" else 0)
 	var damage := player.damage_text()
 	if not clock.retired.is_empty(): damage = "RETIRED · "+str(RETIRE_REASONS[clock.retired]).to_upper()
 	if not damage.is_empty(): condition += ("     " if not condition.is_empty() else "")+damage
@@ -5804,7 +5869,14 @@ func refresh_hud() -> void:
 	elif manual_start:
 		banner = "Hold %s as clutch and rev" % profile.binding_name(bindings,"brake") if not launch_armed else ("Release clutch" if countdown<=0 else "Hold clutch until lights out")
 		condition = "Clutch engaged %d%%     %d RPM" % [roundi(player.clutch*100),roundi(player.rpm)]
-	hud.show_race(pos_label,lap_label,Profile.clock_time(timing),record,banner,player.speed,player.gear,player.rpm,condition)
+	hud.show_race(pos_label,lap_label,Profile.clock_time(timing),record,banner,player.speed,player.gear,player.rpm,condition,warnings)
+
+# Whether the flag card shows this news from race control, so the banner need not. A driver out of
+# the race has no flag card; without a radio the banner gives the reason for a caution.
+func on_flag_card(value: String) -> bool:
+	if clocks[0].out_of_race(): return false
+	if value.begins_with("GREEN FLAG"): return true
+	return has_player_radio() and not control.flag_text(cars[0]).is_empty() and ["RED FLAG","SAFETY CAR","VIRTUAL SAFETY CAR","VSC","YELLOW FLAG"].any(func(start: String) -> bool: return value.begins_with(start))
 
 # After the fuel figure on the HUD: " · OUT" once the tank is dry, " · LOW" while the burn so far
 # would empty it before the flag, and nothing otherwise or once the car has finished.

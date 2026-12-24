@@ -305,8 +305,9 @@ func lights_step() -> void:
 		print("Gaps at 5 s: ",gaps_seen.replace("\n"," / "))
 		var last := race.ordered_grid().find(0)==race.cars.size()-1
 		check(race.hud.gap_panel.visible and (gaps_seen.contains("AHEAD") or gaps_seen.contains("LEADING")) and (gaps_seen.contains("BEHIND") or last),"the HUD shows the gaps ahead and behind")
-		var seconds := gaps_seen.split("\n")[0].split("    ")
-		if gaps_seen.contains("AHEAD"): check(float(seconds[2].trim_suffix(" S"))>=0 and float(seconds[2].trim_suffix(" S"))<10,"the gap ahead is a plausible number of seconds")
+		var seconds: String = race.hud.gap_values[0].text
+		if gaps_seen.contains("AHEAD"): check(seconds.ends_with(" S") and float(seconds)>=0 and float(seconds)<10,"the gap ahead is a plausible number of seconds")
+		check(race.passes[0].size()>0 and race.passes[0][0]>1.0,"a car from the back of the grid has the time it really passed the first mark")
 		# For one reading, count the nearest car behind (or, with none behind, the car ahead) as
 		# 15 m behind the player: the gap behind is then the time the player took over those 15 m.
 		var order := race.ordered_grid()
@@ -314,12 +315,12 @@ func lights_step() -> void:
 		var other := race.cars[order[place+1]] if place+1<order.size() else race.cars[order[place-1]]
 		var kept := other.s
 		other.s = race.cars[0].s-15.0
-		var reading := race.live_gaps()
+		var reading := race.gap_rows(race.ordered_grid())
 		other.s = kept
-		var behind_line := Array(reading.split("\n")).filter(func(row: String) -> bool: return row.begins_with("BEHIND"))
+		var behind_line := reading.filter(func(row: Array) -> bool: return row[0].begins_with("BEHIND"))
 		var expected := 15.0/maxf(race.cars[0].speed,1.0)
-		print("Gap with a car 15 m behind: ",reading.replace("\n"," / "),"    expected about ",snappedf(expected,0.01)," s")
-		check(behind_line.size()==1 and absf(float(str(behind_line[0]).split("    ")[2].trim_suffix(" S"))-expected)<0.3,"the gap behind is the time the player took over the distance between them")
+		print("Gap with a car 15 m behind: ",reading,"    expected about ",snappedf(expected,0.01)," s")
+		check(behind_line.size()==1 and absf(behind_line[0][2]-expected)<0.3,"the gap behind is the time the player took over the distance between them")
 	if since==365:
 		check(race.start_reported and race.message.begins_with("Start"),"the places gained or lost at the start are shown")
 	if since==720:

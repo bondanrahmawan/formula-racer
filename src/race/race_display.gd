@@ -7,10 +7,18 @@ const INK := Color("#10151ced")
 const EDGE := Color("#ffffff1f")
 const ACCENT := Color("#e86643")
 const MUTED := Color("#9aa5b1")
+const COLD_BLUE := Color("#7cc4ff")
 const GOLD := Color("#ffcb64")
 var speed_label := Label.new()
 var gear_label := Label.new()
 var message_panel: Control
+# The top left card: the circuit over the place and lap before the start, the place in large type
+# beside the lap in a race, and the session over the lap otherwise.
+enum Heading { CIRCUIT, PLACE, SESSION }
+var heading := -1
+var show_circuit := true
+var position_label := Label.new()
+var field_label := Label.new()
 var race_label := Label.new()
 var circuit_label := Label.new()
 var signal_label := Label.new()
@@ -29,11 +37,23 @@ const LIGHT_OFF := Color("#2a3c3f")
 var lights: Array[ColorRect] = []
 var flash := 0
 var lit_count := 0
-# Tyres, fuel and penalties during a race.
-var condition_label := Label.new()
+# The weather, tyres, fuel, pit stop and damage, with warnings in colour.
+var condition_label := RichTextLabel.new()
+var condition_text := ""
 var condition_panel: Control
 # Start lights: five red lamps light one by one and all go out at the start.
 var start_panel := Panel.new()
+# The flag or race control's order to the player, on a card in the flag's colour.
+var flag_panel := Panel.new()
+var flag_label := Label.new()
+var flag_style := make_card_style(YELLOW)
+const YELLOW := Color("#ffd23f")
+const RED := Color("#d8261c")
+const GREEN := Color("#38d16a")
+# The player's unserved penalty, under the position.
+var penalty_panel := Panel.new()
+var penalty_label := Label.new()
+var penalty_seconds := 0
 # What a held control does, with a bar that fills while it is held.
 var hold_panel := Panel.new()
 var hold_label := Label.new()
@@ -47,6 +67,9 @@ var card_style: StyleBoxFlat
 var lamps_shown := -1
 # Gaps to the cars ahead and behind in a race, or the delta to the best lap when timing laps.
 var gap_label := Label.new()
+# The seconds of the gaps ahead and behind, at the right of their rows.
+var gap_values: Array[Label] = [Label.new(),Label.new()]
+var gap_value_colors: Array[Color] = [CREAM,CREAM]
 # The gap text's colour last set, null before the first time; a colour override reshapes the label.
 var gap_color: Variant = null
 var gap_panel: Control
@@ -55,6 +78,8 @@ var inputs_panel: Control
 var fps_enabled := false
 var fps_label := Label.new()
 var fps_panel: Control
+# The card at the top left, with the place and lap.
+var heading_panel: Control
 const FPS_RING_SIZE := 512
 var fps_ring := PackedFloat32Array()
 var fps_head := 0
@@ -72,6 +97,8 @@ class CourseMap extends Control:
 	var outline := PackedVector2Array()
 	var markers := PackedVector2Array()
 	var marker_colors := PackedColorArray()
+	# The highlighted car's marker, -1 while that car is hidden.
+	var marked := -1
 	var origin := Vector2.ZERO
 	var scale_factor := 1.0
 	var bg_style: StyleBoxFlat
@@ -104,10 +131,12 @@ class CourseMap extends Control:
 		markers.resize(cars.size())
 		marker_colors.resize(cars.size())
 		var count := 0
+		marked = -1
 		for i in range(cars.size()):
 			var car = cars[i]
 			if not car.visible: continue
 			markers[count] = project_point(car.position)
+			if i==highlight: marked = count
 			marker_colors[count] = GOLD if i==highlight else car.paint_material.albedo_color.lightened(0.22)
 			count += 1
 		markers.resize(count)
@@ -128,10 +157,15 @@ class CourseMap extends Control:
 	func _draw_markers() -> void:
 		if outline.size()<2: return
 		for i in range(markers.size()-1,-1,-1):
-			var r := 4.8 if i==0 else 3.2
-			dots.draw_circle(markers[i],r+1.3,Color("#05070ae0"))
-			dots.draw_circle(markers[i],r,marker_colors[i])
-			if i==0: dots.draw_arc(markers[i],r+1.6,0.0,TAU,16,GOLD,1.3,true)
+			if i!=marked: draw_marker(i,3.2)
+		# The highlighted car last, over the others.
+		if marked<0: return
+		draw_marker(marked,4.8)
+		dots.draw_arc(markers[marked],6.4,0.0,TAU,16,GOLD,1.3,true)
+
+	func draw_marker(i: int, r: float) -> void:
+		dots.draw_circle(markers[i],r+1.3,Color("#05070ae0"))
+		dots.draw_circle(markers[i],r,marker_colors[i])
 
 var map := CourseMap.new()
 var map_time := -1.0
@@ -258,9 +292,17 @@ func _ready() -> void:
 	map.size = Vector2(174,162)
 	map.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(map)
-	panel(Vector2(24,22),Vector2(331,76),INK)
-	place_label(circuit_label,Vector2(40,31),15,CREAM)
-	place_label(race_label,Vector2(40,53),23,CREAM)
+	panel(Vector2(24,22),Vector2(331,64),INK)
+	heading_panel = get_child(get_child_count()-1)
+	place_label(circuit_label,Vector2(40,29),15,CREAM)
+	# Offsets that put the three type sizes on one baseline.
+	place_label(position_label,Vector2(40,22),26,CREAM)
+	place_label(field_label,Vector2(40,26),14,MUTED)
+	place_label(race_label,Vector2(40,54),16,CREAM)
+	for item in [position_label,field_label]:
+		item.size.y = 40
+		item.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	race_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	panel(Vector2(988,22),Vector2(268,76),INK)
 	place_label(clock_label,Vector2(1004,29),25,CREAM)
 	place_label(record_label,Vector2(1004,64),15,CREAM)
@@ -279,12 +321,21 @@ func _ready() -> void:
 	place_label(gear_label,Vector2(168,638),42,GOLD)
 	panel(Vector2(238,660),Vector2(200,36),INK)
 	condition_panel = get_child(get_child_count()-1)
-	place_label(condition_label,Vector2(254,628),16,CREAM)
-	condition_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	condition_label.bbcode_enabled = true
+	condition_label.scroll_active = false
 	condition_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	condition_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	condition_label.add_theme_font_size_override("normal_font_size",16)
+	condition_label.add_theme_color_override("default_color",CREAM)
+	add_child(condition_label)
 	panel(Vector2(988,104),Vector2(268,58),INK)
 	gap_panel = get_child(get_child_count()-1)
 	place_label(gap_label,Vector2(1004,110),16,CREAM)
+	gap_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	for k in range(2):
+		place_label(gap_values[k],Vector2(1180,110+k*26),16,CREAM)
+		gap_values[k].size.x = 60
+		gap_values[k].horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	start_panel.position = Vector2(500,24)
 	start_panel.size = Vector2(280,64)
 	start_panel.add_theme_stylebox_override("panel",card_style)
@@ -322,14 +373,21 @@ func _ready() -> void:
 	hold_bar.color = ACCENT
 	hold_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hold_panel.add_child(hold_bar)
-	panel(Vector2(24,104),Vector2(331,30),INK)
+	panel(Vector2(24,92),Vector2(178,22),INK)
 	fps_panel = get_child(get_child_count()-1)
-	place_label(fps_label,Vector2(40,109),15,CREAM)
+	place_label(fps_label,Vector2(34,94),12,CREAM)
 	fps_panel.visible = false
 	fps_label.visible = false
 	panel(Vector2(875,650),Vector2(381,46),INK)
 	inputs_panel = get_child(get_child_count()-1)
 	place_label(inputs_label,Vector2(891,661),16,CREAM)
+	add_card(penalty_panel,penalty_label,make_card_style(RED),16)
+	penalty_panel.position = Vector2(24,92)
+	penalty_panel.size = Vector2(150,30)
+	penalty_label.add_theme_color_override("font_color",Color.WHITE)
+	add_card(flag_panel,flag_label,flag_style,20)
+	flag_label.add_theme_color_override("font_color",Color("#10151c"))
+	flag_panel.position.y = 22
 	signal_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	panel(Vector2(366,22),Vector2(610,46),INK)
 	message_panel = get_child(get_child_count()-1)
@@ -383,7 +441,7 @@ func _process(delta: float) -> void:
 		if t>slowest: slowest = t
 		idx = (idx+1)%FPS_RING_SIZE
 	var average := fps_sum/maxf(fps_count,1)
-	var text := "%d FPS     %.1f MS AVERAGE     %.1f MS SLOWEST" % [roundi(1.0/maxf(average,0.0001)),average*1000.0,slowest*1000.0]
+	var text := "%d FPS    SLOWEST %.1f MS" % [roundi(1.0/maxf(average,0.0001)),slowest*1000.0]
 	if fps_label.text!=text: fps_label.text = text
 
 func _on_controller_change(_device: int,_connected: bool) -> void:
@@ -396,7 +454,9 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventKey and event.pressed and not event.echo: using_pad = false
 
 # The control hints sit at the bottom right; the panel grows to the left to fit them.
-func show_hints(text: String) -> void:
+func show_hints(text: String, shown := true) -> void:
+	inputs_panel.visible = shown and text!=""
+	inputs_label.visible = inputs_panel.visible
 	if inputs_label.text==text: return
 	inputs_label.text = text
 	var font := inputs_label.get_theme_font("font")
@@ -432,6 +492,49 @@ func panel(pos: Vector2, dimensions: Vector2, color: Color) -> void:
 	box.add_theme_stylebox_override("panel",card_style if color==INK else make_card_style(color))
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(box)
+
+# A hidden card filled by one centred line of text.
+func add_card(card: Panel, item: Label, style: StyleBoxFlat, pixels: int) -> void:
+	card.add_theme_stylebox_override("panel",style)
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.visible = false
+	add_child(card)
+	item.set_anchors_preset(Control.PRESET_FULL_RECT)
+	item.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	item.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	item.add_theme_font_size_override("font_size",pixels)
+	card.add_child(item)
+
+# The flag's colour: red, green once the player may pass, orange to give a place back, otherwise yellow.
+static func flag_color(text: String) -> Color:
+	if text.begins_with("RED FLAG"): return RED
+	if text.begins_with("GREEN FLAG") or text.contains("MAY OVERTAKE"): return GREEN
+	return ACCENT if text.begins_with("GIVE POSITION BACK") else YELLOW
+
+func show_flag(text: String) -> void:
+	flag_panel.visible = text!=""
+	if text=="" or flag_label.text==text: return
+	flag_label.text = text
+	var color := flag_color(text)
+	if flag_style.bg_color!=color:
+		flag_style.bg_color = color
+		flag_label.add_theme_color_override("font_color",Color.WHITE if color==RED else Color("#10151c"))
+	# Steps of 20 px, so a changing distance or time does not make the card shake.
+	flag_panel.size = Vector2(ceilf((flag_label.get_minimum_size().x+48.0)/20.0)*20.0,46)
+	flag_panel.position.x = 671.0-flag_panel.size.x*0.5
+
+func show_penalty(seconds: int) -> void:
+	if seconds==penalty_seconds: return
+	penalty_seconds = seconds
+	penalty_panel.visible = seconds>0
+	penalty_label.text = "PENALTY +%d S" % seconds
+	stack_cards()
+
+# The penalty and the frame counter sit under the position card, whatever its height.
+func stack_cards() -> void:
+	penalty_panel.position.y = heading_panel.position.y+heading_panel.size.y+6.0
+	fps_panel.position.y = penalty_panel.position.y+(36.0 if penalty_seconds>0 else 0.0)
+	fps_label.position.y = fps_panel.position.y+2.0
 
 func place_label(item: Label, pos: Vector2, pixels: int, color: Color) -> void:
 	item.position = pos
@@ -503,9 +606,11 @@ func show_gaps(text: String, color := CREAM) -> void:
 	if gap_color==null or gap_color!=color:
 		gap_color = color
 		gap_label.add_theme_color_override("font_color",color)
+	show_gap_values([])
 	if gap_lines!=0 and gap_label.text==text: return
 	gap_label.text = text
 	gap_label.visible = text!=""
+	gap_label.size.x = 248
 	gap_panel.visible = text!=""
 	# Two lines fit the panel; a longer list (the running order while watching) stretches it, in
 	# smaller type for a full field so it ends above the map.
@@ -518,24 +623,72 @@ func show_gaps(text: String, color := CREAM) -> void:
 		gap_label.add_theme_font_size_override("font_size",pixels)
 	gap_panel.size.y = maxf(58.0,12.0+(21.0 if pixels==16 else 16.0)*lines)
 
-func show_race(position_text: String,lap: String,time: String,record: String,banner: String,speed: float,gear: int,rpm := 0.0,condition := "") -> void:
-	show_lights(rpm)
-	if condition_label.text!=condition:
-		condition_label.text = condition
-		if not condition.is_empty():
-			var font := condition_label.get_theme_font("font")
-			var pixels := condition_label.get_theme_font_size("font_size")
-			var width := minf(574.0,ceilf(font.get_string_size(condition,HORIZONTAL_ALIGNMENT_LEFT,-1,pixels).x)+1.0)
-			condition_label.size = Vector2(width,0)
-			var height := condition_label.get_minimum_size().y
-			condition_label.size.y = height
-			condition_panel.size = Vector2(width+28.0,height+16.0)
-			condition_panel.position.y = 696.0-condition_panel.size.y
-			condition_label.position = condition_panel.position+Vector2(14,8)
-	condition_label.visible = condition!=""
-	condition_panel.visible = condition!=""
-	var race_text := position_text+"     "+lap
+# The gaps ahead and behind, as rows of [text, seconds, colour]; a row without a gap has "" for it.
+func show_gap_rows(rows: Array) -> void:
+	show_gaps("\n".join(rows.map(func(row: Array) -> String: return row[0])))
+	gap_label.size.x = 184
+	show_gap_values(rows)
+
+func show_gap_values(rows: Array) -> void:
+	for k in range(gap_values.size()):
+		var item := gap_values[k]
+		item.visible = k<rows.size()
+		if not item.visible: continue
+		if item.text!=rows[k][1]: item.text = rows[k][1]
+		if gap_value_colors[k]!=rows[k][2]:
+			gap_value_colors[k] = rows[k][2]
+			item.add_theme_color_override("font_color",rows[k][2])
+
+func show_position(position_text: String, lap: String) -> void:
+	var placed := position_text.begins_with("P") and position_text.substr(1,1).is_valid_int()
+	var wanted := Heading.CIRCUIT if show_circuit else (Heading.PLACE if placed else Heading.SESSION)
+	if heading!=wanted:
+		heading = wanted
+		circuit_label.visible = wanted==Heading.CIRCUIT
+		position_label.visible = wanted==Heading.PLACE
+		field_label.visible = wanted==Heading.PLACE
+		position_label.text = ""
+		# Emptied first: a label does not shrink below the text it holds.
+		race_label.text = ""
+		var placing := wanted==Heading.PLACE
+		heading_panel.size = Vector2(222 if placing else 331,64 if wanted==Heading.CIRCUIT else 40)
+		race_label.position = Vector2(130 if placing else 40,54 if wanted==Heading.CIRCUIT else (28 if placing else 22))
+		race_label.size = Vector2(100 if placing else 299,24 if wanted==Heading.CIRCUIT else (34 if placing else 40))
+		stack_cards()
+		race_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT if wanted==Heading.PLACE else HORIZONTAL_ALIGNMENT_LEFT
+	var race_text := lap if wanted==Heading.PLACE else position_text+"     "+lap
 	if race_label.text!=race_text: race_label.text = race_text
+	if wanted!=Heading.PLACE: return
+	var place := position_text.get_slice(" / ",0)
+	if position_label.text!=place:
+		position_label.text = place
+		field_label.position.x = 46.0+position_label.get_minimum_size().x
+	var field := "/ "+position_text.get_slice(" / ",1) if position_text.contains(" / ") else ""
+	if field_label.text!=field: field_label.text = field
+
+# The condition text, with the parts named in warnings (text to colour) in their colour.
+func show_condition(text: String, warnings: Dictionary) -> void:
+	condition_label.visible = text!=""
+	condition_panel.visible = text!=""
+	if condition_text==text: return
+	condition_text = text
+	var marked := text.replace("[","[lb]")
+	for part: String in warnings:
+		marked = marked.replace(part,"[color=#%s]%s[/color]" % [warnings[part].to_html(false),part])
+	condition_label.text = marked
+	if text.is_empty(): return
+	var font := condition_label.get_theme_font("normal_font")
+	var width := minf(574.0,ceilf(font.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,16).x)+1.0)
+	var height := ceilf(font.get_multiline_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,width,16).y)
+	condition_label.size = Vector2(width,height)
+	condition_panel.size = Vector2(width+28.0,height+16.0)
+	condition_panel.position.y = 696.0-condition_panel.size.y
+	condition_label.position = condition_panel.position+Vector2(14,8)
+
+func show_race(position_text: String,lap: String,time: String,record: String,banner: String,speed: float,gear: int,rpm := 0.0,condition := "",warnings := {}) -> void:
+	show_lights(rpm)
+	show_condition(condition,warnings)
+	show_position(position_text,lap)
 	if clock_label.text!=time: clock_label.text = time
 	if record_label.text!=record: record_label.text = record
 	var speed_text := str(roundi(speed*3.6))
@@ -543,7 +696,8 @@ func show_race(position_text: String,lap: String,time: String,record: String,ban
 	var gear_text := str(gear)
 	if gear_label.text!=gear_text: gear_label.text = gear_text
 	message_panel.visible = not banner.is_empty()
-	message_panel.position.y = 92 if start_panel.visible else 22
+	# Under the start lights, and under a flag.
+	message_panel.position.y = 92 if start_panel.visible else (74 if flag_panel.visible else 22)
 	if signal_label.text!=banner:
 		signal_label.text = banner
 		# A long message (a joining player's name, a pit report) wraps; the card grows to hold it.

@@ -4,7 +4,7 @@ const Tyres := preload("res://src/car/tyres.gd")
 const Track := preload("res://src/tracks/track.gd")
 const Flags := preload("res://src/race/race_control.gd")
 const PowerUnit := preload("res://src/car/power_unit.gd")
-const QUESTIONS := ["Gap ahead", "Gap behind", "Tyre condition", "Weather and grip", "Check the car", "Can these tyres finish?", "Where am I losing time?", "Where would I rejoin?", "Should I box?", "Energy", "Pit orders"]
+const QUESTIONS := ["Gap ahead", "Gap behind", "Tyre condition", "Weather and grip", "Check the car", "Can these tyres finish?", "Where am I losing time?", "Where would I rejoin?", "Should I box?", "Energy", "Championship", "Pit orders"]
 const WHEELS := ["Front left", "Front right", "Rear left", "Rear right"]
 const ORDERS := ["Close radio", "Box for soft", "Box for hard", "Box for intermediate", "Box for wet", "Stay out"]
 const MODE_NAMES := ["Harvest","Balanced","Push","Qualifying"]
@@ -84,9 +84,12 @@ var pit_recommends_stop := false
 var pit_cover_rival := -1
 var recent_pit_rival := -1
 var next_pit_battle := 0.0
+# The projected championship place last said, or the one at the first line crossing; 0 before it.
+var championship_place := 0
 
 func _ready() -> void:
-	position = Vector2(26,246)
+	# Clear of the marker for a car on the left, which is at x 18 to 64.
+	position = Vector2(76,246)
 	custom_minimum_size.x = 380
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var style := StyleBoxFlat.new()
@@ -111,6 +114,9 @@ func _ready() -> void:
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		label.add_theme_font_size_override("font_size",15)
 	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	# The card's inside width, so the first message is not measured in a column one letter wide.
+	column.custom_minimum_size.x = custom_minimum_size.x-style.content_margin_left-style.content_margin_right
+	for label in [pit_context,body,shortcuts]: label.custom_minimum_size.x = column.custom_minimum_size.x
 	body.add_theme_font_size_override("font_size",18)
 	if DisplayServer.get_name()!="headless" and OS.get_name()=="Windows":
 		helper = OS.execute_with_pipe("powershell.exe",["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-Command",HELPER],false)
@@ -205,6 +211,7 @@ func reset() -> void:
 	pit_cover_rival = -1
 	recent_pit_rival = -1
 	next_pit_battle = 0.0
+	championship_place = 0
 	references.clear()
 	lap_ok = false
 	was_flat = false
@@ -364,6 +371,12 @@ func dispatch(brake: float) -> void:
 	if best.is_empty(): return
 	var call: Dictionary = pending_calls[best]
 	pending_calls.erase(best)
+	if best=="championship":
+		# The order can change while the call waits, so it is worded when it is said.
+		var projection := championship_news()
+		if projection.is_empty(): return
+		call.message = championship_line(projection)
+		championship_place = projection.place
 	if priority<=PRIORITY_STRATEGY and best!="grid":
 		next_routine = radio_time+(12.0 if frequency()>=2 else 20.0)
 	offer_orders = call.pit_offer and race.can_order_pit() and not race.pit_called[0]
@@ -723,6 +736,7 @@ func answer(question: int) -> String:
 		7: return rejoin()
 		8: return strategy()
 		9: return energy_report()
+		10: return championship_report()
 	return ""
 
 func flat_report() -> String:
@@ -814,6 +828,39 @@ func lap_crossed() -> void:
 	lap_ok = race.pit_phase[0]==0 and race.control.state==Flags.GREEN
 	var energy_called := energy_call()
 	if frequency()>0 and (not energy_called or clock.lap==race.race_laps): lap_objective(clean_lap)
+	championship_call()
+
+# The projected championship: always with two laps to go, and with detailed radio at any line
+# crossing where the projected place has changed.
+func championship_call() -> void:
+	if frequency()==0 or race.clocks[0].lap<=1 or race.clocks[0].lap>race.race_laps: return
+	var projection := championship_news()
+	if projection.is_empty(): return
+	if race.clocks[0].lap==race.race_laps-1: queue_call("championship",championship_line(projection),PRIORITY_STRATEGY,20.0)
+	elif frequency()>=2: queue_call("championship",championship_line(projection),PRIORITY_ROUTINE,18.0)
+
+# The projected championship now; empty when there is nothing new to say about it.
+func championship_news() -> Dictionary:
+	var projection: Dictionary = race.projected_championship(race.ordered_grid())
+	if projection.is_empty(): return projection
+	if championship_place==0: championship_place = projection.place
+	if projection.place==championship_place and race.clocks[0].lap!=race.race_laps-1: return {}
+	return projection
+
+func championship_line(projection: Dictionary) -> String:
+	return "As it stands, P%d in the championship, %s." % [projection.place,championship_margin(projection.lead,projection.rival)]
+
+func championship_margin(lead: int, rival: String) -> String:
+	if lead==0: return "level on points with %s" % rival
+	return "%d %s %s %s" % [absi(lead),"point" if absi(lead)==1 else "points","ahead of" if lead>0 else "behind",rival]
+
+func championship_report() -> String:
+	var projection: Dictionary = race.projected_championship(race.ordered_grid())
+	if projection.is_empty(): return "This race doesn't count towards a championship."
+	var report := "As it stands, P%d in the championship on %d points, %s." % [projection.place,projection.points,championship_margin(projection.lead,projection.rival)]
+	if projection.has("team_place"):
+		report += " Team P%d on %d points, %s." % [projection.team_place,projection.team_points,championship_margin(projection.team_lead,projection.team_rival)]
+	return report
 
 func penalty_changed() -> void:
 	if frequency()==0 or race.control.state!=Flags.GREEN or race.pit_phase[0]!=0 or race.clocks[0].out_of_race(): return

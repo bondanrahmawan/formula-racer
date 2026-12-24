@@ -171,28 +171,30 @@ func check_season() -> void:
 	check(Teams.valid(profile.pit_order,11),"next season's pit boxes list each team once")
 	check_team_champion()
 
-# In a round, the HUD projects the player's team from both its cars.
+# In a round, the race engineer projects the player's team from both its cars.
 func check_team_projection() -> void:
 	var profile := race.profile
 	var order: Array[int] = []
 	order.assign(range(22))
 	race.start_session("race")
+	race.championship = true
+	race.awarded = false
 	# Round 1 gave the player's team nothing. A win now ties it with Cadillac, which won round 1;
 	# the latest finish decides.
-	var lines := race.projected_championship(order).split("\n")
-	check(lines.size()==4 and lines[2]=="TEAM P1 · 25 PTS" and lines[3]=="TIED WITH CADILLAC","the projection adds the player's team")
+	var projection := race.projected_championship(order)
+	check(projection.team_place==1 and projection.team_points==25 and projection.team_lead==0 and projection.team_rival=="Cadillac","the projection adds the player's team")
 	order.reverse()
 	order.erase(0)
 	order.insert(1,0)
-	lines = race.projected_championship(order).split("\n")
-	print(lines)
+	projection = race.projected_championship(order)
+	print(projection)
 	var points := profile.season_points.duplicate()
 	var places := profile.season_places.duplicate(true)
 	Profile.add_round_points(points,places,order,[])
 	var table := Profile.rank_teams(profile.season_teams,points,places,order)
 	var place := 0
 	while table[place][0]!=3: place += 1
-	check(place>0 and lines[2]=="TEAM P%d · 18 PTS" % (place+1) and lines[3]=="%d BEHIND %s" % [table[place-1][1]-18,Teams.NAMES[table[place-1][0]].to_upper()],"a second place leaves the team behind the next one up")
+	check(place>0 and projection.team_place==place+1 and projection.team_points==18 and projection.team_lead==18-table[place-1][1] and projection.team_rival==Teams.NAMES[table[place-1][0]],"a second place leaves the team behind the next one up")
 	var one_each := profile.season_teams
 	order.assign(range(11))
 	profile.season_teams = one_each.slice(0,11)
@@ -200,17 +202,10 @@ func check_team_projection() -> void:
 	var all_places := profile.season_places
 	profile.season_points = all_points.slice(0,11)
 	profile.season_places = Profile.new_places(11)
-	check(race.projected_championship(order).count("\n")==1,"a field of 11 projects drivers only")
+	check(not race.projected_championship(order).has("team_place"),"a field of 11 projects drivers only")
 	profile.season_teams = one_each
 	profile.season_points = all_points
 	profile.season_places = all_places
-	# The longest lines fit the panel.
-	var label: Label = race.hud.gap_label
-	var widest := 0.0
-	for team: String in Teams.NAMES: widest = maxf(widest,label.get_theme_font("font").get_string_size("888 AHEAD OF "+team.to_upper(),HORIZONTAL_ALIGNMENT_LEFT,-1,16).x)
-	check(label.position.x+widest<=race.hud.gap_panel.position.x+race.hud.gap_panel.size.x,"the longest team line fits the gap panel (%.0f px)" % widest)
-	race.hud.show_gaps("1\n2\n3\n4\n5\n6")
-	check(race.hud.gap_panel.position.y+race.hud.gap_panel.size.y<=race.hud.map.position.y,"six lines end above the map")
 	race.menu_command("home")
 
 # After the last round the finale, its report, the standings and the history name the constructors' champion.

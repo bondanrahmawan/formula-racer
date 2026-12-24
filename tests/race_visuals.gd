@@ -12,6 +12,51 @@ func check(ok: bool, description: String) -> void:
 		push_error(description)
 		failures += 1
 
+# The flag card, the banner under it, the place in large type, and the marked car on the map.
+func check_cards(hud: Display) -> void:
+	for flag in {"RED FLAG - SLOW DOWN, NO PASSING":Display.RED,"SAFETY CAR - YOU MAY OVERTAKE":Display.GREEN,"GIVE POSITION BACK  8.2 s":Display.ACCENT,"SAFETY CAR - REDUCE SPEED  -12.3 s":Display.YELLOW}:
+		hud.show_flag(flag)
+		check(hud.flag_style.bg_color==Display.flag_color(flag) and hud.flag_panel.size.x>hud.flag_label.get_minimum_size().x,"The flag card fits: "+flag)
+		var ink := hud.flag_label.get_theme_color("font_color").get_luminance()
+		check(ink>0.9 if hud.flag_style.bg_color==Display.RED else ink<0.2,"The flag text stands out from its card: "+flag)
+		check(hud.flag_panel.position.x>=366 and hud.flag_panel.get_rect().end.x<=976,"The flag card clears the corner cards: "+flag)
+	hud.show_circuit = true
+	hud.show_race("P22 / 22","LAP 12 / 78","0:00","","",40,3,8000)
+	hud.show_circuit = false
+	hud.show_race("P22 / 22","LAP 12 / 78","0:00","","Save failed",40,3,8000,"FUEL 1.0 KG · LOW",{"FUEL 1.0 KG · LOW":Display.BEHIND_RED})
+	check(hud.message_panel.position.y>=hud.flag_panel.get_rect().end.y,"A banner sits under the flag card")
+	var card := hud.heading_panel.get_rect()
+	check(card.encloses(hud.race_label.get_rect()) and card.encloses(hud.position_label.get_rect()),"The place and lap stay inside their card (%s in %s)" % [hud.race_label.get_rect(),card])
+	hud.fps_label.text = "144 FPS    SLOWEST 188.8 MS"
+	hud.show_penalty(15)
+	check(hud.penalty_panel.position.y>=card.end.y and hud.fps_panel.position.y>=hud.penalty_panel.get_rect().end.y,"The penalty and the frame counter sit under the place, apart")
+	check(hud.fps_panel.get_rect().encloses(hud.fps_label.get_rect()),"The frame counter fits its card (%s in %s)" % [hud.fps_label.get_rect(),hud.fps_panel.get_rect()])
+	hud.show_penalty(0)
+	check(hud.field_label.position.x+hud.field_label.get_minimum_size().x+8.0<=hud.race_label.get_rect().end.x-hud.race_label.get_minimum_size().x,"The largest place and lap fit side by side")
+	check(hud.condition_label.get_parsed_text()=="FUEL 1.0 KG · LOW" and hud.condition_label.text.contains("[color="),"A warning is coloured within the condition text")
+	hud.show_gap_rows([["AHEAD  VERSTAPPEN","12.3 S",Display.AHEAD_GREEN],["BEHIND  HULKENBERG","88.8 S",Display.BEHIND_RED]])
+	for k in range(2):
+		var name_width := hud.gap_label.get_theme_font("font").get_string_size(hud.gap_label.text.get_slice("\n",k),HORIZONTAL_ALIGNMENT_LEFT,-1,16).x
+		check(1004.0+name_width<1240.0-hud.gap_values[k].get_minimum_size().x and name_width<=184.0,"A long name and its gap fit the panel (%.0f px)" % name_width)
+	hud.show_gaps("")
+	check(not hud.gap_values[0].visible,"The gap seconds hide with the panel")
+	var cars := []
+	for k in range(4):
+		var car := FakeCar.new()
+		car.visible = k!=1
+		cars.append(car)
+	hud.map.update_markers(cars,3)
+	check(hud.map.markers.size()==3 and hud.map.marked==2,"The map marks the car it follows, past a hidden one")
+	hud.map.update_markers(cars,1)
+	check(hud.map.marked==-1,"A hidden car is not marked")
+	hud.show_flag("")
+	hud.show_circuit = true
+
+class FakeCar:
+	var visible := true
+	var position := Vector3.ZERO
+	var paint_material := StandardMaterial3D.new()
+
 func run() -> void:
 	var hud := Display.new()
 	root.add_child(hud)
@@ -29,11 +74,13 @@ func run() -> void:
 		var card := hud.condition_panel.get_rect()
 		var label_rect := hud.condition_label.get_rect()
 		check(card.encloses(label_rect),"Condition card encloses wrapped label: "+condition)
+		check(hud.condition_label.get_content_height()<=label_rect.size.y+1.0,"Condition text fits its label: "+condition)
 		check(card.end.y==696 and card.end.x<=840,"Card fits beside the controls at 720p")
 		if condition.length()<20:
 			check(card.size.x<240 and card.size.y<50,"Routine conditions fit on one compact line")
 		else:
 			check(hud.condition_label.get_line_count()>1,"Long race-control message wraps")
+	check_cards(hud)
 	for detailed in [false,true]:
 		Body.detailed = detailed
 		check_wings()

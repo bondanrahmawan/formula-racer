@@ -545,11 +545,14 @@ func step() -> void:
 				# The player crosses the line: the results wait for the rivals.
 				race.clocks[0].finished_at = race.elapsed
 			if ticks==60*6+30:
-				check(race.finished and race.menu.page=="results","the player's finish opens the results")
+				check(race.finished and not race.menu.visible and race.finish_reveal>race.elapsed,"the camera stays on the finish before the results")
+			# The results open 2.8 s after the finish.
+			if ticks==60*9+30:
+				check(race.finished and race.menu.visible and race.menu.page=="results","the player's finish opens the results")
 				check(race.menu.awaiting.begins_with("Waiting for 10 cars") and not buttons().has("Main menu") and not buttons().any(func(text: String) -> bool: return text.begins_with("Next round")),"the results offer no exit until every car is classified")
 				race.menu.back()
-				check(race.menu.page=="results" and race.session_active and not race.awarded,"going back does not leave unscored results")
-			if ticks>60*6+30 and race.awarded:
+				check(race.menu.visible and race.menu.page=="results" and race.session_active and not race.awarded,"going back does not leave unscored results")
+			if ticks>60*9+30 and race.awarded:
 				check(buttons().any(func(text: String) -> bool: return text.begins_with("Next round")) and buttons().has("Main menu"),"once every car is classified the round is scored and the exits return")
 				check(race.profile.season_places[0][0]==1,"the finishing places are counted for the tie-break")
 				race.menu_command("home")

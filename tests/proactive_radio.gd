@@ -28,6 +28,9 @@ func run() -> void:
 	race.select_circuit("monza",false)
 	radio = race.radio
 	grid_plan()
+	await process_frame
+	await process_frame
+	check(radio.size.y<130.0,"the first radio card is only as tall as its text (%.0f px)" % radio.size.y)
 	queue_priority()
 	menu_protection()
 	reset_calls()
@@ -36,6 +39,7 @@ func run() -> void:
 	previous_lap()
 	penalty_calls()
 	stale_calls()
+	championship_calls()
 	off_track_order()
 	tyre_heat()
 	strategy()
@@ -253,6 +257,47 @@ func stale_calls() -> void:
 	place_for_tactics(0,race.cars[1].s+20.0)
 	radio.dispatch(0.0)
 	check(not radio.visible,"a gap to a car already passed is not called")
+
+# The projected championship: with two laps to go, and with detailed radio when the place changes.
+func championship_calls() -> void:
+	var saved := [race.profile.season_points,race.profile.season_places,race.profile.season_teams]
+	var points := []
+	points.resize(race.cars.size())
+	points.fill(0)
+	points[1] = 1
+	for frequency: int in [0,1,2]:
+		for lap: int in [2,race.race_laps-1]:
+			race.championship = false
+			start_lap(lap,40.0)
+			race.profile.options.radio_frequency = frequency
+			race.championship = true
+			race.awarded = false
+			race.profile.season_points = points.duplicate()
+			race.profile.season_places = race.Profile.new_places(race.cars.size())
+			race.profile.season_teams = []
+			radio.championship_call()
+			var expected := frequency>0 and lap==race.race_laps-1
+			check(radio.pending_calls.has("championship")==expected,"radio %d on lap %d of %d: championship call %s" % [frequency,lap,race.race_laps,expected])
+			if expected:
+				# Worded when it is said: the pass while it waits is counted.
+				place_for_tactics(0,race.cars[1].s+20.0)
+				radio.dispatch(0.0)
+				check(radio.body.text.begins_with("As it stands, P1 in the championship, ") and radio.body.text.contains(" ahead of "),"two laps to go: "+radio.body.text)
+			elif lap==2:
+				place_for_tactics(0,race.cars[1].s+20.0)
+				radio.championship_call()
+				check(radio.pending_calls.has("championship")==(frequency==2),"only detailed radio calls a change of projected place")
+				if frequency==2:
+					radio.dispatch(0.0)
+					check(radio.body.text.begins_with("As it stands, P1"),"the change is said: "+radio.body.text)
+					radio.dismiss()
+					radio.championship_call()
+					check(not radio.pending_calls.has("championship"),"the same place is not called again")
+	race.championship = false
+	radio.reset()
+	race.profile.season_points = saved[0]
+	race.profile.season_places = saved[1]
+	race.profile.season_teams = saved[2]
 
 func off_track_order() -> void:
 	start_lap(3,-30.0)

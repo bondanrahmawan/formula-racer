@@ -246,7 +246,7 @@ func circuit() -> void:
 	control.deploy(RaceControl.VSC)
 	await wait(0.1)
 	race.refresh_hud()
-	check(control.state==RaceControl.VSC and race.hud.condition_label.text.contains("VSC"),"the dashboard shows the virtual safety car and its delta")
+	check(control.state==RaceControl.VSC and race.hud.flag_panel.visible and race.hud.flag_label.text.contains("VSC"),"the flag card shows the virtual safety car and its delta")
 	check(control.rival_speed(s+400.0,90.0)<=control.vsc_speed(s+400.0),"rivals keep to the VSC speed")
 	check(not race.straight_mode_allowed(0) and race.cars.all(func(other: Car) -> bool: return not other.aero_zone),"Straight Mode is closed under the virtual safety car")
 	penalty = race.clocks[0].penalty
@@ -283,7 +283,7 @@ func circuit() -> void:
 	check(race.pit_called[4],"a rival on worn tyres stops under the safety car")
 	check(not race.straight_mode_allowed(1) and race.cars.all(func(other: Car) -> bool: return not other.visible or not other.aero_zone),"Straight Mode is closed behind the safety car")
 	race.refresh_hud()
-	check(race.hud.condition_label.text.contains("SAFETY CAR"),"the dashboard shows the safety car")
+	check(race.hud.flag_panel.visible and race.hud.flag_label.text.contains("SAFETY CAR"),"the flag card shows the safety car")
 	var rival_penalties := 0.0
 	for i in range(1,race.cars.size()): rival_penalties += race.clocks[i].penalty
 	# How long the leader needs depends on where the lap the safety car comes out: from a slow

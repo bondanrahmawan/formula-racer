@@ -76,7 +76,7 @@ const OPTIONS := {
 	"detail":["Graphics","Low lowers the 3D resolution and turns off shadows. Standard casts real shadows. High adds anti-aliasing, filmic tone mapping and light glow. Ultra adds detailed cars, shadows and detailed trees farther out, and stronger anti-aliasing, for faster graphics cards."],
 	"fullscreen":["Fullscreen","Fill the screen, or play in a window."],
 	"frame_limit":["Frame limit","VSync waits for the display. 30 and 60 FPS cap the frame rate; Unlimited does not."],
-	"fps_counter":["Frame counter","Frames per second, with the average and slowest frame time over the last two seconds."],
+	"fps_counter":["Frame counter","Average frames per second and the slowest frame, over the last two seconds."],
 	"wall_clock":["Clock","The time of day on this computer, in the top-right corner in races and menus."],
 	"camera":["Driving view","Cycle views while driving with the Change camera control."],
 	"field_of_view":["Field of view","Vertical angle in degrees. Lower values enlarge distant details. Applies to all driving views."],
@@ -1233,7 +1233,7 @@ func build_pause() -> void:
 	command("Return to broadcast" if race_live and watching.call() else "Resume","resume")
 	if mode!="school" and not (spectating or watching.call()): command("Return car to track","recover")
 	if championship and rounds_scored()>0: link("Championship standings   ›","standings","standings")
-	if not (championship and mode=="race") and not guest and exit_action!="end_shared_race": command("Restart session","restart")
+	if not guest and exit_action!="end_shared_race": command("Restart session","restart")
 	if mode=="trial": command("Finish Time Trial","end_trial")
 	if mode=="qualify": command("Finish qualifying","end_qualifying")
 	link("Settings   ›","settings","settings")
@@ -1359,7 +1359,9 @@ func build_results() -> void:
 		command("Driving school   ›","school_menu","","",secondary)
 	elif mode=="qualify":
 		command("Qualify again","restart","","",secondary)
-	elif championship and not locked and not profile.championship_history.is_empty():
+	elif locked:
+		command("Restart race","restart","","",secondary)
+	elif championship and not profile.championship_history.is_empty():
 		button("Championship history   ›",open_history,"history","",secondary)
 	if not final_player_result.is_empty():
 		button("Lap details   ›",open_lap_details.bind(final_player_result),"lap_details","",secondary)
