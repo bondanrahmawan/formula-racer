@@ -232,6 +232,7 @@ func straight_after(track: Track, from: float) -> float:
 func circuits() -> void:
 	var race: Race = preload("res://src/race/race.tscn").instantiate()
 	root.add_child(race)
+	race.profile.season_order = Profile.SEASON.duplicate()
 	race.profile.persist = false
 	race.profile.options = Profile.DEFAULTS.duplicate()
 	race.profile.options.engine = 0.0

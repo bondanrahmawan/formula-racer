@@ -164,7 +164,7 @@ func _take_slot() -> Dictionary:
 	var poses: Array[Transform3D] = []
 	var shown: Array[bool] = []
 	var looks: Array[PackedFloat32Array] = []
-	return {"poses":poses,"stations":PackedFloat32Array(),"shown":shown,"looks":looks,"audio":PackedVector4Array(),"ground":PackedVector4Array(),"cues":PackedVector4Array()}
+	return {"gears":PackedByteArray(),"poses":poses,"stations":PackedFloat32Array(),"shown":shown,"looks":looks,"audio":PackedVector4Array(),"ground":PackedVector4Array(),"cues":PackedVector4Array()}
 
 # Called every physics tick of a running session with its cars.
 func record(running_cars: Array, dt: float) -> void:
@@ -198,6 +198,9 @@ func record(running_cars: Array, dt: float) -> void:
 	var stations: PackedFloat32Array = slot.stations
 	slot.stations = PackedFloat32Array()
 	if stations.size()!=n: stations.resize(n)
+	var gears: PackedByteArray = slot.gears
+	slot.gears = PackedByteArray()
+	if gears.size()!=n: gears.resize(n)
 	var audio: PackedVector4Array = slot.audio
 	slot.audio = PackedVector4Array()
 	if audio.size()!=n: audio.resize(n)
@@ -224,6 +227,7 @@ func record(running_cars: Array, dt: float) -> void:
 		stations[i] = car.s
 		shown[i] = car.visible
 		if car is Car:
+			gears[i] = car.gear
 			audio[i] = Vector4(car.rpm,car.delivered_load,maxf(car.squeal,car.front_scrub),car.impact)
 			var grass := 0.0
 			for w in range(4):
@@ -234,6 +238,7 @@ func record(running_cars: Array, dt: float) -> void:
 		looks[i] = PackedFloat32Array()
 		car.write_look(look_buf)
 		looks[i] = look_buf
+	slot.gears = gears
 	slot.audio = audio
 	slot.ground = ground
 	slot.cues = cues
@@ -297,6 +302,7 @@ func play(on_track, with_cars: Array, which := "last", also_hidden: Array = [], 
 func stop() -> void:
 	if not playing: return
 	playing = false
+	DrivingView.hide_mirrors(camera)
 	for voice in [motor,coast,tyres,hit,shift]+surfaces.values(): voice.stop()
 	reel = []
 	_reel_crash_first_sequence = -1
@@ -365,6 +371,7 @@ func show_frame(t: float) -> void:
 		puppets[i].pose(a.looks[i],b.looks[i],share)
 	var pose: Transform3D = puppets[focus].global_transform
 	if view==0:
+		DrivingView.hide_mirrors(camera)
 		var station: float = a.stations[focus]
 		var travel := wrapf(b.stations[focus]-station,-track.length_m*0.5,track.length_m*0.5)
 		aim(pose.origin,station+travel*share)
@@ -374,6 +381,8 @@ func show_frame(t: float) -> void:
 			DrivingView.chase(camera,pose.origin,pose.basis.z,pose.basis.y)
 		else:
 			var mount := DrivingView.Mount.T_CAM if view==2 else (DrivingView.Mount.COCKPIT if view==3 else DrivingView.Mount.NOSE)
+			if view==3 and cars[focus] is Car:
+				Car.Steering.readout(puppets[focus].steering,a.gears[focus],lerpf(a.ground[focus].x,b.ground[focus].x,share),lerpf(a.audio[focus].x,b.audio[focus].x,share))
 			DrivingView.onboard(camera,pose,mount)
 
 	if cars[focus] is Car:

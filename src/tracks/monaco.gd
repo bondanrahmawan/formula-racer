@@ -362,10 +362,6 @@ func tunnel_cover(s: float) -> float:
 	var station := fposmod(s,length_m)
 	return smoothstep(0.0,18.0,minf(station-tunnel_start,tunnel_end-station))
 
-func asphalt_color(s: float) -> Color:
-	# Keep the portal gradient visible on graphics settings without sun shadows.
-	return super.asphalt_color(s).darkened(snappedf(tunnel_cover(s),0.125)*0.35)
-
 func build_scenery() -> void:
 	build_start_bridge("M O N A C O")
 	build_pit_garages(Color("#a84d43"))
@@ -383,6 +379,8 @@ func build_scenery() -> void:
 	build_forest(rng,160)
 
 func build_tunnel() -> void:
+	for mat: ShaderMaterial in pavement_materials.values():
+		mat.set_shader_parameter("tunnel",Vector2(tunnel_start,tunnel_end))
 	# Follow the road through the tunnel so the portals and roof clear both lanes.
 	var lamp := StandardMaterial3D.new()
 	lamp.emission_enabled = true
@@ -611,7 +609,7 @@ func build_rails() -> void:
 	# impact face behind the folds so wheel contacts cannot snag.
 	var folds := SurfaceTool.new()
 	folds.begin(Mesh.PRIMITIVE_TRIANGLES)
-	folds.set_material(metal_material(Color("#c3c7c6"),0.37,0.56))
+	folds.set_material(barrier_finish(Color("#c3c7c6"),true))
 	var lane := half_width+RAIL_OFFSET
 	var segments := centres.size()-1
 	var fence_runs := []
@@ -634,8 +632,8 @@ func build_rails() -> void:
 				var lower := Vector3.UP*(0.035+0.31*row)+inward*0.012
 				var rib := lower+Vector3.UP*0.15+inward*0.055
 				var upper := lower+Vector3.UP*0.29
-				wall_face(folds,a+lower,b+lower,a+rib,b+rib,(inward-Vector3.UP*0.4).normalized(),true)
-				wall_face(folds,a+rib,b+rib,a+upper,b+upper,(inward+Vector3.UP*0.4).normalized())
+				wall_face(folds,a+lower,b+lower,a+rib,b+rib,(inward-Vector3.UP*0.4).normalized(),true,Vector2(0,0.5))
+				wall_face(folds,a+rib,b+rib,a+upper,b+upper,(inward+Vector3.UP*0.4).normalized(),false,Vector2(0.5,1))
 			fence_runs.append([a+Vector3.UP*0.95,b+Vector3.UP*0.95,inward])
 	# Where two legs run side by side, one rail midway between them serves both.
 	var middle := {}

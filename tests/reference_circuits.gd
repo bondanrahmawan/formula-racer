@@ -15,6 +15,8 @@ func check(ok: bool, label: String) -> void:
 
 func run() -> void:
 	var ids := Array(OS.get_cmdline_user_args())
+	var motion := ids.has("--motion")
+	ids.erase("--motion")
 	var rain := ids.has("--wet")
 	ids.erase("--wet")
 	var ultra := ids.has("--ultra")
@@ -166,6 +168,7 @@ func run() -> void:
 				for s in range(int(track.bends[1].x),int(track.bends[1].y),4):
 					left = left or track.bank_at(s)>0.019
 					right = right or track.bank_at(s)<-0.019
+				print("Suzuka crossover_m=",track.road(over).y-track.road(under).y)
 				check(left and right,"Esses crossfall reversals")
 			"imola":
 				var exit: float = track.bends[5].y-4
@@ -206,6 +209,7 @@ func run() -> void:
 			"spa":
 				var base := track.road(Track.LINE+900)
 				var crest := track.road(Track.LINE+1240)
+				print("Raidillon rise_m=",crest.y-base.y," peak_percent=",peak*100)
 				check(peak>0.165 and peak<0.18 and absf(crest.y-base.y-40)<1.5,"Raidillon rise and grade")
 				var eye := track.road(Track.LINE+1110).y+1.0
 				var beyond := track.road(Track.LINE+1370).y
@@ -273,6 +277,7 @@ func run() -> void:
 				var img := root.get_texture().get_image()
 				img.resize(640,360)
 				print("VIEW:",Marshalls.raw_to_base64(img.save_jpg_to_buffer(0.9)))
+			if motion: await inspect_motion(stations[0])
 			paused = false
 			await physics_frame
 			await RenderingServer.frame_post_draw
@@ -280,3 +285,39 @@ func run() -> void:
 	await process_frame
 	print("FAILURES ",failures)
 	quit(1 if failures else 0)
+
+# Sample the same distance per frame as 270 km/h at 60 FPS. Rank adjacent
+# views by absolute pixel change, then inspect the largest transition visually.
+func inspect_motion(start: float) -> void:
+	var track := race.track
+	var previous: Image
+	var changes := PackedFloat32Array()
+	var pair := Image.create(768,216,false,Image.FORMAT_RGB8)
+	var peak := -1.0
+	var at := 0.0
+	race.guide.hide()
+	for frame in range(-4,241):
+		var s := start+1.25*frame
+		var eye := track.road(s)+Vector3.UP*1.02
+		race.camera.look_at_from_position(eye,track.road(s+25)+Vector3.UP*1.02)
+		track.update_lights(eye)
+		await RenderingServer.frame_post_draw
+		if frame<0: continue
+		var img := root.get_texture().get_image()
+		img.resize(384,216,Image.INTERPOLATE_BILINEAR)
+		img.convert(Image.FORMAT_RGB8)
+		if previous!=null:
+			var change := 0.0
+			for y in range(0,164,4):
+				for x in range(0,384,4):
+					change += absf(img.get_pixel(x,y).get_luminance()-previous.get_pixel(x,y).get_luminance())
+			changes.append(change)
+			if change>peak:
+				peak = change
+				at = s
+				pair.blit_rect(previous,Rect2i(0,0,384,216),Vector2i.ZERO)
+				pair.blit_rect(img,Rect2i(0,0,384,216),Vector2i(384,0))
+		previous = img
+	changes.sort()
+	print(track.circuit_id," motion_peak_m=",at," ratio_to_median=",peak/maxf(0.001,changes[120]))
+	print("VIEW:",Marshalls.raw_to_base64(pair.save_jpg_to_buffer(0.92)))

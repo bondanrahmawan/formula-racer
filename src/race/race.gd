@@ -164,6 +164,10 @@ const PIT_YIELD := 2.5
 # Two cars side by side in the pit lane pass each other with at least this many metres between
 # their nearest corners.
 const PIT_CLEAR := 0.3
+# Up to where the pit wall starts, a pitting car goes round a stopped car at PIT_ROUND m/s.
+const PIT_ROUND := 9.0
+# Seconds a car making a stop may be unable to move before it is put straight.
+const PIT_STUCK := 4.0
 var pit_clear := PackedFloat32Array()
 # A car turning into its box may run up to PIT_OVERRUN metres past its mark to get straight,
 # within PIT_STRAIGHT radians of the lane.
@@ -668,6 +672,7 @@ func _ready() -> void:
 	menu.gather_frames = close_frame_stats
 	get_window().size_changed.connect(close_frame_stats)
 	menu.session_exit = race_exit_action
+	menu.season_deletable = can_delete_season
 	Input.joy_connection_changed.connect(controller_changed)
 	apply_options()
 	set_weather(false)
@@ -1303,6 +1308,7 @@ func start_podium() -> bool:
 	hud.hide()
 	bay.show()
 	camera.environment = bay.lighting
+	DrivingView.hide_mirrors(camera)
 	camera.near = 0.05
 	if crowd_stream==null: crowd_stream = Sound.crowd_sample()
 	if entries.is_empty():
@@ -1335,6 +1341,7 @@ func play_finale() -> void:
 	pause_layer.visible = false
 	bay.show()
 	camera.environment = bay.lighting
+	DrivingView.hide_mirrors(camera)
 	camera.near = 0.05
 	if crowd_stream==null: crowd_stream = Sound.crowd_sample()
 	start_finale()
@@ -1507,6 +1514,7 @@ func show_showroom() -> void:
 	bay.hide()
 	sun.show()
 	camera.environment = null
+	DrivingView.hide_mirrors(camera)
 	camera.near = 0.05
 	for i in range(1,cars.size()): cars[i].visible = false
 	for tag in name_tags: tag.visible = false
@@ -3145,6 +3153,12 @@ func season_replacement_target() -> Array:
 	return [profile.season_round,profile.championship_history.size(),profile.season_teams.duplicate(),
 		profile.season_points.duplicate(),profile.options.team,profile.options.grid_size]
 
+func can_delete_season(index: int) -> bool:
+	return not session_active and profile.can_delete_season(index)
+
+func season_deletion_target() -> Array:
+	return [menu.history_index,profile.season_round,profile.championship_history.duplicate(true)]
+
 func open_confirmation(page: String, origin: String, message: String, target: Variant) -> void:
 	menu_confirmation = {"page":page,"target":target}
 	menu.confirmation_message = message
@@ -3238,16 +3252,29 @@ func menu_command(action: String) -> void:
 			if menu.visible and offered and can_replace_season():
 				var round := profile.season_round
 				var points: int = profile.season_points[0]
-				var message := "Replace the championship at round %d of %d (%s)? This drops your %d %s. Completed rounds stay in Championship history. The new season starts at round 1 with %s." % [round,Profile.SEASON.size(),Profile.CIRCUITS[Profile.SEASON[round-1]],points,"point" if points==1 else "points",menu.options_field()]
+				var message := "Replace the championship at round %d of %d (%s)? This drops your %d %s. Completed rounds stay in Championship history. The new season starts at round 1 with %s and a new circuit order." % [round,Profile.SEASON.size(),Profile.CIRCUITS[profile.season_order[round-1]],points,"point" if points==1 else "points",menu.options_field()]
 				open_confirmation("replace_season_confirm","championship_new",message,season_replacement_target())
 		"replace_season_confirm":
 			if confirm_menu_action(action,can_replace_season(),season_replacement_target()):
+				# The dropped season ended at its last scored round, or at its first if it had none.
+				profile.draw_season_order(profile.season_order[maxi(0,profile.season_round-2)])
 				profile.season_round = 0
 				next_round()
+		"delete_season":
+			var index := menu.history_index
+			if menu.visible and menu.page=="history" and can_delete_season(index):
+				var rounds: int = profile.championship_history[index].size()
+				var message := "Permanently delete season %d (%d %s) from Championship history? Your career totals, race history and lap records are kept." % [index+1,rounds,"round" if rounds==1 else "rounds"]
+				if index+1<profile.championship_history.size(): message += " Later seasons move up one number."
+				open_confirmation("delete_season_confirm","delete_season",message,season_deletion_target())
+		"delete_season_confirm":
+			if confirm_menu_action(action,can_delete_season(menu.history_index),season_deletion_target()):
+				profile.delete_season(menu.history_index)
+				menu.season_deleted()
 		"retire":
 			if menu.visible and menu.page=="pause" and can_retire_round():
 				var advance := "The championship advances to round %d." % (current_round+1) if current_round<Profile.SEASON.size() else "This completes the championship."
-				var message := "Retiring from round %d of %d at %s gives you 0 points for this race. %s Your earlier points and Championship history are kept." % [current_round,Profile.SEASON.size(),Profile.CIRCUITS[Profile.SEASON[current_round-1]],advance]
+				var message := "Retiring from round %d of %d at %s gives you 0 points for this race. %s Your earlier points and Championship history are kept." % [current_round,Profile.SEASON.size(),Profile.CIRCUITS[profile.season_order[current_round-1]],advance]
 				open_confirmation("retire_confirm","retire",message,[current_round,clocks[0].get_instance_id()])
 		"retire_confirm":
 			var eligible := can_retire_round()
@@ -3926,7 +3953,7 @@ func body_span(car: Car, lean: float) -> Vector2:
 # Whether a car d metres into the pit lane follows pitting car j in where the lane narrows at
 # the entry: both still in the entry, j ahead.
 func merging_behind(j: int, d: float) -> bool:
-	if pit_phase[j]==0 or d>=track.pit_taper+10.0: return false
+	if pit_phase[j]==0 or d>=track.pit_taper+10.0 or clocks[j].out_of_race(): return false
 	var theirs := track.pit_approach(cars[j].s)
 	return theirs>d and theirs<track.pit_taper+20.0
 
@@ -3939,6 +3966,80 @@ func box_taken(i: int, d: float) -> bool:
 		if pit_phase[j]==2 or (pit_phase[j]==1 and theirs>d) or (pit_phase[j]==3 and theirs<box_of(i)+PIT_QUEUE):
 			return true
 	return false
+
+# How far out from the centreline, toward the pit lane, cars drive d metres into the lane;
+# negative on the approach, where they move across from the racing line.
+func pit_path(s: float, d: float) -> float:
+	if d>=0.0: return track.pit_lane_at(d)*track.pit_side
+	return lerpf(track.line_at(s)*track.pit_side,track.pit_join,smoothstep(-100.0,-20.0,d))
+
+# Whether a car stands where others drive into, along or out of the pit lane.
+func blocks_pits(car: Car) -> bool:
+	var d := track.pit_approach(car.s)
+	var span := track.pit_length()
+	if d< -100.0 or d>span+10.0: return false
+	var reach := body_span(car,car.global_transform.basis.z.dot(track.across(car.s)))
+	# Behind the pit wall every part of the lane is somebody's way through or box.
+	if d>track.pit_taper and d<span-track.pit_taper: return reach.y>Track.PIT_WALL and reach.x<Track.PIT_EDGE
+	var path := pit_path(car.s,minf(d,span))
+	var half := Car.BODY_SIZE.x*0.5+PIT_ROOM
+	return reach.x<path+half and reach.y>path-half
+
+# Where to pass car j, stopped ahead on the way into the pits: beside it on the side nearer to
+# out, on tarmac. INF when there is no room on either side.
+func way_round(j: int, out: float) -> float:
+	var other := cars[j]
+	var reach := body_span(other,other.global_transform.basis.z.dot(track.across(other.s)))
+	var half := Car.BODY_SIZE.x*0.5
+	var inside := reach.x-PIT_ROOM-half
+	var outside := reach.y+PIT_ROOM+half
+	var d := track.pit_approach(other.s)
+	var paved := track.edge_at(other.s,track.pit_side)
+	if d>=0.0: paved = maxf(paved,track.paved_pit_side(other.s))
+	var fits := outside+half<=paved
+	if fits and absf(outside-out)<=absf(inside-out): return outside
+	# On the road's side there must be room left to get back across before the pit wall.
+	if d<track.pit_taper*0.5: return inside
+	return outside if fits else INF
+
+# A car making a stop that cannot move with nothing in its way, say knocked round against the
+# pit wall, would close the lane to everyone: after PIT_STUCK seconds it is put straight.
+func watch_pit_car(i: int, command: Vector3, dt: float) -> void:
+	if pit_phase[i]==2 or cars[i].speed>0.5 or command.y<0.1:
+		clocks[i].stalled = 0
+		return
+	clocks[i].stalled += dt
+	if clocks[i].stalled>PIT_STUCK: straighten_in_pits(i)
+
+# Puts a car back in the fast lane, facing along it, close to where it is and clear of the
+# others. A car on its way to its box needs room before it to turn in. Tried again each tick
+# until there is a clear place.
+func straighten_in_pits(i: int) -> void:
+	var car := cars[i]
+	var d := track.pit_approach(car.s)
+	var from := minf(d,box_of(i)-26.0) if pit_phase[i]==1 else d
+	for shift: float in [0.0,-5.0,5.0,-10.0,10.0,-15.0,-20.0]:
+		if pit_phase[i]==1 and from+shift>box_of(i)-26.0: continue
+		var station := car.s+from+shift-d
+		var out := pit_path(station,from+shift)
+		var clear := true
+		for other in cars:
+			if other==car or not other.visible or absf(other.lane*track.pit_side-out)>2.6: continue
+			var behind := wrapf(station-other.s,-track.length_m*0.5,track.length_m*0.5)
+			# Room to stop for a car coming down the lane behind.
+			var room := PIT_GAP-2.0+other.speed*other.speed/(2.0*PIT_FOLLOW_BRAKE) if behind>0.0 else PIT_GAP-2.0
+			if absf(behind)<room:
+				clear = false
+				break
+		if not clear: continue
+		var lane := out*track.pit_side
+		var original_lane := car.home_lane
+		car.place(track.road(station,lane),track.direction(station),station,lane,track.surface_up(station))
+		car.home_lane = original_lane
+		clocks[i].last_legal = minf(clocks[i].last_legal,station)
+		clocks[i].recoveries += 1
+		clocks[i].stalled = 0
+		return
 
 # Drives a car through the pit lane: the fast lane at the limit, the box lane at its box. Lateral
 # positions here are metres out from the centreline toward the pit lane.
@@ -4004,6 +4105,25 @@ func pit_input(i: int) -> Vector3:
 	var in_lane := mine>Track.PIT_WALL-1.0
 	var leaving := pit_phase[i]==3 and mine>Track.PIT_FAST+1.2
 	var my_span := body_span(car,car.global_transform.basis.z.dot(track.across(car.s)))
+	# A stopped car on the way in is passed where there is room, whatever stopped it: a wreck, a
+	# breakdown, or a car still in the race that is not making a stop itself.
+	var rounding := -1
+	if d<track.pit_taper and not in_lane:
+		var nearest := PIT_FOLLOW
+		for j in range(cars.size()):
+			var other := cars[j]
+			if j==i or not other.visible or other.speed>1.0 or (pit_phase[j]!=0 and not clocks[j].out_of_race()): continue
+			var gap := wrapf(other.s-car.s,-track.length_m*0.5,track.length_m*0.5)
+			if gap< -reach or gap>nearest: continue
+			var their_span := body_span(other,other.global_transform.basis.z.dot(track.across(other.s)))
+			var path := pit_path(other.s,track.pit_approach(other.s))
+			if their_span.x>path+width*0.5+PIT_ROOM or their_span.y<path-width*0.5-PIT_ROOM: continue
+			var beside := way_round(j,mine if gap<reach else path)
+			if beside==INF: continue
+			nearest = gap
+			rounding = j
+			out = beside
+			limit = minf(limit,sqrt(PIT_ROUND*PIT_ROUND+2.0*PIT_FOLLOW_BRAKE*maxf(0.0,gap-PIT_GAP-8.0)))
 	pit_near.clear()
 	pit_clear.clear()
 	for j in range(cars.size()):
@@ -4025,6 +4145,7 @@ func pit_input(i: int) -> Vector3:
 		if (in_lane and theirs<Track.PIT_WALL) or gap>reach+lookahead+2.0: continue
 		if gap>reach and merging_behind(j,d): continue
 		if into_box and gap>box-d+PIT_OVERRUN+Car.BODY_SIZE.z+0.3: continue
+		if j==rounding: continue
 		var apart := theirs-mine
 		# When a racing car blocks the route across, brake to tuck in behind
 		# it. Holding alongside all the way to the wall leaves no turn-in room.
@@ -4062,6 +4183,10 @@ func pit_input(i: int) -> Vector3:
 		if leaving and theirs>Track.PIT_WALL and theirs<Track.PIT_FAST+1.2 and gap<=reach and clear and other.speed>3.0:
 			limit = minf(limit,other.speed-3.0 if gap>=-reach else 3.0)
 		if gap<=0.0: continue
+		if j==rounding:
+			# Not yet far enough across: stop short of it only when nearly there.
+			if not clear: limit = minf(limit,maxf(2.0,sqrt(maxf(0.0,2.0*PIT_FOLLOW_BRAKE*(gap-reach-1.0)))))
+			continue
 		var merging := merging_behind(j,d)
 		var beside := clear or (gap>PIT_GAP and absf(theirs-out)>=room)
 		# A racing car can sweep across the entrance while the pitting car
@@ -4465,7 +4590,7 @@ func next_round() -> void:
 	configure_grid()
 	current_round = profile.season_round
 	round_weather()
-	select_circuit(Profile.SEASON[current_round-1],true)
+	select_circuit(profile.season_order[current_round-1],true)
 	hud.set_course(track.centres,"%s   ·   Round %d of %d" % [Profile.CIRCUITS[profile.circuit],current_round,Profile.SEASON.size()])
 	menu.championship = true
 	start_session("qualify" if profile.options.qualifying else "race")
@@ -4522,7 +4647,7 @@ func score_round(round: int, finish_order: Array, retired: bool, out := [], deta
 		rounds[-1].erase("teams")
 		rounds[-1].erase("drivers")
 	rounds.append({
-		"round":round, "circuit":Profile.SEASON[round-1], "team":profile.season_teams[0],
+		"round":round, "circuit":profile.season_order[round-1], "team":profile.season_teams[0],
 		"start":details.get("start",-1), "finish":0 if retired or out.has(0) else order.find(0)+1,
 		"stops":details.get("stops",-1), "penalty":details.get("penalty",-1.0),
 		"points":profile.season_points[0]-previous_points, "total":profile.season_points[0],
@@ -4545,6 +4670,8 @@ func score_round(round: int, finish_order: Array, retired: bool, out := [], deta
 		# Next season the champions take the first pit box, and so on down the standings.
 		profile.pit_order = profile.team_standings().map(func(row: Array) -> int: return int(row[0]))
 		profile.season_round = 0
+		# Drawn now, so the calendar and Round setup already show the next championship.
+		profile.draw_season_order(profile.season_order[round-1])
 	else:
 		profile.season_round = round+1
 	profile.running_round = 0
@@ -4932,18 +5059,23 @@ func _physics_process(dt: float) -> void:
 	for i in range(cars.size()):
 		var car := cars[i]
 		if not car.visible: continue
+		# Only a steering calculation made for this command can be reused.
+		car.aim_ready = false
 		var command := Vector3(0,0,0.09 if i==0 and finished and finish_reveal>=0 else 1.0)
 		if not clocks[i].retired.is_empty():
 			command = retired_input(i)
-			# A retired rival pulls off and stops; marshals take it away in time.
-			if (i!=0 or spectate) and car.visible and elapsed-clocks[i].retired_at>RaceControl.clear_after(clocks[i].retired):
+			# A retired rival pulls off and stops; marshals take it away in time. The player's own
+			# car stays where it stopped, unless it closes the pits to the others.
+			if (i!=0 or spectate or control.pit_wrecks.has(0)) and car.visible and elapsed>control.cleared_at(i):
 				car.visible = false
 				car.freeze = true
 				car.collision_layer = 0
 				car.collision_mask = 0
 				car.stop_audio()
 		elif countdown<=0 and clocks[i].finished_at<0 and not is_remote(i):
-			if pit_phase[i]>0: command = pit_input(i)
+			if pit_phase[i]>0:
+				command = pit_input(i)
+				watch_pit_car(i,command,dt)
 			else: command = driver(dt) if i==0 and not spectate else rival_input(car,i,dt,use_snapshot)
 			if i==0 and not manual_start and not spectate and reaction<0 and not throttle_at_out and command.y>0.5 and since_start()<3.0:
 				reaction = since_start()
@@ -4965,7 +5097,7 @@ func _physics_process(dt: float) -> void:
 		if car.visible:
 			if remote: follow_remote(i,dt)
 			else:
-				car.drive(command.x,command.y,command.z,dt)
+				car.drive(command.x,command.y,command.z,dt,true)
 				if mode=="race" and countdown<=0 and not clocks[i].out_of_race() and not online.shared_race():
 					car.stress_brakes(dt)
 					if i==0 and has_player_radio(): radio.mechanical_warning(car)
@@ -5407,7 +5539,7 @@ func update_results() -> void:
 				rows.append("Champion    "+driver_name(table[0]))
 				if profile.has_team_championship(): rows.append("Constructors' champion    "+Teams.NAMES[profile.team_standings()[0][0]])
 			else:
-				menu.season_next = Profile.CIRCUITS[Profile.SEASON[profile.season_round-1]]
+				menu.season_next = Profile.CIRCUITS[profile.season_order[profile.season_round-1]]
 		else:
 			# The round is scored once every car is classified, whichever way the player
 			# leaves, so the results stay open until then.
@@ -5415,7 +5547,7 @@ func update_results() -> void:
 			rows.append("Points are added when every car is classified.")
 			var running := cars.size()-results.size()
 			menu.awaiting = "Waiting for %d %s to finish · provisional classification" % [running,"car" if running==1 else "cars"] if clocks[0].out_of_race() else ""
-			if current_round<Profile.SEASON.size(): menu.season_next = Profile.CIRCUITS[Profile.SEASON[current_round]]
+			if current_round<Profile.SEASON.size(): menu.season_next = Profile.CIRCUITS[profile.season_order[current_round]]
 	menu.report = "\n".join(rows)
 	if menu.visible and menu.page=="results": menu.refresh_report()
 	if menu.page=="results" and is_instance_valid(menu.awaiting_row):
@@ -5579,12 +5711,14 @@ func update_camera(dt: float, snap: bool) -> void:
 		var first := cars[0].s
 		for entrant in cars: first = maxf(first,entrant.s)
 		var t := 1.0-grid_intro/GRID_SHOT
+		DrivingView.hide_mirrors(camera)
 		camera.near = 0.08
 		camera.fov = 58
 		camera.position = track.road(first+8.0-t*2.0,-5.6)+Vector3.UP*0.85
 		camera.look_at(track.road(first-13.0)+Vector3.UP*0.75)
 		return
 	if spectate and control.safety_car_out() and control.collected_at>=0 and elapsed-control.collected_at<4.0:
+		DrivingView.hide_mirrors(camera)
 		camera.near = 0.1
 		camera.fov = 58.0
 		camera.global_position = track.road(control.sc_s+13.0,4.0)+Vector3.UP*4.0
@@ -5600,6 +5734,8 @@ func update_camera(dt: float, snap: bool) -> void:
 		head_offset = Vector3.ZERO
 	if mount!=DrivingView.Mount.CHASE:
 		camera_direction = pose.basis.z
+		if mount==DrivingView.Mount.COCKPIT:
+			Car.Steering.readout(car.steering,car.gear,car.speed,car.rpm)
 		DrivingView.onboard(camera,pose,mount,head_offset+Vector3.UP*car.service_lift,shake_offset)
 		return
 	# Follow the grade and a fraction of the banking without rolling with every wheel strike.

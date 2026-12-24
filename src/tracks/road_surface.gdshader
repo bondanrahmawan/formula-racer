@@ -11,6 +11,7 @@ uniform float lap_metres = 0.0;
 uniform sampler2D residue : filter_linear, repeat_enable;
 uniform sampler2D paving : filter_nearest, repeat_enable;
 uniform float road_length = 0.0;
+uniform vec2 tunnel = vec2(0.0);
 uniform float venue_seed = 0.0;
 uniform bool kerb;
 uniform bool apron = false;
@@ -81,7 +82,11 @@ void fragment() {
 		float pigment = max(paint.r, max(paint.g, paint.b)) - min(paint.r, min(paint.g, paint.b));
 		paint *= 1.0 + sun_fraction * (0.04 + 0.08 * pigment);
 	}
+	float pixel = max(fwidth(UV.x),fwidth(UV.y));
+	float close_detail = 1.0 - smoothstep(0.035,0.20,pixel);
 	float grain = 1.0;
+	float polish = 0.0;
+	float steel = 0.0;
 	float soil = 0.0;
 	float rubber = 0.0;
 	if (kerb) {
@@ -93,9 +98,33 @@ void fragment() {
 		float streak = mix(noise2(streak_uv), 0.5, smoothstep(0.3, 1.0, streak_fw));
 		float scuff = smoothstep(0.32, 0.75, streak * 0.8 + variation * 0.2);
 		rubber = contact * (0.06 + 0.39 * scuff);
+		// UV2.y spans the full kerb even when the kerb flares or tapers.
+		float rim = 1.0-smoothstep(0.0,0.17,min(UV2.y,1.0-UV2.y));
+		float pits = hash_cell(floor(road_metres*26.0));
+		float chips = smoothstep(0.69,0.84,0.52*detail+0.28*variation+0.20*pits+0.14*rim);
+		float exposed = close_detail * chips * (0.46+0.38*contact+0.16*rim);
+		paint = mix(paint,vec3(0.52,0.51,0.47)*(0.72+0.39*pits),exposed);
+		float dirt = smoothstep(0.63,1.0,UV2.y)*(0.10+0.36*variation);
+		paint = mix(paint,vec3(0.31,0.25,0.18),dirt);
+		polish = 0.12*contact*streak;
 	} else if (apron) {
 		grain = 0.72;
-		rubber = 0.0;
+		if (UV2.y > 1.5) {
+			float turf = smoothstep(2.08,3.0,UV2.y+(detail-0.5)*0.63);
+			paint = mix(paint,vec3(0.35,0.42,0.19),turf)*(0.65+0.62*detail);
+			grain = 1.4;
+		} else if (UV2.y < -0.5) {
+			float rim = smoothstep(0.30,0.42,abs(UV2.y+1.5));
+			float slot = smoothstep(0.20,0.33,abs(fract(UV.y*12.5)-0.5));
+			float frame = smoothstep(0.45,0.49,abs(fract(UV.y)-0.5));
+			float bars = mix(0.42,max(frame,slot),close_detail);
+			steel = max(rim,bars);
+			paint = mix(vec3(0.105,0.11,0.105),vec3(0.45,0.46,0.44),steel)*(0.81+0.27*variation);
+		} else {
+			float edge = smoothstep(0.86,1.0,UV2.y);
+			float dust = edge*(0.08+0.23*detail)*variation;
+			paint = mix(paint,vec3(0.52,0.43,0.28),dust);
+		}
 	} else if (marking) {
 		grain = 0.45;
 		float band = 1.0 - smoothstep(0.55, 1.55, distance_to_line);
@@ -103,7 +132,7 @@ void fragment() {
 	} else {
 		// A faint rubbered line all round the lap, darker with wheel paths where cars brake.
 		if (road_length > 0.0) {
-			vec4 spec = texture(paving, vec2(0.5, UV.y / road_length));
+			vec4 spec = texture(paving, vec2(0.25, UV.y / road_length));
 			int kind = int(round(spec.b * 6.0));
 			float wear = WEAR[kind];
 			grain = GRAIN[kind];
@@ -119,31 +148,51 @@ void fragment() {
 				float pick = hash_cell(vec2(cell, venue_seed));
 				float along = mod(p.y, 23.0) - 11.5;
 				float across = p.x - (pick - 0.5) * 10.0;
-				float patch = box_mask(vec2(across, along), vec2(0.74, 1.7 + 2.0 * pick), variation);
+				vec2 cut = abs(vec2(across+0.04*along,along)) - vec2(0.52+1.4*fract(pick*17.0),1.5+5.0*fract(pick*31.0));
+				float border = max(cut.x,cut.y)+(detail-0.5)*0.095;
 				float tar = 0.0;
-				if (pick < wear * 0.68) tar += patch * 0.22;
+				if (pick < wear*0.68) {
+					float fill = near*(1.0-smoothstep(-0.04,0.04,border));
+					paint *= 1.0-fill*(0.083+0.14*fract(pick*53.0));
+					grain *= 1.0-0.30*fill;
+					tar += close_detail*0.33*(1.0-smoothstep(0.014,0.055,abs(border)));
+				}
+				vec2 cuts = texture(paving,vec2(0.75,UV.y/road_length)).rg;
+				float phase = fract(UV.y*float(textureSize(paving,0).y)/road_length);
+				float gap = 2.0*min(phase,1.0-phase)+(detail-0.5)*0.04;
+				float seam = phase<0.5 ? cuts.x : cuts.y;
+				tar += 0.38*seam*close_detail*(1.0-smoothstep(0.015,0.067,abs(gap)));
 				float pass = 3.3 + 0.95 * fract(venue_seed * 0.073);
 				float joint = abs(mod(p.x + venue_seed * 0.13 + (variation - 0.5) * 0.06, pass) - 0.5 * pass);
-				tar += (0.045 + 0.18 * wear) * (0.52 + variation) * (1.0 - smoothstep(0.01, 0.045, joint));
+				tar += close_detail * (0.045 + 0.18 * wear) * (0.52 + variation) * (1.0 - smoothstep(0.01, 0.045, joint));
 				if (kind == 5) tar += 0.32 * (1.0 - smoothstep(0.01, 0.05, abs(mod(p.y, 5.0) - 2.5)));
 				float crack = abs(across - 1.4 - 0.5 * (variation - 0.5) - 0.09 * (detail - 0.5));
 				tar += wear * 0.48 * (1.0 - smoothstep(0.012, 0.045, crack)) * (1.0 - smoothstep(2.0, 5.0, abs(along)));
 				// Recessed metal grates and remnants of public-road centre markings.
 				float cover = box_mask(vec2(edge - 0.49, along + 6.0), vec2(0.23, 0.34), 0.5);
 				if (kind == 2 || kind == 6 || pick < 0.16) {
-					tar += cover * (0.42 + 0.23 * cos(p.y * 68.0));
+					tar += cover * (0.42 + 0.23 * close_detail * cos(p.y * 68.0));
 				}
 				if (kind == 2) {
 					float old = box_mask(vec2(p.x - 0.35, mod(p.y, 9.0) - 4.5), vec2(0.06, 1.6), detail);
 					paint += vec3(0.085 * old * variation * near);
 				}
 				float oil = step(0.72, pick) * (1.0 - smoothstep(0.05, 0.72, length(vec2(across, (along - 5.0) * 0.46)) + 0.34 * variation));
-				paint *= 1.0 - near * (tar + oil * 0.27 * wear);
+				paint *= 1.0 - near * min(0.76,tar + oil * 0.27 * wear);
+				float shoulder = 1.0-smoothstep(0.01,0.24,edge+0.18*(detail-0.5));
+				paint = mix(paint,vec3(0.39,0.33,0.22),shoulder*near*(0.14+0.29*variation));
 			}
 		}
 		float width = 1.35 + variation * 0.75;
 		float band = 1.0 - smoothstep(0.55, width, distance_to_line);
-		float wheel_paths = 1.0 - smoothstep(0.10, 0.48, abs(distance_to_line - 0.78));
+		float wander = (variation-0.5)*0.24;
+		float wheel_paths = 1.0 - smoothstep(0.10, 0.48, abs(abs(UV.x-UV2.x+wander) - 0.78));
+		if (UV2.y>0.01 && distance_to_line<2.0) {
+			float scrub = noise2(UV*vec2(14.0,0.32)+venue_seed);
+			float trail = smoothstep(0.32,0.87,scrub)*close_detail;
+			polish = UV2.y*wheel_paths*(0.045+0.14*trail);
+			wheel_paths *= 0.85+0.65*trail;
+		}
 		rubber = ((0.045 + 0.24 * UV2.y) * band + (0.025 + 0.18 * UV2.y) * wheel_paths) * (0.74 + 0.42 * detail);
 	}
 	// The line dries first: within about 1.5 m of it the road shows the line's water.
@@ -173,7 +222,12 @@ void fragment() {
 	float agg_fade = 1.0 - smoothstep(0.15, 0.6, agg_fw);
 	float agg = 0.0;
 	if (agg_fade > 0.01 && !kerb) {
-		float a0 = (mottling(agg_uv) * 0.65 + mottling(agg_uv * 2.3 + 4.1) * 0.35) - 0.5;
+		// Rotate the fine fraction so the crushed stone has no square grid.
+		vec2 fine = mat2(vec2(0.8,0.6),vec2(-0.6,0.8))*agg_uv*2.3;
+		float stone = mottling(agg_uv);
+		float fine_mix = mix(0.5,mottling(fine+4.1),1.0-smoothstep(0.12,0.43,agg_fw));
+		float a0 = stone*0.63+fine_mix*0.37-0.5;
+		a0 += 0.26*smoothstep(0.69,0.89,fine_mix)-0.14*(1.0-smoothstep(0.10,0.30,stone));
 		agg = a0 * agg_fade * grain;
 		// Subtle screen-space normal perturbation from smooth metre-scale + aggregate height.
 		float h = (detail - 0.5) * 0.45 + agg * 0.55;
@@ -199,8 +253,23 @@ void fragment() {
 	float night_lift = night ? (0.77 + 0.67 * flood_pool) : 1.0;
 	// Water darkens the asphalt; painted kerbs and lines darken less so they stay readable in the rain.
 	float soak = mix(1.0, (kerb || marking) ? 0.90 : 0.76, sheen);
-	ALBEDO = local_light(road_metres) * paint * (0.94 + 0.12 * variation + agg * 0.11) * (1.0 - rubber) * (1.0 - fragments) * soak * shade * night_lift;
-	ROUGHNESS = clamp(mix((marking ? 0.76 : 0.88) + (grain - 1.0) * 0.14 - rubber * 0.28 - agg * 0.08, mix(0.13, 0.33, variation), sheen) + 0.16 * fragments, 0.08, 0.98);
+	float bounce;
+	vec3 diffuse = paint * (0.94 + 0.12 * variation + agg * 0.20) * (1.0 - rubber) * (1.0 - fragments) * soak;
+	ALBEDO = local_light(road_metres,bounce) * diffuse * shade * night_lift;
+	EMISSION = diffuse * vec3(0.31,0.30,0.28) * bounce;
+	if (tunnel.y > 0.0) {
+		// Ten-metre ceiling bays with daylight through the open left side.
+		float station = UV.y-tunnel.x;
+		float roof = smoothstep(0.0,18.0,min(station,tunnel.y-UV.y));
+		float pool = 0.85-0.15*cos(station*0.6283185);
+		float side = 1.0-smoothstep(0.0,12.0,abs(UV.x+3.6));
+		vec3 reflected = vec3(1.0,0.87,0.69)*pool*(0.43+0.21*side);
+		if (!night) reflected += vec3(0.16,0.20,0.25)*side;
+		ALBEDO *= 1.0-(night ? 0.08 : 0.27)*roof;
+		EMISSION = mix(EMISSION,diffuse*reflected*(night ? 0.73 : 1.0),roof);
+	}
+	ROUGHNESS = clamp(mix((marking ? 0.76 : 0.88) + (grain - 1.0) * 0.14 - rubber * 0.28 - agg * 0.12 - polish - steel*0.37, mix(0.13, 0.33, variation), sheen) + 0.16 * fragments, 0.08, 0.98);
+	METALLIC = steel*0.58;
 	SPECULAR = mix(0.33, 0.78, sheen);
 	if (night) {
 		// Stretch reflected highlights toward the viewer on wet asphalt.
@@ -221,7 +290,7 @@ void fragment() {
 				reflection += stretch * exp(-miss * miss * 280.0) * (1.0 - smoothstep(45.0, 100.0, length(offset)));
 			}
 		}
-		EMISSION = (lamps * (flood_pool * (0.062 + 0.17 * gloss) + reflection * gloss * 0.65)
+		EMISSION += (lamps * (flood_pool * (0.062 + 0.17 * gloss) + reflection * gloss * 0.65)
 		          + spill * (0.022 + 0.13 * gloss)) * (1.0 - 0.35 * rubber);
 	}
 }

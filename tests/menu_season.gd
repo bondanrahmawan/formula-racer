@@ -97,9 +97,94 @@ func check_replacement() -> void:
 	choose("championship_new")
 	choose("replace_season_confirm")
 	check(race.championship and race.session_active and race.current_round==1 and race.mode=="qualify"
-		and profile.circuit==Profile.SEASON[0] and profile.season_points==Profile.new_places()[0],
+		and profile.circuit==profile.season_order[0] and profile.circuit!="spa" and profile.season_points==Profile.new_places()[0],
 		"Confirming starts round one with the selected options and resets the active points")
 	check(profile.championship_history==[recorded_rounds,[]],"The completed rounds remain in Championship history")
+
+func recorded_season(count: int, points: int) -> Array:
+	var rows := []
+	for round in range(1,count+1):
+		rows.append({"round":round,"circuit":Profile.SEASON[round-1],"team":0,"leader":0,"previous":-1,"start":1,"finish":1,
+			"stops":1,"penalty":0.0,"points":points,"total":points*round})
+	return rows
+
+func check_deletion() -> void:
+	var profile := race.profile
+	race.open_home()
+	var first := recorded_season(13,25)
+	var second := recorded_season(1,18)
+	var third := recorded_season(3,15)
+	profile.championship_history = [first.duplicate(true),second.duplicate(true),third.duplicate(true)]
+	profile.season_round = 4
+	profile.player_race_totals.recorded = 17
+	profile.lap_records = {"spa":{}}
+	var totals: Dictionary = profile.player_race_totals.duplicate(true)
+	var records: Dictionary = profile.lap_records.duplicate(true)
+	var points: Array = profile.season_points.duplicate()
+	profile.persist = true
+	choose("championship_details")
+	choose("history")
+	check(menu.history_index==2 and menu.find_row("delete_season")==null,"The season in progress has no delete button")
+	race.menu_command("delete_season")
+	check(menu.page=="history" and not profile.delete_season(2) and profile.championship_history.size()==3,"The season in progress is refused by the race and the profile")
+	choose("previous_season")
+	check(menu.history_index==1 and menu.find_row("delete_season")!=null and not focus_is("delete_season"),"An earlier season offers deletion without focusing it")
+	race.session_active = true
+	menu.show_page("history")
+	check(menu.find_row("delete_season")==null,"No season can be deleted during a session")
+	race.session_active = false
+	menu.show_page("history")
+
+	choose("delete_season")
+	check(menu.page=="delete_season_confirm" and focus_is("keep_season") and menu.confirmation_message.contains("season 2 (1 round)")
+		and menu.confirmation_message.contains("move up one number"),"Deletion asks first, names the season and defaults to Keep season")
+	choose("keep_season")
+	check(menu.page=="history" and menu.history_index==1 and focus_is("delete_season") and profile.championship_history.size()==3,"Keep season changes nothing")
+	race.menu_command("delete_season_confirm")
+	check(profile.championship_history.size()==3,"Deletion needs its confirmation page")
+	choose("delete_season")
+	menu.back()
+	check(menu.page=="history" and profile.championship_history.size()==3,"Back also keeps the season")
+
+	choose("delete_season")
+	profile.championship_history[1][0].points = 1
+	choose("delete_season_confirm")
+	check(menu.page=="history" and profile.championship_history.size()==3,"A confirmation opened before the history changed is rejected")
+	profile.championship_history[1][0].points = 18
+
+	choose("delete_season")
+	choose("delete_season_confirm")
+	check(profile.championship_history==[first,third] and menu.page=="history" and menu.history_index==1
+		and not focus_is("delete_season"),"Confirming removes only that season and shows the one in its place")
+	check(profile.season_round==4 and profile.season_points==points and profile.player_race_totals==totals and profile.lap_records==records,
+		"The season in progress, career totals and lap records are unchanged")
+	var loaded := Profile.new()
+	loaded.file = profile.file
+	loaded.load_driver()
+	check(loaded.championship_history==[first,third] and loaded.season_round==4,"The deletion is saved")
+	menu.back()
+	check(menu.page=="championship_details" and focus_is("history"),"Back still returns to the page that opened the history")
+
+	profile.season_round = 0
+	profile.season_points[0] = 45
+	profile.last_season = "Last championship    P1 · 45 points"
+	menu.show_page("championship_details")
+	choose("history")
+	choose("delete_season")
+	choose("delete_season_confirm")
+	check(profile.championship_history==[first] and menu.rounds_scored()==0 and profile.last_season=="",
+		"Deleting the last finished season also removes its final standings")
+	choose("delete_season")
+	check(not menu.confirmation_message.contains("move up"),"The latest season has none after it to renumber")
+	choose("delete_season_confirm")
+	check(profile.championship_history.is_empty() and menu.page=="championship_details" and menu.find_row("history")==null
+		and root.gui_get_focus_owner()!=null,"Deleting the only season leaves the empty history")
+	profile.reset_season()
+	check(profile.championship_history==[[]] and profile.season_round==1 and not profile.can_delete_season(0),"A new championship starts after everything is deleted")
+	profile.persist = false
+	profile.flush_io()
+	for suffix in ["",".bak",".new",".bak.new"]:
+		if FileAccess.file_exists(profile.file+suffix): DirAccess.remove_absolute(profile.file+suffix)
 
 func run() -> void:
 	root.size = VIEWPORT_SIZE
@@ -112,6 +197,7 @@ func run() -> void:
 	race.profile.options.effects = 0.0
 	race.profile.options.music = 0.0
 	root.add_child(race)
+	race.profile.season_order = Profile.SEASON.duplicate()
 	menu = race.menu
 	choose("championship_details")
 	check(menu.find_row("championship")!=null and menu.find_row("championship_new")==null,"A fresh profile offers its first season")
@@ -128,5 +214,6 @@ func run() -> void:
 	check_details_layout()
 	check_details_navigation()
 	check_replacement()
+	check_deletion()
 	print("Championship menu failures: ",failures)
 	quit(1 if failures else 0)

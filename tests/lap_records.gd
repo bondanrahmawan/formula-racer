@@ -124,6 +124,7 @@ func check_race() -> void:
 	race.profile.file = "user://lap_records_race_%d.cfg" % OS.get_process_id()
 	race.profile.persist = false
 	root.add_child(race)
+	race.profile.season_order = Profile.SEASON.duplicate()
 	race.profile.options = Profile.DEFAULTS.duplicate()
 	race.profile.options.merge({"qualifying":true,"rival_skill":2,"grid_size":22,"laps":3},true)
 	race.profile.driver_name = "Tester"

@@ -29,7 +29,8 @@ const RADIO_FREQUENCY_NAMES := ["Essential","Balanced","Detailed"]
 const NAME_LENGTH := 12
 # Room for a respelled name, such as "Borto letto" for Bortoleto.
 const SPOKEN_LENGTH := 24
-# Championship rounds in order, and points by finishing place.
+# Every circuit, in the menus' order (a championship draws its own, see season_order), and
+# points by finishing place.
 const SEASON := ["monza","spa","suzuka","imola","interlagos","silverstone","monaco","zandvoort","mexico","bahrain","jeddah","spielberg","austin","hungaroring","barcelona","montreal","melbourne","las_vegas","baku","singapore","abu_dhabi","shanghai","portimao","sepang","miami"]
 const POINTS := [10,7,5,3,2,1]
 # With both cars of every team racing, the first ten score.
@@ -81,6 +82,9 @@ var last_player_race: Dictionary:
 var championship_history: Array = []
 var running_details := {}
 var season_round := 0
+# The circuits of the championship in progress, or of the next one when none is, by round.
+# Every championship draws its own order; SEASON is the menus' order.
+var season_order := SEASON.duplicate()
 var season_teams := Teams.entrants(0,Teams.FIELDS[0])
 var season_points := [0,0,0,0,0,0,0,0,0,0,0]
 # Each driver's count of finishes in each place this season, for the tie-break: equal points
@@ -251,6 +255,7 @@ func load_driver() -> void:
 	if cfg==null:
 		cfg = _parse_driver(_read_bytes(file+".bak"))
 		if cfg==null:
+			if season_round==0: _draw_unsaved_order()
 			return
 	_load_player_races(cfg)
 	pedal_calibration = checked_calibration(cfg.get_value("calibration","pedals",{}))
@@ -366,6 +371,17 @@ func load_driver() -> void:
 			var out_cars: Variant = cfg.get_value("championship","running_out",[])
 			if out_cars is Array and out_cars.all(func(i: Variant) -> bool: return i is int and i>=0 and i<count):
 				running_out = out_cars.duplicate()
+	var circuits: Variant = cfg.get_value("championship","circuits",[])
+	if _valid_season_order(circuits):
+		season_order = circuits.duplicate()
+		# Circuits added to the game since the order was drawn come last.
+		for id: String in SEASON:
+			if not season_order.has(id): season_order.append(id)
+	elif season_round>0:
+		# A championship begun before orders were drawn runs to its end in the fixed one.
+		season_order = SEASON.duplicate()
+	else:
+		_draw_unsaved_order()
 	round_weather = {}
 	var kept: Variant = cfg.get_value("championship","round_weather",{})
 	if kept is Dictionary and kept.get("round") is int and kept.round==season_round and season_round>0 and kept.get("choice") is int and kept.get("wet") is bool and ["air","wind_x","wind_z"].all(func(k): return kept.get(k) is float and is_finite(kept[k])):
@@ -528,7 +544,7 @@ static func _valid_player_race(row: Variant) -> bool:
 	var mode: Variant = row.get("mode")
 	var round: Variant = row.get("round")
 	if mode=="championship":
-		if not _valid_race_int(round,1,SEASON.size()) or SEASON[round-1]!=row.circuit: return false
+		if not _valid_race_int(round,1,SEASON.size()): return false
 	elif mode!="quick_race" or round!=null:
 		return false
 	if not _valid_race_time(row.get("started_at"),1.0) or not _valid_race_time(row.get("timestamp"),1.0):
@@ -816,6 +832,7 @@ func _build_driver_config() -> ConfigFile:
 	_set_snapshot_value(cfg,"championship","history",championship_history)
 	_set_snapshot_value(cfg,"championship","running_details",running_details)
 	_set_snapshot_value(cfg,"championship","round",season_round)
+	_set_snapshot_value(cfg,"championship","circuits",season_order)
 	_set_snapshot_value(cfg,"championship","teams",season_teams)
 	_set_snapshot_value(cfg,"championship","points",season_points)
 	_set_snapshot_value(cfg,"championship","places",season_places)
@@ -1027,6 +1044,41 @@ func box_teams(teams: Array, standings := true) -> Array:
 		if not order.has(team): order.append(team)
 	return order
 
+# Draws the next championship's circuits: each once, in a random order that does not open at
+# the circuit given, where the last championship ended.
+func draw_season_order(last_circuit := "", rng: RandomNumberGenerator = null) -> void:
+	if rng==null:
+		rng = RandomNumberGenerator.new()
+		rng.randomize()
+	season_order = SEASON.duplicate()
+	for i in range(season_order.size()-1,0,-1):
+		var other := rng.randi_range(0,i)
+		var id: String = season_order[i]
+		season_order[i] = season_order[other]
+		season_order[other] = id
+	if season_order[0]==last_circuit:
+		var other := rng.randi_range(1,season_order.size()-1)
+		season_order[0] = season_order[other]
+		season_order[other] = last_circuit
+
+# The order for a profile that has none saved. Loading does not save, so the seed is the same
+# on every launch: the calendar stays as shown until the next save keeps it.
+func _draw_unsaved_order() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("%s %d" % [OS.get_unique_id(),championship_history.size()])
+	var last_circuit := ""
+	if not championship_history.is_empty() and not championship_history[-1].is_empty():
+		last_circuit = championship_history[-1][-1].circuit
+	draw_season_order(last_circuit,rng)
+
+static func _valid_season_order(value: Variant) -> bool:
+	if not value is Array or value.is_empty(): return false
+	var seen := {}
+	for id: Variant in value:
+		if not id is String or not SEASON.has(id) or seen.has(id): return false
+		seen[id] = true
+	return true
+
 # Starts a new championship: no points and no finishes.
 func reset_season() -> void:
 	if championship_history.is_empty() or not championship_history[-1].is_empty(): championship_history.append([])
@@ -1039,6 +1091,24 @@ func reset_season() -> void:
 	season_last_order = range(season_teams.size())
 	running_round = 0
 	round_weather = {}
+
+# The season in progress is still being scored, so only finished and replaced seasons can go.
+func can_delete_season(index: int) -> bool:
+	return index>=0 and index<championship_history.size() and (season_round==0 or index<championship_history.size()-1)
+
+# Removes one season from the history and saves. Career totals, race history and lap records
+# are kept apart from it and stay.
+func delete_season(index: int) -> bool:
+	if not can_delete_season(index): return false
+	# The last championship's final standings belong to the season being removed.
+	if season_round==0 and index==championship_history.size()-1:
+		season_points.fill(0)
+		season_places = new_places(season_points.size())
+		season_last_order = range(season_points.size())
+		last_season = ""
+	championship_history.remove_at(index)
+	save_driver()
+	return true
 
 # The championship in progress was started with another field size or team than the options
 # now hold; it keeps its own, so continuing it offers a new one with the options instead.

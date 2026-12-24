@@ -33,6 +33,9 @@ func _ready() -> void:
 	var rear := MeshInstance3D.new()
 	rear.position = Body.REAR_WING_AT
 	parts = [shell,front,rear]
+	var steering := Car.Steering.build()
+	steering.material_override = look
+	shell.add_child(steering)
 	var tyre := CylinderMesh.new()
 	tyre.top_radius = Car.WHEEL_RADIUS
 	tyre.bottom_radius = Car.WHEEL_RADIUS

@@ -35,8 +35,13 @@ void sky() {
 	float altitude = max(EYEDIR.y, 0.0);
 	vec3 light = mix(horizon.rgb, zenith.rgb, pow(altitude, 0.53 - 0.14 * clear_day));
 	vec2 p = EYEDIR.xz / (0.12 + altitude) * vec2(1.8, 2.8) + vec2(0.010, 0.004) * TIME;
-	float shape = 0.60*cloud_noise(p)+0.28*cloud_noise(p*2.1)+0.12*cloud_noise(p*4.3);
-	float clouds = smoothstep(0.73-cover, 0.96-cover, shape)*smoothstep(0.0,0.11,altitude);
+	// Broad banks, broken edges and a thinner, faster layer of high cloud.
+	float bank = cloud_noise(p);
+	vec2 curl = p + vec2(bank,cloud_noise(p*1.3+7.0))*0.42;
+	float shape = 0.54*bank+0.26*cloud_noise(curl*2.1)+0.14*cloud_noise(curl*4.3)+0.06*cloud_noise(curl*9.1);
+	float clouds = smoothstep(0.69-cover, 0.90-cover, shape)*smoothstep(0.0,0.14,altitude);
+	float veil = smoothstep(0.53,0.84,cloud_noise(p*vec2(0.75,3.4)+TIME*0.009));
+	light = mix(light,cloud_tint.rgb,veil*0.16*smoothstep(0.02,0.28,altitude));
 	float sun_facing = 0.0;
 	if (daylight && LIGHT0_ENABLED) {
 		sun_facing = max(dot(EYEDIR,LIGHT0_DIRECTION),0.0);
@@ -45,10 +50,12 @@ void sky() {
 		light += LIGHT0_COLOR * (mie + smoothstep(0.99988, 0.99997, sun_facing)) * (1.0 - cover * 0.85);
 	}
 	// Cloud volume: darker undersides near the base, warm silver-lining toward the sun.
-	vec3 cloud_col = cloud_tint.rgb * (0.76 + 0.30 * shape);
+	float depth = smoothstep(0.71-cover,0.98-cover,shape);
+	vec3 cloud_col = cloud_tint.rgb * mix(vec3(1.05),vec3(0.77,0.81,0.87),depth);
 	if (daylight && LIGHT0_ENABLED) {
 		float rim = pow(sun_facing, 6.0) * (1.0 - 0.55 * cover);
-		cloud_col += LIGHT0_COLOR * rim * (0.28 * (1.0 - shape * 0.4));
+		float facing = cloud_noise(p+LIGHT0_DIRECTION.xz*0.17);
+		cloud_col += LIGHT0_COLOR * (rim * (0.32-0.22*depth) + (bank-facing)*0.34*clear_day);
 	}
 	vec3 color = mix(light, cloud_col, clouds);
 	if (has_backdrop) {
@@ -59,7 +66,8 @@ void sky() {
 		// Distance fades the scenery toward the horizon's own colour, with denser mist near the base.
 		float rel_h = clamp(elevation / max(top, 0.001), 0.0, 1.0);
 		float base_mist = (1.0 - smoothstep(0.0, 0.45, rel_h)) * 0.28;
-		float haze = clamp(mix(0.86, 0.22, scene.a) + base_mist, 0.0, 0.94);
+		float air = (1.0-scene.a)*(0.13*cover+0.09*sun_facing*sun_facing);
+		float haze = clamp(mix(0.86, 0.22, scene.a) + base_mist + air, 0.0, 0.94);
 		vec3 tint = scene.g > 0.8 ? city_tint.rgb : land_tint.rgb;
 		if (scene.g > 0.5 && scene.g < 0.8 && elevation > top - 0.011 - 0.04 * top) {
 			tint = vec3(0.90, 0.92, 0.95);

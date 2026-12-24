@@ -37,6 +37,10 @@ const LAUNCH_TIME := 6.0
 const DEBRIS_CLEAR := 30.0
 const CAR_CLEAR := 25.0
 const CRASH_CLEAR := 40.0
+# A retired car that has stopped where cars drive in or out of the pits closes the pit lane to
+# everyone, so marshals take it away first, PIT_WRECK_CLEAR seconds after it stops.
+const PIT_WRECK_CLEAR := 5.0
+var pit_wrecks := {}
 # Under the virtual safety car each car must stay slower than this share of the circuit's
 # target speed (never below VSC_LEAST m/s); the driver's delta starts at VSC_DELTA_START
 # seconds and one penalty follows when it drops below VSC_DELTA_LIMIT. The VSC ending phase
@@ -284,6 +288,7 @@ func clear_course() -> void:
 		if is_instance_valid(hazard.flag): hazard.flag.queue_free()
 		if hazard.has("crew"): hazard.crew.queue_free()
 	hazards.clear()
+	pit_wrecks.clear()
 	for heap in debris:
 		for piece in heap.pieces:
 			if is_instance_valid(piece): piece.queue_free()
@@ -314,6 +319,24 @@ func reset() -> void:
 # Seconds a retired car stays where it stopped before marshals have taken it away.
 static func clear_after(reason: String) -> float:
 	return CRASH_CLEAR if reason=="accident" else CAR_CLEAR
+
+# The race time at which marshals have taken retired car i away.
+func cleared_at(i: int) -> float:
+	var clock = race.clocks[i]
+	return minf(clock.retired_at+clear_after(clock.retired),float(pit_wrecks.get(i,INF)))
+
+# Notes when each retired car standing in the pit lane, its entry or its exit will be gone, and
+# keeps its hazard's time the same.
+func watch_pit_wrecks() -> void:
+	for hazard in hazards:
+		if hazard.kind!="car" or hazard.car<0: continue
+		var i: int = hazard.car
+		var car: Car = race.cars[i]
+		var blocks: bool = car.visible and car.speed<=1.0 and race.blocks_pits(car)
+		if blocks==pit_wrecks.has(i): continue
+		if blocks: pit_wrecks[i] = race.elapsed+PIT_WRECK_CLEAR
+		else: pit_wrecks.erase(i)
+		hazard.until = cleared_at(i)
 
 func racing_session() -> bool:
 	return race.mode=="race" or race.mode=="sprint"
@@ -828,6 +851,7 @@ func gap_to_safety_car(car: Car) -> float:
 
 func update(dt: float) -> void:
 	var elapsed: float = race.elapsed
+	watch_pit_wrecks()
 	# Hazards follow a retired car until it stops; marshals clear them in time.
 	for k in range(hazards.size()-1,-1,-1):
 		var hazard: Dictionary = hazards[k]

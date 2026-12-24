@@ -248,8 +248,8 @@ func begin() -> void:
 	check(not race.env.glow_enabled and race.get_viewport().msaa_3d==Viewport.MSAA_DISABLED,"Standard graphics keeps MSAA and glow off")
 	race.profile.options.detail = 2
 	race.apply_options()
-	check(race.sun.shadow_enabled and race.env.glow_enabled and race.env.tonemap_mode==Environment.TONE_MAPPER_FILMIC and race.get_viewport().msaa_3d==Viewport.MSAA_2X,"High graphics adds MSAA, filmic tone mapping and glow")
-	check(not race.cars[0].Body.detailed and race.sun.directional_shadow_max_distance==140.0 and race.get_viewport().scaling_3d_scale==1.0,"High graphics keeps Ultra's extras off")
+	check(race.sun.shadow_enabled and race.env.glow_enabled and race.env.tonemap_mode==Environment.TONE_MAPPER_AGX and race.get_viewport().msaa_3d==Viewport.MSAA_2X,"High graphics adds MSAA, AgX tone mapping and glow")
+	check(not race.cars[0].Body.detailed and race.sun.directional_shadow_max_distance==180.0 and race.get_viewport().scaling_3d_scale==1.0,"High graphics keeps Ultra's extras off")
 	race.profile.options.detail = 3
 	race.apply_options()
 	var far_trees := false
@@ -258,7 +258,13 @@ func begin() -> void:
 	check(race.get_viewport().msaa_3d==Viewport.MSAA_4X and race.env.glow_enabled and race.sun.shadow_enabled \
 		and race.sun.directional_shadow_max_distance==race.ULTRA_SHADOW and race.sun.directional_shadow_mode==DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS,"Ultra graphics adds 4x MSAA and far shadows")
 	check(race.get_viewport().scaling_3d_scale==race.ULTRA_SCALE,"Ultra graphics draws the 3D scene above the screen's resolution")
-	check(race.cars[0].shell.mesh==race.cars[0].Body.get_detailed_mesh(race.cars[0].team) and race.cars[0].tyre_mesh.radial_segments==20,"Ultra graphics draws the detailed car")
+	check(race.cars[0].shell.mesh==race.cars[0].Body.get_detailed_mesh(race.cars[0].team) and race.cars[0].tyre_mesh.radial_segments==32,"Ultra graphics draws the detailed car")
+	var wheels_match := true
+	for car in race.cars:
+		for spinner in car.spin_nodes:
+			if spinner.get_child(0).mesh!=race.cars[0].tyre_mesh or spinner.get_child(1).get_surface_override_material(0)!=car.discs or spinner.get_child(2).material_override!=car.sidewall:
+				wheels_match = false
+	check(wheels_match and race.cars.size()==22,"Ultra switches all 22 cars to shared wheels with separate brakes and tyre markings")
 	check(far_trees or race.track.scenery.drawn.all(func(item): return item.material_override!=race.track.tree_material),"Ultra graphics draws detailed trees farther out")
 	race.profile.options.detail = 0
 	race.apply_options()

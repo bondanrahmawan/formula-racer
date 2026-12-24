@@ -69,6 +69,7 @@ func run() -> void:
 	race.profile.file = "user://restart_protection_%d.cfg" % OS.get_process_id()
 	race.profile.persist = false
 	root.add_child(race)
+	race.profile.season_order = Profile.SEASON.duplicate()
 	race.profile.options = Profile.DEFAULTS.duplicate()
 	race.profile.keys = Profile.KEYS.duplicate()
 	race.profile.pads = Profile.PADS.duplicate()

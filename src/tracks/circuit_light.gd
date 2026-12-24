@@ -41,6 +41,7 @@ static func mood(id: String) -> Dictionary:
 
 var shade: ImageTexture
 var lights: ImageTexture
+var spill: ImageTexture
 var projection: Vector2
 var origin: Vector2
 var metres: float
@@ -134,7 +135,7 @@ func block(pose: Transform3D, width: float, depth: float, height: float) -> void
 	var z := flat(pose.basis.z)*depth*0.5
 	structure(PackedVector2Array([centre-x-z,centre+x-z,centre+x+z,centre-x+z]),height)
 
-# Red is directional shade, green is contact darkening, blue is night spill.
+# Red is directional shade, green is contact darkening, blue is bounced light.
 func bake(course) -> void:
 	mask = Image.create(bounds.size.x,bounds.size.y,false,Image.FORMAT_RGB8)
 	if "hill_heights" in course and not course.hill_heights.is_empty():
@@ -155,7 +156,8 @@ func bake(course) -> void:
 			if height<0.9: continue
 			var base := flat(pose.origin)
 			var radius := clampf(pose.basis.x.length()*0.54,1.0,6.5)
-			stamp(base,radius,Color(0.38,0.9,0))
+			stamp(base,radius*1.18,Color(0.38,0.58,0))
+			stamp(base,maxf(1.25,radius*0.48),Color(0.45,1,0))
 			if height>=3:
 				stamp(base+projection*height*0.68,radius*1.22,Color(0.82,0.09,0))
 	for pose: Transform3D in course.scenery.box_poses:
@@ -166,8 +168,15 @@ func bake(course) -> void:
 		elif size.y<3.5 and minf(size.x,size.z)>0.85:
 			stamp(flat(pose.origin),minf(2.0,size.x*0.55),Color(0.42,0.68,0))
 	for i in buildings.size():
-		project(buildings[i],heights[i],Color(0.95,0.06,0.18))
-		project(buildings[i],0,Color(0.88,0.9,0.38))
+		project(buildings[i],heights[i],Color(0.95,0.06,0.32))
+	for outline in buildings:
+		project(outline,0,Color(0.88,0.9,0.38))
+		for j in outline.size():
+			var a := outline[j-1]
+			var b := outline[j]
+			var steps := maxi(1,ceili(a.distance_to(b)/2.0))
+			for k in steps:
+				stamp(a.lerp(b,float(k)/steps),3.1,Color(0.35,0.82,0.55))
 	for i in range(0,foundations.size(),3):
 		var a := flat(foundations[i])
 		var b := flat(foundations[i+1])
@@ -176,15 +185,15 @@ func bake(course) -> void:
 		for k in n:
 			var p := a.lerp(b,float(k)/n)
 			stamp(p+cast*0.5,0.72,Color(0.48,0.12,0))
-			stamp(p,0.62,Color(0.36,0.68,0))
+			stamp(p,1.12,Color(0.36,0.84,0.42))
 	for span: Vector2 in course.pavement_profile.spans:
 		var s := span.x
 		var offset: Vector2 = flat(course.direction(s))*span.y
 		var a := flat(course.road(s,-17))
 		var b := flat(course.road(s,17))
 		var cast := projection*7.0
-		project(PackedVector2Array([a-offset,a+offset,b+offset,b-offset]),0,Color(0.2,0.35,0))
-		project(PackedVector2Array([a-offset+cast,a+offset+cast,b+offset+cast,b-offset+cast]),0,Color(0.98,0,0))
+		project(PackedVector2Array([a-offset+cast,a+offset+cast,b+offset+cast,b-offset+cast]),0,Color(0.91,0,0.48))
+		project(PackedVector2Array([a-offset,a+offset,b+offset,b-offset]),0,Color(0.36,0.12,1))
 	# Preserve RGB shade. Alpha is intact turf, worn down beside service roads.
 	mask.convert(Image.FORMAT_RGBA8)
 	if course.venue!=null:
@@ -206,7 +215,7 @@ func bake(course) -> void:
 	for mat: ShaderMaterial in course.ground_materials.values():
 		mat.set_shader_parameter("soil_noise",course.Woodland.grain_texture())
 		mat.set_shader_parameter("arid",course.circuit_id in ["bahrain","abu_dhabi","jeddah"])
-	for mat: ShaderMaterial in course.ground_materials.values()+course.pavement_materials.values():
+	for mat: ShaderMaterial in course.ground_materials.values()+course.pavement_materials.values()+course.barrier_materials.values()+[course.tree_material]:
 		mat.set_shader_parameter("shade_map",shade)
 		if course.venue!=null: mat.set_shader_parameter("grass_stress",course.venue.dryness)
 		mat.set_shader_parameter("shade_bounds",Vector4(origin.x,origin.y,1.0/extent.x,1.0/extent.y))
@@ -215,6 +224,35 @@ func bake(course) -> void:
 # Light only accepted mast sites. Each cone points across the road, with
 # the lamp's side brighter. The longitudinal texture wraps at the finish.
 func bake_lamps(course) -> void:
+	# A coarser world-space field also reaches walls and vegetation outside the road UVs.
+	var extent := Vector2(bounds.size)*metres
+	var size := Vector2i((extent/4.0).ceil())
+	var field := Image.create(size.x,size.y,false,Image.FORMAT_R8)
+	var scale := Vector2(size)/extent
+	for i in fixtures.size():
+		var site := fixtures[i]
+		var head := flat(course.mast_heads[i])
+		var target := flat(course.road(site.x,signf(site.y)*3.0))
+		var axis := (target-head).normalized()
+		var reach := clampf(course.mast_height*1.9,24.0,43.0)
+		# Sakhir's remote towers need a longer throw without widening the beam along the road.
+		var throw_distance := head.distance_to(target)*0.67+6.5
+		var falloff := minf(1.65,reach*reach/(throw_distance*throw_distance))
+		var centre := head.lerp(target,0.67)
+		var pos := (centre-origin)*scale
+		var radius := ceili(maxf(reach,throw_distance)*0.25)+1
+		for y in range(maxi(0,int(pos.y)-radius),mini(size.y,int(pos.y)+radius+1)):
+			for x in range(maxi(0,int(pos.x)-radius),mini(size.x,int(pos.x)+radius+1)):
+				var delta := (Vector2(x+0.5,y+0.5)-pos)/scale
+				var across := delta.dot(axis)/reach
+				var along := delta.cross(axis)/reach
+				var strength := 1.0-smoothstep(0.02,1.0,along*along+across*across*falloff)
+				if strength<=0: continue
+				var previous := field.get_pixel(x,y).r
+				field.set_pixel(x,y,Color(previous+(1.0-previous)*strength,0,0))
+	spill = ImageTexture.create_from_image(field)
+	for mat: ShaderMaterial in course.ground_materials.values()+course.pavement_materials.values()+course.barrier_materials.values()+[course.tree_material]:
+		mat.set_shader_parameter("lamp_field",spill)
 	var rows := ceili(course.length_m/2.0)
 	var data := Image.create(9,rows,false,Image.FORMAT_RGBA8)
 	data.fill(Color(0,0,0,0))
@@ -227,7 +265,8 @@ func bake_lamps(course) -> void:
 			var strength := 1.0-smoothstep(0.0,reach,absf(k)/density)
 			for x in 9:
 				var lane := (x-4)*2.5
-				var lateral := 1.0-smoothstep(0,24,absf(lane-signf(site.y)*4.0))
+				var aim := signf(site.y)*clampf(absf(site.y)*0.20,2.0,5.0)
+				var lateral := 1.0-smoothstep(0,clampf(course.mast_height*1.55,18,30),absf(lane-aim))
 				var pixel := data.get_pixel(x,row)
 				if course.circuit_id=="singapore":
 					# Humid air scatters the outer part of each beam.
@@ -241,7 +280,7 @@ func bake_lamps(course) -> void:
 					var beam := strength*(0.28+0.72*lateral)*0.82
 					pixel.r += (1.0-pixel.r)*beam
 				else:
-					pixel.r = minf(1.0,pixel.r+strength*lateral)
+					pixel.r += (1.0-pixel.r)*strength*lateral
 				data.set_pixel(x,row,pixel)
 	for sign_at in signs:
 		for k in range(-4,5):

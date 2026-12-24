@@ -38,6 +38,7 @@ func begin() -> void:
 	race.profile.file = "user://podium_disposable_%d.cfg" % OS.get_process_id()
 	race.profile.persist = false
 	root.add_child(race)
+	race.profile.season_order = Profile.SEASON.duplicate()
 	race.profile.options = Profile.DEFAULTS.duplicate()
 	race.profile.options.laps = 1
 	race.profile.season_round = 0

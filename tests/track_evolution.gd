@@ -80,6 +80,14 @@ func check_race() -> void:
 	map.cross_row(20,-3,0.5,0.8,45)
 	map.advance(0.1,false,0)
 	check(map.sample_at(s,-3).b==0,"fully dry road retains no displacement")
+	# A row that has washed clean must reactivate on a later crossing.
+	map.cross_row(20,0,0.5,0.8,45,0,0,1.0)
+	var soil := map.residue_at(s,0).r
+	map.advance(1.0,true,1)
+	var remaining := map.residue_at(s,0).r
+	check(remaining>0.0 and remaining<soil,"rain washes fresh soil on a reused row")
+	map.advance(1.0,true,1)
+	check(map.residue_at(s,0).r<remaining and map.sample_at(s,0).b==0.0,"soil keeps washing after displaced water refills")
 	race.set_weather(true)
 	race.start_session("race")
 	race.countdown = 0

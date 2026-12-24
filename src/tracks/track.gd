@@ -189,6 +189,7 @@ var pavement_profile: PavementProfile
 const CircuitLight := preload("res://src/tracks/circuit_light.gd")
 var illumination: CircuitLight
 var pavement_materials := {}
+var barrier_materials := {}
 var mast_heads: Array[Vector3] = []
 var wet_lights: Array[OmniLight3D] = []
 var last_light_view := Vector3.INF
@@ -1455,10 +1456,23 @@ func glass_material(color: Color) -> StandardMaterial3D:
 		materials[key] = m
 	return materials[key]
 
+func barrier_finish(colour: Color, steel := false) -> ShaderMaterial:
+	var key := [colour,steel]
+	if not barrier_materials.has(key):
+		var finish := ShaderMaterial.new()
+		finish.shader = preload("res://src/tracks/barrier.gdshader")
+		finish.set_shader_parameter("paint",colour)
+		finish.set_shader_parameter("steel",steel)
+		finish.set_shader_parameter("wet",wet)
+		barrier_materials[key] = finish
+	return barrier_materials[key]
+
 func set_wet(value: bool) -> void:
 	wet = value
 	tree_material.set_shader_parameter("wet",wet)
 	board_material.set_shader_parameter("wet",wet)
+	for finish: ShaderMaterial in barrier_materials.values():
+		finish.set_shader_parameter("wet",wet)
 	for key in materials:
 		if key is Color: paint(materials[key],key)
 		elif key is Array and key[0]=="metal":
@@ -1506,7 +1520,7 @@ func ribbon(s: float, end: float, left: float, right: float, height: float, colo
 		return
 	_draw_strip(s,end,Vector2(left,right),Vector2(left,right),height,color,pavement)
 
-func _draw_strip(s: float, end: float, start_pair: Vector2, end_pair: Vector2, height: float, color: Color, pavement: int, heights := Vector4.ZERO, kerb_mesh := false, apron := false) -> void:
+func _draw_strip(s: float, end: float, start_pair: Vector2, end_pair: Vector2, height: float, color: Color, pavement: int, heights := Vector4.ZERO, kerb_mesh := false, apron := false, strip_coord := Vector2.ZERO) -> void:
 	var left := start_pair.x
 	var right := start_pair.y
 	var sector := floori(fposmod(s,maxf(length_m,1.0))/220.0)
@@ -1564,15 +1578,25 @@ func _draw_strip(s: float, end: float, start_pair: Vector2, end_pair: Vector2, h
 		if not normal.is_finite(): normal = Vector3.UP
 	var vertices := [a,b,c,b,d,c]
 	if pavement!=Pavement.NONE:
-		var entry := wear_at(s)
-		var exit := wear_at(end)
+		var entry := Vector2(line_at(s),0) if pavement==Pavement.APRON else wear_at(s)
+		var exit := Vector2(line_at(end),0) if pavement==Pavement.APRON else wear_at(end)
 		var lanes := [left,right,end_pair.x,right,end_pair.y,end_pair.x]
 		var order := [0,2,1,3,5,4] if reverse_faces else [0,1,2,3,4,5]
 		for j: int in order:
 			var at_end := j==2 or j>=4
 			st.set_color(color)
 			st.set_uv(Vector2(lanes[j],end if at_end else s))
-			st.set_uv2(exit if at_end else entry)
+			var wear := exit if at_end else entry
+			if kerb_mesh or pavement==Pavement.APRON:
+				wear.y = strip_coord.y if j==1 or j==3 or j==4 else strip_coord.x
+			st.set_uv2(wear)
+			st.set_normal(normal)
+			st.add_vertex(vertices[j])
+	elif color==GRAVEL:
+		# Keep rake lines aligned with the actual trap, including tapered sections.
+		var offsets := [left,right,end_pair.x,right,end_pair.y,end_pair.x]
+		for j in 6:
+			st.set_uv(Vector2(end if j==2 or j>=4 else s,offsets[j]))
 			st.set_normal(normal)
 			st.add_vertex(vertices[j])
 	else:
@@ -1954,9 +1978,16 @@ func build_edge(s: float, side: float) -> void:
 				var end := Vector2.ONE*(far*side)+pair*v
 				var heights := Vector4(cell.height(k,t),cell.height(k+1,t),cell.height(k,u),cell.height(k+1,u))
 				var colour := Color("#f5c323") if cell.kind==Boundary.Kerb.SAUSAGE and k>=2 else paint
-				_draw_strip(s+t*STEP,s+u*STEP,start,end,0.014,colour,Pavement.KERB,heights,true)
+				_draw_strip(s+t*STEP,s+u*STEP,start,end,0.014,colour,Pavement.KERB,heights,true,false,Vector2(k,k+1)*0.25)
 	var a := edge+cell.width
 	var b := end_edge+cell.next_width
+	# A ragged strip of compacted soil on the grass side of the painted
+	# edge. Keep it off paved shoulders, recovery routes and the pit lane.
+	if not cell.protected_exit and not cell.access and not (side==pit_side and pit_progress(s+STEP*0.5)<=pit_length()):
+		var soil := 0.14+0.06*sin(s*0.81+side)
+		var next_soil := 0.14+0.06*sin((s+STEP)*0.81+side)
+		if cell.surface(a+soil,0.0)==Boundary.Ground.GRASS and cell.surface(b+next_soil,1.0)==Boundary.Ground.GRASS:
+			_draw_strip(s,s+STEP,Vector2(a,a+soil)*side,Vector2(b,b+next_soil)*side,0.008,Color("#786b4b"),Pavement.APRON,Vector4.ZERO,false,true,Vector2(2,3))
 	for k in range(4):
 		var c := cell.ends[k]
 		var d := cell.next_ends[k]
@@ -1964,7 +1995,9 @@ func build_edge(s: float, side: float) -> void:
 		if ground!=Boundary.Ground.GRASS and (c>a+0.001 or d>b+0.001):
 			var paint := apron_paint(s,ground)
 			var kind := Pavement.NONE if paint==GRAVEL else Pavement.APRON
-			_draw_strip(s,s+STEP,Vector2(a,c)*side,Vector2(b,d)*side,0.009,paint,kind,Vector4.ZERO,false,true)
+			# Negative coordinates identify the drainage channel on the apron.
+			var coord := Vector2(-1,-2) if ground==Boundary.Ground.DRAIN else Vector2(0,1)
+			_draw_strip(s,s+STEP,Vector2(a,c)*side,Vector2(b,d)*side,0.009,paint,kind,Vector4.ZERO,false,true,coord)
 		a = c
 		b = d
 	if cell.protected_exit:
@@ -2414,6 +2447,10 @@ func build_catch_fence(runs: Array, height: float) -> void:
 			var axis := a_top-a
 			var basis := Basis(Quaternion(Vector3.UP,axis.normalized()))*Basis.from_scale(Vector3(0.11,axis.length(),0.11))
 			posts.append_from(box,0,Transform3D(basis,(a+a_top)*0.5))
+			# Anchor shoe and top cable clamp, in the existing post batch.
+			var socket := Basis(Quaternion(Vector3.UP,axis.normalized()))
+			posts.append_from(box,0,Transform3D(socket.scaled_local(Vector3(0.23,0.24,0.23)),a+axis.normalized()*0.12))
+			posts.append_from(box,0,Transform3D(socket.scaled_local(Vector3(0.17,0.12,0.17)),a_top-axis.normalized()*0.06))
 	var fence := ShaderMaterial.new()
 	fence.shader = FENCE_SHADER
 	var panel_root := Node3D.new()
@@ -2428,7 +2465,7 @@ func build_catch_fence(runs: Array, height: float) -> void:
 		panel_mesh.mesh = st.commit()
 		panel_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		panel_root.add_child(panel_mesh)
-	var post_mat := material(Color("#59626a"))
+	var post_mat := metal_material(Color("#66737a"),0.52,0.49)
 	var post_root := Node3D.new()
 	post_root.name = "CatchFencePosts"
 	add_child(post_root)
@@ -2514,9 +2551,8 @@ func build_barriers() -> void:
 				for k in range(colours.size()):
 					var st := SurfaceTool.new()
 					st.begin(Mesh.PRIMITIVE_TRIANGLES)
-					if k==3: st.set_material(metal_material(colours[k],0.58,0.44))
-					elif k==4: st.set_material(metal_material(colours[k],0.45,0.52))
-					else: st.set_material(material(colours[k]))
+					if k==4: st.set_material(metal_material(colours[k],0.45,0.52))
+					else: st.set_material(barrier_finish(colours[k],k==3))
 					sb.append(st)
 				sector_belts[sector] = sb
 			var belts: Array = sector_belts[sector]
@@ -2581,7 +2617,7 @@ func build_guardrail(rails: SurfaceTool, posts: SurfaceTool, a: Vector3, b: Vect
 		for half: Vector2 in [Vector2(rail.x,middle),Vector2(middle,rail.y)]:
 			var tilt := -0.5 if half.x==rail.x else 0.5
 			var normal := (toward+Vector3.UP*tilt).normalized()
-			wall_face(rails,a+Vector3.UP*half.x,b+Vector3.UP*half.x,a+Vector3.UP*half.y,b+Vector3.UP*half.y,normal)
+			wall_face(rails,a+Vector3.UP*half.x,b+Vector3.UP*half.x,a+Vector3.UP*half.y,b+Vector3.UP*half.y,normal,false,Vector2(0,0.5) if half.x==rail.x else Vector2(0.5,1))
 	var along := (b-a).normalized()*0.07
 	var front := a-toward*0.05+Vector3.DOWN*0.4
 	var back := a-toward*0.19+Vector3.DOWN*0.4
@@ -2590,12 +2626,15 @@ func build_guardrail(rails: SurfaceTool, posts: SurfaceTool, a: Vector3, b: Vect
 	for edge: Vector3 in [-along,along]:
 		wall_face(posts,front+edge,back+edge,front+edge+rise,back+edge+rise,edge.normalized())
 
-func wall_face(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, normal: Vector3, grounded := false) -> void:
+func wall_face(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, normal: Vector3, grounded := false, vertical := Vector2(0,1)) -> void:
 	var foot := Color(0.76,0.77,0.79) if grounded else Color.WHITE
 	var top := Color.WHITE
 	var pts := [a,b,c,b,d,c]
 	var cols := [foot,foot,top,foot,top,top]
+	var seed := Vector2(a.x,a.z).round()
 	for idx in range(6):
+		surface.set_uv(Vector2(float(idx==1 or idx==3 or idx==4),vertical.x if idx==0 or idx==1 or idx==3 else vertical.y))
+		surface.set_uv2(seed)
 		surface.set_color(cols[idx])
 		surface.set_normal(normal)
 		surface.add_vertex(pts[idx])
@@ -2846,7 +2885,7 @@ func update_flag_panels(mode: int, clock: float, zones := PackedVector2Array()) 
 func set_night(value: bool) -> void:
 	night = value
 	for m: StandardMaterial3D in night_materials.values(): m.emission_enabled = value
-	for m: ShaderMaterial in pavement_materials.values()+ground_materials.values(): m.set_shader_parameter("night",value)
+	for m: ShaderMaterial in pavement_materials.values()+ground_materials.values()+barrier_materials.values()+[tree_material]: m.set_shader_parameter("night",value)
 	for m: ShaderMaterial in water_materials: m.set_shader_parameter("night",value)
 	if value and floodlights==null: build_floodlights()
 	if floodlights!=null: floodlights.visible = value

@@ -460,7 +460,7 @@ func build_concrete_walls(wall_lane: float, fence_height := 0.0) -> void:
 	var fence_runs := []
 	var surfaces := {}
 	var faces := PackedVector3Array()
-	var wall_mat := material(Color("#d9d6cf"))
+	var wall_mat := barrier_finish(Color("#d9d6cf"))
 	var segments := centres.size()-1
 	for side in [-1,1]:
 		for i in range(0,segments,2):
@@ -486,7 +486,7 @@ func build_concrete_walls(wall_lane: float, fence_height := 0.0) -> void:
 			var p1 := a if side<0 else b
 			var p2 := p0+Vector3.UP*1.1
 			var p3 := p1+Vector3.UP*1.1
-			add_quad(concrete,p0,p1,p2,p3)
+			wall_face(concrete,p0,p1,p2,p3,-across(s)*side,true)
 			faces.append_array(PackedVector3Array([p0,p1,p2,p1,p3,p2]))
 			fence_runs.append([a+Vector3.UP*1.1,b+Vector3.UP*1.1,-across(s)*side])
 	var walls := Node3D.new()

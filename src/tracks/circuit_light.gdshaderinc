@@ -1,15 +1,22 @@
 uniform sampler2D shade_map : filter_linear_mipmap, repeat_disable;
+uniform sampler2D lamp_field : filter_linear, repeat_disable;
 uniform vec4 shade_bounds = vec4(0.0);
 uniform vec4 lamp_tint : source_color = vec4(1.0);
 uniform bool night = false;
 uniform float sun_fraction = 1.0;
 
-vec3 local_light(vec2 metres) {
+vec3 floodlight(vec2 metres) {
+	return lamp_tint.rgb * texture(lamp_field, (metres - shade_bounds.xy) * shade_bounds.zw).r;
+}
+
+vec3 local_light(vec2 metres, out float bounce) {
+	bounce = 0.0;
 	if (shade_bounds.z == 0.0) return vec3(1.0);
 	vec2 uv = (metres - shade_bounds.xy) * shade_bounds.zw;
 	vec3 mask = texture(shade_map, uv, 0.55).rgb;
-	float contact = 1.0 - mask.g * 0.34;
-	if (night) return contact * (vec3(0.82) + lamp_tint.rgb * mask.b * 0.62);
+	float contact = 1.0 - mask.g * (0.29 + 0.18 * mask.g);
+	if (night) return contact * (vec3(0.86) + floodlight(metres) * 0.36);
+	bounce = mask.b * contact * (0.32 + 0.68 * sun_fraction);
 	return vec3(contact * (1.0 - mask.r * (0.10 + 0.32 * sun_fraction)));
 }
 

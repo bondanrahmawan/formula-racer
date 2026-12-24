@@ -72,6 +72,7 @@ func run() -> void:
 	root.add_child(race)
 	race.profile.persist = false
 	race.profile.options = Profile.DEFAULTS.duplicate()
+	race.profile.options.grid_size = 22
 	race.profile.keys = Profile.KEYS.duplicate()
 	race.profile.pads = Profile.PADS.duplicate()
 	race.profile.options.engine = 0.0
@@ -84,6 +85,9 @@ func run() -> void:
 	check(race.profile.options.ghost,"the ghost is on by default")
 	made_up_best(true)
 	race.start_session("trial")
+	check(race.cars.filter(func(car): return car.visible).size()==1,"single time trial entrant")
+	var wheel := race.ghost.parts[0].get_child(0) as MeshInstance3D
+	check(wheel.mesh==race.cars[0].steering.mesh and wheel.material_override==race.ghost.look,"ghost steering follows the transparent body")
 	while race.countdown>0: await physics_frame
 	await drive(1.0)
 	check(not race.ghost.visible,"no ghost on the out-lap before timing starts")
@@ -123,6 +127,7 @@ func run() -> void:
 	check(not race.ghost.visible,"no ghost with the option off")
 	race.profile.options.ghost = true
 	race.start_session("race")
+	check(race.cars.size()==22,"ghost exclusion with 22 cars")
 	while race.countdown>0: await physics_frame
 	await drive(2.0)
 	check(not race.ghost.visible,"no ghost in a race")

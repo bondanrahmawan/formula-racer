@@ -46,6 +46,7 @@ func run() -> void:
 	profile.file = "user://standings_disposable_%d.cfg" % Time.get_ticks_usec()
 	profile.persist = false
 	root.add_child(race)
+	race.profile.season_order = Profile.SEASON.duplicate()
 	profile.options = Profile.DEFAULTS.duplicate()
 	profile.options.grid_size = 11
 	profile.options.engine = 0.0

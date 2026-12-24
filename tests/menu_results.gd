@@ -300,6 +300,7 @@ func run() -> void:
 	race.profile.options.effects = 0.0
 	race.profile.options.music = 0.0
 	root.add_child(race)
+	race.profile.season_order = Profile.SEASON.duplicate()
 	# Keep the results page visible for layout checks with a renderer too.
 	race.podium_on = false
 	race.set_physics_process(false)

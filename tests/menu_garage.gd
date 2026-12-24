@@ -137,6 +137,7 @@ func run() -> void:
 	profile.options.music = 0.0
 	race.profile = profile
 	root.add_child(race)
+	race.profile.season_order = Profile.SEASON.duplicate()
 	menu = race.menu
 	await process_frame
 	defaults()

@@ -176,6 +176,7 @@ func run() -> void:
 	race.profile.options.music = 0.0
 	race.profile.circuit = "monza"
 	root.add_child(race)
+	race.profile.season_order = Profile.SEASON.duplicate()
 	menu = race.menu
 	await settle()
 	check(Vector2i(root.get_visible_rect().size)==VIEWPORT_SIZE,"Home uses a 1280 × 720 viewport")

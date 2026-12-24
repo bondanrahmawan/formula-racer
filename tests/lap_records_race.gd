@@ -27,6 +27,7 @@ func begin() -> void:
 	race = preload("res://src/race/race.tscn").instantiate()
 	race.profile.persist = false
 	root.add_child(race)
+	race.profile.season_order = Profile.SEASON.duplicate()
 	race.profile.options = Profile.DEFAULTS.duplicate()
 	race.profile.options.merge({"grid_size":22,"laps":1,"qualifying":true,"rival_skill":3,"weather":1 if rain else 0},true)
 	race.profile.lap_records.clear()

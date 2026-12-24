@@ -22,8 +22,12 @@ void fragment() {
 	float b = wires((UV.x - UV.y) / pitch, width);
 	// Tension cables every metre up the panel, and along its top.
 	float cables = wires(UV.y, 0.018);
-	float mesh = 1.0 - (1.0 - a) * (1.0 - b) * (1.0 - cables);
-	ALBEDO = wire_color.rgb;
+	// Wire ties secure the mesh to the horizontal cables.
+	float dist = abs(fract(UV.y+0.5)-0.5);
+	float tie = wires(UV.x/0.48,0.025)*(1.0-smoothstep(0.04,0.07,dist));
+	tie *= 1.0-smoothstep(0.025,0.14,fwidth(UV.x));
+	float mesh = 1.0 - (1.0 - a) * (1.0 - b) * (1.0 - cables)*(1.0-tie);
+	ALBEDO = wire_color.rgb * (1.0 + tie*0.33);
 	METALLIC = 0.6;
 	ROUGHNESS = 0.55;
 	ALPHA = clamp(mesh * 0.95 + 0.05, 0.0, 1.0);

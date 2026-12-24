@@ -41,6 +41,7 @@ const CONFIRMATIONS := {
 	"leave_confirm":["Leave race?","Keep racing","keep_racing","Main menu"],
 	"recover_confirm":["Return to track?","Keep driving","keep_driving","Return to track"],
 	"replace_season_confirm":["Replace this season?","Keep season","keep_season","Replace season"],
+	"delete_season_confirm":["Delete this season?","Keep season","keep_season","Delete season"],
 	"end_shared_race_confirm":["End shared race?","Keep race open","keep_race_live","End race for everyone"],
 }
 # Breaks a report's table cell into lines, as a line break would end the table row.
@@ -240,6 +241,8 @@ const SCROLLABLE_REPORTS := ["results","season_final","history","standings","lap
 var season_report := ""
 var history_return := "home"
 var history_index := 0
+# Whether the race lets a season be deleted: never the one in progress, nor during a session.
+var season_deletable := func(_index: int) -> bool: return false
 # Whether the selected circuit is a night race, for the Time of day row.
 var night_circuit := false
 # Set by the race while a championship round waits for cars still racing: the results then
@@ -861,7 +864,7 @@ func build(which: String, restore_scroll := -1) -> void:
 		"garage": build_garage()
 		"race_options": build_race_options()
 		"pause": build_pause()
-		"retire_confirm","restart_confirm","leave_confirm","recover_confirm","replace_season_confirm","end_shared_race_confirm":
+		"retire_confirm","restart_confirm","leave_confirm","recover_confirm","replace_season_confirm","delete_season_confirm","end_shared_race_confirm":
 			var confirmation: Array = CONFIRMATIONS[page]
 			text_row(confirmation_message,17,CREAM)
 			var from_results: bool = not trail.is_empty() and trail.back().page=="results"
@@ -1119,7 +1122,7 @@ func championship_action() -> String:
 
 func season_round_caption() -> String:
 	var round := maxi(1,profile.season_round)
-	return "Round %d/%d · %s" % [round,Profile.SEASON.size(),Profile.CIRCUITS[Profile.SEASON[round-1]]]
+	return "Round %d/%d · %s" % [round,Profile.SEASON.size(),Profile.CIRCUITS[profile.season_order[round-1]]]
 
 func championship_status() -> String:
 	if rounds_scored()==0: return "Calendar & scoring"
@@ -1141,7 +1144,7 @@ func setup_caption() -> String:
 	return "Car setup   ·   Wing %d  ·  %s  ·  %d%% front   ›" % [int(own.wing),CarSetup.GEARING_NAMES[int(own.gearing)],roundi(float(own.brake)*100.0)]
 
 func scheduled_setup_circuit() -> String:
-	return Profile.SEASON[maxi(0,profile.season_round-1)]
+	return profile.season_order[maxi(0,profile.season_round-1)]
 
 func championship_hint() -> String:
 	if profile.season_differs(): return "The season uses %s. Choose whether to keep it or start over." % season_field()
@@ -1181,7 +1184,7 @@ func build_season_calendar() -> void:
 		calendar.add_child(rounds)
 		for i in range(first,mini(first+half,Profile.SEASON.size())):
 			var next := i+1==next_round
-			text_row("%02d  %s%s" % [i+1,Profile.CIRCUITS[Profile.SEASON[i]]," · Next" if next else ""],16,GOLD if next else CREAM,rounds)
+			text_row("%02d  %s%s" % [i+1,Profile.CIRCUITS[profile.season_order[i]]," · Next" if next else ""],16,GOLD if next else CREAM,rounds)
 	button("Back",back,"back")
 
 func build_more() -> void:
@@ -1592,10 +1595,21 @@ func browse_history(index: int) -> void:
 	history_index = index
 	show_page("history")
 
+# Leaves the delete confirmation for the season now in the deleted one's place, or for the
+# page that opened the history once no season is left.
+func season_deleted() -> void:
+	history_index = clampi(history_index,0,maxi(0,profile.championship_history.size()-1))
+	if profile.championship_history.is_empty(): trail.pop_back()
+	else: trail[-1].merge({"key":"","scroll":0},true)
+	close_page()
+
 func draw_history() -> void:
 	var rounds: Array = profile.championship_history[history_index]
 	if history_index>0: button("Previous season",browse_history.bind(history_index-1),"previous_season")
 	if history_index+1<profile.championship_history.size(): button("Next season",browse_history.bind(history_index+1),"next_season")
+	if season_deletable.call(history_index):
+		command("Delete this season","delete_season","delete_season","Permanently remove this season from Championship history. You confirm it first.")
+		default_focus = "previous_season" if history_index>0 else ("next_season" if history_index+1<profile.championship_history.size() else "back")
 	button("Back",back,"back")
 	if rounds.is_empty():
 		text_row("Season %d   ·   No rounds recorded yet" % (history_index+1),20,CREAM)
@@ -1612,8 +1626,8 @@ func draw_history() -> void:
 		if complete and not drivers.is_empty(): text_row("Champion   %s   ·   %d points" % [race_driver(drivers[0][0],last.team),drivers[0][1]],20,GOLD)
 		if complete and not teams.is_empty(): text_row("Constructors' champion   %s   ·   %d points" % [Profile.Teams.NAMES[teams[0][0]],teams[0][1]],20,GOLD)
 		for row: Dictionary in rounds:
-			if row.has("drivers_title"): text_row(title_won_text("Drivers'",race_driver(row.drivers_title,row.team),row.round),17,CREAM)
-			if row.has("teams_title"): text_row(title_won_text("Constructors'",Profile.Teams.NAMES[row.teams_title],row.round),17,CREAM)
+			if row.has("drivers_title"): text_row(title_won_text("Drivers'",race_driver(row.drivers_title,row.team),row),17,CREAM)
+			if row.has("teams_title"): text_row(title_won_text("Constructors'",Profile.Teams.NAMES[row.teams_title],row),17,CREAM)
 		# The season in progress may have been settled before rounds noted it: then the round is unknown.
 		if history_index==profile.championship_history.size()-1 and profile.season_round==last.round+1:
 			var titles := profile.titles_won(profile.rounds_left())
@@ -1711,12 +1725,13 @@ func title_line(title: String, outlook: Dictionary) -> String:
 	if outlook.won: return "%s title won with %d %s left" % [title,left,"round" if left==1 else "rounds"]
 	if outlook.rank>1: return "%s title out of reach, best possible P%d" % [title,outlook.rank]
 	var round: int = profile.season_round+outlook.rounds-1
-	return "%s title: earliest at round %d, %s" % [title,round,Profile.CIRCUITS[Profile.SEASON[round-1]]]
+	return "%s title: earliest at round %d, %s" % [title,round,Profile.CIRCUITS[profile.season_order[round-1]]]
 
-# Who won a title in a saved season, and at which round.
-func title_won_text(title: String, winner: String, round: int) -> String:
+# Who won a title in a saved season, and at which of its rounds.
+func title_won_text(title: String, winner: String, row: Dictionary) -> String:
+	var round: int = row.round
 	var left := Profile.SEASON.size()-round
-	var circuit: String = Profile.CIRCUITS[Profile.SEASON[round-1]]
+	var circuit: String = Profile.CIRCUITS[row.circuit]
 	if left==0: return "%s title won by %s at the final round, %s" % [title,winner,circuit]
 	return "%s title won by %s at round %d, %s, with %d %s left" % [title,winner,round,circuit,left,"round" if left==1 else "rounds"]
 
@@ -1750,7 +1765,7 @@ func draw_standings() -> void:
 	var table := profile.standings()
 	var leader: int = profile.season_points[table[0]]
 	var caption := "After round %d of %d" % [done,Profile.SEASON.size()]
-	if profile.season_round>0: caption += "   ·   Next   %s" % Profile.CIRCUITS[Profile.SEASON[profile.season_round-1]]
+	if profile.season_round>0: caption += "   ·   Next   %s" % Profile.CIRCUITS[profile.season_order[profile.season_round-1]]
 	else: caption = "Final standings   ·   Champion   %s" % standings_name(table[0])
 	text_row(caption,20,GOLD)
 	if profile.season_round==0 and profile.has_team_championship():
@@ -2081,7 +2096,7 @@ func back() -> void:
 	match page:
 		"home": pass
 		"pause","pit_tyres": requested.emit("resume")
-		"retire_confirm","restart_confirm","leave_confirm","recover_confirm","replace_season_confirm","end_shared_race_confirm": requested.emit("cancel_confirmation")
+		"retire_confirm","restart_confirm","leave_confirm","recover_confirm","replace_season_confirm","delete_season_confirm","end_shared_race_confirm": requested.emit("cancel_confirmation")
 		"results":
 			if is_instance_valid(session_exit_row): requested.emit(session_exit.call())
 		"season_final": requested.emit("home")

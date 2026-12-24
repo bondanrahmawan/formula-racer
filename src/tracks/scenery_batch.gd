@@ -5,6 +5,7 @@ extends Node3D
 # a piece asks for another size), so whatever lies out of view is still left out. Small pieces
 # stop being drawn at a distance where they would be a few pixels across; larger ones are always
 # drawn, unless a piece gives its own distances.
+const Woodland := preload("res://src/tracks/woodland.gd")
 const CELL := 160.0
 # Reach in metres by the piece's largest dimension: under 1.5 m, under 6 m, larger.
 const SMALL := 1.5
@@ -130,7 +131,12 @@ func merge_small_batches() -> void:
 
 # Builds the draw batches. Call once, after every piece is added.
 func finish() -> void:
+	# Footprints are construction data. Retain the box poses for geometry checks.
+	box_footprints.clear()
+	box_heights.clear()
+	_footprint_cursor = 0
 	merge_small_batches()
+	var tree_cells := {}
 	for key: Array in groups:
 		var poses: Array = groups[key][0]
 		var tints: Array = groups[key][1]
@@ -178,6 +184,20 @@ func finish() -> void:
 		item.cast_shadow = key[2]
 		item.visibility_range_begin = key[5]
 		item.visibility_range_end = key[6]
+		if distant or (near_woodland_meshes.has(key[0]) and key[6]==Woodland.NEAR_REACH):
+			if not tree_cells.has(key[4]): tree_cells[key[4]] = []
+			tree_cells[key[4]].append(item)
 		drawn.append(item)
 		(extras if key[7] else self).add_child(item)
 	groups.clear()
+	# Distance culling uses the world AABB centre. A species near the edge of
+	# a cell must switch at the same distance as the combined distant crowns.
+	for cell_items: Array in tree_cells.values():
+		if cell_items.size()<2: continue
+		var first: MultiMeshInstance3D = cell_items[0]
+		var bounds := first.transform*first.multimesh.get_aabb()
+		for item: MultiMeshInstance3D in cell_items:
+			bounds = bounds.merge(item.transform*item.multimesh.get_aabb())
+		if not bounds.has_volume(): continue
+		for item: MultiMeshInstance3D in cell_items:
+			item.custom_aabb = item.transform.affine_inverse()*bounds

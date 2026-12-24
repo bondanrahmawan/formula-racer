@@ -1,4 +1,6 @@
 shader_type spatial;
+#include "res://src/tracks/circuit_light.gdshaderinc"
+varying vec3 reflected;
 
 // Trees and bushes, coloured by their vertex and instance colours, swaying in the wind: the
 // crown moves more than the foot, each tree a little out of step with its neighbours.
@@ -26,6 +28,7 @@ void vertex() {
 	vec3 metres = mat3(MODEL_MATRIX) * VERTEX;
 	leaf_uv = (metres.xy + metres.z * vec2(0.67, -0.42)) * 0.17 + phase;
 	crown_y = clamp(VERTEX.y, 0.0, 1.0);
+	reflected = night ? floodlight(MODEL_MATRIX[3].xz+metres.xz)*0.37 : vec3(0.0);
 	vec2 wind = sin(TIME * vec2(1.4, 1.1) + phase * vec2(1.0, 1.3));
 	VERTEX.xz += wind * vec2(1.0, 0.7) * (sway * bend);
 }
@@ -43,7 +46,8 @@ void fragment() {
 	float clump = texture(leaf_noise, leaf_uv).r;
 	float detail = smoothstep(0.22, 0.78, clump);
 	paint *= mix(vec3(0.63, 0.70, 0.75), vec3(1.22, 1.16, 1.02), detail);
-	ALBEDO = paint * height_shade * (wet ? 0.78 : 1.0);
+	ALBEDO = paint * height_shade * (wet ? 0.78 : 1.0) * mix(0.69,1.0,smoothstep(0.0,0.17,crown_y));
+	EMISSION = ALBEDO * reflected;
 	SPECULAR = 0.5 - 0.24 * clear_day * leaf;
 	ROUGHNESS = wet ? 0.6 : 0.87;
 }

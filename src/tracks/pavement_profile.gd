@@ -70,10 +70,18 @@ func _init(course) -> void:
 				var d: float = i*course.STEP-section.x
 				var fade := sin(PI*d/section.y)
 				lift[i] += fade*fade*(0.008*sin(d*0.28)+0.005*sin(d*0.44))
-	var data := Image.create(1,n,false,Image.FORMAT_RGBA8)
+	# A segment can have joints at both ends. Encode each independently
+	# at half strength for maintenance cuts and full strength for new paving.
+	var cuts := PackedFloat32Array()
+	cuts.resize(n+1)
+	for joint: int in joints:
+		if joint>0 and joint<n:
+			cuts[joint] = 1.0 if joint==first or joint==last else 0.5
+	var data := Image.create(2,n,false,Image.FORMAT_RGBA8)
 	for i in range(n):
 		var kind: int = spec[1] if i>=first and i<last else spec[0]
 		mix_at[i] = kind
+		data.set_pixel(1,i,Color(cuts[i],cuts[i+1],0,1))
 		var edge: Vector2 = course.profile_edges.edges[i]
 		data.set_pixel(0,i,Color(-edge.x/16.0,edge.y/16.0,kind/6.0,absf(lift[i])*50.0))
 	texture = ImageTexture.create_from_image(data)

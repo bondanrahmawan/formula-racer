@@ -38,10 +38,8 @@ const LIVERY := [Vector4(0.70,0.07,0.80,0.20),Vector4(0.96,0.03,1.28,0.10),
 # The carbon and accent materials of a team, shared by its meshes: [carbon, accent].
 static func team_look(team: int) -> Array:
 	if not team_looks.has(team):
-		var carbon_mat := StandardMaterial3D.new()
-		carbon_mat.albedo_color = Color("#272b2e")
-		carbon_mat.roughness = 0.46
-		carbon_mat.metallic_specular = 0.40
+		var carbon_mat := ShaderMaterial.new()
+		carbon_mat.shader = preload("res://src/car/carbon.gdshader")
 		var stripe_mat := StandardMaterial3D.new()
 		stripe_mat.albedo_color = Color(Teams.ACCENT[team])
 		stripe_mat.roughness = 0.24
@@ -50,17 +48,42 @@ static func team_look(team: int) -> Array:
 		team_looks[team] = [carbon_mat,stripe_mat]
 	return team_looks[team]
 
-# Keep each mesh's indexing scheme consistent. Ultra indexes all faces at commit.
-static func detailed_box(size: Vector3, at: Vector3, surface: SurfaceTool) -> void:
-	box(surface,size,at)
+# Both car meshes use the same seating envelope and mirror glass positions.
+const MIRROR := Vector3(0.38,0.803,0.82)
 
-static func steering_wheel(carbon: SurfaceTool, stripe: SurfaceTool, body: SurfaceTool, wheel_box: Callable) -> void:
-	wheel_box.call(Vector3(0.22,0.095,0.035),Vector3(0,0.80,0.315),carbon)
-	for side: float in [-1.0,1.0]:
-		wheel_box.call(Vector3(0.045,0.13,0.055),Vector3(side*0.123,0.80,0.31),carbon)
-		wheel_box.call(Vector3(0.014,0.014,0.008),Vector3(side*0.085,0.831,0.296),stripe)
-		wheel_box.call(Vector3(0.014,0.014,0.008),Vector3(side*0.085,0.808,0.296),body)
-		wheel_box.call(Vector3(0.008,0.058,0.012),Vector3(side*0.057,0.807,0.294),carbon)
+static func cockpit(carbon: SurfaceTool, body: SurfaceTool, fine: bool) -> void:
+	box(carbon,Vector3(0.41,0.028,0.36),Vector3(0,0.645,0.32))
+	var crown := Vector3(0,1.085,0.485)
+	var foot := Vector3(0,0.59,0.615)
+	bar(carbon,Vector3(0,0.58,0.61),Vector3(0,0.80,0.44),0.033,8)
+	bar(carbon,foot,crown,0.016,8)
+	bar(carbon,foot,foot.lerp(crown,0.14),0.032,8)
+	for side: float in [-1,1]:
+		var prev := crown
+		var count := 10 if fine else 6
+		for k in range(1,count+1):
+			var a := k*1.95/count
+			var point := Vector3(side*0.301*sin(a),1.085-0.19*pow(a/1.95,4),0.485-0.474*(1.0-cos(a)))
+			bar(carbon,prev,point,0.022,8 if fine else 6)
+			prev = point
+		var anchor := Vector3(side*0.275,0.73,-0.225)
+		bar(carbon,prev,anchor,0.024)
+		bar(carbon,anchor,anchor.lerp(prev,0.37),0.035)
+		box(body,Vector3(0.065,0.087,0.65),Vector3(side*0.248,0.68,0.125))
+		bar(carbon,Vector3(side*0.24,0.735,-0.18),Vector3(side*0.24,0.734,0.43),0.046,8)
+		var mirror := MIRROR*Vector3(side,1,1)
+		bar(carbon,Vector3(side*0.265,0.69,0.39),mirror+Vector3(0,-0.046,0.021),0.011)
+		bar(carbon,Vector3(side*0.229,0.64,0.76),mirror+Vector3(0,-0.046,0.021),0.009)
+		block(body,section(mirror.z+0.073,mirror.x,mirror.y-0.022,mirror.y+0.022,0.055,0.009),
+			section(mirror.z+0.009,mirror.x,mirror.y-0.04,mirror.y+0.04,0.091,0.012))
+		box(carbon,Vector3(0.166,0.068,0.009),mirror+Vector3(0,0,0.005))
+		# Pushrod and inner pivot above the lower wishbones.
+		bar(carbon,Vector3(side*0.215,0.56,0.76),Vector3(side*0.727,0.345,1.28),0.013)
+		bar(carbon,Vector3(side*0.20,0.545,0.75),Vector3(side*0.25,0.545,0.75),0.026)
+		# Floor edge and rear suspension pickup.
+		bar(carbon,Vector3(side*0.634,0.292,0.49),Vector3(side*0.634,0.292,-1.15),0.012,4)
+		bar(carbon,Vector3(side*0.19,0.48,-1.56),Vector3(side*0.73,0.36,-1.30),0.017,4)
+		bar(carbon,Vector3(side*0.32,0.34,-0.83),Vector3(side*0.73,0.36,-1.30),0.017,4)
 
 static func get_mesh(team := 0) -> ArrayMesh:
 	if detailed: return get_detailed_mesh(team)
@@ -77,52 +100,47 @@ static func get_mesh(team := 0) -> ArrayMesh:
 	var tail_stripe := SurfaceTool.new()
 	for surface in [body,carbon,stripe,nose_paint,nose_carbon,tail_paint,tail_stripe]:
 		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	box_part(Vector3(1.31,0.12,3.45),Vector3(0,0.26,-0.1),carbon)
-	box_part(Vector3(0.63,0.46,1.94),Vector3(0,0.53,-0.47),body)
+	box(carbon,Vector3(1.31,0.12,3.45),Vector3(0,0.26,-0.1))
+	box(body,Vector3(0.59,0.35,1.94),Vector3(0,0.47,-0.47))
 	tapered_body(Vector3(0,0.43,1.03),0.50,shape.x,1.48,0.23,body)
-	box_part(Vector3(0.08,0.02,1.35),Vector3(0,0.555,1.05),stripe)
+	box(stripe,Vector3(0.08,0.02,1.35),Vector3(0,0.555,1.05))
 	for side: float in [-1.0,1.0]:
 		tapered_body(Vector3(side*0.48,0.46,-0.34),0.17,shape.y,1.55,0.29,body,12)
 		var flash := BoxMesh.new()
 		flash.size = Vector3(shape.y*0.53,0.034,trim.z)
-		stripe.append_from(flash,0,Transform3D(Basis(Vector3.UP,side*0.09),Vector3(side*0.48,0.61,-0.30)))
-		var tip := (1.57-trim.x)*0.5
+		primitive(stripe,flash,Transform3D(Basis(Vector3.UP,side*0.09),Vector3(side*0.48,0.61,-0.30)))
 		var outer := 1 if side<0 else 3
 		var endplate := 0 if side<0 else 4
-		box_part(Vector3(tip,0.15,0.46),Vector3(side*(trim.x+tip)*0.5,1.03+trim.y,-1.67)-REAR_WING_AT,tail_stripe if rear_pattern[outer]=="X" else tail_paint)
-		box_part(Vector3(0.07,0.35,0.43),Vector3(side*0.93,0.37,1.8)-FRONT_WING_AT,nose_paint)
-		box_part(Vector3(0.08,0.43,0.53),Vector3(side*0.79,0.88,-1.67)-REAR_WING_AT,tail_stripe if rear_pattern[endplate]=="X" else tail_paint)
-		box_part(Vector3(0.06,0.40,0.14),Vector3(side*0.34,0.62,-1.66),carbon)
-	box_part(Vector3(1.81,0.10,0.42),Vector3(0,0.25,1.8)-FRONT_WING_AT,nose_carbon)
-	box_part(Vector3(trim.x,0.16,0.46),Vector3(0,1.03,-1.67)-REAR_WING_AT,tail_stripe if rear_pattern[2]=="X" else tail_paint)
-	# Leave a sightline over the tub from visor height.
-	box_part(Vector3(0.57,0.045,0.69),Vector3(0,0.77,0.07),carbon)
-	steering_wheel(carbon,stripe,body,box_part)
-	# Airbox intake opening above the driver's head.
-	box_part(Vector3(0.24,0.15,0.10),Vector3(0,0.92,-0.27),carbon)
-	# Cockpit halo: central front pillar and curved twin hoop arms.
-	strut_part(Vector3(0,0.76,0.46),Vector3(0,0.99,0.34),0.032,carbon)
-	for side: float in [-1.0,1.0]:
-		strut_part(Vector3(0,0.99,0.34),Vector3(side*0.255,1.035,0.31),0.036,carbon)
-		strut_part(Vector3(side*0.255,1.035,0.31),Vector3(side*0.25,0.98,0.06),0.036,carbon)
-		strut_part(Vector3(side*0.25,0.98,0.06),Vector3(side*0.28,0.82,-0.22),0.044,carbon)
-		# Wing mirror stalk and housing.
-		strut_part(Vector3(side*0.31,0.68,0.34),Vector3(side*0.46,0.75,0.35),0.022,carbon)
-		box_part(Vector3(0.13,0.065,0.08),Vector3(side*0.48,0.76,0.35),body)
+		rear_planes(tail_stripe if rear_pattern[outer]=="X" else tail_paint,side*trim.x*0.5,side*0.785,trim.y)
+		box(nose_paint,Vector3(0.07,0.35,0.43),Vector3(side*0.93,0.37,1.8)-FRONT_WING_AT)
+		box(tail_stripe if rear_pattern[endplate]=="X" else tail_paint,Vector3(0.08,0.43,0.53),Vector3(side*0.79,0.88,-1.67)-REAR_WING_AT)
+		box(carbon,Vector3(0.06,0.40,0.14),Vector3(side*0.34,0.62,-1.66))
+	plate_x(nose_carbon,-0.91,0.91,blade(Vector2(0.035,-0.073),0.37,0.043,0.06))
+	for side: float in [-1,1]:
+		plate_x(nose_paint,0.12*side,0.91*side,blade(Vector2(-0.105,-0.015),0.18,0.026,0.30))
+		plate_x(nose_carbon,0.23*side,0.91*side,blade(Vector2(-0.21,0.04),0.12,0.021,0.46))
+		bar(carbon,Vector3(side*0.105,0.48,-1.63),Vector3(side*0.105,0.99,-1.63),0.023)
+	plate_x(carbon,-0.54,0.54,blade(Vector2(-1.72,0.565),0.17,0.035,0.30))
+	rear_planes(tail_stripe if rear_pattern[2]=="X" else tail_paint,-trim.x*0.5,trim.x*0.5,0.0)
+	box(carbon,Vector3(0.48,0.045,0.69),Vector3(0,0.633,0.07))
+	cockpit(carbon,body,false)
+	box(carbon,Vector3(0.24,0.15,0.10),Vector3(0,0.92,-0.27))
 	var helmet := SphereMesh.new()
 	helmet.radius = 0.19
 	helmet.height = 0.35
 	helmet.radial_segments = 12
 	helmet.rings = 5
-	stripe.append_from(helmet,0,Transform3D(Basis.IDENTITY,Vector3(0,0.88,0.02)))
+	primitive(stripe,helmet,Transform3D(Basis.IDENTITY,Vector3(0,0.88,0.02)))
 	# Dark visor across the front of the helmet.
-	box_part(Vector3(0.26,0.075,0.11),Vector3(0,0.90,0.155),carbon)
+	box(carbon,Vector3(0.26,0.075,0.11),Vector3(0,0.90,0.155))
 	tapered_body(Vector3(0,0.82,-0.75),0.12,0.38,0.99,shape.z,body)
 	tapered_body(Vector3(0,0.90,-1.07),0.055,0.09,0.69,trim.w+0.16,stripe)
 	for x in [-0.48,-0.24,0,0.24,0.48]:
-		box_part(Vector3(0.032,0.15,0.52),Vector3(x,0.28,-1.63),carbon)
+		box(carbon,Vector3(0.032,0.15,0.52),Vector3(x,0.28,-1.63))
 
-	var carbon_mat: StandardMaterial3D = team_look(team)[0]
+	for surface in [body,carbon,stripe,nose_paint,nose_carbon,tail_paint,tail_stripe]:
+		surface.index()
+	var carbon_mat: ShaderMaterial = team_look(team)[0]
 	var stripe_mat: StandardMaterial3D = team_look(team)[1]
 	carbon.set_material(carbon_mat)
 	nose_carbon.set_material(carbon_mat)
@@ -149,23 +167,17 @@ static func tapered_body(at: Vector3, rear_width: float, front_width: float, len
 	mesh.bottom_radius = rear_width*diameter_factor
 	mesh.height = length
 	var orientation := Basis(Vector3.RIGHT,PI/2)*Basis().scaled(Vector3(1,1,height/maxf(front_width,rear_width)))*Basis(Vector3.UP,PI/4)
-	surface.append_from(mesh,0,Transform3D(orientation,at))
+	primitive(surface,mesh,Transform3D(orientation,at))
 
-static func box_part(size: Vector3, at: Vector3, surface: SurfaceTool) -> void:
-	var box := BoxMesh.new()
-	box.size = size
-	surface.append_from(box,0,Transform3D(Basis.IDENTITY,at))
-
-static func strut_part(from: Vector3, to: Vector3, width: float, surface: SurfaceTool) -> void:
-	var span := to-from
-	var length := span.length()
-	if length<0.001: return
-	var box := BoxMesh.new()
-	box.size = Vector3(width,width,length)
-	var dir := span/length
-	var up := Vector3.UP if absf(dir.y)<0.95 else Vector3.FORWARD
-	var basis := Basis.looking_at(-dir,up)
-	surface.append_from(box,0,Transform3D(basis,(from+to)*0.5))
+# Emit primitive triangles in the same order as the hand-shaped panels before indexing.
+static func primitive(surface: SurfaceTool, mesh: PrimitiveMesh, pose: Transform3D) -> void:
+	var arrays := mesh.get_mesh_arrays()
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normal_basis := pose.basis.inverse().transposed()
+	for i in arrays[Mesh.ARRAY_INDEX]:
+		surface.set_normal((normal_basis*normals[i]).normalized())
+		surface.add_vertex(pose*points[i])
 
 # The detailed model, built the way the brick-built F1 sets are: flat-sided blocks, slopes and
 # wedge plates, bars held by clips, and studs left open on the floor. Every face is flat, so it
@@ -195,8 +207,8 @@ static func get_detailed_mesh(team: int) -> ArrayMesh:
 		box(carbon,Vector3(0.016,0.12,0.40),Vector3(x,0.33,-1.62))
 	# The tub with its dark cockpit opening, and the nose, which narrows and drops onto the
 	# front wing with the accent along its crown.
-	run(body,[section(0.50,0.0,0.285,0.73,0.29,0.05),section(-0.40,0.0,0.285,0.73,0.30,0.05)])
-	run(carbon,[section(0.38,0.0,0.70,0.742,0.10),section(0.22,0.0,0.70,0.742,0.19),section(-0.24,0.0,0.70,0.742,0.19)])
+	run(body,[section(0.50,0.0,0.285,0.644,0.29,0.05),section(-0.40,0.0,0.285,0.644,0.30,0.05)])
+	run(carbon,[section(0.38,0.0,0.625,0.656,0.10),section(0.22,0.0,0.625,0.656,0.19),section(-0.24,0.0,0.625,0.656,0.19)])
 	var nose_z := [0.48,0.75,1.25,1.62,1.86]
 	var nose_top := [0.70,0.62,0.50,0.41,0.345]
 	var nose_low := [0.30,0.30,0.27,0.24,0.235]
@@ -235,11 +247,7 @@ static func get_detailed_mesh(team: int) -> ArrayMesh:
 			ends.append(PackedVector3Array([head+out*0.12+Vector3(0,-0.015,0),head+out*0.168+Vector3(0,-0.015,0),
 				head+out*0.168+Vector3(0,0.05,0),head+out*0.12+Vector3(0,0.05,0)]))
 		block(carbon,ends[0],ends[1])
-	steering_wheel(carbon,stripe,body,detailed_box)
-	# The halo, from bars held by clips: a pillar ahead of the driver and a hoop round the cockpit.
-	var crown_at := Vector3(0,0.965,0.33)
-	bar(carbon,Vector3(0,0.72,0.47),crown_at,0.017)
-	box(carbon,Vector3(0.05,0.05,0.05),crown_at)
+	cockpit(carbon,body,true)
 
 	var pod_z := [0.42,-0.30,-0.75,-1.25]
 	var pod_top := [0.60,0.62,0.48,0.36]
@@ -247,16 +255,6 @@ static func get_detailed_mesh(team: int) -> ArrayMesh:
 	var pod_out := [0.29+shape.y*0.60,0.29+shape.y*0.60,0.29+shape.y*0.30,0.30]
 	var pod_bevel := [0.07,0.07,0.04,0.03]
 	for side: float in [-1.0,1.0]:
-		var bend := Vector3(side*0.245,1.035,0.31)
-		var corner := Vector3(side*0.26,0.975,0.02)
-		bar(carbon,crown_at,bend,0.022)
-		bar(carbon,bend,corner,0.022)
-		bar(carbon,corner,Vector3(side*0.285,0.74,-0.22),0.022)
-		box(carbon,Vector3(0.045,0.045,0.045),bend)
-		box(carbon,Vector3(0.045,0.045,0.045),corner)
-		# Wing mirror on a bar.
-		bar(carbon,Vector3(side*0.27,0.70,0.36),Vector3(side*0.43,0.755,0.36),0.012,4)
-		box(body,Vector3(0.12,0.06,0.05),Vector3(side*0.48,0.765,0.355))
 		# Sidepod: a block beside the driver with a dark inlet, stepping down and in toward the
 		# rear wheel, with the accent flash along its top.
 		var pod := []
@@ -316,8 +314,7 @@ static func get_detailed_mesh(team: int) -> ArrayMesh:
 			rise = trim.y
 			from = -0.77 if span==1 else trim.x*0.5
 			to = -trim.x*0.5 if span==1 else 0.77
-		plate_x(into,from,to,blade(Vector2(0.05,0.045+rise),0.32,0.045,0.10))
-		plate_x(into,from,to,blade(Vector2(-0.145,0.135+rise),0.17,0.035,0.52))
+		rear_planes(into,from,to,rise)
 
 	for surface in [body,carbon,stripe,nose_paint,nose_carbon,tail_paint,tail_stripe]:
 		surface.index()
@@ -413,8 +410,12 @@ static func ball(surface: SurfaceTool, at: Vector3, radius: float, around: int, 
 				quad.append(at+Vector3(cos(lat)*cos(lon),sin(lat),cos(lat)*sin(lon))*radius)
 			flat(surface,quad,at)
 
-# A wing element's outline in (z, y): a plate of the given chord and thickness about its middle,
-# its front edge sloped like a brick slope, pitched so its back edge rises.
+# A slotted flap and trailing lip share the main plane's team colour and damage transform.
+static func rear_planes(surface: SurfaceTool, left: float, right: float, rise: float) -> void:
+	plate_x(surface,left,right,blade(Vector2(0.05,0.045+rise),0.32,0.045,0.10))
+	plate_x(surface,left,right,blade(Vector2(-0.145,0.135+rise),0.17,0.035,0.52))
+	plate_x(surface,left,right,blade(Vector2(-0.221,0.18+rise),0.032,0.012,0.98))
+
 static func blade(at: Vector2, chord: float, thickness: float, pitch: float) -> Array:
 	var back := Vector2(-cos(pitch),sin(pitch))
 	var up := Vector2(sin(pitch),cos(pitch))

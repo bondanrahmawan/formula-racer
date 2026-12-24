@@ -29,6 +29,7 @@ func check(ok: bool, description: String) -> void:
 func begin() -> void:
 	race = preload("res://src/race/race.tscn").instantiate()
 	root.add_child(race)
+	race.profile.season_order = Profile.SEASON.duplicate()
 	race.profile.persist = false
 	race.profile.options = Profile.DEFAULTS.duplicate()
 	race.profile.keys = Profile.KEYS.duplicate()

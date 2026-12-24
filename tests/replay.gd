@@ -177,6 +177,12 @@ func run() -> void:
 	await process_frame
 	var onboard: Vector3 = camera.global_position-race.replay.puppets[0].global_position
 	check(race.replay.VIEWS[race.replay.view]=="T-CAM" and onboard.length()<1.6 and (-camera.global_transform.basis.z).dot(race.replay.puppets[0].global_transform.basis.z)>0.95,"and again to an onboard view looking ahead (%.1f m)" % onboard.length())
+	tap("ui_right")
+	await process_frame
+	var steering: MeshInstance3D = race.replay.puppets[0].steering
+	var display: Vector3 = steering.material_override.get_shader_parameter("telemetry")
+	check(race.replay.view==3 and display.x>=1 and display.z>0 and steering.material_override!=race.cars[0].steering.material_override,"cockpit reads independent recorded instruments")
+	tap("ui_left")
 	tap("ui_left")
 	tap("ui_left")
 	await process_frame

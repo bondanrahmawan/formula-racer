@@ -50,10 +50,26 @@ func run() -> void:
 			await physics_frame
 		check(race.cars[0].s>first,"race start")
 		race.effects.update_contacts(race.cars,race.camera.global_position)
-		check(race.effects.contacts.multimesh.visible_instance_count>0,"grounded tyres")
+		var contacts := race.effects.contacts.multimesh
+		var floors := 0
+		var tyres := 0
+		for car in race.cars:
+			if not car.visible or car.global_position.distance_squared_to(race.camera.global_position)>10000: continue
+			tyres += car.wheel_grounded.count(true)
+			if car.wheel_grounded.has(false): continue
+			floors += 1
+		check(floors>0 and contacts.visible_instance_count==tyres+floors,"grounded tyres and floor shadows")
+		# The headless renderer does not retain individual MultiMesh transforms.
+		if DisplayServer.get_name()!="headless":
+			var elongated := 0
+			for i in contacts.visible_instance_count:
+				if contacts.get_instance_transform(i).basis.z.length()>4.0: elongated += 1
+			check(elongated==floors,"floor shadow dimensions")
 		var light := race.track.illumination
 		var mat: ShaderMaterial = race.track.pavement_materials[Track.Pavement.ASPHALT]
 		check(light.shade!=null and mat.get_shader_parameter("shade_map")==light.shade,"baked shade")
+		if id=="monaco":
+			check(mat.get_shader_parameter("tunnel")==Vector2(race.track.get("tunnel_start"),race.track.get("tunnel_end")),"portal positions")
 		var venue := Track.CircuitLight.mood(id)
 		race.profile.options.time_of_day = 1
 		race.refresh_night()
@@ -78,6 +94,13 @@ func run() -> void:
 		check(race.track.tree_material.get_shader_parameter("clear_day")==0.0 and mat.get_shader_parameter("night"),"night surfaces")
 		check(light.fixtures.size()==race.track.mast_heads.size() and light.fixtures.size()>0,"placed lamps")
 		check(mat.get_shader_parameter("fixture_map")==light.lights and race.night,"night texture")
+		var field := light.spill.get_image()
+		var extent := Vector2(light.bounds.size)*light.metres
+		for head in race.track.mast_heads:
+			var uv := (Vector2(head.x,head.z)-light.origin)/extent
+			check(field.get_pixelv(Vector2i(uv*Vector2(field.get_size()))).r>0,"light reaches mast")
+		for receiver: ShaderMaterial in race.track.barrier_materials.values()+race.track.ground_materials.values()+[race.track.tree_material,mat]:
+			check(receiver.get_shader_parameter("night") and receiver.get_shader_parameter("lamp_field")==light.spill,"night spill")
 		var data := light.lights.get_image()
 		var low := 1.0
 		var high := 0.0
@@ -88,7 +111,7 @@ func run() -> void:
 		check(high-low>0.2,"individual light pools")
 		race.profile.options.time_of_day = 0
 		race.refresh_night()
-		print(id," lamps=",light.fixtures.size()," contrast=",snappedf(high-low,0.01)," failures=",failures)
+		print(id," cars=",race.cars.size()," lamps=",light.fixtures.size()," contrast=",snappedf(high-low,0.01)," failures=",failures)
 		if colour and DisplayServer.get_name()!="headless":
 			paused = true
 			race.hud.hide()
@@ -98,8 +121,11 @@ func run() -> void:
 			var position: float = race.track.bends[0].x-80
 			if id=="spa": position = Track.LINE+830
 			if id=="suzuka": position = race.track.bends[1].x+25
-			var eye := race.track.road(position)+Vector3.UP*1.12
-			race.camera.look_at_from_position(eye,race.track.road(position+28)+Vector3.UP*1.12)
+			if id=="monaco": position = race.track.get("tunnel_start")+65.0
+			if id=="abu_dhabi": position = Track.LINE+50.0
+			var lane := 13.5 if id=="abu_dhabi" else 0.0
+			var eye := race.track.road(position,lane)+Vector3.UP*1.12
+			race.camera.look_at_from_position(eye,race.track.road(position+28,lane)+Vector3.UP*1.12)
 			race.track.update_lights(eye)
 			await measure_view(id,"day")
 			if rain:
@@ -152,6 +178,12 @@ func measure_view(id: String, state: String) -> void:
 	# Allow the incremental sky reflections to settle after a weather change.
 	for frame in range(16): await RenderingServer.frame_post_draw
 	var img := root.get_texture().get_image()
+	if id in ["monaco","abu_dhabi"]:
+		var floor_patch := img.get_region(Rect2i(img.get_width()*2/5,img.get_height()*3/4,img.get_width()/5,img.get_height()/8))
+		floor_patch.resize(1,1,Image.INTERPOLATE_LANCZOS)
+		var road := floor_patch.get_pixel(0,0).get_luminance()
+		print(id," ",state," road=",road)
+		check(road>0.075 and road<0.65,"covered road visible in "+state)
 	var brightness := 0.0
 	var chroma := 0.0
 	var clipped := 0

@@ -43,6 +43,11 @@ func run() -> void:
 		check(race.cars[0].s>first,"race start")
 		var track := race.track
 		check_vegetation(track)
+		check_scale_and_visibility(track)
+		for car in race.cars:
+			check(car.tyre_mesh==race.cars[0].tyre_mesh and car.hub_mesh==race.cars[0].hub_mesh and car.stripe_mesh==race.cars[0].stripe_mesh,"shared wheel meshes")
+			for spinner in car.spin_nodes:
+				check(spinner.get_child(1).get_surface_override_material(0)==car.discs and spinner.get_child(2).material_override==car.sidewall,"independent tyre and brake finish")
 		var venue := track.venue
 		check(venue.GALLERIES.has(id),"pit gallery profile")
 		var garages := track.garages
@@ -116,3 +121,27 @@ func check_vegetation(track: Track) -> void:
 	var grassy := not track.boundaries.street or track.circuit_id=="melbourne"
 	check((patches>0)==grassy,"natural verge coverage")
 	check((stones>0)==(track.circuit_id in ["bahrain","abu_dhabi"]),"desert stones")
+
+func check_scale_and_visibility(track: Track) -> void:
+	var cells := {}
+	var minimum := INF
+	var maximum := 0.0
+	for edges: Vector2 in track.profile_edges.edges:
+		minimum = minf(minimum,edges.y-edges.x)
+		maximum = maxf(maximum,edges.y-edges.x)
+	check(minimum>4.0 and maximum<35.0,"road width in metres")
+	for item in track.scenery.drawn:
+		if item.material_override!=track.tree_material: continue
+		if item.multimesh.mesh!=track.scenery.far_woodland_mesh and not track.scenery.near_woodland_meshes.has(item.multimesh.mesh): continue
+		if item.visibility_range_begin==0 and item.visibility_range_end==Track.Woodland.BUSH_REACH: continue
+		var key := Vector2(item.position.x,item.position.z)
+		var box := item.custom_aabb if item.custom_aabb.has_volume() else item.multimesh.get_aabb()
+		var centre := item.position+box.get_center()
+		var reach := maxf(item.visibility_range_begin,item.visibility_range_end)
+		if not cells.has(key): cells[key] = [centre,reach,0,0]
+		var cell: Array = cells[key]
+		if DisplayServer.get_name()!="headless":
+			check(centre.distance_to(cell[0])<0.01 and reach==cell[1],"matching tree visibility thresholds")
+		cell[2 if item.visibility_range_begin==0 else 3] += item.multimesh.instance_count
+	for cell: Array in cells.values(): check(cell[2]==cell[3],"matching tree populations")
+	print(track.circuit_id," width_m=",snappedf(minimum,0.01),"..",snappedf(maximum,0.01)," tree_cells=",cells.size())

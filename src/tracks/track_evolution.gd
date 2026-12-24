@@ -18,6 +18,10 @@ var residue_dirty := false
 var has_dirt := false
 var dirty := false
 var upload_age := 0.0
+# Only wheel crossings add displaced water, loose rubber or soil.
+# Keep visiting rows in the same order, including rows with nothing to wash.
+var wash_rows := PackedByteArray()
+var soil_rows := PackedByteArray()
 var wash_cursor := 0
 var wash_fraction := 0.0
 var had_water := false
@@ -26,6 +30,8 @@ func _init(course) -> void:
 	centre = ceili(course.half_width)+1
 	rows = ceili(course.length_m/ROW_METRES)
 	rows_per_metre = rows/course.length_m
+	wash_rows.resize(rows)
+	soil_rows.resize(rows)
 	cells = Image.create(centre*2+1,rows,false,Image.FORMAT_RGBA8)
 	cells.fill(Color(0,0,0,0))
 	# Red holds soil transferred by tyres, green holds shelter from the sun.
@@ -100,13 +106,15 @@ func cross_row(row: int, lane: float, slip: float, depth: float, speed: float, b
 	var scrub := clampf(slip,0.0,2.0)
 	var dry := 1.0-smoothstep(0.04,0.4,depth)
 	var laid := (0.010+0.018*scrub+0.026*brake+0.052*spin)*dry
-	if soil>0.0 or has_dirt:
+	wash_rows[row] = 1
+	if soil>0.0 or soil_rows[row]!=0:
 		var film := residue.get_pixel(x,row)
 		if soil>0.0 or film.r>0.0:
 			film.r = clampf(film.r+soil*0.46-0.04,0.0,1.0)
 			residue.set_pixel(x,row,film)
 			residue_dirty = true
 			has_dirt = true
+			soil_rows[row] = 1
 	patch.r = minf(1.0,patch.r+laid)
 	patch.g = maxf(0.0,patch.g-0.045)
 	if depth>0.0:
@@ -132,20 +140,30 @@ func advance(dt: float, raining: bool, off_line: float) -> void:
 		wash_fraction -= floorf(wash_fraction)
 		var refill := maxf(1.0,dt)/60.0
 		for k in range(count):
+			var row := wash_cursor
+			wash_cursor = (wash_cursor+1)%rows
+			if wash_rows[row]==0: continue
+			var wash_soil := raining and soil_rows[row]!=0
+			if raining:
+				wash_rows[row] = 0
+				soil_rows[row] = 0
 			for x in range(centre*2+1):
-				if raining and has_dirt:
-					var film := residue.get_pixel(x,wash_cursor)
+				if wash_soil:
+					var film := residue.get_pixel(x,row)
 					if film.r>0.0:
 						film.r = maxf(0.0,film.r-refill)
-						residue.set_pixel(x,wash_cursor,film)
+						residue.set_pixel(x,row,film)
+						if film.r>0.0:
+							soil_rows[row] = 1
+							wash_rows[row] = 1
 						residue_dirty = true
-				var patch := cells.get_pixel(x,wash_cursor)
+				var patch := cells.get_pixel(x,row)
 				if patch.b==0 and (not raining or patch.g==0): continue
 				patch.b = maxf(0.0,patch.b-refill) if raining else 0.0
 				if raining: patch.g = maxf(0.0,patch.g-refill*0.25)
-				cells.set_pixel(x,wash_cursor,patch)
+				cells.set_pixel(x,row,patch)
 				dirty = true
-			wash_cursor = (wash_cursor+1)%rows
+				if patch.b>0.0 or patch.g>0.0: wash_rows[row] = 1
 		if not raining: had_water = false
 	upload_age += dt
 	if upload_age>=UPLOAD_INTERVAL and (dirty or residue_dirty):

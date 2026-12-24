@@ -59,13 +59,18 @@ void fragment() {
 		vec2 pebble_uv = ground_metres * 7.0;
 		float footprint = max(fwidth(pebble_uv.x), fwidth(pebble_uv.y));
 		if (footprint < 1.2) {
-			float pebbles = hash_cell(floor(pebble_uv)) - 0.5;
-			grain = pebbles * (1.0 - smoothstep(0.35, 1.2, footprint)) * 2.4;
+			vec2 fine = mat2(vec2(0.6,0.8),vec2(-0.8,0.6))*pebble_uv*2.4;
+			// Cross two scales at different angles so stones don't line up in rows.
+			float stone = mottling(fine);
+			float facet = mottling(pebble_uv*4.1);
+			float grit = smoothstep(0.26,0.74,stone*0.64+facet*0.36)-0.5;
+			grain = grit*(1.0-smoothstep(0.10,0.36,footprint))*1.65;
+			grain += (mottling(pebble_uv)-0.5)*(1.0-smoothstep(0.35,1.2,footprint));
 		} else {
 			grain = 0.0;
 		}
 		// Subtle raked gravel ridges along the trap.
-		float rake_coord = UV.x * 1.8;
+		float rake_coord = UV.y*1.8+0.15*sin(UV.x*0.43);
 		float rake_fw = fwidth(rake_coord);
 		float rake_fade = 1.0 - smoothstep(0.25, 0.85, rake_fw);
 		float ridge = sin(rake_coord * 6.2831853) * rake_fade;
@@ -77,7 +82,8 @@ void fragment() {
 				NORMAL = bump;
 			}
 		}
-		tint = vec3(1.0 + ridge * 0.045);
+		float fines = mottling(ground_metres*0.67);
+		tint = mix(vec3(0.88,0.83,0.78),vec3(1.09,1.07,1.04),fines)*(1.0+ridge*0.064);
 	} else {
 		// Patches of grass in a few flat shades, tens of metres across, plus broad macro variation.
 		vec2 cover_uv = ground_metres * 0.05;
@@ -112,7 +118,9 @@ void fragment() {
 		tint *= ground_detail(ground_metres, ground_color.rgb, slope, macro, dune_sand);
 	}
 	float shade = cloud_shadow > 0.001 ? (1.0 - cloud_shadow * cloud_cover_at(ground_metres)) : 1.0;
-	ALBEDO = local_light(ground_metres) * ground_color.rgb * paint * tint * (1.0 + grain * 0.23) * shade * (wet ? 0.78 : 1.0);
+	float bounce;
+	ALBEDO = local_light(ground_metres,bounce) * ground_color.rgb * paint * tint * (1.0 + grain * 0.23) * shade * (wet ? 0.78 : 1.0);
+	EMISSION = ALBEDO * vec3(0.16,0.15,0.13) * bounce;
 	ROUGHNESS = wet ? 0.79 : 0.96;
 	SPECULAR = 0.17;
 	if (!FRONT_FACING) {

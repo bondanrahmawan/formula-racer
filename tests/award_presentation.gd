@@ -31,6 +31,8 @@ func begin() -> void:
 	check(podium.playing and podium.award_layer.visible and not podium.ceremony.visible,"the award opens the paused race show with its own stage")
 	check(podium.award_name.text==AWARD.name and podium.award_detail.text=="Aston Martin   ·   P9 → P4","the award names the recipient, team and position gain")
 	var shell := podium.award_car.get_child(0) as MeshInstance3D
+	var wheel := shell.get_child(0) as MeshInstance3D
+	check(wheel.mesh!=null and wheel.position==Podium.Car.Steering.CENTRE,"award car has the cockpit wheel")
 	var paint := shell.get_surface_override_material(Body.PAINT_SURFACE) as StandardMaterial3D
 	check(shell.mesh==Body.get_mesh(AWARD.team) and paint.albedo_color==Color(Teams.BASE[AWARD.team]),"the fourth-place recipient appears in their team's actual car")
 	check(podium.cars.size()==3 and podium.name_tags[0].text==ENTRIES[0].name,"the hidden podium keeps the actual top three")

@@ -47,9 +47,11 @@ func build_contacts() -> void:
 	falloff.fill_from = Vector2(0.5,0.5)
 	falloff.fill_to = Vector2(1,0.5)
 	falloff.gradient = Gradient.new()
-	falloff.gradient.colors = PackedColorArray([Color(0,0,0,0.68),Color(0,0,0,0)])
+	falloff.gradient.offsets = PackedFloat32Array([0,0.27,0.62,1])
+	falloff.gradient.colors = PackedColorArray([Color(0,0,0,0.78),Color(0,0,0,0.62),Color(0,0,0,0.16),Color.TRANSPARENT])
 	var ink := StandardMaterial3D.new()
 	ink.albedo_texture = falloff
+	ink.vertex_color_use_as_albedo = true
 	ink.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	ink.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	var quad := QuadMesh.new()
@@ -59,7 +61,8 @@ func build_contacts() -> void:
 	contacts.multimesh = MultiMesh.new()
 	contacts.multimesh.transform_format = MultiMesh.TRANSFORM_3D
 	contacts.multimesh.mesh = quad
-	contacts.multimesh.instance_count = 22*4
+	contacts.multimesh.use_colors = true
+	contacts.multimesh.instance_count = 22*5
 	contacts.multimesh.visible_instance_count = 0
 	contacts.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	contacts.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
@@ -71,12 +74,26 @@ func update_contacts(cars: Array[Car], eye: Vector3) -> void:
 		if not car.visible or car.global_position.distance_squared_to(eye)>10000: continue
 		var pose := car.get_global_transform_interpolated()
 		var delta := pose.origin-car.global_position
+		var centre := Vector3.ZERO
+		var normal := Vector3.ZERO
+		var start := count
 		for i in 4:
 			if not car.wheel_grounded[i]: continue
 			var up := car.wheel_normal[i]
 			var right := up.cross(pose.basis.z).normalized()
 			var point := car.wheel_contact[i]+delta+up*0.029
+			centre += point
+			normal += up
 			contacts.multimesh.set_instance_transform(count,Transform3D(Basis(right,up,right.cross(up)),point))
+			contacts.multimesh.set_instance_color(count,Color.WHITE)
+			count += 1
+		# Fit the floor shadow to the wheel plane and let it lift away on jumps.
+		if count-start==4:
+			var up := normal.normalized()
+			var right := up.cross(pose.basis.z).normalized()
+			var floor_basis := Basis(right*3.1,up,right.cross(up)*5.4)
+			contacts.multimesh.set_instance_transform(count,Transform3D(floor_basis,centre*0.25))
+			contacts.multimesh.set_instance_color(count,Color(1,1,1,0.54))
 			count += 1
 	contacts.multimesh.visible_instance_count = count
 

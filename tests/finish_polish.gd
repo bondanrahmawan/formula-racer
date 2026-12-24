@@ -60,6 +60,7 @@ func fresh_profile() -> void:
 	race.profile.keys = Profile.KEYS.duplicate()
 	race.profile.pads = Profile.PADS.duplicate()
 	race.profile.options.laps = 1
+	race.profile.season_order = Profile.SEASON.duplicate()
 	race.profile.season_round = 0
 	race.profile.season_points = Profile.new_places()[0]
 	race.profile.season_places = Profile.new_places()
@@ -74,6 +75,7 @@ func begin() -> void:
 	race.profile.file = "user://finish_polish_disposable_%d.cfg" % Time.get_ticks_usec()
 	race.profile.persist = false
 	root.add_child(race)
+	race.profile.season_order = Profile.SEASON.duplicate()
 	fresh_profile()
 	race.select_circuit("monza",false)
 	race.start_rng.seed = 1

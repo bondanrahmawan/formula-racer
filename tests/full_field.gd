@@ -32,6 +32,7 @@ func run() -> void:
 	race.profile.options.effects = 0.0
 	race.profile.options.music = 0.0
 	root.add_child(race)
+	race.profile.season_order = Profile.SEASON.duplicate()
 	race.start_rng.seed = 1
 	check_menu()
 	check_online()
@@ -243,8 +244,8 @@ func check_team_champion() -> void:
 	race.menu.history_index = profile.championship_history.size()-1
 	race.menu.show_page("history")
 	var notes := race.menu.find_children("*","Label",true,false).map(func(label: Label) -> String: return label.text)
-	check(notes.has("Drivers' title won by %s at round 20, %s, with 5 rounds left" % [Teams.driver(winner),Profile.CIRCUITS[Profile.SEASON[19]]])
-		and notes.has("Constructors' title won by %s at round 13, %s, with 12 rounds left" % [Teams.NAMES[team],Profile.CIRCUITS[Profile.SEASON[12]]]),"history says who won each title and when, during the season")
+	check(notes.has("Drivers' title won by %s at round 20, %s, with 5 rounds left" % [Teams.driver(winner),Profile.CIRCUITS[profile.season_order[19]]])
+		and notes.has("Constructors' title won by %s at round 13, %s, with 12 rounds left" % [Teams.NAMES[team],Profile.CIRCUITS[profile.season_order[12]]]),"history says who won each title and when, during the season")
 	check(not notes.any(func(text: String) -> bool: return text.contains("already won")),"a title with its round is not named twice")
 	rounds[19].erase("drivers_title")
 	rounds[12].erase("teams_title")

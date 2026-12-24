@@ -47,6 +47,12 @@ func run() -> void:
 		race.guide.hide()
 		race.camera.fov = 73.0
 		race.camera.near = 0.35
+		var meshes := {}
+		for car in race.cars:
+			for piece in car.spin_nodes[0].get_children():
+				meshes[piece.mesh] = true
+		var scenery := race.track.scenery
+		print("COST ",id," meshes=",meshes.size()," batches=",scenery.drawn.size()," footprints=",scenery.box_footprints.size()," scratch_bytes=",scenery.box_heights.size()*4+scenery.box_footprints.size()*16," static_bytes=",OS.get_static_memory_usage()," video_bytes=",RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED))
 		var sample := Sample.new()
 		var sheet := Image.create(960,180,false,Image.FORMAT_RGB8)
 		for j in 3:
