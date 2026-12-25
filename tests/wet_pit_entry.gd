@@ -162,7 +162,7 @@ func step() -> void:
 		check(grid_min==22 and water_min>=Tyres.STANDING_WATER and race.wet,"full active grid and standing water")
 		print("Rival speeds at line in km/h ",rival_entries)
 		check(rival_entries.size()==5 and rival_entries.values().max()<=80.0,"five called rivals cross at or below 80 km/h")
-		check(closest<35.0 and closest_pitting<35.0,"nearby racing and pitting traffic")
+		check(closest<35.0 and closest_pitting<40.0,"nearby racing and pitting traffic")
 		print("Distance above 80 km/h within restricted lane %.2f m" % over_limit_m)
 		check(limit_speed>0.0 and limit_speed<=80.0 and over_limit_m==0.0,"at most 80 km/h from limit line")
 		check(clock.stops==1 and player.compound==Tyres.WET and player.average_wear()<0.05,"one service on fresh wets")

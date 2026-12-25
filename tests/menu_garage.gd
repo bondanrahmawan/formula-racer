@@ -4,8 +4,8 @@ const Race := preload("res://src/race/race.gd")
 const Menu := preload("res://src/race/race_menu.gd")
 const Profile := preload("res://src/data/driver_profile.gd")
 const CarSetup := preload("res://src/car/car_setup.gd")
-# The wing levels before moving them out of the track builders, in calendar order.
-const WINGS := [1,5,9,1,4,6,9,5,1,5,1,1,9,9,9,1,1,1,1,5,1,1,9,8,1]
+# Each circuit's usual wing level, in calendar order.
+const WINGS := [1,2,5,1,1,1,9,1,1,5,1,1,4,1,5,1,1,8,5,5,1,1,9,8,1]
 
 var failures := 0
 var race: Race

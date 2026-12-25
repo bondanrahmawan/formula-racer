@@ -30,13 +30,14 @@ const BALANCES := [0.52,0.54,0.56,0.58,0.60,0.62,0.64,0.66,0.68]
 const BASE_BALANCE := 0.60
 const USUAL_BALANCE := 0.56
 
-# The wing levels and gearing that the speed plan found quickest at each circuit.
+# The wing levels and gearing whose top speeds, with the circuit's energy plan (energy_plan.gd), come
+# closest to the FIA's 2026 sheets; without a sheet, the ones the speed plan found quickest.
 # The garage reads these values without loading a track.
 const CIRCUIT_WINGS := {
-	"monza":1,"spa":5,"suzuka":9,"imola":1,"interlagos":4,"silverstone":6,
-	"monaco":9,"zandvoort":5,"mexico":1,"bahrain":5,"jeddah":1,"spielberg":1,
-	"austin":9,"hungaroring":9,"barcelona":9,"montreal":1,"melbourne":1,"las_vegas":1,
-	"baku":1,"singapore":5,"abu_dhabi":1,"shanghai":1,"portimao":9,"sepang":8,"miami":1,
+	"monza":1,"spa":2,"suzuka":5,"imola":1,"interlagos":1,"silverstone":1,
+	"monaco":9,"zandvoort":1,"mexico":1,"bahrain":5,"jeddah":1,"spielberg":1,
+	"austin":4,"hungaroring":1,"barcelona":5,"montreal":1,"melbourne":1,"las_vegas":8,
+	"baku":5,"singapore":5,"abu_dhabi":1,"shanghai":1,"portimao":9,"sepang":8,"miami":1,
 }
 const CIRCUIT_GEARS := {"mexico":LONG}
 

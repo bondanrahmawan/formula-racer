@@ -72,11 +72,12 @@ const SHIFT_FILL := 0.6
 # BRAKE_BY_WIRE_LAG seconds late. Between OVERLOAD_THROTTLE and DEPLOY_THROTTLE the engine runs
 # at full load and the MGU-K stores the surplus. Flat out, the circuit's deployment map (track.gd
 # build_ers_maps, passed in by the race as map_value, map_price and map_target) says whether the
-# MGU-K deploys or harvests CLIP_POWER watts (super-clipping); with no map it always deploys.
+# MGU-K deploys or harvests clip_power() watts (super-clipping); with no map it always deploys.
 const REGEN_PEDAL := 0.05
 const BRAKE_BY_WIRE_LAG := 0.03
 const OVERLOAD_THROTTLE := 0.05
 const CLIP_POWER := 130000.0
+const CLIP_FAST_SECONDS := 4.0
 const CLIP_MIN_SPEED := 100.0/3.6
 var boost_power := INF
 # How hard the car follows its mode's planned store along the lap: each tenth of the window
@@ -108,8 +109,9 @@ const FLAP_TIME := 0.3
 # - gears HYBRID_GEARING as long, so sixth reaches 355 km/h at the limiter, where the MGU-K's
 #   deployment ends;
 # - HYBRID_BRAKE times the brake torque, so the brakes can use the grip the downforce gives;
-# - super-clipping at CLIP_POWER (the real limit reaches 350 kW for 2 to 4 s a lap; the
-#   maps cannot plan that limit, so it clips at a lower power wherever they say).
+# - super-clipping at up to the circuit's map_clip (350 kW, the real limit) for the first
+#   map_clip_seconds a lap (CLIP_FAST_SECONDS unless the circuit sets its own), then at
+#   CLIP_POWER wherever the maps say.
 # The narrower 2026 tyres keep today's grip, as Pirelli designed them to lose very little.
 const HYBRID_MASS_KG := 768.0
 const CHASSIS_MASS := HYBRID_MASS_KG/MASS_KG
@@ -355,6 +357,14 @@ var regen_share := 0.0
 var map_value := -1.0
 var map_price := 0.0
 var map_target := 0.0
+# The circuit's hard super-clipping power in watts (energy_plan.gd).
+var map_clip := CLIP_POWER
+var map_clip_seconds := CLIP_FAST_SECONDS
+# Whether the car is on the circuit's main straight, where it follows the map without correcting
+# for the store, so the energy planned for the top speed there is spent.
+var map_main := false
+# The store in joules the car keeps here for the main straight (track.gd ers_reserve).
+var map_reserve := 0.0
 var ers_dump := false
 # The settled part of the price correction (see ERS_SETTLE), as a power of e.
 var ers_settle := 0.0
@@ -934,7 +944,7 @@ func fuel_flow() -> float:
 # decides: deploy where a joule buys more time than the price, after the losses both ways; clip
 # where it buys less than the price before them. The price rises while the store is below the
 # mode's plan for this point of the lap, and falls while it is above; dt (the tick) lets an error
-# that lasts move it further (ERS_SETTLE).
+# that lasts move it further (ERS_SETTLE). On the main straight the store's error is left alone.
 #
 # Boost deploys too, but under a race's rules at most PowerUnit.BOOST_RACE_POWER more than the map
 # would give here; boost_power holds that limit in watts for the tick (INF when there is none).
@@ -943,18 +953,23 @@ func ers_choice(dt := 0.0) -> int:
 	if power_unit.override_armed or ers_dump or map_value<0.0: return 1
 	var through := PowerUnit.K_EFFICIENCY*PowerUnit.STORE_EFFICIENCY
 	var error := (map_target-power_unit.stored)/PowerUnit.STORE_WINDOW
+	if map_main: error = 0.0
 	if speed>5.0 and dt>0.0:
 		ers_settle = clampf(ers_settle+ERS_SETTLE*error*dt,-ERS_SETTLE_MOST,ERS_SETTLE_MOST)
 	var price := map_price*exp(ERS_FOLLOW*error+ers_settle)
 	var choice := 0
-	if map_value*through>price: choice = 1
+	if map_value*through>price: choice = 1 if power_unit.stored>map_reserve else 0
 	elif map_value<price*through: choice = -1
 	# No super-clipping below CLIP_MIN_SPEED: pulling away, every bit of the engine goes to the road.
 	if choice<0 and speed<CLIP_MIN_SPEED: choice = 0
 	if power_unit.boost:
-		if power_unit.race_rules and choice<1: boost_power = PowerUnit.BOOST_RACE_POWER-(CLIP_POWER if choice<0 else 0.0)
+		if power_unit.race_rules and choice<1: boost_power = PowerUnit.BOOST_RACE_POWER-(clip_power() if choice<0 else 0.0)
 		return 1
 	return choice
+
+# Power in watts the MGU-K super-clips at now.
+func clip_power() -> float:
+	return map_clip if power_unit.clipped_lap<map_clip_seconds else CLIP_POWER
 
 # Peak power of TORQUE_CURVE in watts, found once by stepping through the rev range.
 static func engine_peak_power() -> float:
@@ -1219,6 +1234,8 @@ func place(at: Vector3, ahead: Vector3, station: float, offset: float, up := Vec
 	regen_brake = 0.0
 	regen_share = 0.0
 	map_value = -1.0
+	map_main = false
+	map_reserve = 0.0
 	ers_dump = false
 	ers_settle = 0.0
 	aero_request = false
@@ -1999,6 +2016,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 	regen_share = 0.0
 	# Whether the MGU-K deploys (1), clips (-1) or does neither (0) when flat out this tick.
 	var choice := ers_choice(dt) if power_unit else 0
+	var clipping := clip_power() if power_unit else 0.0
 	# Rear brake torque the pedal asks for, both wheels together.
 	var efficiency := brake_efficiency()
 	var disc_work := 0.0
@@ -2042,10 +2060,10 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 				source = HARVEST_BRAKING
 			elif flat_out:
 				if choice<0:
-					# Clipping takes CLIP_POWER of the engine's 400 kW at the top of the rev range,
+					# Clipping takes clip_power() of the engine's 400 kW at the top of the rev range,
 					# and never more than that share of its torque: at idle revs from a standstill a
-					# flat CLIP_POWER would outpull the engine and drive the wheels backwards.
-					if shift_timer<=0: request = -minf(minf(PowerUnit.K_TORQUE,CLIP_POWER/crank_omega),engine_out*CLIP_POWER/PowerUnit.ICE_POWER)
+					# flat figure would outpull the engine and drive the wheels backwards.
+					if shift_timer<=0: request = -minf(minf(PowerUnit.K_TORQUE,clipping/crank_omega),engine_out*clipping/PowerUnit.ICE_POWER)
 					source = HARVEST_CLIP
 				elif choice>0:
 					request = minf(PowerUnit.K_TORQUE,boost_power/crank_omega)*command*traction_cut*(SHIFT_FILL if shift_timer>0 else 1.0)
@@ -2058,6 +2076,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 			var before := power_unit.stored
 			k = power_unit.run(request,shaft,speed,h)
 			ers_source = source
+			if source==HARVEST_CLIP and k<0.0: power_unit.clipped_lap += h
 			if source>=0: harvested[source] += power_unit.stored-before
 			elif k>0.0: deployed_total += k*shaft*h
 			if source==HARVEST_PART: engine_out -= k

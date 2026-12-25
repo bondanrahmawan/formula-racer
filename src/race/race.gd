@@ -160,6 +160,8 @@ const PIT_GAP := 9.0
 const PIT_FOLLOW_BRAKE := 6.0
 # Time for the proportional brake input to settle as the speed target levels off.
 const PIT_BRAKE_LEAD := 0.25
+# Share of its speed a car gives up on the way into the pits on a fully wet road.
+const PIT_WET_MARGIN := 0.18
 const PIT_FOLLOW := 60.0
 const PIT_QUEUE := 6.2
 const PIT_YIELD := 2.5
@@ -288,9 +290,13 @@ const SKILL_BRAKING := [0.66,0.76,0.84,0.90]
 # energy where it buys less time and clip where it costs more.
 const SKILL_ERS_NOISE := [1.2,0.8,0.45,0.2]
 # A rival defends with Boost when another car is within DEFEND_GAP metres either way on a straight
-# and its store holds more than DEFEND_STORE of the window.
+# and its store holds more than DEFEND_STORE of the window. On the main straight it also attacks
+# with Boost when a car is within ATTACK_GAP metres ahead and its store holds more than
+# ATTACK_STORE.
 const DEFEND_GAP := 6.0
 const DEFEND_STORE := 0.3
+const ATTACK_GAP := 30.0
+const ATTACK_STORE := 0.3
 const SKILL_WOBBLE := [0.025,0.015,0.008,0.004]
 var rival_bias := PackedFloat32Array()
 # Scratch for rival_input: metres from the rival being driven to each other car (gap_to), by index.
@@ -932,7 +938,11 @@ func update_hybrid(i: int, previous: float) -> void:
 		var wanted: int = Mode.BALANCED if control.state==RaceControl.GREEN else Mode.HARVEST
 		if mode=="qualify": wanted = Mode.QUALIFYING
 		if unit.mode!=wanted: unit.mode = wanted
-	car.map_value = track.ers_value_at(car.s)
+	car.map_value = track.ers_value_at(unit.mode,car.s)
+	car.map_clip = track.energy_plan.clip
+	car.map_clip_seconds = track.energy_plan.get("clip_seconds",Car.CLIP_FAST_SECONDS)
+	car.map_main = track.on_main_straight(car.s)
+	car.map_reserve = track.ers_reserve_at(unit.mode,car.s)
 	car.map_price = track.ers_price_at(unit.mode,car.s)
 	var window: float = Car.PowerUnit.STORE_WINDOW
 	# Balanced follows the plan's own level (track.ers_level, as low in the store as the lap allows),
@@ -988,7 +998,8 @@ func energy_control(event: InputEvent) -> bool:
 
 # A rival's energy management: Qualifying in qualifying; in other sessions Balanced, but Harvest
 # behind the safety car or VSC. Its skill sets how well it follows its map (SKILL_ERS_NOISE), and
-# in a race it defends with Boost when another car is alongside on a straight.
+# in a race it Boosts to defend when another car is alongside on a straight, and to attack a car
+# close ahead on the main straight, but not where the circuit's energy plan stops spending.
 func rival_energy(i: int) -> void:
 	var car := cars[i]
 	var unit := car.power_unit
@@ -997,21 +1008,26 @@ func rival_energy(i: int) -> void:
 	if mode=="qualify": wanted = Mode.QUALIFYING
 	if unit.mode!=wanted:
 		unit.mode = wanted
+		car.map_value = track.ers_value_at(unit.mode,car.s)
 		car.map_price = track.ers_price_at(unit.mode,car.s)
 	var noise: float = SKILL_ERS_NOISE[int(profile.options.rival_skill)]
 	if car.map_value>0.0 and noise>0.0:
 		var hashed := fposmod(sin(track.ers_block(car.s)*12.9898+i*78.233)*43758.5453,1.0)*2.0-1.0
 		car.map_value *= exp(noise*hashed)
-	var defend := false
-	if car.aero_zone and unit.charge()>DEFEND_STORE and control.racing_session() and control.state==RaceControl.GREEN:
+	var boost := false
+	if car.aero_zone and car.map_value>0.0 and unit.charge()>minf(DEFEND_STORE,ATTACK_STORE) and control.racing_session() and control.state==RaceControl.GREEN:
 		var half_lap := track.length_m*0.5
+		var behind := DEFEND_GAP if unit.charge()>DEFEND_STORE else 0.0
+		var ahead := maxf(behind,ATTACK_GAP if unit.charge()>ATTACK_STORE and track.on_main_straight(car.s) else 0.0)
 		for j in range(cars.size()):
 			if j==i or not cars[j].visible or clocks[j].out_of_race(): continue
-			if absf(wrapf(cars[j].s-car.s,-half_lap,half_lap))>=DEFEND_GAP: continue
-			if absf(gap_to(car,cars[j]))<DEFEND_GAP:
-				defend = true
+			var along := wrapf(cars[j].s-car.s,-half_lap,half_lap)
+			if along<=-behind or along>=ahead: continue
+			var gap := gap_to(car,cars[j])
+			if gap>-behind and gap<ahead:
+				boost = true
 				break
-	unit.boost = defend
+	unit.boost = boost
 
 # Whether a car that moved from station previous to now passed station point.
 func passed(previous: float, now: float, point: float) -> bool:
@@ -3777,7 +3793,7 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 	var throttle := clampf((target_speed-car.speed)*0.42,0,1)
 	# Running out of road on a corner's exit, the driver lifts so the tyres can turn the car,
 	# without braking, which would unsettle it. A car put back beside the edge of a narrow road
-	# at a standstill has to drive away.
+	# at a standstill has to drive away. On a straight the car only crosses to the braking side.
 	if recovering:
 		throttle = minf(throttle,0.28)
 		if backwards and (conflict or car.linear_velocity.length()>3.0):
@@ -3785,7 +3801,7 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 		if absf(car.body_slip)>0.14:
 			# Release the pedals and steer toward the direction of travel to catch the rear.
 			return Vector3(car.aim_turn(-car.body_slip),0,0)
-	elif overshoot>0.3 and car.speed>8.0: throttle *= clampf(1.0-(overshoot-0.3)*3.0,0.0,1.0)
+	elif overshoot>0.3 and car.speed>8.0 and not car.aero_zone: throttle *= clampf(1.0-(overshoot-0.3)*3.0,0.0,1.0)
 	if ai and not recovering:
 		throttle *= 1.0-0.24*wear*smoothstep(0.08,0.40,absf(error)+car.front_scrub)
 		if heat>0 and braking_ahead: throttle *= 1.0-0.85*heat
@@ -4105,7 +4121,9 @@ func pit_input(i: int) -> Vector3:
 	# Reach the target before the line. A falling target at the line leaves
 	# the car above it while the proportional brake controller catches up.
 	var braking_room := maxf(0.0,track.pit_taper-d-Track.PIT_SPEED*PIT_BRAKE_LEAD)
-	var limit := sqrt(Track.PIT_SPEED*Track.PIT_SPEED+2.0*11.0*braking_room)
+	# Cars usually come in on worn tyres, which brake and corner less; a wet road needs more room.
+	var pace := car.condition_pace()*(1.0-PIT_WET_MARGIN*line_wetness)
+	var limit := sqrt(Track.PIT_SPEED*Track.PIT_SPEED+2.0*11.0*pace*pace*braking_room)
 	var into_box := false
 	var mine := car.lane*side
 	var width := Car.BODY_SIZE.x
@@ -4130,7 +4148,7 @@ func pit_input(i: int) -> Vector3:
 	if pit_phase[i] in [3,PIT_THROUGH] and d>span-track.pit_taper*0.4: limit = 90.0
 	if d>=track.pit_taper and d<=span-track.pit_taper*0.4: limit = minf(limit,Track.PIT_SPEED)
 	# Where the lane joins the road, also keep to a speed the bend allows on this line.
-	if d<track.pit_taper or d>span-track.pit_taper: limit = minf(limit,track.target_speed(car.s+lookahead)*0.9)
+	if d<track.pit_taper or d>span-track.pit_taper: limit = minf(limit,track.target_speed(car.s+lookahead)*0.9*pace)
 	# Pass a car in the other pit lane beside it: from a car's length behind it to just ahead,
 	# the aim stays a car's width and PIT_ROOM clear of it. A car leaving its box passes the car in
 	# the next box on the fast lane's side, and stays in the box lane for a car in the fast lane
@@ -4961,7 +4979,11 @@ func update_progress(i: int,dt: float) -> void:
 		# Wet is where the racing line calls for rain tyres.
 		clock.note_road(line_wetness>=Tyres.INTER_FROM)
 		# The hybrid's lap counters (its harvest allowance) start again at the line.
-		if car.power_unit: car.power_unit.new_lap()
+		if car.power_unit:
+			# A qualifying or Time Trial lap starts with a full store, as after a real charging lap,
+			# so every lap there runs the Qualifying plan and compares with the others.
+			if mode in ["qualify","trial"]: car.power_unit.stored = Car.PowerUnit.STORE_WINDOW
+			car.power_unit.new_lap()
 		if own and has_player_radio(): radio.lap_crossed()
 		if is_ai(i):
 			lap_pace[i] = pace_variation(i,pace_rng)

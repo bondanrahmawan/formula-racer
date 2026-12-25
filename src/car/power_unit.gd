@@ -53,6 +53,8 @@ var stored := STORE_WINDOW
 # Energy the store has taken this lap, and the mechanical energy deployed this lap.
 var harvested_lap := 0.0
 var deployed_lap := 0.0
+# Seconds of super-clipping this lap (car.gd CLIP_FAST_SECONDS).
+var clipped_lap := 0.0
 # Most energy the store may take this lap, and whether the session runs a race's rules (its
 # harvest allowance and Boost limit) or qualifying's.
 var harvest_cap := HARVEST_PER_LAP
@@ -90,6 +92,7 @@ func reset(full := true) -> void:
 func new_lap() -> void:
 	harvested_lap = 0.0
 	deployed_lap = 0.0
+	clipped_lap = 0.0
 	lap_start = stored
 	override_used = override_armed
 
@@ -153,12 +156,13 @@ func charge() -> float:
 	return stored/STORE_WINDOW
 
 func state() -> Dictionary:
-	return {"stored":stored,"harvested":harvested_lap,"deployed":deployed_lap,"lap_start":lap_start,"mode":mode,"boost":boost,"override":override_armed,"override_used":override_used,"power":power}
+	return {"stored":stored,"harvested":harvested_lap,"deployed":deployed_lap,"clipped":clipped_lap,"lap_start":lap_start,"mode":mode,"boost":boost,"override":override_armed,"override_used":override_used,"power":power}
 
 func apply_state(values: Dictionary) -> void:
 	stored = clampf(float(values.get("stored",stored)),0.0,STORE_WINDOW)
 	harvested_lap = maxf(0.0,float(values.get("harvested",harvested_lap)))
 	deployed_lap = maxf(0.0,float(values.get("deployed",deployed_lap)))
+	clipped_lap = maxf(0.0,float(values.get("clipped",clipped_lap)))
 	mode = clampi(int(values.get("mode",mode)),0,Mode.size()-1) as Mode
 	boost = bool(values.get("boost",boost))
 	override_armed = bool(values.get("override",override_armed))

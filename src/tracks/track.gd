@@ -36,6 +36,7 @@ const STEP := 2.0
 # Cornering m/s² = CAR_LATERAL + CAR_LATERAL_AERO × speed²; braking likewise.
 const CarModel := preload("res://src/car/car.gd")
 const CarSetup := preload("res://src/car/car_setup.gd")
+const EnergyPlan := preload("res://src/tracks/energy_plan.gd")
 # The game uses each circuit's script basename as its profile ID.
 var circuit_id: String:
 	get:
@@ -667,10 +668,12 @@ func build_aero_zones() -> void:
 # until the car brakes, and is worth most where the car is slow). Each mode has a price: flat out,
 # the MGU-K deploys where the value beats the price and harvests (super-clips) where it falls
 # below it, both after their losses, so it spends where energy buys most time and clips at the
-# ends of straights where it costs least. The price is found by bisection so the lap ends with the
-# mode's change in the store: ERS_MODE_CHANGE joules from half full (Qualifying: from full to
-# empty). Each mode also keeps the store's planned change since the line along the lap, which the
-# car follows (car.gd ers_choice), so modelling errors do not add up from lap to lap.
+# ends of straights where it costs least. The circuit's energy plan (energy_plan.gd) then weighs the
+# main straight up, or stops spending above a speed, to match real top speeds. The price is found
+# by bisection so the lap ends with the mode's change in the store: ERS_MODE_CHANGE joules from
+# half full (Qualifying: from full to empty). Each mode also keeps the store's planned change since
+# the line along the lap, which the car follows (car.gd ers_choice), so modelling errors do not add
+# up from lap to lap.
 const ERS_STRIDE := 4
 const ERS_RUN_ON := 20.0
 const ERS_MODE_CHANGE := [0.5e6,0.0,-0.5e6,0.0]
@@ -682,7 +685,18 @@ const ERS_LOW := 0.1
 const ERS_BISECTIONS := 30
 # The value of each stretch, the price of each mode, each mode's planned change in the store
 # since the line (per stretch, in joules) and its simulated lap time. Empty until built.
+# ers_value holds the values the quick lap uses: Balanced's, except while Qualifying's is planned.
+# ers_values holds each mode's own.
 var ers_value := PackedFloat32Array()
+var ers_values: Array[PackedFloat32Array] = []
+# The store in joules each stretch keeps for the main straight: the MGU-K deploys there only above
+# it. ers_reserve is the quick lap's, ers_reserves each mode's.
+var ers_reserve := PackedFloat32Array()
+var ers_reserves: Array[PackedFloat32Array] = []
+# The circuit's energy plan (energy_plan.gd), and 1 for each stretch of its main straight: the run
+# between two braking points where the car without the hybrid's help goes fastest.
+var energy_plan := {}
+var ers_main := PackedByteArray()
 var ers_price := PackedFloat32Array()
 var ers_change: Array[PackedFloat32Array] = []
 var ers_lap := PackedFloat32Array()
@@ -709,7 +723,8 @@ var ers_climb := PackedFloat32Array()
 var ers_drag := PackedFloat32Array()
 var ers_entry := 0.0
 # On a Qualifying lap the MGU-K spends what is left from the lap's last braking point to the line,
-# whatever the price: ers_dump_from is that stretch's place in lap order from the line.
+# whatever the price, below the energy plan's ease speed: ers_dump_from is that stretch's place in
+# lap order from the line.
 var ers_dump_from := 0
 # 1 for each stretch where the latest quick lap braked.
 var ers_braking := PackedByteArray()
@@ -743,6 +758,7 @@ func build_ers_maps() -> void:
 	var window: float = PowerUnit.STORE_WINDOW
 	ers_entry = plan[floori(LINE/STEP)%n]
 	ers_value.resize(blocks)
+	ers_reserve.resize(blocks)
 	ers_change.clear()
 	ers_price.resize(PowerUnit.Mode.size())
 	ers_lap.resize(PowerUnit.Mode.size())
@@ -754,9 +770,12 @@ func build_ers_maps() -> void:
 	speeds.resize(blocks)
 	var unused := PackedFloat32Array()
 	unused.resize(blocks)
-	ers_run(-1.0,window*0.5,power_unit,unused,speeds)
+	# The first lap crosses the line at the plan's limit; the second at the speed it really reaches.
+	for lap in range(2): ers_run(-1.0,window*0.5,power_unit,unused,speeds)
+	if energy_plan.is_empty(): energy_plan = EnergyPlan.of(circuit_id)
+	find_main_straight(speeds)
 	for pass_number in range(2):
-		set_ers_values(speeds)
+		set_ers_values(speeds,energy_plan.race)
 		var price := ers_solve(window*0.5,window*0.5,power_unit)
 		ers_run(price,window*0.5,power_unit,unused,speeds)
 	# The level for Balanced (and Harvest), found from its own plan's lowest point; Push starts
@@ -774,7 +793,18 @@ func build_ers_maps() -> void:
 	ers_level.fill(level)
 	ers_level[PowerUnit.Mode.PUSH] = minf(level-float(ERS_MODE_CHANGE[PowerUnit.Mode.PUSH]),window)
 	ers_level[PowerUnit.Mode.QUALIFYING] = window
+	var race_values := ers_value.duplicate()
+	var race_reserve := ers_reserve.duplicate()
+	set_ers_values(speeds,energy_plan.qualifying,true)
+	var qualifying_values := ers_value.duplicate()
+	var qualifying_reserve := ers_reserve.duplicate()
+	ers_values.clear()
+	ers_reserves.clear()
 	for mode in range(PowerUnit.Mode.size()):
+		ers_value = qualifying_values if mode==PowerUnit.Mode.QUALIFYING else race_values
+		ers_values.append(ers_value)
+		ers_reserve = qualifying_reserve if mode==PowerUnit.Mode.QUALIFYING else race_reserve
+		ers_reserves.append(ers_reserve)
 		# Qualifying mode plans a qualifying session's lap, with its smaller harvest allowance.
 		power_unit.configure(mode==PowerUnit.Mode.QUALIFYING)
 		var start := ers_level[mode]
@@ -789,6 +819,8 @@ func build_ers_maps() -> void:
 		var result := ers_run(ers_price[mode],start,power_unit,change,speeds,mode==PowerUnit.Mode.QUALIFYING,ers_late_price[mode],ers_split[mode])
 		ers_lap[mode] = result.x
 		ers_change.append(change)
+	ers_value = race_values
+	ers_reserve = race_reserve
 	# The Balanced map's choice per stretch, for the hybrid planning car.
 	var through: float = PowerUnit.K_EFFICIENCY*PowerUnit.STORE_EFFICIENCY
 	var balanced: float = ers_price[PowerUnit.Mode.BALANCED]
@@ -798,8 +830,13 @@ func build_ers_maps() -> void:
 	build_override_points()
 
 # Each stretch's value from the speeds along a lap: metres to the next braking point, plus
-# ERS_RUN_ON, over speed cubed. A stretch where the car brakes starts a new run.
-func set_ers_values(speeds: PackedFloat32Array) -> void:
+# ERS_RUN_ON, over speed cubed. A stretch where the car brakes starts a new run. weights is the
+# energy plan's [priority, ease, reserve]: the main straight counts priority times, nothing is worth
+# spending above ease km/h, and the rest of the lap leaves reserve MJ in the store for the main
+# straight. With one_lap (Qualifying) the reserve is free once the lap has passed that straight.
+func set_ers_values(speeds: PackedFloat32Array, weights: Array, one_lap := false) -> void:
+	var priority: float = weights[0]
+	var ease_speed: float = weights[1]/3.6 if weights[1]>0.0 else INF
 	var blocks := speeds.size()
 	var first := floori(LINE/STEP)/ERS_STRIDE
 	ers_dump_from = 0
@@ -811,6 +848,30 @@ func set_ers_values(speeds: PackedFloat32Array) -> void:
 		var b := k%blocks
 		run = 0.0 if ers_braking[b]==1 else run+ers_length[b]
 		ers_value[b] = (run+ERS_RUN_ON)/pow(maxf(speeds[b],10.0),3.0)
+		if ers_main[b]==1: ers_value[b] *= priority
+		if speeds[b]>ease_speed: ers_value[b] = 0.0
+	ers_reserve.resize(blocks)
+	var kept := not one_lap
+	for k in range(blocks-1,-1,-1):
+		var b := (first+k)%blocks
+		if ers_main[b]==1: kept = true
+		ers_reserve[b] = float(weights[2])*1e6 if kept and ers_main[b]==0 else 0.0
+
+# Marks the main straight's stretches from the speeds and braking of the latest quick lap.
+func find_main_straight(speeds: PackedFloat32Array) -> void:
+	var blocks := speeds.size()
+	ers_main.resize(blocks)
+	ers_main.fill(0)
+	var fastest := 0
+	for b in range(blocks):
+		if speeds[b]>speeds[fastest]: fastest = b
+	# The fastest stretch is where the car starts to brake, so the straight runs back from it.
+	ers_main[fastest] = 1
+	for k in range(1,blocks):
+		var b := posmod(fastest-k,blocks)
+		if ers_braking[b]==1: break
+		ers_main[b] = 1
+
 # Qualifying's price: the one that gives the fastest lap from a store of start joules, whatever is
 # left at the end (a full store cannot take the first braking zones' energy, so emptying it
 # exactly is not always fastest). Searched over the same range as ers_solve, then refined.
@@ -899,12 +960,15 @@ func ers_run(early_price: float, start: float, power_unit, change: PackedFloat32
 	var soc := start
 	var harvested := 0.0
 	var time := 0.0
+	var fast_clip: float = energy_plan.get("clip_seconds",CarModel.CLIP_FAST_SECONDS)
+	var clip: float = energy_plan.get("clip",CarModel.CLIP_POWER)
 	if ers_braking.size()!=blocks: ers_braking.resize(blocks)
 	var v := ers_entry
 	for k in range(blocks):
 		var b := (first+k)%blocks
 		speeds[b] = v
 		var price := late_price if k>=split else early_price
+		var emptying := dump and k>=ers_dump_from and ers_value[b]>0.0
 		ers_braking[b] = 0
 		var length := ers_length[b]
 		var limit := ers_limit[b]
@@ -929,21 +993,23 @@ func ers_run(early_price: float, start: float, power_unit, change: PackedFloat32
 				after = limit
 				var spent := length*2.0/(v+after)
 				var need := maxf(resist*car_mass*v/(driveline*drive_pull),0.0)
-				if not (dump and k>=ers_dump_from): gained = minf(PowerUnit.K_POWER,maxf(PowerUnit.ICE_POWER-need,0.0))*spent*through
+				if not emptying: gained = minf(PowerUnit.K_POWER,maxf(PowerUnit.ICE_POWER-need,0.0))*spent*through
 			else:
 				var k_power := 0.0
 				if price>=0.0:
-					if (ers_value[b]*through>price or (dump and k>=ers_dump_from)) and soc>0.0:
+					if (ers_value[b]*through>price or emptying) and soc>ers_reserve[b]:
 						k_power = PowerUnit.K_POWER*power_unit.taper(v)
 						# Past the tyres' grip the extra power is not used.
 						k_power = clampf(drive_grip(v)*car_mass*maxf(v,1.0)/(driveline*drive_pull)-PowerUnit.ICE_POWER,0.0,k_power)
-					elif ers_value[b]<price*through and room>0.0 and v>=CarModel.CLIP_MIN_SPEED and not (dump and k>=ers_dump_from):
-						k_power = -CarModel.CLIP_POWER
+					elif ers_value[b]<price*through and room>0.0 and v>=CarModel.CLIP_MIN_SPEED and not emptying:
+						k_power = -clip if fast_clip>0.0 else -CarModel.CLIP_POWER
 				var push := minf(drive_grip(v),(PowerUnit.ICE_POWER+k_power)*driveline*drive_pull/(car_mass*maxf(v,1.0)))-resist
 				after = minf(limit,sqrt(maxf(v*v+2.0*push*length,1.0)))
 				var spent := length*2.0/(v+after)
 				if k_power>0.0: soc = maxf(soc-k_power*spent/through,0.0)
-				else: gained = -k_power*spent*through
+				else:
+					gained = -k_power*spent*through
+					if k_power<0.0: fast_clip -= spent
 		gained = minf(gained,maxf(room,0.0))
 		soc += gained
 		harvested += gained
@@ -957,10 +1023,19 @@ func ers_run(early_price: float, start: float, power_unit, change: PackedFloat32
 func ers_block(s: float) -> int:
 	return mini(floori(fposmod(s,length_m)/STEP)/ERS_STRIDE,ers_value.size()-1)
 
-# The value of deploying at station s (below zero when there are no maps).
-func ers_value_at(s: float) -> float:
-	if ers_value.is_empty(): return -1.0
-	return ers_value[ers_block(s)]
+# A mode's value of deploying at station s (below zero when there are no maps).
+func ers_value_at(mode: int, s: float) -> float:
+	if ers_values.is_empty(): return -1.0
+	return ers_values[mode][ers_block(s)]
+
+# The store in joules a mode keeps at station s for the main straight.
+func ers_reserve_at(mode: int, s: float) -> float:
+	if ers_reserves.is_empty(): return 0.0
+	return ers_reserves[mode][ers_block(s)]
+
+# Whether station s is on the main straight (find_main_straight).
+func on_main_straight(s: float) -> bool:
+	return not ers_main.is_empty() and ers_main[ers_block(s)]==1
 
 # A mode's planned change in the store since the line, at station s, in joules.
 func ers_change_at(mode: int, s: float) -> float:
@@ -974,11 +1049,14 @@ func ers_price_at(mode: int, s: float) -> float:
 	var k := (ers_block(s)-floori(LINE/STEP)/ERS_STRIDE+blocks)%blocks
 	return ers_late_price[mode] if k>=ers_split[mode] else ers_price[mode]
 
-# Whether station s lies on the run from the lap's last braking point to the line.
+# Whether station s lies on the run from the lap's last braking point to the line, below the
+# Qualifying map's ease speed.
 func ers_dump_at(s: float) -> bool:
 	if ers_value.is_empty(): return false
 	var blocks := ers_value.size()
-	return (ers_block(s)-floori(LINE/STEP)/ERS_STRIDE+blocks)%blocks>=ers_dump_from
+	var b := ers_block(s)
+	if ers_values.is_empty() or ers_values[CarModel.PowerUnit.Mode.QUALIFYING][b]<=0.0: return false
+	return (b-floori(LINE/STEP)/ERS_STRIDE+blocks)%blocks>=ers_dump_from
 
 # A mode's planned change in the store over a whole lap from the line, in joules.
 func ers_lap_change(mode: int) -> float:
