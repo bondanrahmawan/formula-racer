@@ -191,6 +191,14 @@ var illumination: CircuitLight
 var pavement_materials := {}
 var barrier_materials := {}
 var mast_heads: Array[Vector3] = []
+const MAST_CELL := 120.0
+var _mast_cells: Dictionary[Vector2i,Array] = {}
+var _empty_masts: Array[Vector3] = []
+
+func nearby_masts(view: Vector3) -> Array[Vector3]:
+	var cell := Vector2i(floori(view.x/MAST_CELL),floori(view.z/MAST_CELL))
+	return _mast_cells.get(cell,_empty_masts)
+
 var wet_lights: Array[OmniLight3D] = []
 var last_light_view := Vector3.INF
 const GROUND_SHADER := preload("res://src/tracks/trackside_ground.gdshader")
@@ -2901,7 +2909,7 @@ func update_wet_lights(view: Vector3) -> void:
 	if view.distance_squared_to(last_light_view)<36.0: return
 	last_light_view = view
 	var nearby: Array[Vector3] = []
-	for head in mast_heads:
+	for head in nearby_masts(view):
 		if view.distance_squared_to(head)<100.0*100.0: nearby.append(head)
 	nearby.sort_custom(func(a: Vector3,b: Vector3) -> bool: return view.distance_squared_to(a)<view.distance_squared_to(b))
 	var count := mini(nearby.size(),4)
@@ -2981,6 +2989,15 @@ func build_floodlights() -> void:
 		steel.append_from(box,0,Transform3D(facing*Basis.from_scale(Vector3(3.2,0.3,0.3)),top+toward_road*1.4))
 		var head := top+toward_road*2.4-Vector3.UP*0.5
 		mast_heads.append(head)
+		# Include adjacent cells so every lamp within 120 m remains a candidate, in placement order.
+		var cell := Vector2i(floori(head.x/MAST_CELL),floori(head.z/MAST_CELL))
+		for dx in range(-1,2):
+			for dz in range(-1,2):
+				var lamp_cell := cell+Vector2i(dx,dz)
+				if not _mast_cells.has(lamp_cell):
+					var bucket: Array[Vector3] = []
+					_mast_cells[lamp_cell] = bucket
+				_mast_cells[lamp_cell].append(head)
 		if illumination!=null: illumination.fixtures.append(site)
 		lamps.append_from(box,0,Transform3D(facing*Basis.from_scale(Vector3(1.2,0.7,3.4)),head))
 		masts += 1

@@ -80,6 +80,15 @@ func run() -> void:
 	race.update_crowd(3)
 	check(race.cheer_voice==null,"crowd settles")
 	var rival := race.cars[1]
+	rival.set_player_audio(false)
+	rival.speed = 40
+	rival.wheel_grounded[0] = true
+	rival.wheel_surface[0] = rival.CURB
+	rival.kerb_roughness[0] = 1
+	rival.update_audio(true,1.0/60,false,rival.global_position+Vector3.RIGHT*100)
+	race.replay.record(race.cars,1.0/race.replay.RATE)
+	var recorded = race.replay._ring_slot(race.replay.ring_count-1)
+	check(rival.audio_culled and recorded.cues[1].x>0,"replay retains distant kerb rumble")
 	rival.s = car.s+20
 	race.clocks[1].off_time = 0.4
 	race.radio.read_road(1)
@@ -107,6 +116,17 @@ func run() -> void:
 	race.events.service(race,0.35,0)
 	check(car.service_lift==0 and car.spin_nodes[3].visible,"lower before release")
 	race.pit_phase[0] = 0
+	if rendered:
+		var garage = race.track.garages
+		var states := PackedInt32Array([3])
+		garage.update_crew(states,1.0,0)
+		var release: Vector3 = garage.crew_mm.get_instance_transform(0).origin
+		states[0] = 0
+		garage.update_crew(states,0.1,0)
+		var between: Vector3 = garage.crew_mm.get_instance_transform(0).origin
+		garage.update_crew(states,1.0,0)
+		var idle: Vector3 = garage.crew_mm.get_instance_transform(0).origin
+		check(release.distance_to(idle)>0.1 and between.distance_to(release)>0.01 and between.distance_to(idle)>0.01,"pit crew walk back after release")
 	car.brake_heat = 1
 	car.brake_pedal = 1
 	car.speed = 50
@@ -121,8 +141,10 @@ func run() -> void:
 	race.grid_intro = 0
 	race.countdown = 0
 	race.elapsed = 100
+	race.profile.last_race = "Previous result"
 	race.clocks[0].finished_at = 100
 	race._physics_process(1.0/60)
+	check(race.profile.last_race=="Previous result","provisional finish preserves previous result")
 	check(race.cooling_lap and race.finished and not race.menu.visible,"flag retains player control")
 	race.open_pause()
 	check(paused and race.menu.visible,"cooldown can pause")
@@ -151,6 +173,11 @@ func run() -> void:
 	race.return_input(0.016)
 	race._physics_process(1.0/60)
 	check(race.menu.visible and race.menu.page=="results" and race.clocks[0].finished_at==100,"box ends return without changing time")
+	race.clocks[0].penalty = 5.0
+	for i in range(1,race.cars.size()):
+		race.clocks[i].finished_at = 100.0+3*i
+	race.settle_results(false)
+	check(race.profile.last_race.contains("P2 of 22"),"settled result includes late penalty")
 	race.queue_free()
 	for frame in range(24): await process_frame
 	print("FAILURES ",failures)

@@ -48,6 +48,7 @@ var _wake_stations := PackedFloat32Array()
 # Keep AI distances in double precision. Wake calculations use the
 # original single precision positions for aerodynamic forces.
 var _traffic_stations := PackedFloat64Array()
+var _traffic_gaps := PackedFloat64Array()
 var _traffic_along := PackedFloat64Array()
 var camera := Camera3D.new()
 var events := preload("res://src/race/trackside_events.gd").new()
@@ -349,7 +350,6 @@ var mode := "race"
 var session_active := false
 var message := ""
 var message_until := 0.0
-var final_saved := false
 var classification_clock := 0.0
 const Guide := preload("res://src/race/racing_guide.gd")
 var guide := Guide.new()
@@ -1749,6 +1749,8 @@ func start_session(kind: String) -> void:
 	online.after_grid()
 
 func reset_grid() -> void:
+	_spectator_order = []
+	_player_hud_order = []
 	override_offer = -1.0
 	restart_stations.clear()
 	restart_tyres = false
@@ -1818,7 +1820,6 @@ func reset_grid() -> void:
 	elapsed = 0
 	finished = false
 	frozen_result = 0
-	final_saved = false
 	classification_clock = 0
 	awarded = false
 	judged.clear()
@@ -2758,9 +2759,10 @@ func update_surface(dt: float) -> void:
 			car.last_surface_s.fill(INF)
 			continue
 		var remote := is_remote(i)
-		var pose := car.global_transform
+		var pose := car.global_transform if remote else Transform3D.IDENTITY
 		for w in range(4):
 			var offset: Vector3
+			var station: float
 			if remote:
 				# The remote snapshot carries suspension extension but no tyre forces.
 				var wheel := car.wheel_nodes[w].position
@@ -2768,21 +2770,22 @@ func update_surface(dt: float) -> void:
 					car.last_surface_s[w] = INF
 					continue
 				offset = pose.basis*wheel
+				station = car.wheel_station(offset)
 			else:
 				if not car.wheel_grounded[w] or car.wheel_surface[w]!=Car.ROAD:
 					car.last_surface_s[w] = INF
 					continue
-				offset = car.wheel_contact[w]-pose.origin
-			var station := car.wheel_station(offset)
+				station = car.contact_station[w]
 			var previous := car.last_surface_s[w]
 			car.last_surface_s[w] = station
 			if station<=previous or station-previous>Evolution.ROW_METRES: continue
 			var row := floori(station*surface_map.rows_per_metre)
 			if row==floori(previous*surface_map.rows_per_metre): continue
+			if not remote: offset = car.wheel_contact[w]-car.global_position
 			var lane := car.lane+offset.dot(car.road_right)
 			var depth := car.wheel_water[w]
 			if remote:
-				depth = Evolution.water(surface_map.sample_at(station,lane),car.water_at(lane),wetness,surface_map.residue_at(station,lane).g)
+				depth = Evolution.water(surface_map.sample_at(station,lane,true),car.water_at(lane),wetness,surface_map.sampled_residue.g)
 			var braking := 0.0 if remote else car.brake_pedal*smoothstep(1.0,18.0,-car.long_accel)
 			var spin := 0.0 if remote or w<2 else smoothstep(0.12,0.75,car.slip_ratios[w])
 			surface_map.cross_row(posmod(row,surface_map.rows),lane,0.3 if remote else car.wheel_slide[w],
@@ -3548,10 +3551,10 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 	var position := _wake_positions[index] if use_snapshot else car.global_position
 	var own_drift := car.linear_velocity.dot(car.road_right)*0.4
 	var close_range := 12.0 if in_queue else 40.0
+	var row := index*cars.size()
 	for j in range(cars.size()):
 		if j==index: continue
-		var other_s := _traffic_stations[j] if use_snapshot else cars[j].s
-		var along := wrapf(other_s-station,-half_lap,half_lap)
+		var along := _traffic_gaps[row+j] if use_snapshot else wrapf(cars[j].s-station,-half_lap,half_lap)
 		if along<=rear_limit or along>150.0 or not cars[j].visible: continue
 		# A hairpin can shorten the physical gap. Lane checks still need
 		# the original distance measured along the circuit.
@@ -5057,7 +5060,12 @@ func _classified_before(a: int,b: int) -> bool:
 	var vb := _classification_value[b]
 	return va<vb if va!=vb else a<b
 
+var _spectator_order: Array[int] = []
+var _player_hud_order: Array[int] = []
+
 func _physics_process(dt: float) -> void:
+	if not _spectator_order.is_empty(): _spectator_order.clear()
+	if not _player_hud_order.is_empty(): _player_hud_order.clear()
 	if not session_active: return
 	var counting := countdown>0
 	# The grid shot and the lights wait for the shader warm-up; an online race keeps its shared clock.
@@ -5150,7 +5158,10 @@ func _physics_process(dt: float) -> void:
 	track.set_pit_exit_open(not session_active or countdown<=0)
 	var finish_s := track.sprint_finish if mode=="sprint" else Track.LINE
 	# The flag waves for the player's last lap; spectating, for the leader's.
-	var flag_car := ordered_grid()[0] if spectate and mode=="race" and not finished else 0
+	var flag_car := 0
+	if spectate and mode=="race" and not finished:
+		_spectator_order = ordered_grid()
+		flag_car = _spectator_order[0]
 	if (mode=="race" and clocks[flag_car].lap>=race_laps or mode=="sprint") and (finished or fposmod(finish_s-cars[flag_car].s,track.length_m)<160):
 		events.flag.visible = true
 		events.flag.position = track.road(finish_s,-track.edge_at(finish_s,-1)-2.4)
@@ -5353,6 +5364,8 @@ func update_air() -> void:
 	var count := cars.size()
 	_wake_stations.resize(count)
 	_traffic_stations.resize(count)
+	var share := online_setup.is_empty() and countdown<=0
+	if share: _traffic_gaps.resize(count*count)
 	for j in range(count):
 		_wake_positions[j] = cars[j].global_position
 		_traffic_stations[j] = cars[j].s
@@ -5362,16 +5375,22 @@ func update_air() -> void:
 		var car := cars[i]
 		car.tow = 0.0
 		car.wake = 0.0
-		if not car.visible or car.speed<10.0: continue
+		var moving := car.visible and car.speed>=10.0
+		if not moving and not share: continue
 		var frame := car.global_transform.basis
 		var forward := frame.z
 		var left := frame.x
 		var position := _wake_positions[i]
-		var station := _wake_stations[i]
+		var station := _traffic_stations[i]
+		var wake_station := _wake_stations[i]
+		var row := i*count
 		for j in range(count):
-			# Nearby roads can cross in space while lying far apart along the lap.
-			var gap := wrapf(_wake_stations[j]-station,-half_lap,half_lap)
-			if gap<=0.0 or gap>Car.TOW_RANGE+5.0: continue
+			# Share the lap wrap. AI uses full precision, wake uses rounded endpoints.
+			var gap := wrapf(_traffic_stations[j]-station,-half_lap,half_lap)
+			if share: _traffic_gaps[row+j] = gap
+			if not moving or gap< -1.0 or gap>Car.TOW_RANGE+6.0: continue
+			var wake_gap := wrapf(_wake_stations[j]-wake_station,-half_lap,half_lap)
+			if wake_gap<=0.0 or wake_gap>Car.TOW_RANGE+5.0: continue
 			var other := cars[j]
 			if not other.visible or other.collision_layer==0: continue
 			var rel := _wake_positions[j]-position
@@ -5404,10 +5423,7 @@ func finish_session(show_results := true) -> void:
 	else:
 		menu.summary = "P%d of %d    ·    %s" % [frozen_result,cars.size(),Profile.clock_time(clocks[0].total_time())]
 		if not clocks[0].retired.is_empty(): menu.summary = "Retired    ·    %s" % RETIRE_REASONS[clocks[0].retired]
-		if mode=="race" and not final_saved:
-			profile.last_race = "Last race · %d %s    %s" % [race_laps,"lap" if race_laps==1 else "laps",menu.summary]
-			profile.save_driver()
-			final_saved = true
+		# Only settle_results may persist a position after penalties and late arrivals.
 		update_results()
 	# Races keep the camera on the finish before revealing the report.
 	# Build the page once when it becomes visible.
@@ -5619,7 +5635,7 @@ func _process(dt: float) -> void:
 			if not replay.playing and DisplayServer.get_name()!="headless":
 				effects.update_contacts(cars,camera.global_position)
 		update_tags()
-		refresh_hud()
+		refresh_hud(true)
 	if is_instance_valid(track):
 		track.update_lights(camera.global_position)
 		update_ultra_night_lights()
@@ -5660,26 +5676,28 @@ func update_ultra_night_lights() -> void:
 		if tail_glow!=null: tail_glow.visible = false
 		return
 	var lamp_col: Color = day_mood().lamp
-	var heads: Array[Vector3] = track.mast_heads
 	var view := camera.global_position
-	var best_d := [INF,INF]
-	var best_p := [Vector3.ZERO,Vector3.ZERO]
+	var heads := track.nearby_masts(view)
+	var first := INF
+	var second := INF
+	var closest := Vector3.ZERO
+	var next := Vector3.ZERO
 	for head: Vector3 in heads:
 		var d := head.distance_squared_to(view)
-		if d<best_d[0]:
-			best_d[1] = best_d[0]
-			best_p[1] = best_p[0]
-			best_d[0] = d
-			best_p[0] = head
-		elif d<best_d[1]:
-			best_d[1] = d
-			best_p[1] = head
+		if d<first:
+			second = first
+			next = closest
+			first = d
+			closest = head
+		elif d<second:
+			second = d
+			next = head
 	for k in range(night_pools.size()):
 		var pool := night_pools[k]
-		if best_d[k]<14400.0:
+		if (first if k==0 else second)<14400.0:
 			pool.visible = true
 			pool.light_color = lamp_col
-			pool.global_position = best_p[k]+Vector3.DOWN*3.0
+			pool.global_position = (closest if k==0 else next)+Vector3.DOWN*3.0
 		else:
 			pool.visible = false
 	if tail_glow!=null and not cars.is_empty() and watch_car<cars.size():
@@ -5813,7 +5831,10 @@ func hear_from(i: int) -> void:
 func watched_order() -> Array[int]:
 	var order: Array[int] = []
 	for entry: Array in watch_order: order.append(int(entry[0]))
-	if order.size()!=cars.size(): order = ordered_grid()
+	if order.size()!=cars.size():
+		if not finished and _spectator_order.size()==cars.size() and online_setup.is_empty():
+			return _spectator_order
+		order = ordered_grid()
 	return order
 
 func watched_lap(i: int) -> int:
@@ -5941,7 +5962,7 @@ func projected_championship(order: Array[int]) -> Dictionary:
 func before_start() -> bool:
 	return grid_intro>0 or countdown>0 or since_start()<2.0
 
-func refresh_hud() -> void:
+func refresh_hud(render_frame := false) -> void:
 	if clocks.is_empty() or not hud.visible: return
 	if watching():
 		refresh_watch_hud()
@@ -5949,8 +5970,10 @@ func refresh_hud() -> void:
 	var player := cars[0]
 	var clock := clocks[0]
 	var lap_label := "LAP %d / %d" % [clampi(clock.lap,1,race_laps),race_laps]
-	# The running order, sorted once for the position and the live gaps.
-	var order := ordered_grid()
+	# Frames between physics ticks share the offline order. Explicit refreshes read live changes.
+	var cache := render_frame and online_setup.is_empty() and mode=="race"
+	if not cache or _player_hud_order.is_empty(): _player_hud_order = ordered_grid()
+	var order := _player_hud_order
 	var pos_label := "P%d / %d" % [order.find(0)+1,cars.size()]
 	if mode=="trial":
 		pos_label = "TIME TRIAL"

@@ -306,6 +306,14 @@ func update_crew(bay_states: PackedInt32Array, dt: float, clock: float) -> void:
 		var frame := bay_frames[b]
 		var base_idx := b*CREW_PER_BAY
 		for m in range(8):
+			if st==0:
+				# Return from the actual release or service pose, including crouch and yaw.
+				var idx := base_idx+m
+				var idle := frame*Transform3D(Basis(Vector3.UP,-PI*0.5),CREW_IDLE[m])
+				var from := crew_mm.get_instance_transform(idx)
+				var weight := 1.0-next_b/prev if prev>0.0 else 1.0
+				crew_mm.set_instance_transform(idx,idle if next_b==0.0 else from.interpolate_with(idle,weight))
+				continue
 			var idle_pos: Vector3 = CREW_IDLE[m]
 			var goal: Vector3 = CREW_READY[m] if st==1 else (CREW_SERVICE[m] if st==2 else (CREW_RELEASE[m] if st==3 else idle_pos))
 			var pos: Vector3 = idle_pos.lerp(goal,next_b)
@@ -369,6 +377,10 @@ func batch(mesh: Mesh, poses: Array[Transform3D], colors: Array, parent: Node) -
 		instances.set_instance_transform(i,poses[i])
 		if instances.use_colors: instances.set_instance_color(i,colors[i])
 	var item := MultiMeshInstance3D.new()
+	# Crew poses are already animated every render frame. Physics interpolation
+	# would read back an older pose when the crew starts walking back.
+	if is_same(poses,crew_poses):
+		item.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	item.multimesh = instances
 	parent.add_child(item)
 	return instances

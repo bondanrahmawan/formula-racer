@@ -163,7 +163,7 @@ func _take_slot() -> Dictionary:
 	if not _spare_slots.is_empty(): return _spare_slots.pop_back()
 	var poses: Array[Transform3D] = []
 	var shown: Array[bool] = []
-	var looks: Array[PackedFloat32Array] = []
+	var looks := PackedFloat32Array()
 	return {"gears":PackedByteArray(),"poses":poses,"stations":PackedFloat32Array(),"shown":shown,"looks":looks,"audio":PackedVector4Array(),"ground":PackedVector4Array(),"cues":PackedVector4Array()}
 
 # Called every physics tick of a running session with its cars.
@@ -215,12 +215,9 @@ func record(running_cars: Array, dt: float) -> void:
 	var now_ms := Time.get_ticks_msec()
 	var shown: Array[bool] = slot.shown
 	if shown.size()!=n: shown.resize(n)
-	var looks: Array[PackedFloat32Array] = slot.looks
-	while looks.size()<n:
-		var buf := PackedFloat32Array()
-		buf.resize(17)
-		looks.append(buf)
-	if looks.size()>n: looks.resize(n)
+	var looks: PackedFloat32Array = slot.looks
+	slot.looks = PackedFloat32Array()
+	if looks.size()!=n*Car.LOOK_FLOATS: looks.resize(n*Car.LOOK_FLOATS)
 	for i in range(n):
 		var car = running_cars[i]
 		poses[i] = car.global_transform
@@ -234,10 +231,8 @@ func record(running_cars: Array, dt: float) -> void:
 				if car.wheel_grounded[w] and car.wheel_surface[w]==Car.GRASS: grass += 0.25
 			ground[i] = Vector4(car.speed,grass,car.grit,car.rub)
 			cues[i] = Vector4(car.kerb_level,car.kerb_pitch,1.0 if now_ms-car.floor_struck_ms<TrackAudio.STRIKE_MS else 0.0,car.shifts)
-		var look_buf: PackedFloat32Array = looks[i]
-		looks[i] = PackedFloat32Array()
-		car.write_look(look_buf)
-		looks[i] = look_buf
+		car.write_look(looks,i*Car.LOOK_FLOATS)
+	slot.looks = looks
 	slot.gears = gears
 	slot.audio = audio
 	slot.ground = ground
@@ -374,7 +369,7 @@ func show_frame(t: float) -> void:
 		var to: Transform3D = b.poses[i]
 		puppets[i].global_transform = from.interpolate_with(to,share)
 		puppets[i].visible = a.shown[i]
-		puppets[i].pose(a.looks[i],b.looks[i],share)
+		puppets[i].pose(a.looks,b.looks,share,i*Car.LOOK_FLOATS)
 	var pose: Transform3D = puppets[focus].global_transform
 	if view==0 and track!=null and not stations_tv.is_empty():
 		DrivingView.hide_mirrors(camera)

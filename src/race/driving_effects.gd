@@ -40,6 +40,7 @@ var debris_bursts := 0
 var floor_spark_at := {}
 var active_layer := 1
 var contacts := MultiMeshInstance3D.new()
+var _floor_slots := PackedByteArray()
 
 func build_contacts() -> void:
 	var falloff := GradientTexture2D.new()
@@ -63,6 +64,9 @@ func build_contacts() -> void:
 	contacts.multimesh.mesh = quad
 	contacts.multimesh.use_colors = true
 	contacts.multimesh.instance_count = 22*5
+	_floor_slots.resize(contacts.multimesh.instance_count)
+	# Unknown until the first use. The same slot can switch between tyre and floor.
+	_floor_slots.fill(2)
 	contacts.multimesh.visible_instance_count = 0
 	contacts.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	contacts.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
@@ -70,6 +74,7 @@ func build_contacts() -> void:
 
 func update_contacts(cars: Array[Car], eye: Vector3) -> void:
 	var count := 0
+	var mesh := contacts.multimesh
 	for car in cars:
 		if not car.visible or car.global_position.distance_squared_to(eye)>10000: continue
 		var pose := car.get_global_transform_interpolated()
@@ -84,18 +89,22 @@ func update_contacts(cars: Array[Car], eye: Vector3) -> void:
 			var point := car.wheel_contact[i]+delta+up*0.029
 			centre += point
 			normal += up
-			contacts.multimesh.set_instance_transform(count,Transform3D(Basis(right,up,right.cross(up)),point))
-			contacts.multimesh.set_instance_color(count,Color.WHITE)
+			mesh.set_instance_transform(count,Transform3D(Basis(right,up,right.cross(up)),point))
+			if _floor_slots[count]!=0:
+				mesh.set_instance_color(count,Color.WHITE)
+				_floor_slots[count] = 0
 			count += 1
 		# Fit the floor shadow to the wheel plane and let it lift away on jumps.
 		if count-start==4:
 			var up := normal.normalized()
 			var right := up.cross(pose.basis.z).normalized()
 			var floor_basis := Basis(right*3.1,up,right.cross(up)*5.4)
-			contacts.multimesh.set_instance_transform(count,Transform3D(floor_basis,centre*0.25))
-			contacts.multimesh.set_instance_color(count,Color(1,1,1,0.54))
+			mesh.set_instance_transform(count,Transform3D(floor_basis,centre*0.25))
+			if _floor_slots[count]!=1:
+				mesh.set_instance_color(count,Color(1,1,1,0.54))
+				_floor_slots[count] = 1
 			count += 1
-	contacts.multimesh.visible_instance_count = count
+	if mesh.visible_instance_count!=count: mesh.visible_instance_count = count
 
 func set_active_layer(layer: int) -> void:
 	active_layer = layer
@@ -475,7 +484,7 @@ func update_car(car: Car,view := Vector3.INF, remote := false) -> void:
 				var depth := car.water_at(lane)
 				if car.surface_map!=null and absf(lane)<=car.road_half_width:
 					var station := car.wheel_station(offset)
-					depth = Car.Evolution.water(car.surface_map.sample_at(station,lane),depth,car.wetness,car.surface_map.residue_at(station,lane).g)
+					depth = Car.Evolution.water(car.surface_map.sample_at(station,lane,true),depth,car.wetness,car.surface_map.sampled_residue.g)
 				water += 0.25*depth
 		var on_road: bool = not remote and car.visible and car.wheel_grounded[i] and car.wheel_surface[i]<2
 		var locked := on_road and car.locked_wheel(i)

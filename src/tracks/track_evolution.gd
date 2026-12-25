@@ -19,7 +19,11 @@ var residue: Image
 var residue_bytes := PackedByteArray()
 var residue_texture: ImageTexture
 var residue_dirty := false
-var has_dirt := false
+var dirty_cells := 0
+var has_dirt: bool:
+	get: return dirty_cells>0
+# Filled alongside sample_at when the caller needs both texture layers.
+var sampled_residue := Color.BLACK
 var dirty := false
 var upload_age := 0.0
 # Only wheel crossings add displaced water, loose rubber or soil.
@@ -76,7 +80,7 @@ func _init(course) -> void:
 		material.set_shader_parameter("residue",residue_texture)
 		material.set_shader_parameter("lap_metres",course.length_m)
 
-func sample_at(s: float, lane: float) -> Color:
+func sample_at(s: float, lane: float, with_residue := false) -> Color:
 	var y := fposmod(s*rows_per_metre,rows)
 	var x := clampf(lane+centre,0,2*centre-0.001)
 	var left := int(x)
@@ -92,6 +96,12 @@ func sample_at(s: float, lane: float) -> Color:
 	var w10 := tx*(1.0-ty)*INV_255
 	var w01 := (1.0-tx)*ty*INV_255
 	var w11 := tx*ty*INV_255
+	if with_residue:
+		sampled_residue = Color(
+			residue_bytes[(i00>>1)]*w00+residue_bytes[(i10>>1)]*w10+residue_bytes[(i01>>1)]*w01+residue_bytes[(i11>>1)]*w11,
+			residue_bytes[(i00>>1)+1]*w00+residue_bytes[(i10>>1)+1]*w10+residue_bytes[(i01>>1)+1]*w01+residue_bytes[(i11>>1)+1]*w11,
+			0.0,1.0
+		)
 	return Color(
 		cell_bytes[i00]*w00+cell_bytes[i10]*w10+cell_bytes[i01]*w01+cell_bytes[i11]*w11,
 		cell_bytes[i00+1]*w00+cell_bytes[i10+1]*w10+cell_bytes[i01+1]*w01+cell_bytes[i11+1]*w11,
@@ -99,28 +109,9 @@ func sample_at(s: float, lane: float) -> Color:
 		cell_bytes[i00+3]*w00+cell_bytes[i10+3]*w10+cell_bytes[i01+3]*w01+cell_bytes[i11+3]*w11
 	)
 
-# Keep these two water terms in sync with road_surface.gdshader.
 func residue_at(s: float, lane: float) -> Color:
-	var y := fposmod(s*rows_per_metre,rows)
-	var x := clampf(lane+centre,0,2*centre-0.001)
-	var first := int(y)
-	var left := int(x)
-	var second := (first+1)%rows
-	var tx := x-left
-	var ty := y-first
-	var i00 := (first*width+left)*2
-	var i10 := i00+2
-	var i01 := (second*width+left)*2
-	var i11 := i01+2
-	var w00 := (1.0-tx)*(1.0-ty)*INV_255
-	var w10 := tx*(1.0-ty)*INV_255
-	var w01 := (1.0-tx)*ty*INV_255
-	var w11 := tx*ty*INV_255
-	return Color(
-		residue_bytes[i00]*w00+residue_bytes[i10]*w10+residue_bytes[i01]*w01+residue_bytes[i11]*w11,
-		residue_bytes[i00+1]*w00+residue_bytes[i10+1]*w10+residue_bytes[i01+1]*w01+residue_bytes[i11+1]*w11,
-		0.0,1.0
-	)
+	sample_at(s,lane,true)
+	return sampled_residue
 
 static func water(state: Color, base: float, off_line: float, shade := 0.0) -> float:
 	var pool := state.a*0.36*smoothstep(0.0,0.48,off_line)
@@ -129,6 +120,15 @@ static func water(state: Color, base: float, off_line: float, shade := 0.0) -> f
 
 static func grip(state: Color, depth: float, soil := 0.0) -> float:
 	return 1.0+state.r*0.035*(1.0-smoothstep(0.05,0.55,depth))-state.g*0.12-soil*0.095
+
+func set_soil(ri: int, value: int, x: int, row: int) -> void:
+	var previous := residue_bytes[ri]
+	if previous==value: return
+	if previous==0: dirty_cells += 1
+	elif value==0: dirty_cells -= 1
+	residue_bytes[ri] = value
+	residue.set_pixel(x,row,Color(value*INV_255,residue_bytes[ri+1]*INV_255,0.0,1.0))
+	residue_dirty = true
 
 # Called once as a wheel crosses a new row. Parked cars and respawns leave no trail.
 func cross_row(row: int, lane: float, slip: float, depth: float, speed: float, brake := 0.0, spin := 0.0, soil := 0.0) -> void:
@@ -145,17 +145,19 @@ func cross_row(row: int, lane: float, slip: float, depth: float, speed: float, b
 		var film_r := residue_bytes[ri]*INV_255
 		if soil>0.0 or film_r>0.0:
 			var next_r := clampf(film_r+soil*0.46-0.04,0.0,1.0)
-			residue_bytes[ri] = clampi(roundi(next_r*255.0),0,255)
-			residue.set_pixel(x,row,Color(residue_bytes[ri]*INV_255,residue_bytes[ri+1]*INV_255,0.0,1.0))
-			residue_dirty = true
-			has_dirt = true
-			soil_rows[row] = 1
+			set_soil(ri,clampi(roundi(next_r*255.0),0,255),x,row)
+			if residue_bytes[ri]>0: soil_rows[row] = 1
+	var old_r := cell_bytes[ci]
+	var old_g := cell_bytes[ci+1]
+	var old_b := cell_bytes[ci+2]
 	cell_bytes[ci] = clampi(roundi(minf(1.0,cell_bytes[ci]*INV_255+laid)*255.0),0,255)
 	cell_bytes[ci+1] = clampi(roundi(maxf(0.0,cell_bytes[ci+1]*INV_255-0.045)*255.0),0,255)
 	if depth>0.0:
 		cell_bytes[ci+2] = clampi(roundi(minf(0.55,cell_bytes[ci+2]*INV_255+minf(depth,0.024*smoothstep(1.0,32.0,speed)))*255.0),0,255)
 		had_water = true
-	cells.set_pixel(x,row,Color(cell_bytes[ci]*INV_255,cell_bytes[ci+1]*INV_255,cell_bytes[ci+2]*INV_255,cell_bytes[ci+3]*INV_255))
+	if old_r!=cell_bytes[ci] or old_g!=cell_bytes[ci+1] or old_b!=cell_bytes[ci+2]:
+		cells.set_pixel(x,row,Color(cell_bytes[ci]*INV_255,cell_bytes[ci+1]*INV_255,cell_bytes[ci+2]*INV_255,cell_bytes[ci+3]*INV_255))
+		dirty = true
 	# Shed fragments either side of the swept path. Passing cars clean a
 	# second line by rolling over the loose rubber.
 	if laid>0.0:
@@ -166,9 +168,11 @@ func cross_row(row: int, lane: float, slip: float, depth: float, speed: float, b
 			var edge := clampi(x+int(offset),min_edge,max_edge)
 			if abs(edge-x)<2: continue
 			var li := (row*width+edge)*4
-			cell_bytes[li+1] = clampi(roundi(minf(1.0,cell_bytes[li+1]*INV_255+laid*0.65*(1.0+0.90*signf(offset)*out_row))*255.0),0,255)
+			var loose := clampi(roundi(minf(1.0,cell_bytes[li+1]*INV_255+laid*0.65*(1.0+0.90*signf(offset)*out_row))*255.0),0,255)
+			if loose==cell_bytes[li+1]: continue
+			cell_bytes[li+1] = loose
+			dirty = true
 			cells.set_pixel(edge,row,Color(cell_bytes[li]*INV_255,cell_bytes[li+1]*INV_255,cell_bytes[li+2]*INV_255,cell_bytes[li+3]*INV_255))
-	dirty = true
 
 func advance(dt: float, raining: bool, off_line: float) -> void:
 	# Spread rain replenishment across a second. No whole-lap scan each tick.
@@ -192,12 +196,10 @@ func advance(dt: float, raining: bool, off_line: float) -> void:
 					var ri := row_r+x*2
 					if residue_bytes[ri]>0:
 						var next_r := maxf(0.0,residue_bytes[ri]*INV_255-refill)
-						residue_bytes[ri] = clampi(roundi(next_r*255.0),0,255)
-						residue.set_pixel(x,row,Color(residue_bytes[ri]*INV_255,residue_bytes[ri+1]*INV_255,0.0,1.0))
+						set_soil(ri,clampi(roundi(next_r*255.0),0,255),x,row)
 						if residue_bytes[ri]>0:
 							soil_rows[row] = 1
 							wash_rows[row] = 1
-						residue_dirty = true
 				var ci := row_c+x*4
 				var b_byte := cell_bytes[ci+2]
 				var g_byte := cell_bytes[ci+1]

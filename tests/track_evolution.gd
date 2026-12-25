@@ -88,6 +88,13 @@ func check_race() -> void:
 	check(remaining>0.0 and remaining<soil,"rain washes fresh soil on a reused row")
 	map.advance(1.0,true,1)
 	check(map.residue_at(s,0).r<remaining and map.sample_at(s,0).b==0.0,"soil keeps washing after displaced water refills")
+	check(map.has_dirt,"remaining soil keeps sampling enabled")
+	map.advance(60.0,true,1)
+	check(not map.has_dirt and map.residue_at(s,0).r==0,"last washed cell disables dry soil sampling")
+	for n in range(300): map.cross_row(20,0,1,0,45)
+	map.advance(1,false,0)
+	map.cross_row(20,0,1,0,45)
+	check(not map.dirty and not map.residue_dirty,"saturated track skips identical uploads")
 	race.set_weather(true)
 	race.start_session("race")
 	race.countdown = 0
