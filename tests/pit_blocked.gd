@@ -103,13 +103,13 @@ func stage() -> void:
 			put(blocker,30.0,race.track.pit_join+1.0,1.2)
 			car.retire("accident")
 		"wreck_lane":
-			put(blocker,race.track.pit_taper+15.0,12.5,1.3)
+			put(blocker,race.track.pit_taper+15.0,13.3,1.3)
 			car.retire("suspension")
 		"parked":
 			put(blocker,45.0,race.track.pit_join+1.5,1.2)
 			car.freeze = true
 		"knocked_round":
-			put(blocker,race.track.pit_taper+15.0,12.8,1.5*race.track.pit_side)
+			put(blocker,race.track.pit_taper+15.0,13.4,1.5*race.track.pit_side)
 			race.pit_phase[blocker] = 1
 
 func step() -> void:

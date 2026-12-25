@@ -281,10 +281,10 @@ func run() -> void:
 	# The road runs along -Z, so its right is +X; the car faces +X, across the road.
 	await reset(0,Vector3.RIGHT)
 	car.road_right = Vector3.RIGHT
-	for i in range(3): await tick(0,0,0,8.0)
+	for i in range(3): await tick(0,0,0,7.7)
 	var sideways_surfaces := car.wheel_surface.duplicate()
 	car.road_right = Vector3.ZERO
-	print("car across the road, centre 8.0 m right: wheel surfaces ",sideways_surfaces)
+	print("car across the road, centre 7.7 m right: wheel surfaces ",sideways_surfaces)
 	check(sideways_surfaces[0]==1 and sideways_surfaces[1]==1 and sideways_surfaces[2]==0 and sideways_surfaces[3]==0,"a sideways car's front wheels reach the curb and its rear wheels stay on the road")
 	await steering_aid_lock()
 	await setups()

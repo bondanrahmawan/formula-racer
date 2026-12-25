@@ -104,7 +104,7 @@ func check_wings() -> void:
 		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
 		var signature := ""
-		for x in [-0.79,-0.70,0.0,0.70,0.79]:
+		for x in [-0.545,-0.47,0.0,0.47,0.545]:
 			var covered := false
 			for i in range(0,indices.size(),3):
 				var a := vertices[indices[i]].x

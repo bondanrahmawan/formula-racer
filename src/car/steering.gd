@@ -1,7 +1,7 @@
 extends RefCounted
 
 const Body := preload("res://src/car/car_body.gd")
-const CENTRE := Vector3(0,0.817,0.429)
+const CENTRE := Vector3(0,0.697,0.429)
 static var shared: ArrayMesh
 
 static func build() -> MeshInstance3D:

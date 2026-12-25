@@ -601,17 +601,21 @@ func parked_car(team: int) -> Node3D:
 		piece.position = wing[1]
 		piece.set_surface_override_material(Body.PAINT_SURFACE,paint)
 		car.add_child(piece)
-	var tyre := CylinderMesh.new()
-	tyre.top_radius = Car.WHEEL_RADIUS
-	tyre.bottom_radius = Car.WHEEL_RADIUS
-	tyre.height = 0.32
-	tyre.radial_segments = 32 if Body.detailed else 20
-	tyre.rings = 0
 	var rubber := ShaderMaterial.new()
 	rubber.shader = preload("res://src/car/tyre_surface.gdshader")
-	tyre.material = rubber
+	var tyres: Array[CylinderMesh] = []
+	for width: float in Car.TYRE_WIDTH:
+		var tyre := CylinderMesh.new()
+		tyre.top_radius = Car.WHEEL_RADIUS
+		tyre.bottom_radius = Car.WHEEL_RADIUS
+		tyre.height = width
+		tyre.radial_segments = 32 if Body.detailed else 20
+		tyre.rings = 0
+		tyre.material = rubber
+		tyres.append(tyre)
 	var hub := Car.build_rim_mesh(material(Color("#1c2228"),0.65),material(Color("#9aa3ad"),0.28),Body.detailed)
 	for mount in Car.MOUNTS:
+		var tyre := tyres[0 if mount.z>0.0 else 1]
 		var wheel := MeshInstance3D.new()
 		wheel.mesh = tyre
 		wheel.position = mount-Vector3(0,Car.SPRING_LENGTH,0)
@@ -619,7 +623,7 @@ func parked_car(team: int) -> Node3D:
 		car.add_child(wheel)
 		var rim := MeshInstance3D.new()
 		rim.mesh = hub
-		rim.position = wheel.position+Vector3(signf(mount.x)*0.163,0,0)
+		rim.position = wheel.position+Vector3(signf(mount.x)*(tyre.height*0.5+0.003),0,0)
 		rim.rotation.z = PI/2.0
 		car.add_child(rim)
 	return car

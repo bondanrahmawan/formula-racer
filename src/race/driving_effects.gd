@@ -464,8 +464,8 @@ static func make_puff_mesh() -> QuadMesh:
 
 func plank_contact(car: Car) -> Vector3:
 	var pose := car.global_transform
-	plank_ray.from = pose*Vector3(0,0.32,-0.8)
-	plank_ray.to = pose*Vector3(0,0.08,-0.8)
+	plank_ray.from = pose*Vector3(0,0.32,-1.0)
+	plank_ray.to = pose*Vector3(0,0.08,-1.0)
 	var hit := car.get_world_3d().direct_space_state.intersect_ray(plank_ray)
 	return Vector3.INF if hit.is_empty() else hit.position
 
@@ -532,7 +532,7 @@ func update_car(car: Car,view := Vector3.INF, remote := false) -> void:
 				puff.global_position = car.wheel_contact[smoke_wheel]+car.wheel_normal[smoke_wheel]*0.08
 				motion(puff).color = Color(0.86,0.87,0.90,clampf(car.speed/42.0,0.32,0.72))
 			else:
-				puff.global_position = car.global_transform*Vector3(0,0.1,-1.4)
+				puff.global_position = car.global_transform*Vector3(0,0.1,-1.85)
 				# Thicker dust at speed, and much lighter from curbs than from grass.
 				# Gravel throws stones even in the rain.
 				var tint := Color("#9a8a62") if grass>0 else Color("#cfc9bd")
@@ -551,7 +551,7 @@ func update_car(car: Car,view := Vector3.INF, remote := false) -> void:
 			var pose := car.global_transform
 			var material := motion(cloud)
 			# High enough that the puffs do not cut a hard line into the road.
-			cloud.global_position = pose*Vector3(0,0.6,-1.5)
+			cloud.global_position = pose*Vector3(0,0.6,-1.95)
 			material.direction = pose.basis*Vector3(0,0.35,-1)
 			var density := 0.50
 			if view.is_finite():

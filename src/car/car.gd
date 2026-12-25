@@ -10,11 +10,13 @@ const Sound := preload("res://src/car/motor_sound.gd")
 const CarSetup := preload("res://src/car/car_setup.gd")
 const PowerUnit := preload("res://src/car/power_unit.gd")
 const MASS_KG := 675.0
-const WHEEL_RADIUS := 0.34
-const WHEELBASE := 2.58
+const WHEEL_RADIUS := 0.353
+# Width of the front and rear tyres in metres.
+const TYRE_WIDTH := [0.28,0.375]
+const WHEELBASE := 3.40
 const GRAVITY := 9.81
 # Suspension mounts: front left, front right, rear left, rear right.
-const MOUNTS: Array[Vector3] = [Vector3(0.87,0.49,1.28),Vector3(-0.87,0.49,1.28),Vector3(0.87,0.49,-1.30),Vector3(-0.87,0.49,-1.30)]
+const MOUNTS: Array[Vector3] = [Vector3(0.81,0.503,1.68),Vector3(-0.81,0.503,1.68),Vector3(0.7625,0.503,-1.72),Vector3(-0.7625,0.503,-1.72)]
 # Suspension in metres, newtons per metre and newton-seconds per metre.
 const SPRING_LENGTH := 0.18
 const FRONT_SPRING := 58000.0
@@ -40,7 +42,7 @@ const SLIP_REFERENCE_SPEED := 3.0
 const WHEEL_INERTIA := 1.2
 const SUBSTEPS := 4
 # Engine and gearbox. Ratios are engine turns per wheel turn.
-const GEAR_RATIOS: Array[float] = [13.5,10.9,8.75,7.04,5.67,4.57]
+const GEAR_RATIOS: Array[float] = [14.016,11.317,9.084,7.309,5.887,4.745]
 const ENGINE_INERTIA := 0.08
 const IDLE_RPM := 3000.0
 const UPSHIFT_RPM := 9300.0
@@ -49,7 +51,10 @@ const LIMITER_RPM := 9800.0
 # Engine speed in rpm against torque in newton-metres at full throttle.
 const TORQUE_CURVE: Array[Vector2] = [Vector2(3000,270),Vector2(5000,350),Vector2(7000,390),Vector2(8500,385),Vector2(9500,340),Vector2(9800,0)]
 const DRIVELINE_EFFICIENCY := 0.92
+# The rear differential locks far harder at low speed (in full up to 4 m/s, back to normal by 9):
+# a twisted, steep hairpin can lift one rear wheel, and the loaded one must still pull the car away.
 const DIFF_LOCKING := 45.0
+const DIFF_LOCKING_SLOW := 600.0
 const SHIFT_TIME := 0.06
 # The upshift's torque cut lets the rear wheels lose their slip and slow down, which looks like the
 # car slowing. The hybrid's flat-out downshift waits this long after an upshift, so it does not
@@ -144,7 +149,7 @@ const STEER_PEAK := 1.0
 # share of their aim lock (aim_turn).
 const AIM_BEARING := 0.38
 # Brakes: total torque in newton-metres at full pedal.
-const BRAKE_TORQUE := 5200.0
+const BRAKE_TORQUE := 5400.0
 const BRAKE_FRONT_SHARE := 0.60
 # Air: drag force = velocity Ãƒâ€” (DRAG_LINEAR + DRAG_SQUARE Ãƒâ€” speed); downforce = DOWNFORCE Ãƒâ€” speedÃ‚Â².
 const DRAG_LINEAR := 3.5
@@ -162,9 +167,9 @@ const PITCH_LIMIT := 0.06
 # Share of the car's weight on the front axle, from the centre of mass between the axles.
 const FRONT_WEIGHT := 1.18/2.58
 # Height of the centre of mass above the road in metres: the car's origin sits about at road
-# level at rest. Distance between the left and right tyre contacts in metres.
+# level at rest. Distance between the left and right tyre contacts in metres, front and rear.
 const COM_HEIGHT := 0.20
-const TRACK_WIDTH := 1.74
+const TRACK_WIDTH := [1.62,1.525]
 # Share of the sideways load transfer each axle carries (front, rear): its springs' and anti-roll
 # bar's resistance to a left-right travel difference, over both axles'.
 const ROLL_SHARE := [(FRONT_SPRING*0.5+FRONT_ANTI_ROLL)/(FRONT_SPRING*0.5+FRONT_ANTI_ROLL+REAR_SPRING*0.5+REAR_ANTI_ROLL),(REAR_SPRING*0.5+REAR_ANTI_ROLL)/(FRONT_SPRING*0.5+FRONT_ANTI_ROLL+REAR_SPRING*0.5+REAR_ANTI_ROLL)]
@@ -400,8 +405,10 @@ var _aim_standing_water := false
 var _last_steer_visual := NAN
 var _last_wheel_angle := NAN
 var has_last_velocity := false
-# The chassis collision box in metres: width, height, length.
-const BODY_SIZE := Vector3(1.87,0.42,4.2)
+# The chassis collision box in metres: width, height, length. The nose reaches further from the
+# car's origin than the tail, so the box is centred BODY_AHEAD metres in front of it.
+const BODY_SIZE := Vector3(1.90,0.42,5.2)
+const BODY_AHEAD := 0.205
 signal touched(other: Node)
 # Any contact, with the closing speed in m/s; the race throws sparks from the harder ones.
 signal struck(other: Node, closing: float)
@@ -524,7 +531,7 @@ static var flash_mesh: QuadMesh
 var exhaust_flash := MeshInstance3D.new()
 var flash_left := -1.0
 const FLASH_TIME := 0.11
-const FLASH_AT := Vector3(0,0.70,-2.02)
+const FLASH_AT := Vector3(0,0.60,-2.42)
 var lamp_on := StandardMaterial3D.new()
 var lamp_off := StandardMaterial3D.new()
 # Damage: each part from 0 (intact) to 1 (destroyed), wheels in MOUNTS order. toe holds each
@@ -546,6 +553,7 @@ var team := 0
 # Geometry is immutable per graphics level. Heat and compound stay on each car.
 static var wheel_sets := {}
 var tyre_mesh: CylinderMesh
+var rear_tyre_mesh: CylinderMesh
 var hub_mesh: ArrayMesh
 var stripe_mesh: TorusMesh
 var front_wing_part := MeshInstance3D.new()
@@ -570,8 +578,8 @@ var hardest_hit := 0.0
 func setup(paint: Color, sounds: Dictionary) -> void:
 	mass = dry_mass
 	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
-	# 45% of the weight on the front axle.
-	center_of_mass = Vector3(0,COM_HEIGHT,-0.12)
+	# FRONT_WEIGHT of the weight on the front axle.
+	center_of_mass = Vector3(0,COM_HEIGHT,MOUNTS[2].z+WHEELBASE*FRONT_WEIGHT)
 	continuous_cd = true
 	can_sleep = false
 	# Tyres and air provide all resistance; Godot's default damping would add hidden drag.
@@ -583,7 +591,7 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 	var collider := BoxShape3D.new()
 	collider.size = BODY_SIZE
 	chassis.shape = collider
-	chassis.position.y = 0.47
+	chassis.position = Vector3(0,0.47,BODY_AHEAD)
 	add_child(chassis)
 	var body := paint_material
 	body.albedo_color = paint
@@ -615,7 +623,7 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 	lamp_on.emission = Color("#fa3928")
 	lamp_on.emission_energy_multiplier = 2.4
 	lamp_off.albedo_color = Color("#66302a")
-	rear_lamp = part(Vector3(0.28,0.19,0.08),Vector3(0,0.53,-1.88),lamp_off)
+	rear_lamp = part(Vector3(0.28,0.19,0.08),Vector3(0,0.50,-2.30),lamp_off)
 	rear_lamp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	rear_lamp.visibility_range_end = 160.0
 	exhaust_flash.mesh = exhaust_flash_mesh()
@@ -631,19 +639,20 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 	sidewall.albedo_color = Tyres.COLOURS[compound]
 	shape_wheels()
 	for mount in MOUNTS:
+		var tyre_side: float = signf(mount.x)*TYRE_WIDTH[0 if mount.z>0 else 1]*0.5
 		var holder := Node3D.new()
 		holder.position = mount-Vector3(0,SPRING_LENGTH,0)
 		add_child(holder)
 		var spinner := Node3D.new()
 		holder.add_child(spinner)
 		var visible_tire := MeshInstance3D.new()
-		visible_tire.mesh = tyre_mesh
+		visible_tire.mesh = tyre_mesh if mount.z>0 else rear_tyre_mesh
 		visible_tire.rotation.z = PI/2.0
 		spinner.add_child(visible_tire)
 		var rim := MeshInstance3D.new()
 		rim.mesh = hub_mesh
 		rim.set_surface_override_material(0,discs)
-		rim.position.x = signf(mount.x)*0.163
+		rim.position.x = tyre_side+signf(mount.x)*0.003
 		rim.rotation.z = PI/2.0
 		rim.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		rim.visibility_range_end = 95.0
@@ -652,7 +661,7 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 		var marking := MeshInstance3D.new()
 		marking.mesh = stripe_mesh
 		marking.material_override = sidewall
-		marking.position.x = signf(mount.x)*0.161
+		marking.position.x = tyre_side+signf(mount.x)*0.001
 		marking.rotation.z = PI/2.0
 		marking.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		marking.visibility_range_end = 95.0
@@ -760,8 +769,11 @@ func refresh_model() -> void:
 # The far mesh in this car's team colours, its tyres where they stand on a level road.
 func dress_far_body() -> void:
 	var tyres: Array[Transform3D] = []
-	for mount in MOUNTS: tyres.append(Transform3D(Basis(Vector3.BACK,PI/2.0),mount-Vector3(0,SPRING_LENGTH,0)))
-	far_body.mesh = Body.get_far_mesh(team,tyre_mesh,tyres)
+	var meshes: Array[Mesh] = []
+	for mount in MOUNTS:
+		tyres.append(Transform3D(Basis(Vector3.BACK,PI/2.0),mount-Vector3(0,SPRING_LENGTH,0)))
+		meshes.append(tyre_mesh if mount.z>0 else rear_tyre_mesh)
+	far_body.mesh = Body.get_far_mesh(team,meshes,tyres)
 	far_body.set_surface_override_material(Body.PAINT_SURFACE,paint_material)
 
 # The far mesh has both wings, so a car that has lost one is drawn in parts at any distance.
@@ -783,10 +795,12 @@ func shape_wheels() -> void:
 		var tire := CylinderMesh.new()
 		tire.top_radius = WHEEL_RADIUS
 		tire.bottom_radius = WHEEL_RADIUS
-		tire.height = 0.32
+		tire.height = TYRE_WIDTH[0]
 		tire.radial_segments = 32 if Body.detailed else 20
 		tire.rings = 0
 		tire.material = rubber
+		var rear_tire: CylinderMesh = tire.duplicate()
+		rear_tire.height = TYRE_WIDTH[1]
 		var stripe := TorusMesh.new()
 		stripe.inner_radius = WHEEL_RADIUS*0.805
 		stripe.outer_radius = WHEEL_RADIUS*0.847
@@ -796,14 +810,16 @@ func shape_wheels() -> void:
 		alloy.albedo_color = Color("#9aa3ad")
 		alloy.metallic = 0.72
 		alloy.roughness = 0.28
-		wheel_sets[Body.detailed] = [tire,build_rim_mesh(null,alloy,Body.detailed),stripe]
+		wheel_sets[Body.detailed] = [tire,build_rim_mesh(null,alloy,Body.detailed),stripe,rear_tire]
 	var pieces: Array = wheel_sets[Body.detailed]
 	if tyre_mesh==pieces[0]: return
 	tyre_mesh = pieces[0]
 	hub_mesh = pieces[1]
 	stripe_mesh = pieces[2]
+	rear_tyre_mesh = pieces[3]
 	for spinner in spin_nodes:
 		for i in 3: spinner.get_child(i).mesh = pieces[i]
+		if spin_nodes.find(spinner)>1: spinner.get_child(0).mesh = rear_tyre_mesh
 		spinner.get_child(1).set_surface_override_material(0,discs)
 
 # Sets the car rolling straight ahead at a speed, in the gear that suits it.
@@ -1123,8 +1139,8 @@ static func build_rim_mesh(disc_mat: StandardMaterial3D, alloy_mat: StandardMate
 	var alloy_st := SurfaceTool.new()
 	alloy_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var lip := TorusMesh.new()
-	lip.inner_radius = 0.175
-	lip.outer_radius = 0.215
+	lip.inner_radius = 0.183
+	lip.outer_radius = 0.223
 	lip.rings = 20 if detailed else 14
 	lip.ring_segments = 4
 	alloy_st.append_from(lip,0,Transform3D.IDENTITY)
@@ -1421,6 +1437,7 @@ func axle_cornering(reuse_aim := false) -> Vector2:
 	var drag := DRAG_LINEAR*speed+_aim_drag
 	var drag_shift := drag*COM_HEIGHT/WHEELBASE
 	var limits := Vector2.ZERO
+	var outer_excess := 0.0
 	for axle in range(2):
 		var axle_mass: float = mass*weight[axle]
 		var axle_load: float = axle_mass*GRAVITY+_aim_down[axle]+(-drag_shift if axle==0 else drag_shift)
@@ -1430,22 +1447,26 @@ func axle_cornering(reuse_aim := false) -> Vector2:
 		var accel: float = bias*axle_load/axle_mass
 		var force := 0.0
 		for pass_index in range(3):
-			var shift: float = mass*accel*COM_HEIGHT/TRACK_WIDTH*ROLL_SHARE[axle]
+			var shift: float = mass*accel*COM_HEIGHT/TRACK_WIDTH[axle]*ROLL_SHARE[axle]
 			# Keep both wheel loads and the three iterations. Avoid building
 			# a side array in every iteration for both steering and stability.
 			var inner := maxf(0.0,axle_load*0.5-shift)
 			var outer := maxf(0.0,axle_load*0.5+shift)
-			force = bias*clampf(1.0-LOAD_SENSITIVITY*(inner/NOMINAL_LOAD-1.0),0.6,1.2)*inner
-			force += bias*clampf(1.0-LOAD_SENSITIVITY*(outer/NOMINAL_LOAD-1.0),0.6,1.2)*outer
+			var inner_force := bias*clampf(1.0-LOAD_SENSITIVITY*(inner/NOMINAL_LOAD-1.0),0.6,1.2)*inner
+			var outer_force := bias*clampf(1.0-LOAD_SENSITIVITY*(outer/NOMINAL_LOAD-1.0),0.6,1.2)*outer
+			force = inner_force+outer_force
 			accel = force/axle_mass
+			if axle==0: outer_excess = (outer_force-inner_force)/maxf(force,1.0)
 		var friction: float = force/maxf(axle_load,1.0)
 		var aero: float = friction*(axle_load-axle_mass*GRAVITY)/axle_mass
 		# A curb's bevel leans the wheels about 4 degrees; anything under about 6 counts as flat.
 		if lean<0.1: limits[axle] = friction*GRAVITY+aero
 		else: limits[axle] = (friction*GRAVITY*cos(lean)+GRAVITY*sin(lean)+aero)/maxf(cos(lean)-friction*sin(lean),0.5)
 	# The steered front tyres push across their own heading, so only the cosine of the lock
-	# turns the car; in a tight, slow bend that lock is large.
-	limits.x *= cos(limit_lock(limits))
+	# turns the car; in a tight, slow bend that lock is large. The sine pushes backward, harder on
+	# the outside tyre, and that difference holds the nose out of the bend.
+	var lock := limit_lock(limits)
+	limits.x *= cos(lock)-outer_excess*sin(lock)*TRACK_WIDTH[0]*0.5/(WHEELBASE*(1.0-FRONT_WEIGHT))
 	return limits
 
 # The rear tyres' slip angle in radians while the car corners at the axle limits' lower value:
@@ -1549,8 +1570,8 @@ func take_hit(at: Vector3, push: Vector3, before: float, size: float, other: Obj
 		# The car is pushed away from the side that was hit; +X is the car's left.
 		var left := at.x>0.3 or (absf(at.x)<=0.3 and push.x<0.0)
 		var corner := -1
-		if at.z>0.75: corner = 0 if left else 1
-		elif at.z<-0.75: corner = 2 if left else 3
+		if at.z>1.0: corner = 0 if left else 1
+		elif at.z<-1.0: corner = 2 if left else 3
 		if corner<0:
 			floor_damage = minf(1.0,floor_damage+dose(before,size,FLOOR_HIT))
 			cooling = minf(1.0,cooling+dose(before,size,COOLING_HIT))
@@ -1751,7 +1772,7 @@ class ReplayBody extends Node3D:
 		return Vector3(0.06*damage,0,0.14*damage) if front else Vector3(-0.08*damage,0,-0.12*damage)
 
 	static func wishbone(hub: Vector3, arm: int) -> Transform3D:
-		var inner := Vector3(signf(hub.x)*0.22,0.46,hub.z-0.42+arm*0.65)
+		var inner := Vector3(signf(hub.x)*0.15,0.42,hub.z-0.42+arm*0.65)
 		var outer := hub+Vector3(-signf(hub.x)*0.13,0.06,0)
 		var axis := outer-inner
 		return Transform3D(Basis.looking_at(axis.normalized(),Vector3.UP).scaled_local(Vector3(1,1,axis.length())),(inner+outer)*0.5)
@@ -1883,8 +1904,8 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 	# A damaged wing loses its end's downforce; the balance moves toward the other end.
 	var nose_force := -up*downforce*aero_front*front_downforce_keep()
 	var tail_force := -up*downforce*(1.0-aero_front)*rear_downforce_keep()
-	apply_force(nose_force,frame*Vector3(0,0.3,1.28))
-	apply_force(tail_force,frame*Vector3(0,0.3,-1.30))
+	apply_force(nose_force,frame*Vector3(0,0.3,MOUNTS[0].z))
+	apply_force(tail_force,frame*Vector3(0,0.3,MOUNTS[2].z))
 	var drag_keep := 1.0-FRONT_WING_DRAG*front_wing-REAR_WING_DRAG*rear_wing
 	var drag := -velocity*DRAG_LINEAR-air*air.length()*DRAG_SQUARE*drag_scale*air_density*(1.0-tow)*drag_keep*aero_drag_share()
 	apply_central_force(drag)
@@ -1994,6 +2015,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 	var front_left := (front_brake+_corrective_brakes[0])*efficiency
 	var front_right := (front_brake+_corrective_brakes[1])*efficiency
 	var airborne_reference := maxf(absf(forward_speed),SLIP_REFERENCE_SPEED)
+	var locking := lerpf(DIFF_LOCKING_SLOW,DIFF_LOCKING,smoothstep(4.0,9.0,absf(forward_speed)))
 	for step in range(steps):
 		var wheel_rpm := (spin[2]+spin[3])*0.5*60.0/TAU
 		rpm = maxf(maxf(IDLE_RPM,launch_rpm),wheel_rpm*ratio)
@@ -2048,7 +2070,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 		ice_power += engine_out*crank_omega/steps
 		var torque := engine_out+k-engine_drag
 		var axle_torque := torque*ratio*DRIVELINE_EFFICIENCY*clutch
-		var lock := clampf(DIFF_LOCKING*(spin[2]-spin[3])*0.5,-absf(axle_torque)*0.4-60.0,absf(axle_torque)*0.4+60.0)
+		var lock := clampf(locking*(spin[2]-spin[3])*0.5,-absf(axle_torque)*0.4-60.0,absf(axle_torque)*0.4+60.0)
 		var rear_slide := 0.0
 		var rear_brake := maxf(0.0,rear_request*0.5-regen_brake*0.5)*efficiency
 		for i in range(4):

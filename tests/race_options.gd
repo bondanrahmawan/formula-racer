@@ -261,8 +261,9 @@ func begin() -> void:
 	check(race.cars[0].shell.mesh==race.cars[0].Body.get_detailed_mesh(race.cars[0].team) and race.cars[0].tyre_mesh.radial_segments==32,"Ultra graphics draws the detailed car")
 	var wheels_match := true
 	for car in race.cars:
-		for spinner in car.spin_nodes:
-			if spinner.get_child(0).mesh!=race.cars[0].tyre_mesh or spinner.get_child(1).get_surface_override_material(0)!=car.discs or spinner.get_child(2).material_override!=car.sidewall:
+		for w in car.spin_nodes.size():
+			var spinner: Node3D = car.spin_nodes[w]
+			if spinner.get_child(0).mesh!=(race.cars[0].tyre_mesh if w<2 else race.cars[0].rear_tyre_mesh) or spinner.get_child(1).get_surface_override_material(0)!=car.discs or spinner.get_child(2).material_override!=car.sidewall:
 				wheels_match = false
 	check(wheels_match and race.cars.size()==22,"Ultra switches all 22 cars to shared wheels with separate brakes and tyre markings")
 	check(far_trees or race.track.scenery.drawn.all(func(item): return item.material_override!=race.track.tree_material),"Ultra graphics draws detailed trees farther out")

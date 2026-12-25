@@ -76,7 +76,7 @@ func run() -> void:
 				0: check(local.z<-6.0,"chase")
 				1: check(local.z>1.0 and local.y<0.8,"nose")
 				2: check(local.z<0.2 and local.y<1.0,"cockpit")
-				3: check(local.z<0.0 and local.y>1.2,"T-cam")
+				3: check(local.z<0.0 and local.y>1.1,"T-cam")
 			car.speed = 85.0
 			race.update_camera(1.0,true)
 			if mount==2:

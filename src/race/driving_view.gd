@@ -3,7 +3,7 @@ extends RefCounted
 enum Mount { CHASE, NOSE, COCKPIT, T_CAM }
 
 # Car space, +Z forward. The cockpit near plane clears the visor behind the halo.
-const EYES := [Vector3.ZERO,Vector3(0,0.72,1.12),Vector3(0,0.955,0.047),Vector3(0,1.265,-0.31)]
+const EYES := [Vector3.ZERO,Vector3(0,0.74,1.42),Vector3(0,0.835,0.047),Vector3(0,1.19,-0.31)]
 const PITCH := [0.0,0.045,0.106,0.24]
 
 # Both mirror inserts share one short-range rear camera. Only the active
@@ -23,7 +23,7 @@ class Mirrors extends MeshInstance3D:
 		rear.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 		viewport.add_child(rear)
 		rear.current = true
-		rear.near = 2.08
+		rear.near = 2.50
 		rear.far = 115.0
 		rear.fov = 27
 		rear.cull_mask = get_parent().cull_mask
@@ -47,7 +47,7 @@ class Mirrors extends MeshInstance3D:
 		global_transform = pose
 		var now := Time.get_ticks_msec()
 		if not visible or now>=next_refresh:
-			rear.global_transform = pose.translated_local(Vector3(0,1.06,0))
+			rear.global_transform = pose.translated_local(Vector3(0,1.0,0))
 			viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 			next_refresh = now+40
 		visible = true

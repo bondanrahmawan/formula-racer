@@ -36,15 +36,18 @@ func _ready() -> void:
 	var steering := Car.Steering.build()
 	steering.material_override = look
 	shell.add_child(steering)
-	var tyre := CylinderMesh.new()
-	tyre.top_radius = Car.WHEEL_RADIUS
-	tyre.bottom_radius = Car.WHEEL_RADIUS
-	tyre.height = 0.32
-	tyre.radial_segments = 12
-	tyre.rings = 0
+	var tyres: Array[CylinderMesh] = []
+	for width: float in Car.TYRE_WIDTH:
+		var tyre := CylinderMesh.new()
+		tyre.top_radius = Car.WHEEL_RADIUS
+		tyre.bottom_radius = Car.WHEEL_RADIUS
+		tyre.height = width
+		tyre.radial_segments = 12
+		tyre.rings = 0
+		tyres.append(tyre)
 	for mount in Car.MOUNTS:
 		var wheel := MeshInstance3D.new()
-		wheel.mesh = tyre
+		wheel.mesh = tyres[0 if mount.z>0.0 else 1]
 		wheel.position = mount-Vector3(0,Car.SPRING_LENGTH,0)
 		wheel.rotation.z = PI*0.5
 		parts.append(wheel)

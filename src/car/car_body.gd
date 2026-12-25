@@ -4,8 +4,8 @@ const Teams := preload("res://src/data/team_grid.gd")
 const PAINT_SURFACE := 0
 # The wings are separate meshes, built around these points in car space, so damage can bend
 # or remove them; each has the paint as its first surface.
-const FRONT_WING_AT := Vector3(0,0.30,1.8)
-const REAR_WING_AT := Vector3(0,0.95,-1.67)
+const FRONT_WING_AT := Vector3(0,0.30,2.5)
+const REAR_WING_AT := Vector3(0,0.67,-2.09)
 # Accent placement across the rear wing in team-grid order. From left to right:
 # endplate, outer span, centre span, outer span, endplate. X uses the team accent.
 const REAR_PATTERN := ["X...X",".X.X.","..X..","X.X.X","XX...","..XXX",
@@ -26,8 +26,8 @@ static var _far_mat: StandardMaterial3D = null
 
 # The whole car as one mesh, for a car too far away to see its parts move: the same body, wings
 # and tyres, with the paint as the first surface and everything else, coloured by vertex, as the
-# second. tyres holds where the four tyres stand.
-static func get_far_mesh(team: int, tyre: Mesh, tyres: Array[Transform3D]) -> ArrayMesh:
+# second. tyres holds the four tyres' meshes and places where each stands.
+static func get_far_mesh(team: int, tyres: Array[Mesh], places: Array[Transform3D]) -> ArrayMesh:
 	var key := team*2+int(detailed)
 	if far_meshes.has(key): return far_meshes[key]
 	var paint: Array = [PackedVector3Array(),PackedVector3Array(),PackedColorArray()]
@@ -38,7 +38,7 @@ static func get_far_mesh(team: int, tyre: Mesh, tyres: Array[Transform3D]) -> Ar
 		for s in range(mesh.get_surface_count()):
 			var accent: bool = mesh.surface_get_material(s)==look[1]
 			add_far(paint if s==PAINT_SURFACE else rest,mesh,s,Transform3D(Basis.IDENTITY,part[1]),look[1].albedo_color if accent else FAR_CARBON)
-	for at in tyres: add_far(rest,tyre,0,at,FAR_RUBBER)
+	for i in range(tyres.size()): add_far(rest,tyres[i],0,places[i],FAR_RUBBER)
 	if _far_mat==null:
 		_far_mat = StandardMaterial3D.new()
 		_far_mat.vertex_color_use_as_albedo = true
@@ -83,10 +83,10 @@ static func get_rear_wing(team := 0) -> ArrayMesh:
 	return (detailed_rears if detailed else rear_wings)[team]
 
 # Wing centre span, tip rise, sidepod flash length and dorsal fin height in metres.
-const LIVERY := [Vector4(0.70,0.07,0.80,0.20),Vector4(0.96,0.03,1.28,0.10),
-	Vector4(0.44,0.13,0.66,0.24),Vector4(1.12,0.04,0.52,0.14),Vector4(0.62,0.10,1.05,0.25),
-	Vector4(0.82,0.12,0.72,0.16),Vector4(1.00,0.06,1.22,0.18),Vector4(0.50,0.04,0.92,0.15),
-	Vector4(0.56,0.11,1.12,0.27),Vector4(0.88,0.08,0.98,0.12),Vector4(1.22,0.10,0.64,0.22)]
+const LIVERY := [Vector4(0.49,0.035,0.96,0.20),Vector4(0.67,0.015,1.54,0.10),
+	Vector4(0.31,0.065,0.79,0.24),Vector4(0.78,0.02,0.62,0.14),Vector4(0.43,0.05,1.26,0.25),
+	Vector4(0.57,0.06,0.86,0.16),Vector4(0.70,0.03,1.46,0.18),Vector4(0.35,0.02,1.10,0.15),
+	Vector4(0.39,0.055,1.34,0.27),Vector4(0.62,0.04,1.18,0.12),Vector4(0.85,0.05,0.77,0.22)]
 
 static var _carbon_mat: ShaderMaterial = null
 # The carbon and accent materials of a team, shared by its meshes: [carbon, accent].
@@ -104,13 +104,13 @@ static func team_look(team: int) -> Array:
 	return team_looks[team]
 
 # Both car meshes use the same seating envelope and mirror glass positions.
-const MIRROR := Vector3(0.38,0.803,0.82)
+const MIRROR := Vector3(0.38,0.69,0.82)
 
 static func cockpit(carbon: SurfaceTool, body: SurfaceTool, fine: bool) -> void:
-	box(carbon,Vector3(0.41,0.028,0.36),Vector3(0,0.645,0.32))
-	var crown := Vector3(0,1.085,0.485)
+	box(carbon,Vector3(0.41,0.028,0.36),Vector3(0,0.601,0.32))
+	var crown := Vector3(0,0.975,0.485)
 	var foot := Vector3(0,0.59,0.615)
-	bar(carbon,Vector3(0,0.58,0.61),Vector3(0,0.80,0.44),0.033,8)
+	bar(carbon,Vector3(0,0.58,0.61),Vector3(0,0.70,0.44),0.033,8)
 	bar(carbon,foot,crown,0.016,8)
 	bar(carbon,foot,foot.lerp(crown,0.14),0.032,8)
 	for side: float in [-1,1]:
@@ -118,27 +118,74 @@ static func cockpit(carbon: SurfaceTool, body: SurfaceTool, fine: bool) -> void:
 		var count := 10 if fine else 6
 		for k in range(1,count+1):
 			var a := k*1.95/count
-			var point := Vector3(side*0.301*sin(a),1.085-0.19*pow(a/1.95,4),0.485-0.474*(1.0-cos(a)))
+			var point := Vector3(side*0.301*sin(a),0.975-0.13*pow(a/1.95,4),0.485-0.474*(1.0-cos(a)))
 			bar(carbon,prev,point,0.022,8 if fine else 6)
 			prev = point
-		var anchor := Vector3(side*0.275,0.73,-0.225)
+		var anchor := Vector3(side*0.275,0.72,-0.225)
 		bar(carbon,prev,anchor,0.024)
 		bar(carbon,anchor,anchor.lerp(prev,0.37),0.035)
-		box(body,Vector3(0.065,0.087,0.65),Vector3(side*0.248,0.68,0.125))
-		bar(carbon,Vector3(side*0.24,0.735,-0.18),Vector3(side*0.24,0.734,0.43),0.046,8)
+		box(body,Vector3(0.065,0.087,0.65),Vector3(side*0.248,0.66,0.125))
+		bar(carbon,Vector3(side*0.24,0.71,-0.18),Vector3(side*0.24,0.709,0.43),0.046,8)
 		var mirror := MIRROR*Vector3(side,1,1)
-		bar(carbon,Vector3(side*0.265,0.69,0.39),mirror+Vector3(0,-0.046,0.021),0.011)
-		bar(carbon,Vector3(side*0.229,0.64,0.76),mirror+Vector3(0,-0.046,0.021),0.009)
+		bar(carbon,Vector3(side*0.265,0.66,0.39),mirror+Vector3(0,-0.046,0.021),0.011)
+		bar(carbon,Vector3(side*0.21,0.60,0.80),mirror+Vector3(0,-0.046,0.021),0.009)
 		block(body,section(mirror.z+0.073,mirror.x,mirror.y-0.022,mirror.y+0.022,0.055,0.009),
 			section(mirror.z+0.009,mirror.x,mirror.y-0.04,mirror.y+0.04,0.091,0.012))
 		box(carbon,Vector3(0.166,0.068,0.009),mirror+Vector3(0,0,0.005))
 		# Pushrod and inner pivot above the lower wishbones.
-		bar(carbon,Vector3(side*0.215,0.56,0.76),Vector3(side*0.727,0.345,1.28),0.013)
-		bar(carbon,Vector3(side*0.20,0.545,0.75),Vector3(side*0.25,0.545,0.75),0.026)
+		bar(carbon,Vector3(side*0.17,0.53,1.25),Vector3(side*0.66,0.345,1.68),0.013)
+		bar(carbon,Vector3(side*0.16,0.52,1.24),Vector3(side*0.20,0.52,1.24),0.026)
 		# Floor edge and rear suspension pickup.
-		bar(carbon,Vector3(side*0.634,0.292,0.49),Vector3(side*0.634,0.292,-1.15),0.012,4)
-		bar(carbon,Vector3(side*0.19,0.48,-1.56),Vector3(side*0.73,0.36,-1.30),0.017,4)
-		bar(carbon,Vector3(side*0.32,0.34,-0.83),Vector3(side*0.73,0.36,-1.30),0.017,4)
+		bar(carbon,Vector3(side*0.674,0.292,0.49),Vector3(side*0.674,0.292,-1.20),0.012,4)
+		bar(carbon,Vector3(side*0.13,0.45,-1.95),Vector3(side*0.60,0.36,-1.72),0.017,4)
+		bar(carbon,Vector3(side*0.26,0.34,-1.10),Vector3(side*0.60,0.36,-1.72),0.017,4)
+
+# The parts both car meshes build alike: floor, tub, nose, engine cover and rear wing mounts.
+static func hull(body: SurfaceTool, carbon: SurfaceTool, stripe: SurfaceTool, shape: Vector3, trim: Vector4, fine: bool) -> void:
+	# The floor: a wedge plate from the splitter out to full width, narrowing between the rear
+	# tyres and rising into the diffuser, with fins under the back.
+	var deck := 0.285 if fine else 0.31
+	run(carbon,[section(1.15,0.0,0.215,deck,0.15),section(0.60,0.0,0.215,deck,0.67),section(-1.22,0.0,0.215,deck,0.67),
+		section(-1.33,0.0,0.215,deck,0.54),section(-1.80,0.0,0.215,deck,0.54),section(-2.24,0.0,0.30,0.345,0.50)])
+	for x in [-0.48,-0.24,0.0,0.24,0.48]:
+		box(carbon,Vector3(0.016 if fine else 0.03,0.12,0.40),Vector3(x,0.33,-2.04))
+	# The tub with its dark cockpit opening, and the nose, which narrows and drops onto the
+	# front wing with the accent along its crown.
+	run(body,[section(0.50,0.0,0.285,0.60,0.29,0.05),section(-0.44,0.0,0.285,0.60,0.30,0.05)])
+	run(carbon,[section(0.38,0.0,0.58,0.612,0.10),section(0.22,0.0,0.58,0.612,0.19),section(-0.24,0.0,0.58,0.612,0.19)])
+	var nose_z := [0.48,0.88,1.66,2.22,2.60]
+	var nose_top := [0.69,0.64,0.53,0.41,0.335]
+	var nose_low := [0.285,0.285,0.28,0.25,0.235]
+	var nose_half := [0.25,0.215,shape.x*0.6+0.015,shape.x*0.48,shape.x*0.36]
+	var nose := []
+	for k: int in (range(5) if fine else [0,2,4]):
+		nose.append(section(nose_z[k],0.0,nose_low[k],nose_top[k],nose_half[k],0.06-k*0.008,nose_half[k]*0.82))
+	run(body,nose)
+	if not fine:
+		nose_z = [0.48,1.66,2.60]
+		nose_top = [0.69,0.53,0.335]
+	var line := []
+	for z: float in ([0.95,1.66,2.22,2.50] if fine else [0.95,1.66,2.50]):
+		var crown := knot(nose_z,nose_top,z)
+		line.append(section(z,0.0,crown-0.01,crown+0.012,0.035))
+	run(stripe,line)
+	# Behind the cockpit the body tapers to the gearbox, under an engine cover that rises into
+	# the airbox over the driver's head. The fin stands on the cover.
+	run(body,[section(-0.41,0.0,0.285,0.70,0.30,0.05),section(-1.29,0.0,0.285,0.57,0.22,0.05),section(-1.97,0.0,0.30,0.46,0.10,0.03)])
+	var top := intake_top(shape)
+	run(body,[section(-0.17,0.0,0.62,top-0.02,0.14,0.05),section(-0.53,0.0,0.62,top,0.15,0.05),
+		section(-1.29,0.0,0.52,0.52+shape.z*0.5,0.10,0.04),section(-1.90,0.0,0.42,0.50,0.05,0.02)])
+	bar(carbon,Vector3(0,top-0.085,-0.162),Vector3(0,top-0.085,-0.176),0.055,8)
+	var fin_top := 0.70+shape.z*0.30+trim.w*0.35
+	run(stripe,[section(-0.58,0.0,top-0.04,top+0.005,0.008),section(-1.22,0.0,0.60,fin_top,0.008),section(-1.66,0.0,0.48,fin_top-0.05,0.008)])
+	# Crash structure, beam wing and the swan-neck struts that carry the rear wing.
+	block(carbon,section(-1.92,0.0,0.43,0.52,0.07,0.02),section(-2.28,0.0,0.45,0.51,0.045,0.015))
+	plate_x(carbon,-0.50,0.50,blade(Vector2(-2.14,0.555),0.17,0.035,0.30))
+	for side: float in [-1.0,1.0]: bar(carbon,Vector3(side*0.10,0.46,-2.05),Vector3(side*0.10,0.705,-2.05),0.02)
+
+# The top of the airbox, the highest part of the body.
+static func intake_top(shape: Vector3) -> float:
+	return 0.92+shape.z*0.30
 
 static func get_mesh(team := 0) -> ArrayMesh:
 	if detailed: return get_detailed_mesh(team)
@@ -155,43 +202,31 @@ static func get_mesh(team := 0) -> ArrayMesh:
 	var tail_stripe := SurfaceTool.new()
 	for surface in [body,carbon,stripe,nose_paint,nose_carbon,tail_paint,tail_stripe]:
 		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	box(carbon,Vector3(1.31,0.12,3.45),Vector3(0,0.26,-0.1))
-	box(body,Vector3(0.59,0.35,1.94),Vector3(0,0.47,-0.47))
-	tapered_body(Vector3(0,0.43,1.03),0.50,shape.x,1.48,0.23,body)
-	box(stripe,Vector3(0.08,0.02,1.35),Vector3(0,0.555,1.05))
+	hull(body,carbon,stripe,shape,trim,false)
 	for side: float in [-1.0,1.0]:
-		tapered_body(Vector3(side*0.48,0.46,-0.34),0.17,shape.y,1.55,0.29,body,12)
+		tapered_body(Vector3(side*0.45,0.46,-0.57),0.17,shape.y,2.0,0.29,body,12)
 		var flash := BoxMesh.new()
 		flash.size = Vector3(shape.y*0.53,0.034,trim.z)
-		primitive(stripe,flash,Transform3D(Basis(Vector3.UP,side*0.09),Vector3(side*0.48,0.61,-0.30)))
+		primitive(stripe,flash,Transform3D(Basis(Vector3.UP,side*0.07),Vector3(side*0.45,0.60,-0.40)))
 		var outer := 1 if side<0 else 3
 		var endplate := 0 if side<0 else 4
-		rear_planes(tail_stripe if rear_pattern[outer]=="X" else tail_paint,side*trim.x*0.5,side*0.785,trim.y)
-		box(nose_paint,Vector3(0.07,0.35,0.43),Vector3(side*0.93,0.37,1.8)-FRONT_WING_AT)
-		box(tail_stripe if rear_pattern[endplate]=="X" else tail_paint,Vector3(0.08,0.43,0.53),Vector3(side*0.79,0.88,-1.67)-REAR_WING_AT)
-		box(carbon,Vector3(0.06,0.40,0.14),Vector3(side*0.34,0.62,-1.66))
-	plate_x(nose_carbon,-0.91,0.91,blade(Vector2(0.035,-0.073),0.37,0.043,0.06))
+		rear_planes(tail_stripe if rear_pattern[outer]=="X" else tail_paint,side*trim.x*0.5,side*0.53,trim.y)
+		box(nose_paint,Vector3(0.05,0.31,0.54),Vector3(side*0.925,0.34,2.5)-FRONT_WING_AT)
+		box(tail_stripe if rear_pattern[endplate]=="X" else tail_paint,Vector3(0.05,0.47,0.55),Vector3(side*0.53,0.66,-2.10)-REAR_WING_AT)
+	plate_x(nose_carbon,-0.91,0.91,blade(Vector2(0.04,-0.073),0.45,0.045,0.06))
 	for side: float in [-1,1]:
-		plate_x(nose_paint,0.12*side,0.91*side,blade(Vector2(-0.105,-0.015),0.18,0.026,0.30))
-		plate_x(nose_carbon,0.23*side,0.91*side,blade(Vector2(-0.21,0.04),0.12,0.021,0.46))
-		bar(carbon,Vector3(side*0.105,0.48,-1.63),Vector3(side*0.105,0.99,-1.63),0.023)
-	plate_x(carbon,-0.54,0.54,blade(Vector2(-1.72,0.565),0.17,0.035,0.30))
+		plate_x(nose_paint,0.12*side,0.91*side,blade(Vector2(-0.13,-0.015),0.23,0.028,0.30))
+		plate_x(nose_carbon,0.23*side,0.91*side,blade(Vector2(-0.26,0.045),0.15,0.023,0.46))
 	rear_planes(tail_stripe if rear_pattern[2]=="X" else tail_paint,-trim.x*0.5,trim.x*0.5,0.0)
-	box(carbon,Vector3(0.48,0.045,0.69),Vector3(0,0.633,0.07))
 	cockpit(carbon,body,false)
-	box(carbon,Vector3(0.24,0.15,0.10),Vector3(0,0.92,-0.27))
 	var helmet := SphereMesh.new()
-	helmet.radius = 0.19
-	helmet.height = 0.35
+	helmet.radius = 0.15
+	helmet.height = 0.29
 	helmet.radial_segments = 12
 	helmet.rings = 5
-	primitive(stripe,helmet,Transform3D(Basis.IDENTITY,Vector3(0,0.88,0.02)))
+	primitive(stripe,helmet,Transform3D(Basis.IDENTITY,Vector3(0,0.755,0.02)))
 	# Dark visor across the front of the helmet.
-	box(carbon,Vector3(0.26,0.075,0.11),Vector3(0,0.90,0.155))
-	tapered_body(Vector3(0,0.82,-0.75),0.12,0.38,0.99,shape.z,body)
-	tapered_body(Vector3(0,0.90,-1.07),0.055,0.09,0.69,trim.w+0.16,stripe)
-	for x in [-0.48,-0.24,0,0.24,0.48]:
-		box(carbon,Vector3(0.032,0.15,0.52),Vector3(x,0.28,-1.63))
+	box(carbon,Vector3(0.21,0.065,0.09),Vector3(0,0.775,0.13))
 
 	for surface in [body,carbon,stripe,nose_paint,nose_carbon,tail_paint,tail_stripe]:
 		surface.index()
@@ -254,57 +289,25 @@ static func get_detailed_mesh(team: int) -> ArrayMesh:
 	for surface in [body,carbon,stripe,nose_paint,nose_carbon,tail_paint,tail_stripe]:
 		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	# The floor: a wedge plate from the splitter out to full width, rising into the diffuser,
-	# with fins under the back.
-	run(carbon,[section(1.02,0.0,0.215,0.285,0.15),section(0.55,0.0,0.215,0.285,0.64),section(-1.40,0.0,0.215,0.285,0.64)])
-	block(carbon,section(-1.40,0.0,0.215,0.285,0.60),section(-1.82,0.0,0.30,0.345,0.50))
-	for x in [-0.48,-0.24,0.0,0.24,0.48]:
-		box(carbon,Vector3(0.016,0.12,0.40),Vector3(x,0.33,-1.62))
-	# The tub with its dark cockpit opening, and the nose, which narrows and drops onto the
-	# front wing with the accent along its crown.
-	run(body,[section(0.50,0.0,0.285,0.644,0.29,0.05),section(-0.40,0.0,0.285,0.644,0.30,0.05)])
-	run(carbon,[section(0.38,0.0,0.625,0.656,0.10),section(0.22,0.0,0.625,0.656,0.19),section(-0.24,0.0,0.625,0.656,0.19)])
-	var nose_z := [0.48,0.75,1.25,1.62,1.86]
-	var nose_top := [0.70,0.62,0.50,0.41,0.345]
-	var nose_low := [0.30,0.30,0.27,0.24,0.235]
-	var nose_half := [0.25,0.215,shape.x*0.6+0.015,shape.x*0.48,shape.x*0.36]
-	var nose := []
-	for k in range(nose_z.size()):
-		nose.append(section(nose_z[k],0.0,nose_low[k],nose_top[k],nose_half[k],0.06-k*0.008,nose_half[k]*0.82))
-	run(body,nose)
-	var line := []
-	for z: float in [0.80,1.25,1.62,1.78]:
-		var crown := knot(nose_z,nose_top,z)
-		line.append(section(z,0.0,crown-0.01,crown+0.012,0.035))
-	run(stripe,line)
-
-	# Behind the cockpit the body tapers to the gearbox, under an engine cover that rises into
-	# the airbox over the driver's head. The fin stands on the cover.
-	run(body,[section(-0.38,0.0,0.285,0.73,0.30,0.05),section(-1.00,0.0,0.285,0.60,0.22,0.05),section(-1.55,0.0,0.30,0.47,0.10,0.03)])
-	var intake_top := 0.90+shape.z*0.30
-	run(body,[section(-0.17,0.0,0.70,intake_top-0.02,0.14,0.05),section(-0.46,0.0,0.70,intake_top,0.15,0.05),
-		section(-1.00,0.0,0.55,0.52+shape.z*0.5,0.10,0.04),section(-1.48,0.0,0.42,0.52,0.05,0.02)])
-	var intake_at := (0.73+intake_top-0.02)*0.5
-	bar(carbon,Vector3(0,intake_at,-0.162),Vector3(0,intake_at,-0.176),0.065,8)
-	var fin_top := 0.86+shape.z*0.40+trim.w*0.35
-	run(stripe,[section(-0.50,0.0,intake_top-0.04,intake_top+0.005,0.008),section(-0.95,0.0,0.62,fin_top,0.008),section(-1.42,0.0,0.50,fin_top,0.008)])
+	hull(body,carbon,stripe,shape,trim,true)
 	# Camera pod on the airbox.
-	bar(stripe,Vector3(0,intake_top-0.01,-0.28),Vector3(0,intake_top+0.04,-0.28),0.012,4)
-	box(stripe,Vector3(0.12,0.03,0.05),Vector3(0,intake_top+0.05,-0.28))
+	var top := intake_top(shape)
+	bar(stripe,Vector3(0,top-0.01,-0.28),Vector3(0,top+0.03,-0.28),0.012,4)
+	box(stripe,Vector3(0.12,0.03,0.05),Vector3(0,top+0.04,-0.28))
 
 	# The driver: a helmet with a dark visor band, behind the steering wheel.
-	var head := Vector3(0,0.875,0.02)
-	ball(stripe,head,0.16,10,6)
+	var head := Vector3(0,0.76,0.02)
+	ball(stripe,head,0.14,10,6)
 	for k in range(4):
 		var ends: Array[PackedVector3Array] = []
 		for angle: float in [deg_to_rad(-60.0+k*30.0),deg_to_rad(-30.0+k*30.0)]:
 			var out := Vector3(sin(angle),0.0,cos(angle))
-			ends.append(PackedVector3Array([head+out*0.12+Vector3(0,-0.015,0),head+out*0.168+Vector3(0,-0.015,0),
-				head+out*0.168+Vector3(0,0.05,0),head+out*0.12+Vector3(0,0.05,0)]))
+			ends.append(PackedVector3Array([head+out*0.105+Vector3(0,-0.013,0),head+out*0.148+Vector3(0,-0.013,0),
+				head+out*0.148+Vector3(0,0.044,0),head+out*0.105+Vector3(0,0.044,0)]))
 		block(carbon,ends[0],ends[1])
 	cockpit(carbon,body,true)
 
-	var pod_z := [0.42,-0.30,-0.75,-1.25]
+	var pod_z := [0.42,-0.42,-0.94,-1.65]
 	var pod_top := [0.60,0.62,0.48,0.36]
 	var pod_in := [0.28,0.28,0.25,0.17]
 	var pod_out := [0.29+shape.y*0.60,0.29+shape.y*0.60,0.29+shape.y*0.30,0.30]
@@ -321,45 +324,40 @@ static func get_detailed_mesh(team: int) -> ArrayMesh:
 		box(carbon,Vector3(inlet_to-inlet_from,0.19,0.012),Vector3(side*(inlet_from+inlet_to)*0.5,0.455,0.426))
 		var flash_end := 0.36-trim.z
 		var flash_z := [0.36]
-		for z: float in [-0.30,-0.75]:
+		for z: float in [-0.42,-0.94]:
 			if z>flash_end: flash_z.append(z)
 		flash_z.append(flash_end)
 		var flash := []
 		for z: float in flash_z:
 			var inner := knot(pod_z,pod_in,z)
 			var outer := knot(pod_z,pod_out,z)
-			var top := knot(pod_z,pod_top,z)
-			flash.append(section(z,side*(inner+outer)*0.5,top-0.01,top+0.014,minf(0.06,((outer-inner)*0.5-knot(pod_z,pod_bevel,z))*0.8)))
+			var crown := knot(pod_z,pod_top,z)
+			flash.append(section(z,side*(inner+outer)*0.5,crown-0.01,crown+0.014,minf(0.06,((outer-inner)*0.5-knot(pod_z,pod_bevel,z))*0.8)))
 		run(stripe,flash)
 		# Studs left open along the floor's edge and on the floor behind the pod.
-		for k in range(9): stud(carbon,Vector3(side*0.61,0.285,0.40-k*0.125))
-		for z: float in [-0.70,-0.825,-0.95,-1.075,-1.20]:
-			for x: float in [0.485,0.61]:
+		for k in range(10): stud(carbon,Vector3(side*0.63,0.285,0.40-k*0.125))
+		for z: float in [-0.85,-0.965,-1.08,-1.19]:
+			for x: float in [0.505,0.63]:
 				if x-0.04>knot(pod_z,pod_out,z): stud(carbon,Vector3(side*x,0.285,z))
-		# Swan-neck struts carry the rear wing.
-		bar(carbon,Vector3(side*0.10,0.50,-1.63),Vector3(side*0.10,0.985,-1.63),0.02)
-	# Crash structure and beam wing under the rear wing.
-	block(carbon,section(-1.50,0.0,0.44,0.53,0.07,0.02),section(-1.86,0.0,0.46,0.52,0.045,0.015))
-	plate_x(carbon,-0.48,0.48,blade(Vector2(-1.72,0.565),0.17,0.035,0.30))
 
 	# Front wing, around its own point: a full-width main plane, two flaps a side that step up
 	# toward the tips, and endplates with a sloped top.
-	plate_x(nose_carbon,-0.92,0.92,blade(Vector2(0.03,-0.095),0.36,0.045,0.0))
+	plate_x(nose_carbon,-0.92,0.92,blade(Vector2(0.0375,-0.095),0.45,0.045,0.0))
 	for side: float in [-1.0,1.0]:
 		for step in range(2):
 			var rise := 0.025*step
 			var to := side*(0.60 if step==0 else 0.92)
-			plate_x(nose_paint,side*(0.14 if step==0 else 0.60),to,blade(Vector2(-0.12,-0.045+rise),0.20,0.035,0.30))
-			plate_x(nose_paint,side*(0.20 if step==0 else 0.60),to,blade(Vector2(-0.235,0.015+rise),0.15,0.03,0.55))
-		plate_x(nose_paint,side*0.92,side*0.95,[Vector2(0.24,-0.125),Vector2(0.24,-0.04),Vector2(0.08,0.06),Vector2(-0.30,0.13),Vector2(-0.30,-0.125)])
-		box(nose_carbon,Vector3(0.10,0.02,0.34),Vector3(side*0.88,-0.13,-0.02))
+			plate_x(nose_paint,side*(0.14 if step==0 else 0.60),to,blade(Vector2(-0.15,-0.045+rise),0.25,0.035,0.30))
+			plate_x(nose_paint,side*(0.20 if step==0 else 0.60),to,blade(Vector2(-0.285,0.025+rise),0.18,0.03,0.52))
+		plate_x(nose_paint,side*0.92,side*0.95,[Vector2(0.30,-0.125),Vector2(0.30,-0.04),Vector2(0.10,0.06),Vector2(-0.375,0.13),Vector2(-0.375,-0.125)])
+		box(nose_carbon,Vector3(0.10,0.02,0.43),Vector3(side*0.88,-0.13,-0.025))
 
 	# Rear wing: a main plane and a flap, cut into the team's spans, between flat endplates.
 	for span in range(5):
 		var into: SurfaceTool = tail_stripe if rear_pattern[span]=="X" else tail_paint
 		if span==0 or span==4:
-			var x := -0.79 if span==0 else 0.79
-			plate_x(into,x-0.02,x+0.02,[Vector2(0.26,-0.28),Vector2(0.26,0.08+trim.y),Vector2(0.14,0.20+trim.y),
+			var x := -0.54 if span==0 else 0.54
+			plate_x(into,x-0.015,x+0.015,[Vector2(0.26,-0.28),Vector2(0.26,0.08+trim.y),Vector2(0.14,0.20+trim.y),
 				Vector2(-0.30,0.20+trim.y),Vector2(-0.30,-0.28)])
 			continue
 		var from := -trim.x*0.5
@@ -367,8 +365,8 @@ static func get_detailed_mesh(team: int) -> ArrayMesh:
 		var rise := 0.0
 		if span!=2:
 			rise = trim.y
-			from = -0.77 if span==1 else trim.x*0.5
-			to = -trim.x*0.5 if span==1 else 0.77
+			from = -0.53 if span==1 else trim.x*0.5
+			to = -trim.x*0.5 if span==1 else 0.53
 		rear_planes(into,from,to,rise)
 
 	for surface in [body,carbon,stripe,nose_paint,nose_carbon,tail_paint,tail_stripe]:

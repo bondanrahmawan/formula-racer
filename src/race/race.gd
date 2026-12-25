@@ -156,12 +156,12 @@ const RELEASE_GAP := 2.0
 # PIT_FOLLOW metres ahead. A car whose team-mate is at their box waits PIT_QUEUE metres short of
 # it in the fast lane.
 const PIT_ROOM := 0.5
-const PIT_GAP := 8.0
+const PIT_GAP := 9.0
 const PIT_FOLLOW_BRAKE := 6.0
 # Time for the proportional brake input to settle as the speed target levels off.
 const PIT_BRAKE_LEAD := 0.25
 const PIT_FOLLOW := 60.0
-const PIT_QUEUE := 5.2
+const PIT_QUEUE := 6.2
 const PIT_YIELD := 2.5
 # Two cars side by side in the pit lane pass each other with at least this many metres between
 # their nearest corners.
@@ -302,6 +302,12 @@ var ai_follow := PackedInt32Array()
 # Following: seconds of gap kept at speed on top of the 7 m, and the braking in m/s² a rival
 # assumes when working out whether it can still stop behind the car ahead.
 const FOLLOW_TIME := 0.15
+# Side by side in a slow bend the car behind yields: past this turning it drives YIELD_MARGIN m/s
+# slower than the car beside it, though never below YIELD_SPEED, as a car that stops on a
+# steep hairpin struggles to pull away again.
+const YIELD_TURNING := 0.8
+const YIELD_MARGIN := 1.5
+const YIELD_SPEED := 9.0
 const FOLLOW_BRAKING := 9.0
 # Cars are 1.95 m wide, so a car less than FOLLOW_APART metres to the side of another's path
 # is in its way; up to FOLLOW_APART_BENDS where the cars swing out through bends and chicanes.
@@ -3452,7 +3458,7 @@ func side_traffic() -> Vector2i:
 		if not other.visible or clocks[i].out_of_race(): continue
 		# The car looks along +Z, so +X is to its left.
 		var local := to_player*other.global_position
-		if absf(local.z)<5.0 and absf(local.x)>0.5 and absf(local.x)<4.8 and absf(local.y)<2.0:
+		if absf(local.z)<6.0 and absf(local.x)>0.5 and absf(local.x)<4.8 and absf(local.y)<2.0:
 			if local.x>0.0: beside.x = 1
 			else: beside.y = 1
 			if beside==Vector2i.ONE: break
@@ -3582,22 +3588,23 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 	var highest := road_max
 	var turning := path_turning(car)
 	var follow_width := lerpf(FOLLOW_APART,FOLLOW_APART_BENDS,clampf(turning/0.3,0.0,1.0))
-	var room_beside := 3.4/sqrt(car.weather_grip)
+	# A car turned across the road in a slow bend sweeps more of its width.
+	var room_beside := 3.4/sqrt(car.weather_grip)+0.5*minf(turning,2.0)
 	ai_follow.clear()
 	for j in ai_near:
 		var other := cars[j]
 		var gap := ai_gaps[j]
 		var apart := other.lane-car.lane
-		if ai and gap< -4.0 and absf(apart)<5.0 and other.speed>15.0 and pit_phase[j]==0 and not clocks[j].out_of_race():
+		if ai and gap< -5.0 and absf(apart)<5.0 and other.speed>15.0 and pit_phase[j]==0 and not clocks[j].out_of_race():
 			pursuit = maxf(pursuit,1.0-smoothstep(0.20,0.78,-gap/other.speed))
-		if recovering and pit_phase[j]==0 and gap<7.0:
+		if recovering and pit_phase[j]==0 and gap<8.0:
 			var same_side := clocks[index].off_time>0 and other.lane*car.lane>=0
 			if backwards or absf(apart)<7.0 or same_side:
-				if gap>=-7.0-maxf(0.0,other.speed-car.speed)*1.1: conflict = true
+				if gap>=-8.0-maxf(0.0,other.speed-car.speed)*1.1: conflict = true
 		# 3.4 m centre to centre leaves room for both cars to swing out through a chicane, and
 		# more on a wet road where they slide. The other car counts where it is now or where its
 		# sideways speed takes it in 0.4 s, whichever is closer.
-		if absf(gap)<7.0:
+		if absf(gap)<8.0:
 			overlap = true
 			var other_left := apart<0.0 if absf(apart)>0.1 else index>j
 			var drift := other.linear_velocity.dot(other.road_right)*0.4
@@ -3606,10 +3613,12 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 			if absf(apart)-maxf(0.0,approach)<room_beside+0.2:
 				if other_left: lowest = maxf(lowest,maxf(other.lane,other.lane+drift)+room_beside)
 				else: highest = minf(highest,minf(other.lane,other.lane+drift)-room_beside)
+				if ai and turning>YIELD_TURNING and gap>0.5 and not recovering and pit_phase[j]==0:
+					target_speed = minf(target_speed,maxf(other.speed-YIELD_MARGIN,YIELD_SPEED))
 		# Check the current lane first. Only sample the racing line if it could change the answer.
 		var blocked := false
 		if gap>0.0:
-			blocked = absf(apart)<follow_width or (gap>6.5 and absf(other.lane-line_for(index,other.s)-rival_bias[index])<follow_width)
+			blocked = absf(apart)<follow_width or (gap>7.5 and absf(other.lane-line_for(index,other.s)-rival_bias[index])<follow_width)
 			# The inside line saves lateral separation times turn angle in
 			# metres. Leave that room before turning into a tight wet bend.
 			var converging := false
@@ -3623,7 +3632,7 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 		if gap>0.0 and gap<nearest_ahead and (blocked or (j==passing[index] and absf(apart)<4.5)):
 			nearest_ahead = gap
 			blocker = j
-		if gap < -7.0 and -gap<DEFEND_RANGE[skill] and other.speed>car.speed+0.5:
+		if gap < -8.0 and -gap<DEFEND_RANGE[skill] and other.speed>car.speed+0.5:
 			threatened = true
 
 	if ai:
@@ -3668,7 +3677,7 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 	passing[index] = blocker if pass_target!=null else -1
 	# A car ahead in this car's path, now or where this car's line will be when it gets
 	# there: hold a speed from which this car can still stop behind it if it brakes. The gap
-	# is about 7 m centre to centre plus FOLLOW_TIME at speed, more in the rain and in a crowd.
+	# is about 8 m centre to centre plus FOLLOW_TIME at speed, more in the rain and in a crowd.
 	if held_back and not control.catching_tail.has(index): target_speed = control.rival_speed(car.s,target_speed)
 	if in_queue and control.sc_gone:
 		# The leader can launch anywhere between pit entry and the line.
@@ -3677,7 +3686,7 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 			target_speed = minf(target_speed,36.0)
 	var decel := FOLLOW_BRAKING*car.weather_grip
 	var reaction := decel*FOLLOW_TIME
-	var spacing := lerpf(6.0,(7.0+buffer)/car.weather_grip,clampf(car.speed/15.0,0.0,1.0))
+	var spacing := lerpf(7.0,(8.0+buffer)/car.weather_grip,clampf(car.speed/15.0,0.0,1.0))
 	if in_queue and not control.sc_gone:
 		spacing = maxf(spacing,10.0+3.0*smoothstep(0.55,1.5,turning))
 	for j in ai_follow:
@@ -3688,7 +3697,7 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 			target_speed = minf(target_speed,other.speed+0.55*room)
 		var hold := maxf(0.0,sqrt(maxf(0.0,reaction*reaction+other.speed*other.speed+2.0*decel*room))-reaction)
 		# A stopped or crawling car with room beside it is driven around, not waited for.
-		if other==pass_target and gap>5.5: hold = maxf(hold,5.0)
+		if other==pass_target and gap>6.5: hold = maxf(hold,5.0)
 		target_speed = minf(target_speed,hold)
 	# Under the safety car: drive at a reduced pace to the queue and stay behind the car.
 	var to_safety_car := control.gap_to_safety_car(car)
@@ -3742,8 +3751,8 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 		rival_bias[index] = move_toward(rival_bias[index],chosen-line_here,dt*(3.0+traits.y-0.5))
 	var line_ahead := line_for(index,car.s+lookahead)
 	if lowest>highest:
-		# Squeezed between two cars: hold the middle and drop back.
-		lowest = (lowest+highest)/2
+		# Squeezed between two cars: hold the middle, on the road, and drop back.
+		lowest = clampf((lowest+highest)/2,road_min,road_max)
 		highest = lowest
 		target_speed *= 0.94
 	rival_bias[index] = clampf(rival_bias[index],lowest-line_ahead,highest-line_ahead)
@@ -4488,7 +4497,7 @@ func lane_available(_car: Car, obstacle: Car, lane: float) -> bool:
 	# distance along the track here, since ai_gaps can be shorter in a hairpin.
 	for j in ai_near:
 		var other := cars[j]
-		if other!=obstacle and absf(other.lane-lane)<2.3 and absf(_traffic_along[j])<10:
+		if other!=obstacle and absf(other.lane-lane)<2.3 and absf(_traffic_along[j])<11:
 			return false
 	return true
 
@@ -5709,7 +5718,7 @@ func update_ultra_night_lights() -> void:
 		var lit: bool = wet or car.brake_pedal>0.15
 		tail_glow.visible = lit
 		if lit:
-			tail_glow.global_position = car.global_position-car.global_basis.z*2.6+Vector3.UP*0.55
+			tail_glow.global_position = car.global_position-car.global_basis.z*3.0+Vector3.UP*0.55
 			tail_glow.light_energy = 2.1 if car.brake_pedal>0.15 else 1.1
 
 func new_tag(car: Car) -> Label3D:
