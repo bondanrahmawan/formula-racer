@@ -27,11 +27,13 @@ void fragment() {
 	}
 	vec4 col = vec4(0.015, 0.025, 0.03, speed * 0.42 * edge * edge);
 	// Pale haze over the vignette.
-	float plume = 1.0 - smoothstep(0.06, 0.54, length(p * vec2(0.86, 1.65)));
-	float haze = mist * 0.22 * edge + wake * 0.36 * plume;
-	col.rgb = mix(col.rgb, vec3(0.78, 0.81, 0.84), haze / max(col.a + haze, 0.001));
-	col.a = col.a + haze * (1.0 - col.a);
-	if (drops > 0.0) {
+	if (mist > 0.0 || wake > 0.0) {
+		float plume = wake > 0.0 ? (1.0 - smoothstep(0.06, 0.54, length(p * vec2(0.86, 1.65)))) : 0.0;
+		float haze = mist * 0.22 * edge + wake * 0.36 * plume;
+		col.rgb = mix(col.rgb, vec3(0.78, 0.81, 0.84), haze / max(col.a + haze, 0.001));
+		col.a = col.a + haze * (1.0 - col.a);
+	}
+	if (drops > 0.0 && edge > 0.15) {
 		// One drop per cell at most, each fading in and out on its own cycle.
 		vec2 grid = UV * vec2(18.0, 10.0);
 		vec2 cell = floor(grid);

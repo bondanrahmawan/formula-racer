@@ -249,6 +249,7 @@ func record(running_cars: Array, dt: float) -> void:
 # Replays the last seconds, or the kept crash when which is "crash", on track with copies of
 # these cars. The cars and also_hidden (the effects around them) are kept out of the picture.
 func play(on_track, with_cars: Array, which := "last", also_hidden: Array = [], owners: Array = [], follow := 0) -> void:
+	if playing: stop()
 	focus = clampi(follow,0,maxi(with_cars.size()-1,0))
 	if which=="crash":
 		reel = crash
@@ -257,12 +258,17 @@ func play(on_track, with_cars: Array, which := "last", also_hidden: Array = [], 
 		reel_count = crash.size()
 		reel_cap = maxi(crash.size(),1)
 	else:
-		reel = frames
-		_reel_crash_first_sequence = -1
+		reel = []
+		_reel_crash_first_sequence = _next_sequence-ring_count
+		reel_start = 0
 		reel_count = ring_count
-		reel_cap = maxi(frames.size(),1)
-		reel_start = (ring_head-ring_count+reel_cap)%reel_cap
-	if reel_count<2: return
+		reel_cap = maxi(ring_count,1)
+		for i in range(ring_count):
+			reel.append(_ring_slot(i))
+	if reel_count<2:
+		reel = []
+		_reel_crash_first_sequence = -1
+		return
 	track = on_track
 	if track!=null: place_cameras()
 	cars = with_cars
@@ -370,14 +376,14 @@ func show_frame(t: float) -> void:
 		puppets[i].visible = a.shown[i]
 		puppets[i].pose(a.looks[i],b.looks[i],share)
 	var pose: Transform3D = puppets[focus].global_transform
-	if view==0:
+	if view==0 and track!=null and not stations_tv.is_empty():
 		DrivingView.hide_mirrors(camera)
 		var station: float = a.stations[focus]
 		var travel := wrapf(b.stations[focus]-station,-track.length_m*0.5,track.length_m*0.5)
 		aim(pose.origin,station+travel*share)
 	else:
 		camera.fov = driving_fov
-		if view==1:
+		if view<=1:
 			DrivingView.chase(camera,pose.origin,pose.basis.z,pose.basis.y)
 		else:
 			var mount := DrivingView.Mount.T_CAM if view==2 else (DrivingView.Mount.COCKPIT if view==3 else DrivingView.Mount.NOSE)

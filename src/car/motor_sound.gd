@@ -16,8 +16,12 @@ static func clip_from(data: PackedByteArray, looping: bool) -> AudioStreamWAV:
 	clip.data = data
 	return clip
 
+static var _cache := {}
+
 # Both loaded loops share firing phase, cycle length and combustion variation.
 static func engine_sample(on_load: bool, low_register := false) -> AudioStreamWAV:
+	var cache_key := "engine_%d_%d" % [int(on_load),int(low_register)]
+	if _cache.has(cache_key): return _cache[cache_key]
 	var fade := RATE/5
 	var raw := PackedFloat32Array()
 	raw.resize(RATE*2+fade)
@@ -37,31 +41,41 @@ static func engine_sample(on_load: bool, low_register := false) -> AudioStreamWA
 	var period := roundi(RATE/ENGINE_NOTE)
 	var pulse := PackedFloat32Array()
 	pulse.resize(period)
+	var phase_sin := PackedFloat32Array()
+	phase_sin.resize(period)
+	var phase_decay := PackedFloat32Array()
+	phase_decay.resize(period)
 	for i in range(period):
 		var angle := TAU*i/period
 		for h in range(harmonics.size()):
 			pulse[i] += harmonics[h]*sin((h+1)*angle-0.38*h)
+		var p := float(i)/period
+		phase_sin[i] = sin(PI*p)
+		phase_decay[i] = 0.16+0.55*exp(-p*3.2)
 	var burn_strength := 1.0
 	var timing := 0.0
 	var turbulence := 0.0
 	for i in range(raw.size()):
-		var firing := floori(float(i)/period)
-		var phase := float(i%period)/period
-		if i%period==0:
+		var rem := i%period
+		var firing := i/period
+		var phase := float(rem)/period
+		if rem==0:
 			burn_strength = CYLINDER_STRENGTH[firing%6]*rng.randf_range(0.90,1.10)
 			timing = rng.randf_range(-0.016,0.016)
 		var turns := firing+phase
 		var bank := sin(PI*turns)
 		# Both offsets vanish or continue smoothly across a firing boundary.
-		var position := fposmod(phase+0.024*bank+timing*sin(PI*phase),1.0)*period
+		var position := fposmod(phase+0.024*bank+timing*phase_sin[rem],1.0)*period
 		var index := floori(position)%period
 		var pressure := lerpf(pulse[index],pulse[(index+1)%period],position-floorf(position))
 		var white := rng.randf_range(-1,1)
 		turbulence = lerpf(turbulence,white,0.26)
 		var breath := (white-turbulence)*0.20+turbulence
-		var texture := breath*(0.16+0.55*exp(-phase*3.2)) if on_load else turbulence*0.07
+		var texture := breath*phase_decay[rem] if on_load else turbulence*0.07
 		raw[i] = pressure*burn_strength+bank*(0.13 if on_load else 0.24)+texture
-	return loop_from(raw,fade,0.68 if on_load else 0.87)
+	var out := loop_from(raw,fade,0.68 if on_load else 0.87)
+	_cache[cache_key] = out
+	return out
 
 # Ringing in the exhaust collector follows each pressure pulse at high load.
 static func exhaust_sample() -> AudioStreamWAV:
@@ -137,6 +151,9 @@ static func gravel_sample() -> AudioStreamWAV:
 		low = lerpf(low,white,0.05)
 		mid = lerpf(mid,white,0.24)
 		samples[i] = low*0.9+(mid-low)*0.36
+	var stone_env := PackedFloat32Array()
+	stone_env.resize(220)
+	for j in range(220): stone_env[j] = minf(j/14.0,1.0)*exp(-j*0.021)
 	for n in range(540):
 		var start := rng.randi_range(0,samples.size()-221)
 		var tone := rng.randf_range(0.12,0.5)
@@ -145,7 +162,7 @@ static func gravel_sample() -> AudioStreamWAV:
 		var knock := 0.0
 		for j in range(220):
 			knock = lerpf(knock,rng.randf_range(-1,1),tone)
-			samples[start+j] += level*knock*minf(j/14.0,1.0)*exp(-j*0.021)
+			samples[start+j] += level*knock*stone_env[j]
 	return loop_from(samples,fade,0.8)
 
 # One low thump per revolution, at ten revolutions per second before pitch scaling.
@@ -348,9 +365,21 @@ static func note(midi: int) -> float:
 # a soft chord pad, a plucked arpeggio, a kick on the beat and a hi-hat between beats. Every
 # part ends inside the loop, so it repeats without a gap.
 static func music_sample() -> AudioStreamWAV:
+	if _cache.has("music"): return _cache["music"]
 	var bass_notes := [45,41,48,43]
 	var chords := [[57,60,64],[53,57,60],[60,64,67],[55,59,62]]
 	var pattern := [0,1,2,1]
+	var bass_freqs := PackedFloat32Array()
+	var chord_freqs: Array[PackedFloat32Array] = []
+	var arp_freqs: Array[PackedFloat32Array] = []
+	for b in range(4):
+		bass_freqs.append(note(bass_notes[b]))
+		var cf := PackedFloat32Array()
+		for tone: int in chords[b]: cf.append(note(tone))
+		chord_freqs.append(cf)
+		var af := PackedFloat32Array()
+		for p: int in pattern: af.append(note(int(chords[b][p])+12))
+		arp_freqs.append(af)
 	var frames := RATE*8
 	var data := PackedByteArray()
 	data.resize(frames*2)
@@ -361,19 +390,18 @@ static func music_sample() -> AudioStreamWAV:
 		var t := float(i)/RATE
 		var bar := int(t/2.0)%4
 		var in_bar := t-floorf(t/2.0)*2.0
-		var chord: Array = chords[bar]
+		var cf := chord_freqs[bar]
 		var eighth := fmod(t,0.25)
-		var f := note(bass_notes[bar])
+		var f := bass_freqs[bar]
 		var bass := (sin(TAU*f*t)+0.35*sin(TAU*2.0*f*t))*exp(-eighth*7.0)*minf(eighth*300.0,1.0)*0.22
 		var pad := 0.0
 		var swell := minf(in_bar/0.35,1.0)*minf((2.0-in_bar)/0.12,1.0)
-		for tone: int in chord:
-			var g := note(tone)
+		for g in cf:
 			pad += sin(TAU*g*t)+0.5*sin(TAU*g*1.003*t)+0.18*sin(TAU*2.0*g*t)
 		pad *= swell*0.032
 		var sixteenth := fmod(t,0.125)
 		var step := int(t/0.125)%16
-		var h := note(int(chord[pattern[step%4]])+12)
+		var h := arp_freqs[bar][step%4]
 		var arp := (sin(TAU*h*t)+0.25*sin(TAU*2.0*h*t))*exp(-sixteenth*16.0)*minf(sixteenth*400.0,1.0)*0.10
 		var beat := fmod(t,0.5)
 		var kick := sin(TAU*(48.0*beat+85.0*(1.0-exp(-beat*30.0))/30.0))*exp(-beat*11.0)*0.42
@@ -384,4 +412,6 @@ static func music_sample() -> AudioStreamWAV:
 		var mix := bass+pad+arp+kick+hat
 		mix = mix/(1.0+absf(mix)*0.6)
 		data.encode_s16(i*2,roundi(clampf(mix,-1,1)*26000))
-	return clip_from(data,true)
+	var out := clip_from(data,true)
+	_cache["music"] = out
+	return out

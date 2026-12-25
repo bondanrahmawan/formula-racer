@@ -66,7 +66,8 @@ var position_stable := 0
 # The rival a waiting start-of-lap call names, -1 with none, and whether it is ahead.
 var lap_rival := -1
 var lap_rival_ahead := false
-var gap_sample_time := 0.0
+var gap_ahead_time := 0.0
+var gap_behind_time := 0.0
 var gap_rivals := Vector2i(-1,-1)
 var gap_values := Vector2.ZERO
 var line_compound := -1
@@ -359,15 +360,18 @@ func dispatch(brake: float) -> void:
 	for key: String in pending_calls.keys():
 		var call: Dictionary = pending_calls[key]
 		var rank: int = call.priority
-		if call.expires<=radio_time or (not enabled and rank<PRIORITY_LEGACY) or not call_current(key):
+		if call.expires<=radio_time or (not enabled and rank<PRIORITY_LEGACY):
 			pending_calls.erase(key)
 			continue
 		if selecting or (occupied and (rank<=active_priority or rank<PRIORITY_URGENT)): continue
 		if rank<PRIORITY_URGENT and brake>=HEAVY_BRAKING: continue
 		if rank==PRIORITY_ROUTINE and radio_time<next_routine: continue
-		if rank>priority:
-			best = key
-			priority = rank
+		if rank<=priority: continue
+		if not call_current(key):
+			pending_calls.erase(key)
+			continue
+		best = key
+		priority = rank
 	if best.is_empty(): return
 	var call: Dictionary = pending_calls[best]
 	pending_calls.erase(best)
@@ -456,7 +460,8 @@ func rain_changed() -> void:
 
 func reset_gap_trend() -> void:
 	gap_rivals = Vector2i(-1,-1)
-	gap_sample_time = radio_time
+	gap_ahead_time = radio_time
+	gap_behind_time = radio_time
 	pending_calls.erase("gap_ahead")
 	pending_calls.erase("gap_behind")
 
@@ -478,20 +483,29 @@ func sample_tactics() -> void:
 	else:
 		sample_position(index+1,rivals)
 	# Keep a pending gap valid only while that driver is still the nearest car on that side.
-	if rivals.x!=gap_rivals.x: pending_calls.erase("gap_ahead")
-	if rivals.y!=gap_rivals.y: pending_calls.erase("gap_behind")
-	if rivals==gap_rivals and radio_time-gap_sample_time<GAP_TREND_INTERVAL: return
-	var gaps := Vector2(absf(signed_gap(rivals.x)) if rivals.x>=0 else 0.0,absf(signed_gap(rivals.y)) if rivals.y>=0 else 0.0)
-	if radio_time-gap_sample_time>=GAP_TREND_INTERVAL:
-		if rivals.y>=0 and rivals.y==gap_rivals.y and gaps.y<=3.0 and gap_values.y-gaps.y>=0.35:
-			queue_call("gap_behind","%s is closing, %.1f seconds behind." % [race.driver_name(rivals.y),gaps.y],PRIORITY_ROUTINE,7.0)
-		if rivals.x>=0 and rivals.x==gap_rivals.x and gaps.x<=5.0 and gap_values.x-gaps.x>=0.35:
-			queue_call("gap_ahead","You're closing on %s, %.1f seconds ahead." % [race.driver_name(rivals.x),gaps.x],PRIORITY_ROUTINE,7.0)
-		elif frequency()>=2 and rivals.x>=0 and rivals.x==gap_rivals.x and gaps.x<=5.0 and gaps.x-gap_values.x>=0.35:
-			queue_call("gap_ahead","%s is pulling away, %.1f seconds ahead." % [race.driver_name(rivals.x),gaps.x],PRIORITY_ROUTINE,7.0)
-	gap_rivals = rivals
-	gap_values = gaps
-	gap_sample_time = radio_time
+	var ahead_changed := rivals.x!=gap_rivals.x
+	var behind_changed := rivals.y!=gap_rivals.y
+	if ahead_changed: pending_calls.erase("gap_ahead")
+	if behind_changed: pending_calls.erase("gap_behind")
+	var ahead_due := not ahead_changed and radio_time-gap_ahead_time>=GAP_TREND_INTERVAL
+	var behind_due := not behind_changed and radio_time-gap_behind_time>=GAP_TREND_INTERVAL
+	if not ahead_changed and not behind_changed and not ahead_due and not behind_due: return
+	if behind_changed or behind_due:
+		var behind_gap := absf(signed_gap(rivals.y)) if rivals.y>=0 else 0.0
+		if behind_due and rivals.y>=0 and behind_gap<=3.0 and gap_values.y-behind_gap>=0.35:
+			queue_call("gap_behind","%s is closing, %.1f seconds behind." % [race.driver_name(rivals.y),behind_gap],PRIORITY_ROUTINE,7.0)
+		gap_rivals.y = rivals.y
+		gap_values.y = behind_gap
+		gap_behind_time = radio_time
+	if ahead_changed or ahead_due:
+		var ahead_gap := absf(signed_gap(rivals.x)) if rivals.x>=0 else 0.0
+		if ahead_due and rivals.x>=0 and ahead_gap<=5.0 and gap_values.x-ahead_gap>=0.35:
+			queue_call("gap_ahead","You're closing on %s, %.1f seconds ahead." % [race.driver_name(rivals.x),ahead_gap],PRIORITY_ROUTINE,7.0)
+		elif ahead_due and frequency()>=2 and rivals.x>=0 and ahead_gap<=5.0 and ahead_gap-gap_values.x>=0.35:
+			queue_call("gap_ahead","%s is pulling away, %.1f seconds ahead." % [race.driver_name(rivals.x),ahead_gap],PRIORITY_ROUTINE,7.0)
+		gap_rivals.x = rivals.x
+		gap_values.x = ahead_gap
+		gap_ahead_time = radio_time
 
 func sample_position(place: int, rivals: Vector2i) -> void:
 	if position_stable==0: position_stable = place
@@ -746,7 +760,7 @@ func damage_report() -> String:
 	var car = race.cars[0]
 	var faults := PackedStringArray()
 	if car.punctured.has(true): faults.append(flat_report())
-	if car.engine_heat>0.75: faults.append("Engine overheating.")
+	if car.engine_heat>=0.35: faults.append("Engine overheating.")
 	if car.front_wing>=race.WING_CHANGE_FROM: faults.append("Front wing damaged. Replacement adds seven seconds.")
 	elif car.front_wing>0: faults.append("Minor front wing damage.")
 	if car.rear_wing>0: faults.append("Rear wing damaged.")

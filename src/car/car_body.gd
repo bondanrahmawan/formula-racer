@@ -35,17 +35,19 @@ const LIVERY := [Vector4(0.70,0.07,0.80,0.20),Vector4(0.96,0.03,1.28,0.10),
 	Vector4(0.82,0.12,0.72,0.16),Vector4(1.00,0.06,1.22,0.18),Vector4(0.50,0.04,0.92,0.15),
 	Vector4(0.56,0.11,1.12,0.27),Vector4(0.88,0.08,0.98,0.12),Vector4(1.22,0.10,0.64,0.22)]
 
+static var _carbon_mat: ShaderMaterial = null
 # The carbon and accent materials of a team, shared by its meshes: [carbon, accent].
 static func team_look(team: int) -> Array:
 	if not team_looks.has(team):
-		var carbon_mat := ShaderMaterial.new()
-		carbon_mat.shader = preload("res://src/car/carbon.gdshader")
+		if _carbon_mat==null:
+			_carbon_mat = ShaderMaterial.new()
+			_carbon_mat.shader = preload("res://src/car/carbon.gdshader")
 		var stripe_mat := StandardMaterial3D.new()
 		stripe_mat.albedo_color = Color(Teams.ACCENT[team])
 		stripe_mat.roughness = 0.24
 		stripe_mat.clearcoat_enabled = true
 		stripe_mat.clearcoat = 0.6
-		team_looks[team] = [carbon_mat,stripe_mat]
+		team_looks[team] = [_carbon_mat,stripe_mat]
 	return team_looks[team]
 
 # Both car meshes use the same seating envelope and mirror glass positions.

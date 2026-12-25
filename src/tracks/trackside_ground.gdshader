@@ -55,6 +55,7 @@ void fragment() {
 	}
 	vec3 tint;
 	float grain;
+	vec4 shade_sample = shade_bounds.z != 0.0 ? texture(shade_map, (ground_metres - shade_bounds.xy) * shade_bounds.zw, 0.55) : vec4(0.0, 0.0, 0.0, 1.0);
 	if (gravel) {
 		vec2 pebble_uv = ground_metres * 7.0;
 		float footprint = max(fwidth(pebble_uv.x), fwidth(pebble_uv.y));
@@ -74,16 +75,18 @@ void fragment() {
 		float rake_fw = fwidth(rake_coord);
 		float rake_fade = 1.0 - smoothstep(0.25, 0.85, rake_fw);
 		float ridge = sin(rake_coord * 6.2831853) * rake_fade;
+		vec3 dpdx = dFdx(VERTEX);
+		vec3 dpdy = dFdy(VERTEX);
+		float drdx = dFdx(ridge);
+		float drdy = dFdy(ridge);
 		if (rake_fade > 0.02) {
-			vec3 dpdx = dFdx(VERTEX);
-			vec3 dpdy = dFdy(VERTEX);
-			vec3 bump = normalize(NORMAL - (dpdx * dFdx(ridge) + dpdy * dFdy(ridge)) * 0.14);
+			vec3 bump = normalize(NORMAL - (dpdx * drdx + dpdy * drdy) * 0.14);
 			if (dot(bump, NORMAL) > 0.5) {
 				NORMAL = bump;
 			}
 		}
 		float fines = mottling(ground_metres*0.67);
-		tint = mix(vec3(0.88,0.83,0.78),vec3(1.09,1.07,1.04),fines)*(1.0+ridge*0.064);
+		tint = mix(vec3(0.88,0.83,0.78),vec3(1.09,1.07,1.04),fines)*(1.0+ridge*0.064) * ground_color.rgb;
 	} else {
 		// Patches of grass in a few flat shades, tens of metres across, plus broad macro variation.
 		vec2 cover_uv = ground_metres * 0.05;
@@ -91,11 +94,12 @@ void fragment() {
 		float macro = mottling(ground_metres * 0.012 + vec2(3.7, 1.9));
 		tint = mix(vec3(0.87, 0.91, 0.92), vec3(1.07, 1.03, 0.96), cover);
 		tint *= mix(vec3(0.93, 0.95, 0.96), vec3(1.08, 1.02, 0.92), smoothstep(0.25, 0.78, macro));
-		if (!dune_sand) tint *= turf_color(ground_metres, ground_color.rgb, macro, cover - 0.5) / max(ground_color.rgb, vec3(0.01));
 		if (dune_sand) {
 			vec2 drift = vec2(ground_metres.x + ground_metres.y * 0.55, ground_metres.y);
 			float sand = mottling(drift * vec2(0.045, 0.018)) + 0.15 * mottling(cover_uv * 1.7);
-			tint = mix(tint, vec3(1.32, 1.21, 1.25), smoothstep(0.47, 0.76, sand));
+			tint = mix(tint, vec3(1.32, 1.21, 1.25), smoothstep(0.47, 0.76, sand)) * ground_color.rgb;
+		} else {
+			tint *= turf_color_alpha(ground_color.rgb, shade_sample.a, macro, cover - 0.5);
 		}
 		vec2 grain_uv = ground_metres * vec2(2.8, 3.3);
 		float footprint = max(fwidth(grain_uv.x), fwidth(grain_uv.y));
@@ -119,7 +123,7 @@ void fragment() {
 	}
 	float shade = cloud_shadow > 0.001 ? (1.0 - cloud_shadow * cloud_cover_at(ground_metres)) : 1.0;
 	float bounce;
-	ALBEDO = local_light(ground_metres,bounce) * ground_color.rgb * paint * tint * (1.0 + grain * 0.23) * shade * (wet ? 0.78 : 1.0);
+	ALBEDO = local_light_mask(ground_metres, shade_sample.rgb, bounce) * paint * tint * (1.0 + grain * 0.23) * shade * (wet ? 0.78 : 1.0);
 	EMISSION = ALBEDO * vec3(0.16,0.15,0.13) * bounce;
 	ROUGHNESS = wet ? 0.79 : 0.96;
 	SPECULAR = 0.17;

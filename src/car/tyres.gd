@@ -48,6 +48,7 @@ static func is_slick(compound: int) -> bool:
 
 # Grip of a warm, new tyre at this road water share.
 static func road_grip(compound: int, water: float) -> float:
+	if water<=0.0: return GRIP[compound]
 	return GRIP[compound]-WATER_LOSS[compound]*pow(clampf(water,0.0,1.0),WATER_CURVE[compound])
 
 # Share of grip kept at this speed in this much water: above STANDING_WATER the tyre can float.

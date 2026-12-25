@@ -84,7 +84,13 @@ void fragment() {
 		asphalt = pow(asphalt, vec3(2.2));
 	}
 	float bounce;
-	ALBEDO = local_light(ground_metres,bounce) * mix(turf_color(ground_metres, ground_color.rgb, macro, grain) * paint * ground_detail(ground_metres, ground_color.rgb, slope, macro, false), asphalt, coverage) * tint * (1.0 + grain * 0.23) * shade * (wet ? 0.78 : 1.0);
+	vec4 shade_sample = shade_bounds.z != 0.0 ? texture(shade_map, (ground_metres - shade_bounds.xy) * shade_bounds.zw, 0.55) : vec4(0.0, 0.0, 0.0, 1.0);
+	vec3 surface = asphalt;
+	if (coverage < 0.999) {
+		vec3 grass = turf_color_alpha(ground_color.rgb, shade_sample.a, macro, grain) * paint * ground_detail(ground_metres, ground_color.rgb, slope, macro, false);
+		surface = mix(grass, asphalt, coverage);
+	}
+	ALBEDO = local_light_mask(ground_metres, shade_sample.rgb, bounce) * surface * tint * (1.0 + grain * 0.23) * shade * (wet ? 0.78 : 1.0);
 	EMISSION = ALBEDO * vec3(0.16,0.15,0.13) * bounce;
 	ROUGHNESS = wet ? 0.79 : 0.96;
 	SPECULAR = 0.17;

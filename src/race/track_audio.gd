@@ -221,60 +221,76 @@ func on_grass(car: Car) -> float:
 		if car.wheel_grounded[i] and car.wheel_surface[i]==Car.GRASS: share += 0.25
 	return share
 
+const RIVAL_KEYS: Array[String] = ["rival_grass","rival_gravel","rival_floor","rival_rub"]
+
 # A tyre going flat, a wing breaking off or an engine failing since the last look at the car.
 func damage(car: Car, gain: float) -> void:
 	var now := Vector3i(car.punctured.count(true),int(car.front_wing>=Car.WING_LOST)+int(car.rear_wing>=Car.WING_LOST),int(car.retired=="engine"))
 	var before: Vector3i = known.get(car,now)
 	known[car] = now
-	if gain<=0: return
-	for part: Array in [["puncture",now.x>before.x,0.55],["snap",now.y>before.y,0.6],["fail",now.z>before.z,0.6]]:
-		if not part[1]: continue
-		voices[part[0]].global_position = car.global_position
-		level(part[0],gain*part[2],1.0,true)
+	if now==before or gain<=0: return
+	var pos := car.global_position
+	if now.x>before.x:
+		voices.puncture.global_position = pos
+		level("puncture",gain*0.55,1.0,true)
+	if now.y>before.y:
+		voices.snap.global_position = pos
+		level("snap",gain*0.6,1.0,true)
+	if now.z>before.z:
+		voices.fail.global_position = pos
+		level("fail",gain*0.6,1.0,true)
 
 func find_rival(race, car: Car, gain: float) -> void:
 	rival = null
+	distant = null
 	var nearest := 55.0
+	var best_distant := 480.0
+	var lap: float = race.track.length_m
+	var half_lap := lap*0.5
+	var car_pos := car.global_position
 	for other: Car in race.cars:
 		if other==car: continue
-		var distance := car.global_position.distance_to(other.global_position)
-		damage(other,gain if other.visible and distance<120 else 0.0)
-		if not other.visible or other.speed<4 or distance>=nearest: continue
-		if other.grit<0.05 and other.rub<=0 and on_grass(other)<=0 and strike_age(race,other)>=STRIKE_MS: continue
-		nearest = distance
-		rival = other
+		var dist_sq := car_pos.distance_squared_to(other.global_position)
+		if dist_sq<14400.0 and other.visible:
+			damage(other,gain)
+		else:
+			damage(other,0.0)
+		if not other.visible: continue
+		if other.speed>=4 and dist_sq<nearest*nearest:
+			if other.grit>=0.05 or other.rub>0 or on_grass(other)>0 or strike_age(race,other)<STRIKE_MS:
+				nearest = sqrt(dist_sq)
+				rival = other
+		if other.speed>=8 and dist_sq>=6400.0 and dist_sq<best_distant*best_distant:
+			var distance := sqrt(dist_sq)
+			if absf(wrapf(car.s-other.s,-half_lap,half_lap))>=distance+110:
+				best_distant = distance
+				distant = other
 
 # The rival's tyres on grass and stones, its floor on the road and its bodywork on a barrier.
 func rival_surfaces(race, car: Car, gain: float, dt: float) -> void:
 	if not is_instance_valid(rival) or not rival.visible:
-		for key in ["rival_grass","rival_gravel","rival_floor","rival_rub"]: voices[key].stop()
+		for key in RIVAL_KEYS:
+			if voices[key].playing: voices[key].stop()
 		rival_scrape = 0
 		rival_grind = 0
 		return
-	for key in ["rival_grass","rival_gravel","rival_floor","rival_rub"]: voices[key].global_position = rival.global_position
+	var rival_pos := rival.global_position
 	var roll := smoothstep(1,35,rival.speed)
-	var shift := Car.doppler(rival.global_position-car.global_position,rival.linear_velocity-car.linear_velocity)
+	var shift := Car.doppler(rival_pos-car.global_position,rival.linear_velocity-car.linear_velocity)
 	rival_scrape = scraped(race,rival,rival_scrape,dt)
 	rival_grind = swelled(rival_grind,rival.rub,dt)
 	level("rival_grass",gain*roll*sqrt(on_grass(rival))*0.33,(0.65+0.65*roll)*shift)
 	level("rival_gravel",gain*0.36*rival.grit*roll,(0.68+0.6*roll)*shift)
 	level("rival_floor",gain*0.30*rival_scrape,(0.8+0.3*roll)*shift)
 	level("rival_rub",gain*0.36*rival_grind,(0.75+0.35*roll)*shift)
+	for key in RIVAL_KEYS:
+		if voices[key].playing: voices[key].global_position = rival_pos
 
 func sources(race, car: Car, gain: float, dt: float) -> void:
 	scan -= dt
 	if scan<=0:
 		scan = 0.15
 		find_rival(race,car,gain)
-		distant = null
-		var best := 480.0
-		var lap: float = race.track.length_m
-		for other: Car in race.cars:
-			if other==car or not other.visible or other.speed<8: continue
-			var distance := car.global_position.distance_to(other.global_position)
-			if distance<80 or distance>=best or absf(wrapf(car.s-other.s,-lap/2,lap/2))<distance+110: continue
-			best = distance
-			distant = other
 		var nearest := 155.0
 		for hazard in race.control.hazards:
 			if not hazard.has("crew") or not hazard.crew.visible: continue
@@ -295,11 +311,11 @@ func sources(race, car: Car, gain: float, dt: float) -> void:
 				next_pa = race.elapsed+300
 				level("pa",gain*0.35*race.track.venue.occupancy)
 	if voices.pa.playing: voices.pa.volume_db = linear_to_db(maxf(0.00001,gain*0.35*race.track.venue.occupancy))
-	if gain<=0: voices.diesel.stop()
+	if gain<=0 and voices.diesel.playing: voices.diesel.stop()
 	if is_instance_valid(distant) and distant.visible and distant.speed>=8:
 		voices.motor.global_position = distant.global_position
 		level("motor",0.095*car.engine_gain,clampf(distant.rpm/7000,0.55,1.5)*Car.doppler(distant.global_position-car.global_position,distant.linear_velocity-car.linear_velocity))
-	else: voices.motor.stop()
+	elif voices.motor.playing: voices.motor.stop()
 
 func update(race, car: Car, dt: float, gain: float) -> void:
 	if voices.is_empty() or race.track.acoustics==null: return

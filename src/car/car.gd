@@ -33,6 +33,7 @@ const LOAD_SENSITIVITY := 0.10
 const NOMINAL_LOAD := 1700.0
 const PEAK_SLIP_RATIO := 0.10
 const PEAK_SLIP_ANGLE := 0.12
+const INV_TAN_PEAK_SLIP_ANGLE := 1.0/tan(PEAK_SLIP_ANGLE)
 const SLIDING_GRIP := 0.80
 const ROLLING_RESISTANCE := 0.015
 const SLIP_REFERENCE_SPEED := 3.0
@@ -396,6 +397,11 @@ var tunnel_active := false
 var audio_culled := false
 var wheel_ray := PhysicsRayQueryParameters3D.new()
 var car_contacts := 0
+const DAMAGE_CORNERS: Array[String] = ["FL","FR","RL","RR"]
+var _aim_standing_water := false
+var _last_steer_visual := NAN
+var _last_wheel_angle := NAN
+var has_last_velocity := false
 # The chassis collision box in metres: width, height, length.
 const BODY_SIZE := Vector3(1.87,0.42,4.2)
 signal touched(other: Node)
@@ -801,6 +807,11 @@ func ers_working() -> bool:
 
 # Sets the fuel load and the burn and wear rates for a session, on new tyres.
 func prepare(fuel_kg: float, burn: float, wear_rate: float, starting_compound := Tyres.SOFT) -> void:
+	car_contacts = 0
+	harvested.fill(0.0)
+	deployed_total = 0.0
+	flash_left = -1.0
+	if exhaust_flash: exhaust_flash.visible = false
 	brake_heat = 0.0
 	brake_wear = 0.0
 	brake_warning = 0
@@ -887,7 +898,8 @@ func ers_choice(dt := 0.0) -> int:
 	if power_unit.override_armed or ers_dump or map_value<0.0: return 1
 	var through := PowerUnit.K_EFFICIENCY*PowerUnit.STORE_EFFICIENCY
 	var error := (map_target-power_unit.stored)/PowerUnit.STORE_WINDOW
-	ers_settle = clampf(ers_settle+ERS_SETTLE*error*dt,-ERS_SETTLE_MOST,ERS_SETTLE_MOST)
+	if speed>5.0 and dt>0.0:
+		ers_settle = clampf(ers_settle+ERS_SETTLE*error*dt,-ERS_SETTLE_MOST,ERS_SETTLE_MOST)
 	var price := map_price*exp(ERS_FOLLOW*error+ers_settle)
 	var choice := 0
 	if map_value*through>price: choice = 1
@@ -1032,14 +1044,15 @@ func needs_repair() -> bool:
 
 # The damage the driver sees, in short words; empty when the car is intact.
 func damage_text() -> String:
+	if front_wing<0.05 and rear_wing<0.05 and floor_damage<0.05 and brake_wear<0.35 and engine_heat<=0.0 and cooling<0.05 and ers_fault<0.05 and not punctured[0] and not punctured[1] and not punctured[2] and not punctured[3] and suspension[0]<0.05 and suspension[1]<0.05 and suspension[2]<0.05 and suspension[3]<0.05:
+		return ""
 	var parts := PackedStringArray()
 	if front_wing>=0.05: parts.append("FRONT WING %d%%" % roundi(front_wing*100.0) if front_wing<WING_LOST else "NO FRONT WING")
 	if rear_wing>=0.05: parts.append("REAR WING %d%%" % roundi(rear_wing*100.0) if rear_wing<WING_LOST else "NO REAR WING")
 	if floor_damage>=0.05: parts.append("FLOOR %d%%" % roundi(floor_damage*100.0))
-	var corners := ["FL","FR","RL","RR"]
 	for i in range(4):
-		if punctured[i]: parts.append("PUNCTURE "+corners[i])
-		elif suspension[i]>=0.05: parts.append("SUSPENSION %s %d%%" % [corners[i],roundi(suspension[i]*100.0)])
+		if punctured[i]: parts.append("PUNCTURE "+DAMAGE_CORNERS[i])
+		elif suspension[i]>=0.05: parts.append("SUSPENSION %s %d%%" % [DAMAGE_CORNERS[i],roundi(suspension[i]*100.0)])
 	if brake_wear>=0.35: parts.append("BRAKE WEAR %d%%" % roundi(brake_wear*100))
 	if engine_heat>0.0: parts.append("ENGINE HOT %d%%" % roundi(engine_heat*100.0))
 	elif cooling>=0.05: parts.append("COOLING %d%%" % roundi(cooling*100.0))
@@ -1153,6 +1166,8 @@ func place(at: Vector3, ahead: Vector3, station: float, offset: float, up := Vec
 	rpm = IDLE_RPM
 	wheel_angle = 0.0
 	Steering.turn(steering,0.0)
+	_last_steer_visual = 0.0
+	_last_wheel_angle = 0.0
 	flap = 0.0
 	regen_brake = 0.0
 	regen_share = 0.0
@@ -1180,6 +1195,9 @@ func place(at: Vector3, ahead: Vector3, station: float, offset: float, up := Vec
 	grit = 0.0
 	lateral_accel = 0.0
 	last_velocity = Vector3.ZERO
+	has_last_velocity = false
+	flash_left = -1.0
+	if exhaust_flash: exhaust_flash.visible = false
 	clear_hits()
 	aero_front = DOWNFORCE_FRONT_SHARE
 	aero_scale = 1.0
@@ -1212,7 +1230,7 @@ static func air_shares(ahead: float, side: float) -> Vector2:
 
 static func tyre_force(slip_ratio: float, slip_tan: float, peak: float) -> Vector3:
 	# x: force along the wheel, y: force to the wheel's left, z: combined slip where 1 is peak grip.
-	return combined_force(slip_ratio,slip_tan/tan(PEAK_SLIP_ANGLE),peak)
+	return combined_force(slip_ratio,slip_tan*INV_TAN_PEAK_SLIP_ANGLE,peak)
 
 static func combined_force(slip_ratio: float, sy: float, peak: float) -> Vector3:
 	var sx := slip_ratio/PEAK_SLIP_RATIO
@@ -1325,8 +1343,10 @@ func cornering_accel() -> float:
 # Sample the contact patches and airflow once for steering and driving.
 func _sample_cornering() -> void:
 	var axle_grip := Vector2.ZERO
+	_aim_standing_water = false
 	for i in range(4):
 		var water := wheel_water[i] if wheel_grounded[i] else line_wetness
+		if water>Tyres.STANDING_WATER: _aim_standing_water = true
 		var surface := wheel_surface[i] if wheel_grounded[i] else ROAD
 		# Store only the tyre factors. The contact pass refreshes surface grip.
 		_tread_water[i] = water
@@ -1692,7 +1712,7 @@ class ReplayBody extends Node3D:
 		var axis := outer-inner
 		return Transform3D(Basis.looking_at(axis.normalized(),Vector3.UP).scaled_local(Vector3(1,1,axis.length())),(inner+outer)*0.5)
 
-func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_aim := false) -> void:
+func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_aim := false, cam_dist_sq := 0.0) -> void:
 	var previous_speed := speed
 	sense_hits()
 	if not retired.is_empty(): throttle = 0.0
@@ -1714,32 +1734,35 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 		long_accel = clampf(change.dot(forward),-80.0,80.0)
 		lateral_accel = clampf(change.dot(left),-80.0,80.0)
 	last_velocity = velocity
+	has_last_velocity = true
 	gas = throttle
 	brake_pedal = pedal
 	# The steering aid's lock and the stability aid's grip ceiling both come from the cornering
 	# limits at this tick's speed; nothing they depend on changes in between, so they are worked
 	# out once for both.
+	var steering_aid: bool = aids.steering
+	var stability_aid: bool = aids.stability
 	var limits := Vector2.ZERO
-	var used_limits: bool = aids.steering or (aids.stability and speed>5.0)
+	var used_limits: bool = steering_aid or (stability_aid and speed>5.0)
 	if used_limits:
 		# Steering sampled the same airflow, banking and tyres before the speed
 		# update. Recompute load transfer and lock at the new speed every time.
 		# Hits and repositioning invalidate the sample, as does aquaplaning.
-		limits = axle_cornering(reuse_aim and aim_ready and maxf(speed,previous_speed)<=Tyres.AQUAPLANE_SPEED[compound])
-	var target := -turn_right*(maxf(limit_lock(limits),0.05) if aids.steering else steer_limit())
-	if aids.stability and absf(body_slip)>0.06:
+		limits = axle_cornering(reuse_aim and aim_ready and (not _aim_standing_water or maxf(speed,previous_speed)<=Tyres.AQUAPLANE_SPEED[compound]))
+	var target := -turn_right*(maxf(limit_lock(limits),0.05) if steering_aid else steer_limit())
+	if stability_aid and absf(body_slip)>0.06:
 		# Steer toward the direction of travel once the car slides beyond about 3.4 degrees.
 		target += (body_slip-signf(body_slip)*0.06)*0.9
 	wheel_angle = move_toward(wheel_angle,clampf(target,-0.5,0.5),dt*2.4)
 	shift(dt)
 	if active_aero: move_flaps(throttle,pedal,dt)
 	var command := throttle
-	if aids.stability and absf(body_slip)>0.10:
+	if stability_aid and absf(body_slip)>0.10:
 		command *= clampf(1.0-(absf(body_slip)-0.10)*6.0,0.0,1.0)
 	# The stability aid compares the yaw rate with the rate the steering asks for, capped by
 	# grip, and brakes the outside front wheel when the car rotates faster than that.
 	_corrective_brakes.fill(0.0)
-	if aids.stability and speed>5.0:
+	if stability_aid and speed>5.0:
 		var yaw := angular_velocity.dot(up)
 		var grip_accel := minf(limits.x,limits.y)
 		var wanted := clampf(speed*wheel_angle/WHEELBASE,-grip_accel/speed,grip_accel/speed)
@@ -1791,7 +1814,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 		spring[i] = _spring_lengths[i]
 		loads[i] = maxf(0.0,loads[i])
 		if _grounded[i]:
-			apply_force(up*loads[i],body_pose*MOUNTS[i]-body_pose.origin)
+			apply_force(up*loads[i],frame*MOUNTS[i])
 			applied += up*loads[i]
 	# Air. Each axle's ride height is compared with where its springs settle on a straight at
 	# this speed, under its share of the weight and of the downforce.
@@ -1893,7 +1916,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 		# Contact speed and load stay fixed while wheel spin changes over the substeps.
 		var reference := maxf(absf(_long_speed[i]),SLIP_REFERENCE_SPEED)
 		_reference_speed[i] = reference
-		_lateral_slip[i] = (_side_speed[i]/reference)/tan(PEAK_SLIP_ANGLE)
+		_lateral_slip[i] = (_side_speed[i]/reference)*INV_TAN_PEAK_SLIP_ANGLE
 		var stiffness := WHEEL_RADIUS*WHEEL_RADIUS*_peak_grip[i]*2.0/(PEAK_SLIP_RATIO*reference)
 		_effective_inertia[i] = (WHEEL_INERTIA if i<2 else rear_inertia)+h*stiffness
 	var sum_long_force := Vector4.ZERO
@@ -2025,7 +2048,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 		if not _grounded[i]: continue
 		if i<2 and wheel_surface[i]<GRASS:
 			var lateral := absf(_side_speed[i])/maxf(absf(_long_speed[i]),SLIP_REFERENCE_SPEED)
-			scrub = maxf(scrub,smoothstep(0.40,1.05,lateral/tan(PEAK_SLIP_ANGLE))*smoothstep(2.0,12.0,speed))
+			scrub = maxf(scrub,smoothstep(0.40,1.05,lateral*INV_TAN_PEAK_SLIP_ANGLE)*smoothstep(2.0,12.0,speed))
 		var along := sum_long_force[i]/steps
 		var across := sum_side_force[i]/steps
 		across = clampf(across,-corner_mass*absf(_side_speed[i])/dt,corner_mass*absf(_side_speed[i])/dt)
@@ -2075,18 +2098,23 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 			if _grounded[i]:
 				var slide := minf(wheel_slide[i],3.0)
 				wear[i] = minf(1.0,wear[i]+travelled*wear_per_metre*Tyres.WEAR[compound]*(0.5+0.5*slide*slide)*Tyres.wear_factor(compound,tyre_temp[i],wheel_water[i]))
+	var near_wishbones := cam_dist_sq<9500.0
+	var steer_changed := wheel_angle!=_last_wheel_angle
+	_last_wheel_angle = wheel_angle
 	for i in range(4):
 		var length := _spring_lengths[i] if _grounded[i] else SPRING_LENGTH
-		var hub := MOUNTS[i]-Vector3(0,length,0)
-		if wheel_nodes[i].position!=hub:
-			wheel_nodes[i].position = hub
-			if i<2: update_wishbones(i)
-		if i<2: wheel_nodes[i].rotation.y = wheel_angle
+		var hub_y := MOUNTS[i].y-length
+		if wheel_nodes[i].position.y!=hub_y:
+			wheel_nodes[i].position.y = hub_y
+			if i<2 and near_wishbones: update_wishbones(i)
+		if i<2 and steer_changed: wheel_nodes[i].rotation.y = wheel_angle
 		turned[i] = fposmod(turned[i]+spin[i]*dt,TAU)
 		spin_nodes[i].rotation.x = turned[i]
-	Steering.turn(steering,wheel_angle)
+	if cam_dist_sq<225.0 and wheel_angle!=_last_steer_visual:
+		_last_steer_visual = wheel_angle
+		Steering.turn(steering,wheel_angle)
 	# Only the friction brakes heat up; the MGU-K's share of the braking does not.
-	brake_heat = clampf(brake_heat+disc_work*WHEEL_RADIUS/BRAKE_TORQUE*HEAT_RATE-brake_heat*COOLING*(0.18+0.012*absf(speed))*dt,0.0,1.0)
+	brake_heat = clampf(brake_heat+disc_work*WHEEL_RADIUS/brake_torque*HEAT_RATE-brake_heat*COOLING*(0.18+0.012*absf(speed))*dt,0.0,1.0)
 	# Material and lamp changes go to the renderer, so they are made only when the value changes.
 	var glow := 3.0*smoothstep(GLOW_HEAT,1.0,brake_heat)
 	if discs.emission_energy_multiplier!=glow: discs.emission_energy_multiplier = glow

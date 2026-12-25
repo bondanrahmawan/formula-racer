@@ -660,9 +660,12 @@ func place_flag(hazard: Dictionary) -> void:
 			var distance := track.edge_at(hazard.s-3.0,side)+2.0+minf(4.0,absf(left-5.0))
 			crew.position = track.road(hazard.s-3.0,side*distance)+Vector3.UP*0.04
 			crew.rotation.y = race.elapsed*0.8
-	flag.position = track.road(at,-track.edge_at(at,-1)-2.6)
-	var ahead := track.direction(at)
-	flag.rotation.y = atan2(-ahead.x,-ahead.z)+0.5*sin(race.elapsed*7.0)
+	if hazard.get("_flag_s",NAN)!=at:
+		hazard._flag_s = at
+		flag.position = track.road(at,-track.edge_at(at,-1)-2.6)
+		var ahead := track.direction(at)
+		hazard._flag_yaw = atan2(-ahead.x,-ahead.z)
+	flag.rotation.y = float(hazard._flag_yaw)+0.5*sin(race.elapsed*7.0)
 
 func deploy(kind: int) -> void:
 	if kind==SAFETY_CAR:
@@ -713,7 +716,7 @@ func send_out_safety_car() -> void:
 	safety_car.visible = true
 	safety_car.collision_layer = 0
 	if DisplayServer.get_name()!="headless" and race.profile.options.engine>0:
-		if motor.stream==null: motor.stream = preload("res://src/car/motor_sound.gd").engine_sample(true,true)
+		if motor.stream==null: motor.stream = race.sounds.engine_low if race.sounds.has("engine_low") else preload("res://src/car/motor_sound.gd").engine_sample(true,true)
 		motor.play()
 	pose_sc(false)
 	safety_car.reset_physics_interpolation()
@@ -898,7 +901,7 @@ func update_flags(dt: float) -> void:
 				update_train(first,dt)
 			elif first>=0 and hazards.is_empty() and crossed_line(first):
 				for i in range(race.cars.size()):
-					if i!=first and eligible(i) and not crossed_line(i):
+					if i!=first and eligible(i) and not crossed_line(i) and wrapf(race.cars[i].s-Track.LINE,-length_m()*0.5,length_m()*0.5)<0.0:
 						restart_lines[i] = next_line(race.cars[i].s)
 				go_green()
 		RED:
@@ -1091,21 +1094,28 @@ func judge_passes(previous_sc_s: float = sc_s) -> void:
 		if cars[i].visible and not race.clocks[i].out_of_race() and race.pit_phase[i]==0 and cars[i].s-previous_s[i]<5.0 and cars[i].s>=previous_s[i]-0.5:
 			racing.append(i)
 	var sc_out := safety_car_out()
+	var local_only := state==GREEN and restart_lines.is_empty() and return_due.is_empty() and not sc_out
 	for a in racing:
-		for b in racing:
-			if a==b or released.has(a) or released.has(b) or return_due.has(Vector2i(b,a)): continue
-			var before: float = fposmod(previous_s[a]-previous_s[b]+half_len,len_m)-half_len
-			var now: float = fposmod(cars[a].s-cars[b].s+half_len,len_m)-half_len
-			if before<0.0 and now>0.0 and now<PASS_WINDOW and cars[b].speed>=SLOW_CAR and restricted(a,cars[b].s):
-				var behind_sc: bool = state==SAFETY_CAR or restart_lines.has(a)
-				if behind_sc or state==GREEN:
-					return_due[Vector2i(a,b)] = {"deadline":race.elapsed+RETURN_TIME,"offset":roundf((cars[a].s-cars[b].s)/len_m)*len_m,
-						"reason":"overtaking under the safety car" if behind_sc else YELLOW_PASS}
-					if a==0: race.notify_driver("SAFETY CAR - give position back" if behind_sc else "YELLOW FLAG - give position back")
-				else: race.add_penalty(a,"overtaking under the VSC")
-		if sc_out and not released.has(a) and not passed_sc.has(a):
-			var ahead: float = fposmod(cars[a].s-sc_s+half_len,len_m)-half_len
-			var was: float = fposmod(previous_s[a]-previous_sc_s+half_len,len_m)-half_len
+		if released.has(a): continue
+		var a_s: float = cars[a].s
+		var a_prev: float = previous_s[a]
+		var check_a := not local_only or no_passing(a_s)
+		if check_a:
+			for b in racing:
+				if a==b or released.has(b) or return_due.has(Vector2i(b,a)): continue
+				var b_s: float = cars[b].s
+				var before: float = fposmod(a_prev-previous_s[b]+half_len,len_m)-half_len
+				var now: float = fposmod(a_s-b_s+half_len,len_m)-half_len
+				if before<0.0 and now>0.0 and now<PASS_WINDOW and cars[b].speed>=SLOW_CAR and restricted(a,b_s):
+					var behind_sc: bool = state==SAFETY_CAR or restart_lines.has(a)
+					if behind_sc or state==GREEN:
+						return_due[Vector2i(a,b)] = {"deadline":race.elapsed+RETURN_TIME,"offset":roundf((a_s-b_s)/len_m)*len_m,
+							"reason":"overtaking under the safety car" if behind_sc else YELLOW_PASS}
+						if a==0: race.notify_driver("SAFETY CAR - give position back" if behind_sc else "YELLOW FLAG - give position back")
+					else: race.add_penalty(a,"overtaking under the VSC")
+		if sc_out and not passed_sc.has(a):
+			var ahead: float = fposmod(a_s-sc_s+half_len,len_m)-half_len
+			var was: float = fposmod(a_prev-previous_sc_s+half_len,len_m)-half_len
 			if was<0.0 and ahead>=0.0 and ahead<PASS_WINDOW:
 				passed_sc[a] = true
 				race.add_penalty(a,"passing the safety car")

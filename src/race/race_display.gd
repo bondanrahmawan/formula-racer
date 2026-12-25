@@ -556,11 +556,25 @@ func show_lights(rpm: float) -> void:
 		lights[k].color = LIGHT_COLORS[k] if k<lit else LIGHT_OFF
 	lit_count = lit
 
+var lens_wake := -1.0
+var lens_airflow := -1.0
 # Edge vignette from speed (0..1), rain haze at the edges and raindrops on the nose camera.
 # The rect is hidden when it has nothing to draw, so it costs nothing at low speed in the dry.
-func show_lens(rush: float, mist: float, drops: float) -> void:
+func show_lens(rush: float, mist: float, drops: float, wake := 0.0, airflow := -1.0) -> void:
 	var values := Vector3(snappedf(rush,0.02),snappedf(mist,0.02),snappedf(drops,0.02))
-	lens.visible = values!=Vector3.ZERO
+	var show := values!=Vector3.ZERO
+	if lens.visible!=show: lens.visible = show
+	if not show: return
+	var mat: ShaderMaterial = lens.material
+	var q_wake := snappedf(wake,0.02)
+	if q_wake!=lens_wake:
+		lens_wake = q_wake
+		mat.set_shader_parameter("wake",q_wake)
+	if airflow>=0.0:
+		var q_air := snappedf(airflow,0.02)
+		if q_air!=lens_airflow:
+			lens_airflow = q_air
+			mat.set_shader_parameter("airflow",q_air)
 	if values==lens_values: return
 	lens_values = values
 	var look: ShaderMaterial = lens.material
@@ -602,15 +616,15 @@ func show_side(left: bool, right: bool) -> void:
 
 var gap_pixels := 16
 var gap_lines := 0
-func show_gaps(text: String, color := CREAM) -> void:
+func show_gaps(text: String, color := CREAM, width := 248.0, clear_values := true) -> void:
 	if gap_color==null or gap_color!=color:
 		gap_color = color
 		gap_label.add_theme_color_override("font_color",color)
-	show_gap_values([])
+	if clear_values: show_gap_values([])
+	if gap_label.size.x!=width: gap_label.size.x = width
 	if gap_lines!=0 and gap_label.text==text: return
 	gap_label.text = text
 	gap_label.visible = text!=""
-	gap_label.size.x = 248
 	gap_panel.visible = text!=""
 	# Two lines fit the panel; a longer list (the running order while watching) stretches it, in
 	# smaller type for a full field so it ends above the map.
@@ -625,8 +639,11 @@ func show_gaps(text: String, color := CREAM) -> void:
 
 # The gaps ahead and behind, as rows of [text, seconds, colour]; a row without a gap has "" for it.
 func show_gap_rows(rows: Array) -> void:
-	show_gaps("\n".join(rows.map(func(row: Array) -> String: return row[0])))
-	gap_label.size.x = 184
+	var text := ""
+	for k in range(rows.size()):
+		if k>0: text += "\n"
+		text += str(rows[k][0])
+	show_gaps(text,CREAM,184.0,false)
 	show_gap_values(rows)
 
 func show_gap_values(rows: Array) -> void:
@@ -670,11 +687,11 @@ func show_position(position_text: String, lap: String) -> void:
 func show_condition(text: String, warnings: Dictionary) -> void:
 	condition_label.visible = text!=""
 	condition_panel.visible = text!=""
-	if condition_text==text: return
-	condition_text = text
 	var marked := text.replace("[","[lb]")
 	for part: String in warnings:
 		marked = marked.replace(part,"[color=#%s]%s[/color]" % [warnings[part].to_html(false),part])
+	if condition_text==marked: return
+	condition_text = marked
 	condition_label.text = marked
 	if text.is_empty(): return
 	var font := condition_label.get_theme_font("normal_font")

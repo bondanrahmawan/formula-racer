@@ -251,6 +251,29 @@ func load_driver() -> void:
 	_frame_records.clear()
 	_frames_loaded = false
 	_frames_unsaved = false
+	championship_history.clear()
+	running_details.clear()
+	season_round = 0
+	season_order = SEASON.duplicate()
+	season_teams = Teams.entrants(0,Teams.FIELDS[0])
+	season_points = [0,0,0,0,0,0,0,0,0,0,0]
+	season_places = new_places()
+	season_last_order = range(Teams.FIELDS[0])
+	running_round = 0
+	running_order = range(Teams.FIELDS[0])
+	running_finished = false
+	running_out.clear()
+	round_weather.clear()
+	last_season = ""
+	pit_order.clear()
+	driver_name = ""
+	spoken_name = ""
+	best_laps.clear()
+	race_results.clear()
+	best_traces.clear()
+	best_telemetry.clear()
+	school_best.clear()
+	setups.clear()
 	var cfg := _parse_driver(_read_bytes(file))
 	if cfg==null:
 		cfg = _parse_driver(_read_bytes(file+".bak"))
@@ -459,9 +482,11 @@ static func _telemetry_matches(lap: Variant, lap_id: String, match_lap: bool) ->
 	return lap is Dictionary and (not match_lap or lap.get(TELEMETRY_LAP_ID,"")==lap_id) and Telemetry.valid(lap)
 
 func _telemetry_snapshot() -> Dictionary:
-	var snapshot := best_telemetry.duplicate(true)
-	for record_id: String in _telemetry_laps:
-		if snapshot.has(record_id): snapshot[record_id][TELEMETRY_LAP_ID] = _telemetry_laps[record_id]
+	var snapshot := {}
+	for record_id: String in best_telemetry:
+		var lap: Dictionary = best_telemetry[record_id].duplicate(false)
+		if _telemetry_laps.has(record_id): lap[TELEMETRY_LAP_ID] = _telemetry_laps[record_id]
+		snapshot[record_id] = lap
 	return snapshot
 
 func _telemetry_requirement(record_id: String) -> Dictionary:

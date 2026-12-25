@@ -128,6 +128,7 @@ const FUEL_WARN_AFTER := 1000.0
 # environment variable is 1 (to run the test suite on hybrid cars).
 var hybrid_cars := false
 var hybrid_forced := OS.get_environment("RACER_HYBRID")=="1"
+var aero_zones_wet_disabled := false
 # The player's Manual Override offer: the station where the straight it was offered for ends, or
 # -1 with none. The player uses it with the Override control.
 var override_offer := -1.0
@@ -884,6 +885,7 @@ func plan_rivals() -> void:
 		track.build_aero_zones()
 		# A session that starts wet runs without Straight Mode (straight_mode_allowed), and is
 		# planned and fuelled so.
+		aero_zones_wet_disabled = session_wet
 		if session_wet: track.aero_zones.fill(0)
 	# So do the hybrid's deployment maps, built at load when the cars are hybrids (otherwise the
 	# first hybrid on track builds them).
@@ -920,6 +922,10 @@ func update_hybrid(i: int, previous: float) -> void:
 	var unit := car.power_unit
 	if track.ers_price.is_empty(): track.build_ers_maps()
 	var Mode = Car.PowerUnit.Mode
+	if is_ai(i):
+		var wanted: int = Mode.BALANCED if control.state==RaceControl.GREEN else Mode.HARVEST
+		if mode=="qualify": wanted = Mode.QUALIFYING
+		if unit.mode!=wanted: unit.mode = wanted
 	car.map_value = track.ers_value_at(car.s)
 	car.map_price = track.ers_price_at(unit.mode,car.s)
 	var window: float = Car.PowerUnit.STORE_WINDOW
@@ -992,8 +998,10 @@ func rival_energy(i: int) -> void:
 		car.map_value *= exp(noise*hashed)
 	var defend := false
 	if car.aero_zone and unit.charge()>DEFEND_STORE and control.racing_session() and control.state==RaceControl.GREEN:
+		var half_lap := track.length_m*0.5
 		for j in range(cars.size()):
 			if j==i or not cars[j].visible or clocks[j].out_of_race(): continue
+			if absf(wrapf(cars[j].s-car.s,-half_lap,half_lap))>=DEFEND_GAP: continue
 			if absf(gap_to(car,cars[j]))<DEFEND_GAP:
 				defend = true
 				break
@@ -1609,10 +1617,20 @@ func update_wind(dt := 1.0/60.0) -> void:
 			contact += (0.52 if rough else 0.25)+0.10*car.wheel_water[wheel]
 	var rolling := smoothstep(1.0,52.0,car.speed)
 	if replay.playing: gain = 0.0
-	gravel_voice.pitch_scale = 0.68+0.67*rolling
-	gravel_voice.volume_db = linear_to_db(maxf(0.00001,0.36*car.grit*smoothstep(1.0,18.0,car.speed)*gain))
-	flat_voice.pitch_scale = clampf(car.flat_hz/10.0,0.10,5.0)
-	flat_voice.volume_db = linear_to_db(maxf(0.00001,0.28*car.flat_strength*gain))
+	var gravel_gain := 0.36*car.grit*smoothstep(1.0,18.0,car.speed)*gain
+	if gravel_gain<=0.0:
+		if not gravel_voice.stream_paused: gravel_voice.stream_paused = true
+	else:
+		if gravel_voice.stream_paused: gravel_voice.stream_paused = false
+		gravel_voice.pitch_scale = 0.68+0.67*rolling
+		gravel_voice.volume_db = linear_to_db(maxf(0.00001,gravel_gain))
+	var flat_gain := 0.28*car.flat_strength*gain
+	if flat_gain<=0.0:
+		if not flat_voice.stream_paused: flat_voice.stream_paused = true
+	else:
+		if flat_voice.stream_paused: flat_voice.stream_paused = false
+		flat_voice.pitch_scale = clampf(car.flat_hz/10.0,0.10,5.0)
+		flat_voice.volume_db = linear_to_db(maxf(0.00001,flat_gain))
 	var texture := 1.0
 	if track.pavement_profile!=null:
 		var mixes := track.pavement_profile.mix_at
@@ -1731,6 +1749,7 @@ func start_session(kind: String) -> void:
 	online.after_grid()
 
 func reset_grid() -> void:
+	override_offer = -1.0
 	restart_stations.clear()
 	restart_tyres = false
 	menu.restart_note = ""
@@ -2007,6 +2026,7 @@ func end_formation() -> void:
 		car.wear.fill(0)
 		car.flat_spot.fill(0)
 		car.debris.fill(0)
+		car.stones.fill(0)
 		car.collision_layer = 2
 		car.collision_mask = 3
 		if car.power_unit: car.power_unit.reset()
@@ -2020,6 +2040,7 @@ func end_formation() -> void:
 # repaired and on new tyres, for another standing start. Penalties, strikes and fuel stay as
 # they were, and a lapped car stays that many laps behind.
 func red_flag_restart() -> void:
+	override_offer = -1.0
 	var order := control.red_order.filter(func(i: int) -> bool: return not clocks[i].out_of_race())
 	var behind := {}
 	var lap := 0
@@ -2034,6 +2055,9 @@ func red_flag_restart() -> void:
 		wreck.collision_layer = 0
 		wreck.collision_mask = 0
 		wreck.stop_audio()
+	if order.is_empty():
+		effects.clear()
+		return
 	restart_stations.clear()
 	for place in range(order.size()):
 		var i: int = order[place]
@@ -2089,7 +2113,7 @@ func red_flag_restart() -> void:
 	input_steer = 0
 	update_camera(1.0,true)
 	mark_running_round()
-	if not player_drives(0) or watching(): return
+	if not player_drives(0) or watching() or not order.has(0): return
 	radio.pending_calls.clear()
 	radio.reset_gap_trend()
 	clear_hold()
@@ -2123,10 +2147,11 @@ func drive_formation(dt: float) -> void:
 		command.z = maxf(command.z,clampf((car.speed-speed)*0.3,0,1))
 		var fuel_rate := car.burn_per_metre
 		car.burn_per_metre = 0.0
-		car.drive(command.x,command.y,command.z,dt)
+		var cam_pos := camera.global_position
+		car.drive(command.x,command.y,command.z,dt,false,car.global_position.distance_squared_to(cam_pos))
 		car.burn_per_metre = fuel_rate
-		effects.update_car(car,camera.global_position)
-		if DisplayServer.get_name()!="headless": car.update_audio(track.curb_at(car.s,car.lane),dt,int(profile.options.camera)!=DrivingView.Mount.CHASE,camera.global_position,cars[watch_car].linear_velocity)
+		effects.update_car(car,cam_pos)
+		if DisplayServer.get_name()!="headless": car.update_audio(car.curb_beside,dt,int(profile.options.camera)!=DrivingView.Mount.CHASE,cam_pos,cars[watch_car].linear_velocity)
 	update_wind(dt)
 	if cars[0].s>=start_station(0)+track.length_m-3.0: end_formation()
 
@@ -2785,6 +2810,9 @@ func update_weather(dt: float) -> void:
 		wetness = maxf(0.0,wetness-dt/DRY_OFF_LINE)
 		line_wetness = minf(wetness,maxf(0.0,line_wetness-dt/DRY_LINE))
 	track.set_wetness(wetness,line_wetness)
+	if aero_zones_wet_disabled and line_wetness<=STRAIGHT_MODE_WET:
+		aero_zones_wet_disabled = false
+		track.build_aero_zones()
 	if roundi(line_wetness*20.0)!=guide_water_step: refresh_guide()
 
 # Whether this compound suits the road's water now: any slick on a dry line.
@@ -4241,7 +4269,7 @@ func crowded_exit(i: int, ignore := -1) -> bool:
 func rival_entering_traffic(i: int) -> bool:
 	for j in range(cars.size()):
 		if pit_phase[j]!=1 or clocks[j].out_of_race() or not cars[j].visible: continue
-		var distance := cars[j].s-cars[i].s
+		var distance := wrapf(cars[j].s-cars[i].s,-track.length_m*0.5,track.length_m*0.5)
 		if distance>0 and distance<300.0 and crowded_exit(j,i): return true
 	return false
 
@@ -4571,13 +4599,17 @@ func judge_contact(other: Node, car: Car) -> void:
 	var gap := wrapf(cars[b].s-cars[a].s,-track.length_m/2,track.length_m/2)
 	var rear := a if gap>0 else b
 	var front := b if gap>0 else a
-	var closing := cars[rear].linear_velocity.dot(track.direction(cars[rear].s))-cars[front].linear_velocity.dot(track.direction(cars[front].s))
+	var vel_a: Vector3 = cars[a].last_velocity if cars[a].has_last_velocity else cars[a].linear_velocity
+	var vel_b: Vector3 = cars[b].last_velocity if cars[b].has_last_velocity else cars[b].linear_velocity
+	var vel_rear: Vector3 = vel_a if rear==a else vel_b
+	var vel_front: Vector3 = vel_b if rear==a else vel_a
+	var closing := vel_rear.dot(track.direction(cars[rear].s))-vel_front.dot(track.direction(cars[front].s))
 	if absf(cars[front].lane-cars[rear].lane)<1.3 and closing>2.5:
 		add_penalty(rear,"hitting the car ahead")
 		return
 	var right := track.across(cars[a].s)
-	var toward_b := cars[a].linear_velocity.dot(right)*signf(cars[b].lane-cars[a].lane)
-	var toward_a := cars[b].linear_velocity.dot(right)*signf(cars[a].lane-cars[b].lane)
+	var toward_b := vel_a.dot(right)*signf(cars[b].lane-cars[a].lane)
+	var toward_a := vel_b.dot(right)*signf(cars[a].lane-cars[b].lane)
 	if toward_b>1.5 and toward_b>toward_a+1.0: add_penalty(a,"moving into another car")
 	elif toward_a>1.5 and toward_a>toward_b+1.0: add_penalty(b,"moving into another car")
 
@@ -4818,7 +4850,7 @@ func update_progress(i: int,dt: float) -> void:
 	car.curb_beside = track.curb_at(car.s,car.lane)
 	car.runoff_side = track.runoff_at(car.s)
 	car.runoff_paved = track.runoff_paved_at(car.s)
-	car.aero_zone = track.aero_zone_at(car.s) and straight_mode_allowed(i)
+	car.aero_zone = car.active_aero and track.aero_zone_at(car.s) and straight_mode_allowed(i)
 	if car.power_unit and not formation: update_hybrid(i,previous)
 	car.wetness = wetness
 	car.line_wetness = line_wetness
@@ -4878,11 +4910,13 @@ func update_progress(i: int,dt: float) -> void:
 		clock.beached += dt
 		if clock.beached>BEACHED_AFTER: car.retire("beached")
 	else: clock.beached = 0.0
-	var stopped := clock.off_time>2.0 and car.linear_velocity.length()<2.0 and not stuck
-	var recovery_limit := maxf(Track.BARRIER,track.wall_at(car.s,car.lane))+5.0
-	var beyond := planar.length_squared()>recovery_limit*recovery_limit
+	var stopped := clock.off_time>2.0 and car.linear_velocity.length_squared()<4.0 and not stuck
+	var beyond := false
+	if outside:
+		var recovery_limit := maxf(Track.BARRIER,track.wall_at(car.s,car.lane))+5.0
+		beyond = planar.length_squared()>recovery_limit*recovery_limit
 	var shortcut := not own and clock.off_time>0 and car.s-clock.last_legal>clock.off_travel+9.0
-	var fallen := car.position.y<track.verge_floor(car.s,car.lane).y-1.0 and pit_phase[i]==0
+	var fallen := pit_phase[i]==0 and (outside or car.position.y<centre.y-0.5) and car.position.y<track.verge_floor(car.s,car.lane).y-1.0
 	var overdue := not own and (stopped or clock.off_time>8.0)
 	# A car driven at another computer is put back there, not here.
 	if (outside and (overdue or beyond)) or shortcut or fallen:
@@ -5056,6 +5090,10 @@ func _physics_process(dt: float) -> void:
 	# fixed until the solver runs after all drivers have applied forces.
 	var use_snapshot := online_setup.is_empty()
 	var arrivals := false
+	var is_headless := DisplayServer.get_name()=="headless"
+	var nose_view := int(profile.options.camera)!=DrivingView.Mount.CHASE
+	var cam_pos := camera.global_position
+	var watch_vel := cars[watch_car].linear_velocity if not cars.is_empty() else Vector3.ZERO
 	for i in range(cars.size()):
 		var car := cars[i]
 		if not car.visible: continue
@@ -5097,15 +5135,15 @@ func _physics_process(dt: float) -> void:
 		if car.visible:
 			if remote: follow_remote(i,dt)
 			else:
-				car.drive(command.x,command.y,command.z,dt,true)
+				car.drive(command.x,command.y,command.z,dt,true,car.global_position.distance_squared_to(cam_pos))
 				if mode=="race" and countdown<=0 and not clocks[i].out_of_race() and not online.shared_race():
 					car.stress_brakes(dt)
 					if i==0 and has_player_radio(): radio.mechanical_warning(car)
 		if i==0 and not finished and not clocks[0].out_of_race() and has_player_radio():
 			radio.tick(dt,command.z if countdown<=0 else 0.0)
-		effects.update_car(car,camera.global_position,remote)
-		if car.visible and DisplayServer.get_name()!="headless":
-			car.update_audio(track.curb_at(car.s,car.lane),dt,int(profile.options.camera)!=DrivingView.Mount.CHASE,camera.global_position,cars[watch_car].linear_velocity)
+		effects.update_car(car,cam_pos,remote)
+		if car.visible and not is_headless:
+			car.update_audio(car.curb_beside,dt,nose_view,cam_pos,watch_vel)
 	if countdown<=0 and surface_map!=null: update_surface(dt)
 	events.service(self,dt,float(profile.options.effects))
 	update_crowd(dt)
@@ -5669,16 +5707,23 @@ func new_tag(car: Car) -> Label3D:
 # Rival names float over the cars near the player in a race; spectating, car 0's too.
 func update_tags() -> void:
 	var shown := grid_intro<=0 and bool(profile.options.name_tags) and (mode=="race" or mode=="sprint") and clocks.size()==cars.size()
+	if not shown:
+		if own_tag!=null and own_tag.visible: own_tag.visible = false
+		for tag in name_tags:
+			if tag!=null and tag.visible: tag.visible = false
+		return
+	var ref_pos := cars[watch_car].global_position
 	for k in range(-1,cars.size()-1):
 		var car := cars[k+1]
 		var tag := own_tag if k<0 else name_tags[k]
 		if tag==null: continue
-		var distance := car.global_position.distance_to(cars[watch_car].global_position)
-		tag.visible = shown and (k>=0 or spectate) and car.visible and not clocks[k+1].out_of_race() and distance>3.0 and distance<45.0
+		var dist_sq := car.global_position.distance_squared_to(ref_pos)
+		var vis := (k>=0 or spectate) and car.visible and not clocks[k+1].out_of_race() and dist_sq>9.0 and dist_sq<2025.0
+		if tag.visible!=vis: tag.visible = vis
 		# A changed colour rebuilds the tag's text mesh: fade only a tag that is shown, and only
 		# when its fade changes (it holds at 1 within 33 m).
-		if not tag.visible: continue
-		var fade := clampf((45.0-distance)/12.0,0.0,1.0)
+		if not vis: continue
+		var fade := clampf((45.0-sqrt(dist_sq))/12.0,0.0,1.0)
 		if tag.modulate.a!=fade: tag.modulate.a = fade
 		if tag.outline_modulate.a!=fade: tag.outline_modulate.a = fade
 
@@ -5991,28 +6036,32 @@ func refresh_hud() -> void:
 	var offer := override_offer>=0.0
 	hud.show_energy(player,offer,profile.binding_name("pads" if hud.using_pad else "keys","override") if offer else "")
 	update_lens(player)
-	var bindings := "pads" if hud.using_pad else "keys"
-	var skip := profile.binding_name(bindings,"recover")
-	if formation:
-		lap_label = "FORMATION"
-		banner = "Follow the field   ·   %s  Skip" % skip
-		condition = "Tyres  %s     Brakes  %d%%" % [temperatures,roundi(player.brake_heat*100)]
-	elif cooling_lap:
-		lap_label = "COOLDOWN"
-		pos_label = "P%d" % frozen_result
-		banner = ("Pit assist" if pit_phase[0]==1 else "Pit entry in %d m" % maxi(0,roundi(return_entry-player.s)))+"   ·   %s  Results" % skip
-		timing = clock.total_time()
-	elif manual_start:
-		banner = "Hold %s as clutch and rev" % profile.binding_name(bindings,"brake") if not launch_armed else ("Release clutch" if countdown<=0 else "Hold clutch until lights out")
-		condition = "Clutch engaged %d%%     %d RPM" % [roundi(player.clutch*100),roundi(player.rpm)]
+	if formation or cooling_lap or manual_start:
+		var bindings := "pads" if hud.using_pad else "keys"
+		if formation:
+			lap_label = "FORMATION"
+			banner = "Follow the field   ·   %s  Skip" % profile.binding_name(bindings,"recover")
+			condition = "Tyres  %s     Brakes  %d%%" % [temperatures,roundi(player.brake_heat*100)]
+		elif cooling_lap:
+			lap_label = "COOLDOWN"
+			pos_label = "P%d" % frozen_result
+			banner = ("Pit assist" if pit_phase[0]==1 else "Pit entry in %d m" % maxi(0,roundi(return_entry-player.s)))+"   ·   %s  Results" % profile.binding_name(bindings,"recover")
+			timing = clock.total_time()
+		elif manual_start:
+			banner = "Hold %s as clutch and rev" % profile.binding_name(bindings,"brake") if not launch_armed else ("Release clutch" if countdown<=0 else "Hold clutch until lights out")
+			condition = "Clutch engaged %d%%     %d RPM" % [roundi(player.clutch*100),roundi(player.rpm)]
 	hud.show_race(pos_label,lap_label,Profile.clock_time(timing),record,banner,player.speed,player.gear,player.rpm,condition,warnings)
 
+const FLAG_BANNER_PREFIXES: Array[String] = ["RED FLAG","SAFETY CAR","VIRTUAL SAFETY CAR","VSC","YELLOW FLAG"]
 # Whether the flag card shows this news from race control, so the banner need not. A driver out of
 # the race has no flag card; without a radio the banner gives the reason for a caution.
 func on_flag_card(value: String) -> bool:
 	if clocks[0].out_of_race(): return false
 	if value.begins_with("GREEN FLAG"): return true
-	return has_player_radio() and not control.flag_text(cars[0]).is_empty() and ["RED FLAG","SAFETY CAR","VIRTUAL SAFETY CAR","VSC","YELLOW FLAG"].any(func(start: String) -> bool: return value.begins_with(start))
+	if not has_player_radio() or control.flag_text(cars[0]).is_empty(): return false
+	for start in FLAG_BANNER_PREFIXES:
+		if value.begins_with(start): return true
+	return false
 
 # After the fuel figure on the HUD: " · OUT" once the tank is dry, " · LOW" while the burn so far
 # would empty it before the flag, and nothing otherwise or once the car has finished.
@@ -6062,8 +6111,5 @@ func update_lens(car: Car) -> void:
 			var drift := other.wind.dot(car.global_basis.x)*offset.z/maxf(15,other.speed)
 			var wake := water*smoothstep(10,42,other.speed)*(1.0-smoothstep(3.0,45.0,offset.z))
 			spray = maxf(spray,wake*(1.0-smoothstep(1.0,3.0+0.06*offset.z,absf(offset.x+drift))))
-	var lens: ShaderMaterial = hud.lens.material
-	lens.set_shader_parameter("wake",spray)
-	if nose:
-		lens.set_shader_parameter("airflow",smoothstep(0.0,78.0,car.speed-car.wind.dot(car.global_basis.z)))
-	hud.show_lens(rush,spray if nose else maxf(0.78*spray,rain_amount*smoothstep(8.0,30.0,car.speed)),minf(1.0,0.68*rain_amount+spray) if nose else 0.0)
+	var airflow := smoothstep(0.0,78.0,car.speed-car.wind.dot(car.global_basis.z)) if nose else -1.0
+	hud.show_lens(rush,spray if nose else maxf(0.78*spray,rain_amount*smoothstep(8.0,30.0,car.speed)),minf(1.0,0.68*rain_amount+spray) if nose else 0.0,spray,airflow)

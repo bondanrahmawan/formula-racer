@@ -100,6 +100,7 @@ func update_contacts(cars: Array[Car], eye: Vector3) -> void:
 func set_active_layer(layer: int) -> void:
 	active_layer = layer
 	contacts.layers = layer
+	for mmi: MultiMeshInstance3D in mark_pools: mmi.layers = layer
 	for node: GPUParticles3D in sparks: node.layers = layer
 	for node: GPUParticles3D in debris: node.layers = layer
 	for node: GPUParticles3D in dust.values(): node.layers = layer
@@ -160,10 +161,13 @@ func clear() -> void:
 	last_points.clear()
 	hold.clear()
 	floor_spark_at.clear()
+	dust_until.clear()
+	spray_until.clear()
 	for puff: GPUParticles3D in dust.values()+spray.values():
 		puff.emitting = false
 		puff.restart()
 		puff.emitting = false
+		puff.visible = false
 
 # Particles simulated on the graphics card: the CPU only passes on the emitter's place and
 # settings each frame. They stay where they were thrown (world space), so the box the renderer
@@ -221,6 +225,12 @@ static func spark_texture() -> GradientTexture2D:
 	tex.height = 32
 	return tex
 
+var spark_mesh: QuadMesh
+var spark_ramp: GradientTexture1D
+var debris_mesh: BoxMesh
+var dust_until := {}
+var spray_until := {}
+
 func new_sparks() -> GPUParticles3D:
 	var flash := emitter(56,0.45,Vector3(12,12,12))
 	flash.one_shot = true
@@ -234,23 +244,26 @@ func new_sparks() -> GPUParticles3D:
 	throw.gravity = Vector3(0,-12,0)
 	throw.scale_min = 0.5
 	throw.scale_max = 1.5
-	var heat := Gradient.new()
-	heat.set_color(0,Color(2.4,2.0,1.0,1.0))
-	heat.set_color(1,Color(0.95,0.22,0.05,0.0))
-	heat.add_point(0.4,Color(2.0,0.88,0.24,1.0))
-	throw.color_ramp = ramp_texture(heat)
-	var dot := QuadMesh.new()
-	dot.size = Vector2(0.16,0.16)
-	var look := StandardMaterial3D.new()
-	look.albedo_texture = spark_texture()
-	look.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	look.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	look.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	look.billboard_keep_scale = true
-	look.vertex_color_use_as_albedo = true
-	look.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	dot.material = look
-	flash.draw_pass_1 = dot
+	if spark_ramp==null:
+		var heat := Gradient.new()
+		heat.set_color(0,Color(2.4,2.0,1.0,1.0))
+		heat.set_color(1,Color(0.95,0.22,0.05,0.0))
+		heat.add_point(0.4,Color(2.0,0.88,0.24,1.0))
+		spark_ramp = ramp_texture(heat)
+	throw.color_ramp = spark_ramp
+	if spark_mesh==null:
+		spark_mesh = QuadMesh.new()
+		spark_mesh.size = Vector2(0.16,0.16)
+		var look := StandardMaterial3D.new()
+		look.albedo_texture = spark_texture()
+		look.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		look.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		look.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		look.billboard_keep_scale = true
+		look.vertex_color_use_as_albedo = true
+		look.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		spark_mesh.material = look
+	flash.draw_pass_1 = spark_mesh
 	add_child(flash)
 	return flash
 
@@ -269,13 +282,14 @@ func new_debris() -> GPUParticles3D:
 	throw.angular_velocity_max = 540
 	throw.scale_min = 0.6
 	throw.scale_max = 1.3
-	var chip := BoxMesh.new()
-	chip.size = Vector3(0.12,0.035,0.09)
-	var carbon := StandardMaterial3D.new()
-	carbon.albedo_color = Color("#1c2228")
-	carbon.roughness = 0.5
-	chip.material = carbon
-	pieces.draw_pass_1 = chip
+	if debris_mesh==null:
+		debris_mesh = BoxMesh.new()
+		debris_mesh.size = Vector3(0.12,0.035,0.09)
+		var carbon := StandardMaterial3D.new()
+		carbon.albedo_color = Color("#1c2228")
+		carbon.roughness = 0.5
+		debris_mesh.material = carbon
+	pieces.draw_pass_1 = debris_mesh
 	add_child(pieces)
 	return pieces
 
@@ -483,9 +497,9 @@ func update_car(car: Car,view := Vector3.INF, remote := false) -> void:
 			points[i] = point
 		else:
 			points[i] = Vector3(NAN,0,0)
+	var now_ms := Time.get_ticks_msec()
 	var far_from_view := view.is_finite() and not car.player_audio and car.global_position.distance_squared_to(view)>220.0*220.0
 	if car.visible and not far_from_view and compressed and car.speed>44.0:
-		var now_ms := Time.get_ticks_msec()
 		if now_ms-int(floor_spark_at.get(car,-400))>380:
 			var contact := plank_contact(car)
 			if contact.is_finite():
@@ -496,7 +510,8 @@ func update_car(car: Car,view := Vector3.INF, remote := false) -> void:
 	if stirring or dust.has(car):
 		var puff := dust_for(car)
 		if stirring:
-			puff.visible = true
+			if not puff.visible: puff.visible = true
+			dust_until[car] = now_ms+int(puff.lifetime*1000.0)+100
 			if smoke_wheel>=0 and grass==0 and gravel==0:
 				puff.global_position = car.wheel_contact[smoke_wheel]+car.wheel_normal[smoke_wheel]*0.08
 				motion(puff).color = Color(0.86,0.87,0.90,clampf(car.speed/42.0,0.32,0.72))
@@ -508,14 +523,15 @@ func update_car(car: Car,view := Vector3.INF, remote := false) -> void:
 				if gravel>0: tint = Color("#a8977a")
 				tint.a = clampf(car.speed/30.0,0.3,1.0)*(1.0 if grass>0 or gravel>0 else 0.35)
 				motion(puff).color = tint
-		elif far_from_view:
+		elif puff.visible and (far_from_view or now_ms>int(dust_until.get(car,0))):
 			puff.visible = false
-		puff.emitting = stirring
+		if puff.emitting!=stirring: puff.emitting = stirring
 	var throwing := car.visible and not far_from_view and water>0.04 and car.speed>10
 	if throwing or spray.has(car):
 		var cloud := spray_for(car)
 		if throwing:
 			if not cloud.visible: cloud.visible = true
+			spray_until[car] = now_ms+int(cloud.lifetime*1000.0)+100
 			var pose := car.global_transform
 			var material := motion(cloud)
 			# High enough that the puffs do not cut a hard line into the road.
@@ -528,6 +544,6 @@ func update_car(car: Car,view := Vector3.INF, remote := false) -> void:
 				density += 0.44*overlap*smoothstep(1.0,6.0,-offset.z)*(1.0-smoothstep(20.0,55.0,-offset.z))
 			var tint := Color(0.82,0.85,0.88,density*smoothstep(9.0,48.0,car.speed)*smoothstep(0.04,0.65,water))
 			if material.color!=tint: material.color = tint
-		elif far_from_view and cloud.visible:
+		elif cloud.visible and (far_from_view or now_ms>int(spray_until.get(car,0))):
 			cloud.visible = false
 		if cloud.emitting!=throwing: cloud.emitting = throwing

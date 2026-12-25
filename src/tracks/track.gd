@@ -1910,30 +1910,21 @@ func build_ground() -> void:
 	var min_z := ground_centre.z-ground_size.z*0.5
 	var max_x := ground_centre.x+ground_size.x*0.5
 	var max_z := ground_centre.z+ground_size.z*0.5
-	const TILE := 220.0
-	var cols := maxi(1,ceili(ground_size.x/TILE))
-	var rows := maxi(1,ceili(ground_size.z/TILE))
-	for rz in range(rows):
-		var z0 := min_z+rz*TILE
-		var z1 := minf(z0+TILE,max_z)
-		for cx in range(cols):
-			var x0 := min_x+cx*TILE
-			var x1 := minf(x0+TILE,max_x)
-			var st := SurfaceTool.new()
-			st.begin(Mesh.PRIMITIVE_TRIANGLES)
-			st.set_material(grass_mat)
-			var a := Vector3(x0,top_y,z0)
-			var b := Vector3(x1,top_y,z0)
-			var c := Vector3(x0,top_y,z1)
-			var d := Vector3(x1,top_y,z1)
-			for v: Vector3 in [a,b,c,b,d,c]:
-				st.set_normal(Vector3.UP)
-				st.add_vertex(v)
-			st.index()
-			var tile := MeshInstance3D.new()
-			tile.mesh = st.commit()
-			tile.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			ground_meshes.add_child(tile)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_material(grass_mat)
+	var a := Vector3(min_x,top_y,min_z)
+	var b := Vector3(max_x,top_y,min_z)
+	var c := Vector3(min_x,top_y,max_z)
+	var d := Vector3(max_x,top_y,max_z)
+	for v: Vector3 in [a,b,c,b,d,c]:
+		st.set_normal(Vector3.UP)
+		st.add_vertex(v)
+	st.index()
+	var tile := MeshInstance3D.new()
+	tile.mesh = st.commit()
+	tile.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ground_meshes.add_child(tile)
 	var ground := StaticBody3D.new()
 	var shape := CollisionShape3D.new()
 	var box := BoxShape3D.new()
@@ -2082,6 +2073,7 @@ func build_road() -> void:
 		var strip := MeshInstance3D.new()
 		surface.index()
 		strip.mesh = surface.commit()
+		strip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		road_meshes.add_child(strip)
 	batches.clear()
 	build_pit_wall()
@@ -2460,6 +2452,7 @@ func build_catch_fence(runs: Array, height: float) -> void:
 	for key: Vector2i in panel_surfaces:
 		var st: SurfaceTool = panel_surfaces[key]
 		st.set_material(fence)
+		st.index()
 		var panel_mesh := MeshInstance3D.new()
 		panel_mesh.name = "CatchFence%d_%d" % [key.x,key.y]
 		panel_mesh.mesh = st.commit()
@@ -2473,6 +2466,7 @@ func build_catch_fence(runs: Array, height: float) -> void:
 	for key: Vector2i in post_surfaces:
 		var pst: SurfaceTool = post_surfaces[key]
 		pst.set_material(post_mat)
+		pst.index()
 		var post_mesh := MeshInstance3D.new()
 		post_mesh.name = "CatchFencePosts%d_%d" % [key.x,key.y]
 		post_mesh.mesh = pst.commit()
@@ -2602,6 +2596,7 @@ func build_barriers() -> void:
 	for belts: Array in sector_belts.values():
 		var mesh: ArrayMesh = null
 		for k in range(belts.size()):
+			belts[k].index()
 			mesh = belts[k].commit(mesh)
 		if mesh!=null:
 			var chunk := MeshInstance3D.new()
@@ -3000,12 +2995,14 @@ func build_floodlights() -> void:
 		var steel: SurfaceTool = steel_chunks[key]
 		var frame := MeshInstance3D.new()
 		steel.set_material(steel_mat)
+		steel.index()
 		frame.mesh = steel.commit()
 		frame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		floodlights.add_child(frame)
 		var lamps: SurfaceTool = lamp_chunks[key]
 		var heads := MeshInstance3D.new()
 		lamps.set_material(glow)
+		lamps.index()
 		heads.mesh = lamps.commit()
 		heads.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		floodlights.add_child(heads)

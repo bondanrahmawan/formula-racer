@@ -380,9 +380,9 @@ func send_timings(dt: float) -> void:
 				var text := ""
 				if peer.seat>0 and shared_race():
 					var own: int = peer.seat
-					text = JSON.stringify({"type":"timing","cars":all.filter(func(entry: Dictionary) -> bool: return entry.car!=own)})
+					text = JSON.stringify({"type":"timing","session":session,"cars":all.filter(func(entry: Dictionary) -> bool: return entry.car!=own)})
 				elif watched and peer.watching and peer.seat<=0:
-					text = JSON.stringify({"type":"timing","cars":all,"order":order})
+					text = JSON.stringify({"type":"timing","session":session,"cars":all,"order":order})
 				if text!="" and text!=peer.timed and peer.socket.get_ready_state()==WebSocketPeer.STATE_OPEN:
 					peer.timed = text
 					peer.socket.send_text(text)
@@ -390,7 +390,7 @@ func send_timings(dt: float) -> void:
 			if not in_race or not race.session_active: return
 			var entry: Dictionary = race.timing(0)
 			entry.car = 0
-			var text := JSON.stringify({"type":"timing","cars":[entry]})
+			var text := JSON.stringify({"type":"timing","session":session,"cars":[entry]})
 			if text!=sent_timing and socket.get_ready_state()==WebSocketPeer.STATE_OPEN:
 				sent_timing = text
 				socket.send_text(text)
@@ -426,7 +426,7 @@ func host_text(peer: Dictionary, text: String) -> void:
 			if (peer.seat>0 and shared_race()) or (peer.watching and peer.seat<=0 and watchable()): answer.clock = race.race_clock()
 			send_text(peer.socket,answer)
 		"timing":
-			if peer.seat>0 and shared_race():
+			if peer.seat>0 and shared_race() and int(message.get("session",-1))==session:
 				var cars: Variant = message.get("cars")
 				if cars is Array and cars.size()==1 and cars[0] is Dictionary and int(cars[0].get("car",-1))==0:
 					race.apply_timing(peer.seat,cars[0])
@@ -593,17 +593,38 @@ func host_status() -> String:
 # Every player racing gets the states of all cars but their own, numbered as the host numbers
 # them; every player watching gets all of them.
 func send_field() -> void:
-	var states := []
-	for i in range(race.cars.size()):
-		states.append({"car":i,"shown":race.cars[i].visible,"state":race.cars[i].snapshot(race.race_clock())})
+	var count: int = race.cars.size()
+	var clock_now: float = race.race_clock()
+	var records: Array[PackedByteArray] = []
+	records.resize(count)
+	var buf := StreamPeerBuffer.new()
+	buf.big_endian = false
+	for i in range(count):
+		buf.clear()
+		buf.put_u8(i)
+		buf.put_u8(1 if race.cars[i].visible else 0)
+		write_state(buf,race.cars[i].snapshot(clock_now))
+		records[i] = buf.data_array
 	var everyone := PackedByteArray()
 	for peer in greeted():
 		if peer.socket.get_ready_state()!=WebSocketPeer.STATE_OPEN: continue
 		if peer.seat>0 and shared_race():
 			var own: int = peer.seat
-			peer.socket.send(write_states(session,states.filter(func(entry: Dictionary) -> bool: return entry.car!=own)),WebSocketPeer.WRITE_MODE_BINARY)
+			var packet := PackedByteArray()
+			packet.resize(4)
+			packet[0] = STATES
+			packet.encode_u16(1,session)
+			packet[3] = count-1 if own<count else count
+			for i in range(count):
+				if i!=own: packet.append_array(records[i])
+			peer.socket.send(packet,WebSocketPeer.WRITE_MODE_BINARY)
 		elif peer.watching and peer.seat<=0 and watchable():
-			if everyone.is_empty(): everyone = write_states(session,states)
+			if everyone.is_empty():
+				everyone.resize(4)
+				everyone[0] = STATES
+				everyone.encode_u16(1,session)
+				everyone[3] = count
+				for i in range(count): everyone.append_array(records[i])
 			peer.socket.send(everyone,WebSocketPeer.WRITE_MODE_BINARY)
 
 # --- Joining ---------------------------------------------------------------------------------
@@ -653,6 +674,14 @@ func join(text: String) -> String:
 	lobby = {}
 	in_race = false
 	watching = false
+	trips.clear()
+	wall_gaps.clear()
+	race_leads.clear()
+	lead_session = -1
+	best_trip = NAN
+	ping_clock = 0.0
+	session = 0
+	sent_timing = ""
 	guest_note = ""
 	host_error = ""
 	race.menu.guest = true
@@ -669,6 +698,14 @@ func leave(note: String) -> void:
 	var was_racing := in_race or watching
 	in_race = false
 	watching = false
+	trips.clear()
+	wall_gaps.clear()
+	race_leads.clear()
+	lead_session = -1
+	best_trip = NAN
+	ping_clock = 0.0
+	session = 0
+	sent_timing = ""
 	guest_note = note
 	race.leave_online_setup()
 	if was_racing and race.session_active and not race.finished: race.online_ended("")
@@ -694,6 +731,8 @@ func poll_guest(dt: float) -> void:
 				else: guest_states(data)
 			if role==Role.GUEST and not welcomed and clock-connect_since>CONNECT_WITHIN:
 				leave("The host did not answer. Check the address and retry.")
+		WebSocketPeer.STATE_CLOSING:
+			return
 		WebSocketPeer.STATE_CLOSED:
 			var reason := socket.get_close_reason()
 			if opened: leave("The connection to the host closed%s." % (": "+reason if reason!="" else ""))
@@ -722,6 +761,7 @@ func guest_text(text: String) -> void:
 			dirty = true
 		"pong": pong(message)
 		"timing":
+			if int(message.get("session",-1))!=session: return
 			var cars: Variant = message.get("cars")
 			if not cars is Array or not shared_race(): return
 			for entry: Variant in cars:
@@ -852,15 +892,30 @@ static func write_state(out: StreamPeerBuffer, state: Dictionary) -> void:
 	var pose: Transform3D = state.pose
 	var turn := pose.basis.get_rotation_quaternion()
 	out.put_double(state.time)
-	for value in [pose.origin.x,pose.origin.y,pose.origin.z,turn.x,turn.y,turn.z,turn.w]: out.put_float(value)
+	out.put_float(pose.origin.x)
+	out.put_float(pose.origin.y)
+	out.put_float(pose.origin.z)
+	out.put_float(turn.x)
+	out.put_float(turn.y)
+	out.put_float(turn.z)
+	out.put_float(turn.w)
 	var velocity: Vector3 = state.velocity
 	var angular: Vector3 = state.angular
-	for value in [velocity.x,velocity.y,velocity.z,angular.x,angular.y,angular.z,state.rpm]: out.put_float(value)
+	out.put_float(velocity.x)
+	out.put_float(velocity.y)
+	out.put_float(velocity.z)
+	out.put_float(angular.x)
+	out.put_float(angular.y)
+	out.put_float(angular.z)
+	out.put_float(state.rpm)
 	out.put_8(clampi(int(state.gear),-128,127))
-	for value in [state.throttle,state.brake,state.steer]: out.put_float(value)
+	out.put_float(state.throttle)
+	out.put_float(state.brake)
+	out.put_float(state.steer)
 	var look: PackedFloat32Array = state.look
-	out.put_u8(mini(look.size(),MOST_LOOK))
-	for k in range(mini(look.size(),MOST_LOOK)): out.put_float(look[k])
+	var look_n := mini(look.size(),MOST_LOOK)
+	out.put_u8(look_n)
+	for k in range(look_n): out.put_float(look[k])
 
 # The states in a packet of this race; anything malformed ends the list there.
 static func read_states(data: PackedByteArray, race_number: int) -> Array[Dictionary]:
@@ -881,27 +936,42 @@ static func read_states(data: PackedByteArray, race_number: int) -> Array[Dictio
 
 static func read_state(source: StreamPeerBuffer) -> Dictionary:
 	var time := source.get_double()
-	var values := PackedFloat64Array()
-	for k in range(14): values.append(source.get_float())
+	var ox := source.get_float()
+	var oy := source.get_float()
+	var oz := source.get_float()
+	var tx := source.get_float()
+	var ty := source.get_float()
+	var tz := source.get_float()
+	var tw := source.get_float()
+	var vx := source.get_float()
+	var vy := source.get_float()
+	var vz := source.get_float()
+	var ax := source.get_float()
+	var ay := source.get_float()
+	var az := source.get_float()
+	var rpm := source.get_float()
 	var gear := source.get_8()
-	var pedals := PackedFloat64Array()
-	for k in range(3): pedals.append(source.get_float())
+	var throttle := source.get_float()
+	var brake := source.get_float()
+	var steer := source.get_float()
 	var count := source.get_u8()
 	if count>MOST_LOOK or source.get_available_bytes()<count*4: return {}
 	var look := PackedFloat32Array()
-	for k in range(count): look.append(source.get_float())
-	for value in values: if not is_finite(value): return {}
-	for value in pedals: if not is_finite(value): return {}
-	for value in look: if not is_finite(value): return {}
+	look.resize(count)
+	for k in range(count):
+		var v := source.get_float()
+		if not is_finite(v): return {}
+		look[k] = v
 	if not is_finite(time) or count<5+12: return {}
-	var origin := Vector3(values[0],values[1],values[2])
-	var turn := Quaternion(values[3],values[4],values[5],values[6])
-	var velocity := Vector3(values[7],values[8],values[9])
-	var angular := Vector3(values[10],values[11],values[12])
+	var origin := Vector3(ox,oy,oz)
+	var turn := Quaternion(tx,ty,tz,tw)
+	var velocity := Vector3(vx,vy,vz)
+	var angular := Vector3(ax,ay,az)
+	if not origin.is_finite() or not turn.is_finite() or not velocity.is_finite() or not angular.is_finite() or not is_finite(rpm) or not is_finite(throttle) or not is_finite(brake) or not is_finite(steer): return {}
 	if origin.length()>FURTHEST or turn.length()<0.5 or velocity.length()>FASTEST or angular.length()>100.0: return {}
 	return {"time":time,"pose":Transform3D(Basis(turn.normalized()),origin),"velocity":velocity,"angular":angular,
-		"look":look,"rpm":clampf(values[13],0.0,30000.0),"gear":gear,"throttle":clampf(pedals[0],0.0,1.0),
-		"brake":clampf(pedals[1],0.0,1.0),"steer":clampf(pedals[2],-1.0,1.0)}
+		"look":look,"rpm":clampf(rpm,0.0,30000.0),"gear":gear,"throttle":clampf(throttle,0.0,1.0),
+		"brake":clampf(brake,0.0,1.0),"steer":clampf(steer,-1.0,1.0)}
 
 # --- Menu pages ------------------------------------------------------------------------------
 

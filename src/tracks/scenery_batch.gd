@@ -95,10 +95,11 @@ func add(mesh: Mesh, pose: Transform3D, material: Material, shadows := GeometryI
 		# A square is measured from its middle, so its reach allows for its half diagonal.
 		end = SMALL_REACH+cell*0.71 if size<SMALL else (MEDIUM_REACH+cell*0.71 if size<MEDIUM else 0.0)
 	var square := Vector2i(floori(pose.origin.x/cell),floori(pose.origin.z/cell))
-	var key := [mesh,material,shadows,cell,square,begin,end,extra,tint!=Color.WHITE]
-	if not groups.has(key): groups[key] = [[],[]]
+	var key := [mesh,material,shadows,cell,square,begin,end,extra]
+	if not groups.has(key): groups[key] = [[],[],false]
 	groups[key][0].append(pose)
 	groups[key][1].append(tint)
+	if tint!=Color.WHITE: groups[key][2] = true
 	if mesh==unit_box or mesh==low_box or mesh==tall_box: box_poses.append(pose)
 
 # Adds a box of size placed by pose. grounded says it stands on the ground, so its foot is
@@ -124,9 +125,10 @@ func merge_small_batches() -> void:
 		var block := key.duplicate()
 		block[4] = Vector2i(floori(square.x/float(MERGE_SQUARES)),floori(square.y/float(MERGE_SQUARES)))
 		block.append("block")
-		if not groups.has(block): groups[block] = [[],[]]
+		if not groups.has(block): groups[block] = [[],[],false]
 		groups[block][0].append_array(groups[key][0])
 		groups[block][1].append_array(groups[key][1])
+		if groups[key][2]: groups[block][2] = true
 		groups.erase(key)
 
 # Builds the draw batches. Call once, after every piece is added.
@@ -163,12 +165,14 @@ func finish() -> void:
 			middle.x = (square.x+0.5)*cell
 			middle.z = (square.y+0.5)*cell
 		var base_count := poses.size()
+		var use_colors: bool = groups[key][2]
 		if paired:
 			poses.append_array(groups[partner][0])
 			tints.append_array(groups[partner][1])
+			if groups[partner][2]: use_colors = true
 		var multimesh := MultiMesh.new()
 		multimesh.transform_format = MultiMesh.TRANSFORM_3D
-		multimesh.use_colors = key[8]
+		multimesh.use_colors = use_colors
 		multimesh.mesh = key[0]
 		multimesh.instance_count = poses.size()
 		if paired:
@@ -176,7 +180,7 @@ func finish() -> void:
 			multimesh.visible_instance_count = -1 if extras.visible else base_count
 		for i in range(poses.size()):
 			multimesh.set_instance_transform(i,poses[i].translated(-middle))
-			if key[8]: multimesh.set_instance_color(i,tints[i])
+			if use_colors: multimesh.set_instance_color(i,tints[i])
 		var item := MultiMeshInstance3D.new()
 		item.position = middle
 		item.multimesh = multimesh

@@ -23,10 +23,7 @@ uniform sampler2D fixture_map : filter_linear, repeat_enable;
 uniform float cloud_shadow = 0.0;
 uniform vec2 cloud_drift = vec2(3.0, 1.0);
 varying vec2 road_metres;
-
-void vertex() {
-	road_metres = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
-}
+varying float v_cloud_shade;
 
 float hash_cell(vec2 cell) {
 	vec3 h = fract(vec3(cell.xyx) * vec3(0.1031, 0.1030, 0.0973));
@@ -48,14 +45,18 @@ float cloud_cover_at(vec2 metres) {
 	return smoothstep(0.56, 0.68, n);
 }
 
+void vertex() {
+	road_metres = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
+	v_cloud_shade = cloud_shadow > 0.001 ? (1.0 - cloud_shadow * cloud_cover_at(road_metres)) : 1.0;
+}
+
 // Smooth metre-scale variation stays legible at speed without a large road texture.
 float noise2(vec2 p) {
 	vec2 cell = mod(floor(p), 127.0);
 	vec2 f = fract(p);
 	f = f * f * (3.0 - 2.0 * f);
-	vec4 seeds = vec4(dot(cell, vec2(23.13, 17.37))) + vec4(0.0, 23.13, 17.37, 40.5);
-	vec4 h = fract(sin(seeds) * 9173.43);
-	return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y);
+	return mix(mix(hash_cell(cell), hash_cell(cell + vec2(1.0, 0.0)), f.x),
+	           mix(hash_cell(cell + vec2(0.0, 1.0)), hash_cell(cell + vec2(1.0, 1.0)), f.x), f.y);
 }
 
 // Same order as the mixes in pavement_profile.gd.
@@ -155,22 +156,24 @@ void fragment() {
 					float fill = near*(1.0-smoothstep(-0.04,0.04,border));
 					paint *= 1.0-fill*(0.083+0.14*fract(pick*53.0));
 					grain *= 1.0-0.30*fill;
-					tar += close_detail*0.33*(1.0-smoothstep(0.014,0.055,abs(border)));
+					if (close_detail > 0.001) tar += close_detail*0.33*(1.0-smoothstep(0.014,0.055,abs(border)));
 				}
-				vec2 cuts = texture(paving,vec2(0.75,UV.y/road_length)).rg;
-				float phase = fract(UV.y*float(textureSize(paving,0).y)/road_length);
-				float gap = 2.0*min(phase,1.0-phase)+(detail-0.5)*0.04;
-				float seam = phase<0.5 ? cuts.x : cuts.y;
-				tar += 0.38*seam*close_detail*(1.0-smoothstep(0.015,0.067,abs(gap)));
-				float pass = 3.3 + 0.95 * fract(venue_seed * 0.073);
-				float joint = abs(mod(p.x + venue_seed * 0.13 + (variation - 0.5) * 0.06, pass) - 0.5 * pass);
-				tar += close_detail * (0.045 + 0.18 * wear) * (0.52 + variation) * (1.0 - smoothstep(0.01, 0.045, joint));
+				if (close_detail > 0.001) {
+					vec2 cuts = texture(paving,vec2(0.75,UV.y/road_length)).rg;
+					float phase = fract(UV.y*float(textureSize(paving,0).y)/road_length);
+					float gap = 2.0*min(phase,1.0-phase)+(detail-0.5)*0.04;
+					float seam = phase<0.5 ? cuts.x : cuts.y;
+					tar += 0.38*seam*close_detail*(1.0-smoothstep(0.015,0.067,abs(gap)));
+					float pass = 3.3 + 0.95 * fract(venue_seed * 0.073);
+					float joint = abs(mod(p.x + venue_seed * 0.13 + (variation - 0.5) * 0.06, pass) - 0.5 * pass);
+					tar += close_detail * (0.045 + 0.18 * wear) * (0.52 + variation) * (1.0 - smoothstep(0.01, 0.045, joint));
+				}
 				if (kind == 5) tar += 0.32 * (1.0 - smoothstep(0.01, 0.05, abs(mod(p.y, 5.0) - 2.5)));
 				float crack = abs(across - 1.4 - 0.5 * (variation - 0.5) - 0.09 * (detail - 0.5));
 				tar += wear * 0.48 * (1.0 - smoothstep(0.012, 0.045, crack)) * (1.0 - smoothstep(2.0, 5.0, abs(along)));
 				// Recessed metal grates and remnants of public-road centre markings.
-				float cover = box_mask(vec2(edge - 0.49, along + 6.0), vec2(0.23, 0.34), 0.5);
 				if (kind == 2 || kind == 6 || pick < 0.16) {
+					float cover = box_mask(vec2(edge - 0.49, along + 6.0), vec2(0.23, 0.34), 0.5);
 					tar += cover * (0.42 + 0.23 * close_detail * cos(p.y * 68.0));
 				}
 				if (kind == 2) {
@@ -200,7 +203,7 @@ void fragment() {
 	float fragments = 0.0;
 	if (lap_metres > 0.0 && !kerb && !apron) {
 		vec2 grid = vec2(textureSize(evolution, 0));
-		vec2 coord = vec2(0.5 + UV.x / grid.x, UV.y / lap_metres + 0.5 / grid.y);
+		vec2 coord = vec2(clamp(0.5 + UV.x / grid.x, 0.5 / grid.x, 1.0 - 0.5 / grid.x), UV.y / lap_metres + 0.5 / grid.y);
 		vec4 state = texture(evolution, coord);
 		float pool = state.a * 0.36 * smoothstep(0.0, 0.48, wetness);
 		vec2 film = texture(residue, coord).rg;
@@ -221,6 +224,7 @@ void fragment() {
 	// Fade the grain before it reaches pixel size, where it would crawl at speed.
 	float agg_fade = 1.0 - smoothstep(0.15, 0.6, agg_fw);
 	float agg = 0.0;
+	float h = 0.0;
 	if (agg_fade > 0.01 && !kerb) {
 		// Rotate the fine fraction so the crushed stone has no square grid.
 		vec2 fine = mat2(vec2(0.8,0.6),vec2(-0.6,0.8))*agg_uv*2.3;
@@ -230,11 +234,13 @@ void fragment() {
 		a0 += 0.26*smoothstep(0.69,0.89,fine_mix)-0.14*(1.0-smoothstep(0.10,0.30,stone));
 		agg = a0 * agg_fade * grain;
 		// Subtle screen-space normal perturbation from smooth metre-scale + aggregate height.
-		float h = (detail - 0.5) * 0.45 + agg * 0.55;
-		vec3 dpdx = dFdx(VERTEX);
-		vec3 dpdy = dFdy(VERTEX);
-		float dhdx = dFdx(h);
-		float dhdy = dFdy(h);
+		h = (detail - 0.5) * 0.45 + agg * 0.55;
+	}
+	vec3 dpdx = dFdx(VERTEX);
+	vec3 dpdy = dFdy(VERTEX);
+	float dhdx = dFdx(h);
+	float dhdy = dFdy(h);
+	if (agg_fade > 0.01 && !kerb) {
 		vec3 bump = normalize(NORMAL - (dpdx * dhdx + dpdy * dhdy) * (0.045 * agg_fade * (1.0 - 0.65 * sheen)));
 		if (dot(bump, NORMAL) > 0.5) {
 			NORMAL = bump;
@@ -242,14 +248,18 @@ void fragment() {
 	}
 	// R is the overlap of actual floodlight cones. G/B are board spill and hue.
 	vec4 fixture = vec4(0.0);
-	if (road_length > 0.0 && night) {
-		vec2 lamp_uv = vec2(clamp(0.5 + UV.x / 22.5, 0.056, 0.944), (UV.y + 1.0) / road_length);
-		fixture = texture(fixture_map, lamp_uv);
+	float flood_pool = 0.0;
+	vec3 spill = vec3(0.0);
+	if (night) {
+		if (road_length > 0.0) {
+			vec2 lamp_uv = vec2(clamp(0.5 + UV.x / 22.5, 0.056, 0.944), (UV.y + 1.0) / road_length);
+			fixture = texture(fixture_map, lamp_uv);
+		}
+		flood_pool = mix(fixture.r, 0.64, fixture.a);
+		vec3 board = 0.5 + 0.5 * cos(6.283185 * (fixture.b + vec3(0.0, 0.667, 0.333)));
+		spill = board * fixture.g;
 	}
-	float flood_pool = mix(fixture.r, 0.64, fixture.a);
-	vec3 board = 0.5 + 0.5 * cos(6.283185 * (fixture.b + vec3(0.0, 0.667, 0.333)));
-	vec3 spill = board * fixture.g;
-	float shade = cloud_shadow > 0.001 ? (1.0 - cloud_shadow * cloud_cover_at(road_metres)) : 1.0;
+	float shade = v_cloud_shade;
 	float night_lift = night ? (0.77 + 0.67 * flood_pool) : 1.0;
 	// Water darkens the asphalt; painted kerbs and lines darken less so they stay readable in the rain.
 	float soak = mix(1.0, (kerb || marking) ? 0.90 : 0.76, sheen);
