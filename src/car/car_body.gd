@@ -21,6 +21,59 @@ static var detailed_fronts := {}
 static var detailed_rears := {}
 static var team_looks := {}
 
+static var far_meshes := {}
+static var _far_mat: StandardMaterial3D = null
+
+# The whole car as one mesh, for a car too far away to see its parts move: the same body, wings
+# and tyres, with the paint as the first surface and everything else, coloured by vertex, as the
+# second. tyres holds where the four tyres stand.
+static func get_far_mesh(team: int, tyre: Mesh, tyres: Array[Transform3D]) -> ArrayMesh:
+	var key := team*2+int(detailed)
+	if far_meshes.has(key): return far_meshes[key]
+	var paint: Array = [PackedVector3Array(),PackedVector3Array(),PackedColorArray()]
+	var rest: Array = [PackedVector3Array(),PackedVector3Array(),PackedColorArray()]
+	var look := team_look(team)
+	for part: Array in [[get_mesh(team),Vector3.ZERO],[get_front_wing(team),FRONT_WING_AT],[get_rear_wing(team),REAR_WING_AT]]:
+		var mesh: ArrayMesh = part[0]
+		for s in range(mesh.get_surface_count()):
+			var accent: bool = mesh.surface_get_material(s)==look[1]
+			add_far(paint if s==PAINT_SURFACE else rest,mesh,s,Transform3D(Basis.IDENTITY,part[1]),look[1].albedo_color if accent else FAR_CARBON)
+	for at in tyres: add_far(rest,tyre,0,at,FAR_RUBBER)
+	if _far_mat==null:
+		_far_mat = StandardMaterial3D.new()
+		_far_mat.vertex_color_use_as_albedo = true
+		_far_mat.vertex_color_is_srgb = true
+		_far_mat.roughness = 0.43
+		_far_mat.metallic_specular = 0.36
+	var whole := ArrayMesh.new()
+	for data: Array in [paint,rest]:
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = data[0]
+		arrays[Mesh.ARRAY_NORMAL] = data[1]
+		if data==rest: arrays[Mesh.ARRAY_COLOR] = data[2]
+		whole.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	whole.surface_set_material(1,_far_mat)
+	far_meshes[key] = whole
+	return whole
+
+# The carbon and tyre colours their own shaders show from far away.
+const FAR_CARBON := Color(0.145,0.163,0.18)
+const FAR_RUBBER := Color(0.125,0.125,0.13)
+static func add_far(into: Array, mesh: Mesh, surface: int, at: Transform3D, tint: Color) -> void:
+	var tool := SurfaceTool.new()
+	tool.create_from(mesh,surface)
+	tool.deindex()
+	var arrays := tool.commit_to_arrays()
+	var points: PackedVector3Array = at*(arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array)
+	var normals: PackedVector3Array = Transform3D(at.basis,Vector3.ZERO)*(arrays[Mesh.ARRAY_NORMAL] as PackedVector3Array)
+	var tints := PackedColorArray()
+	tints.resize(points.size())
+	tints.fill(tint)
+	into[0].append_array(points)
+	into[1].append_array(normals)
+	into[2].append_array(tints)
+
 static func get_front_wing(team := 0) -> ArrayMesh:
 	get_mesh(team)
 	return (detailed_fronts if detailed else front_wings)[team]

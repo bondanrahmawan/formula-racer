@@ -878,7 +878,6 @@ func update(dt: float) -> void:
 
 func update_flags(dt: float) -> void:
 	var elapsed: float = race.elapsed
-	var first := leader(true)
 	match state:
 		VSC:
 			var player: Car = race.cars[0]
@@ -896,6 +895,7 @@ func update_flags(dt: float) -> void:
 			elif ending and elapsed-ending_at>=VSC_ENDING:
 				go_green()
 		SAFETY_CAR:
+			var first := leader(true)
 			if not sc_gone:
 				move_safety_car(dt)
 				update_train(first,dt)

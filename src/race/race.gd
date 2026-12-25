@@ -5370,37 +5370,40 @@ func update_air() -> void:
 		_wake_positions[j] = cars[j].global_position
 		_traffic_stations[j] = cars[j].s
 		_wake_stations[j] = _traffic_stations[j]
+		cars[j].tow = 0.0
+		cars[j].wake = 0.0
 	var half_lap := track.length_m*0.5
+	# Each pair is measured once: the gap from the second car to the first is the same, negated.
 	for i in range(count):
-		var car := cars[i]
-		car.tow = 0.0
-		car.wake = 0.0
-		var moving := car.visible and car.speed>=10.0
-		if not moving and not share: continue
-		var frame := car.global_transform.basis
-		var forward := frame.z
-		var left := frame.x
-		var position := _wake_positions[i]
 		var station := _traffic_stations[i]
-		var wake_station := _wake_stations[i]
 		var row := i*count
-		for j in range(count):
+		for j in range(i+1,count):
 			# Share the lap wrap. AI uses full precision, wake uses rounded endpoints.
 			var gap := wrapf(_traffic_stations[j]-station,-half_lap,half_lap)
-			if share: _traffic_gaps[row+j] = gap
-			if not moving or gap< -1.0 or gap>Car.TOW_RANGE+6.0: continue
-			var wake_gap := wrapf(_wake_stations[j]-wake_station,-half_lap,half_lap)
-			if wake_gap<=0.0 or wake_gap>Car.TOW_RANGE+5.0: continue
-			var other := cars[j]
-			if not other.visible or other.collision_layer==0: continue
-			var rel := _wake_positions[j]-position
-			var ahead := rel.dot(forward)
-			if ahead<=0.0 or ahead>=Car.TOW_RANGE: continue
-			var flow := smoothstep(0.0,10.0,other.linear_velocity.dot(forward))
-			if flow==0.0: continue
-			var shares := Car.air_shares(ahead,absf(rel.dot(left)))*flow
-			car.tow = maxf(car.tow,shares.x)
-			car.wake = maxf(car.wake,shares.y)
+			if share:
+				_traffic_gaps[row+j] = gap
+				_traffic_gaps[j*count+i] = -gap
+			if absf(gap)>Car.TOW_RANGE+6.0: continue
+			if gap>=-1.0: take_air(i,j,half_lap)
+			if gap<=1.0: take_air(j,i,half_lap)
+
+# The slipstream and dirty air car i takes from car j, when j is ahead of it and in line with it.
+func take_air(i: int, j: int, half_lap: float) -> void:
+	var car := cars[i]
+	if not car.visible or car.speed<10.0: return
+	var wake_gap := wrapf(_wake_stations[j]-_wake_stations[i],-half_lap,half_lap)
+	if wake_gap<=0.0 or wake_gap>Car.TOW_RANGE+5.0: return
+	var other := cars[j]
+	if not other.visible or other.collision_layer==0: return
+	var frame := car.global_transform.basis
+	var rel := _wake_positions[j]-_wake_positions[i]
+	var ahead := rel.dot(frame.z)
+	if ahead<=0.0 or ahead>=Car.TOW_RANGE: return
+	var flow := smoothstep(0.0,10.0,other.linear_velocity.dot(frame.z))
+	if flow==0.0: return
+	var shares := Car.air_shares(ahead,absf(rel.dot(frame.x)))*flow
+	car.tow = maxf(car.tow,shares.x)
+	car.wake = maxf(car.wake,shares.y)
 
 func finish_session(show_results := true) -> void:
 	radio.dismiss()
@@ -5635,6 +5638,7 @@ func _process(dt: float) -> void:
 			if not replay.playing and DisplayServer.get_name()!="headless":
 				effects.update_contacts(cars,camera.global_position)
 		update_tags()
+		hud_text_wait -= dt
 		refresh_hud(true)
 	if is_instance_valid(track):
 		track.update_lights(camera.global_position)
@@ -5921,7 +5925,7 @@ func refresh_watch_hud() -> void:
 	var lap := clampi(watched_lap(watch_car),1,race_laps)
 	hud.show_energy(car)
 	update_lens(car)
-	hud.show_race("P%d / %d" % [order.find(watch_car)+1,cars.size()],"LAP %d / %d" % [lap,race_laps],Profile.clock_time(maxf(elapsed,0.0)),
+	hud.show_race("P%d / %d" % [order.find(watch_car)+1,cars.size()],"LAP %d / %d" % [lap,race_laps],Profile.clock_time(hud_time()),
 		driver_name(watch_car).to_upper(),banner,car.speed,car.gear,car.rpm,condition)
 
 # Where the championship would stand if the race ended at the current gaps: the player's place,
@@ -5962,8 +5966,40 @@ func projected_championship(order: Array[int]) -> Dictionary:
 func before_start() -> bool:
 	return grid_intro>0 or countdown>0 or since_start()<2.0
 
+# Seconds between text refreshes on the HUD while driving, the time left to the next one, and what
+# the last one showed. The clock, speed, gear, shift lights and the cars alongside follow every frame.
+const HUD_TEXT_TIME := 1.0/15.0
+var hud_text_wait := 0.0
+var hud_news := 0
+
+# Whether the HUD text is to be written again this frame: on its interval, throughout the start,
+# and at once when something the driver has to act on changes.
+func hud_text_due() -> bool:
+	var news := hash([mode,watch_car,finished,formation,cooling_lap,manual_start,launch_armed,message_until>elapsed,message,
+		control.state,clocks[0].lap,clocks[0].penalty,clocks[0].finished_at,clocks[0].retired,pit_phase[0],pit_called[0],override_offer>=0.0,hud.using_pad])
+	if hud_text_wait>0.0 and news==hud_news and not before_start() and not formation and not manual_start: return false
+	hud_news = news
+	hud_text_wait = HUD_TEXT_TIME
+	return true
+
+# The time on the HUD clock: the lap under way; after the flag the race time, and in a sprint, a
+# challenge or while watching the time so far.
+func hud_time() -> float:
+	if watching(): return maxf(elapsed,0.0)
+	var clock := clocks[0]
+	if cooling_lap or clock.finished_at>=0: return clock.total_time()
+	return elapsed-clock.lap_start if mode in ["race","trial","qualify"] else elapsed
+
 func refresh_hud(render_frame := false) -> void:
 	if clocks.is_empty() or not hud.visible: return
+	if render_frame and not hud_text_due():
+		var shown := cars[watch_car] if watching() else cars[0]
+		if not watching():
+			var near := side_traffic()
+			hud.show_side(near.x==1,near.y==1)
+		update_lens(shown)
+		hud.show_instruments(Profile.clock_time(hud_time()),shown.speed,shown.gear,shown.rpm)
+		return
 	if watching():
 		refresh_watch_hud()
 		return
@@ -5991,10 +6027,6 @@ func refresh_hud(render_frame := false) -> void:
 	elif message_until>elapsed and not on_flag_card(message): banner = message
 	elif mode=="race" and player.burn_per_metre>0.0 and player.fuel<=0.0 and clock.finished_at<0 and clock.retired.is_empty(): banner = "Out of fuel"
 	elif player.speed>2 and player.global_transform.basis.z.dot(track.direction(player.s))< -0.5: banner = "Wrong way"
-	# The lap under way; after the flag the race time, and in a sprint or a challenge the time so far.
-	var timing := elapsed
-	if clock.finished_at>=0: timing = clock.total_time()
-	elif mode in ["race","trial","qualify"]: timing = elapsed-clock.lap_start
 	refresh_start_lights()
 	if mode=="race" and elapsed>4.0 and clock.finished_at<0:
 		show_live_gaps(order)
@@ -6069,11 +6101,10 @@ func refresh_hud(render_frame := false) -> void:
 			lap_label = "COOLDOWN"
 			pos_label = "P%d" % frozen_result
 			banner = ("Pit assist" if pit_phase[0]==1 else "Pit entry in %d m" % maxi(0,roundi(return_entry-player.s)))+"   ·   %s  Results" % profile.binding_name(bindings,"recover")
-			timing = clock.total_time()
 		elif manual_start:
 			banner = "Hold %s as clutch and rev" % profile.binding_name(bindings,"brake") if not launch_armed else ("Release clutch" if countdown<=0 else "Hold clutch until lights out")
 			condition = "Clutch engaged %d%%     %d RPM" % [roundi(player.clutch*100),roundi(player.rpm)]
-	hud.show_race(pos_label,lap_label,Profile.clock_time(timing),record,banner,player.speed,player.gear,player.rpm,condition,warnings)
+	hud.show_race(pos_label,lap_label,Profile.clock_time(hud_time()),record,banner,player.speed,player.gear,player.rpm,condition,warnings)
 
 const FLAG_BANNER_PREFIXES: Array[String] = ["RED FLAG","SAFETY CAR","VIRTUAL SAFETY CAR","VSC","YELLOW FLAG"]
 # Whether the flag card shows this news from race control, so the banner need not. A driver out of
@@ -6125,10 +6156,11 @@ func update_lens(car: Car) -> void:
 	var nose := int(profile.options.camera)!=DrivingView.Mount.CHASE
 	var spray := 0.0
 	if wetness>0.04:
+		var from_world := car.global_transform.affine_inverse()
 		for i in range(cars.size()):
 			var other := cars[i]
 			if other==car or not other.visible or other.speed<10: continue
-			var offset := car.to_local(other.global_position)
+			var offset := from_world*other.global_position
 			if offset.z<=0 or offset.z>45 or absf(offset.y)>4: continue
 			var water := other.wetness if is_remote(i) else (other.wheel_water[2]+other.wheel_water[3])*0.5
 			var drift := other.wind.dot(car.global_basis.x)*offset.z/maxf(15,other.speed)

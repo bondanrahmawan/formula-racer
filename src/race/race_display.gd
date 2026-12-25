@@ -32,10 +32,10 @@ var record_label := Label.new()
 # Shift lights: green, then red, then blue as the engine nears the upshift point; all flash at the limiter.
 const LIGHT_START_RPM := 6800.0
 const UPSHIFT_RPM := 9300.0
+const LIGHT_FLASH_MS := 67
 const LIGHT_COLORS: Array[Color] = [Color("#38d16a"),Color("#38d16a"),Color("#38d16a"),Color("#38d16a"),Color("#ff4a3d"),Color("#ff4a3d"),Color("#ff4a3d"),Color("#4f8dff"),Color("#4f8dff"),Color("#4f8dff")]
 const LIGHT_OFF := Color("#2a3c3f")
 var lights: Array[ColorRect] = []
-var flash := 0
 var lit_count := 0
 # The weather, tyres, fuel, pit stop and damage, with warnings in colour.
 var condition_label := RichTextLabel.new()
@@ -548,9 +548,9 @@ func label(caption: String, pos: Vector2, pixels: int, color: Color) -> void:
 	place_label(item,pos,pixels,color)
 
 func show_lights(rpm: float) -> void:
-	flash = (flash+1)%8
 	var lit := clampi(ceili((rpm-LIGHT_START_RPM)/(UPSHIFT_RPM-LIGHT_START_RPM)*lights.size()),0,lights.size())
-	if rpm>=UPSHIFT_RPM-60 and flash>=4: lit = 0
+	# On and off for the same time each at any frame rate.
+	if rpm>=UPSHIFT_RPM-60 and Time.get_ticks_msec()%(2*LIGHT_FLASH_MS)>=LIGHT_FLASH_MS: lit = 0
 	if lit==lit_count: return
 	for k in range(mini(lit,lit_count),maxi(lit,lit_count)):
 		lights[k].color = LIGHT_COLORS[k] if k<lit else LIGHT_OFF
@@ -702,16 +702,20 @@ func show_condition(text: String, warnings: Dictionary) -> void:
 	condition_panel.position.y = 696.0-condition_panel.size.y
 	condition_label.position = condition_panel.position+Vector2(14,8)
 
-func show_race(position_text: String,lap: String,time: String,record: String,banner: String,speed: float,gear: int,rpm := 0.0,condition := "",warnings := {}) -> void:
+# The readings that change on every frame.
+func show_instruments(time: String, speed: float, gear: int, rpm: float) -> void:
 	show_lights(rpm)
-	show_condition(condition,warnings)
-	show_position(position_text,lap)
 	if clock_label.text!=time: clock_label.text = time
-	if record_label.text!=record: record_label.text = record
 	var speed_text := str(roundi(speed*3.6))
 	if speed_label.text!=speed_text: speed_label.text = speed_text
 	var gear_text := str(gear)
 	if gear_label.text!=gear_text: gear_label.text = gear_text
+
+func show_race(position_text: String,lap: String,time: String,record: String,banner: String,speed: float,gear: int,rpm := 0.0,condition := "",warnings := {}) -> void:
+	show_instruments(time,speed,gear,rpm)
+	show_condition(condition,warnings)
+	show_position(position_text,lap)
+	if record_label.text!=record: record_label.text = record
 	message_panel.visible = not banner.is_empty()
 	# Under the start lights, and under a flag.
 	message_panel.position.y = 92 if start_panel.visible else (74 if flag_panel.visible else 22)

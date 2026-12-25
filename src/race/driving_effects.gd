@@ -7,12 +7,16 @@ const Car := preload("res://src/car/car.gd")
 const MARK_SLIP := 1.15
 const MARK_WIDTH := 0.30
 const MARK_LIMIT := 3000
-const MARK_POOLS := 6
+# One pool per square of the circuit that has marks. The oldest square is wiped only when every
+# pool is in use, so this covers the squares a whole circuit crosses.
+const MARK_POOLS := 64
 const MARK_POOL_LIMIT := 500
 const MARK_CELL := 220.0
 var marks := Node3D.new()
 var mark_pools: Array[MultiMeshInstance3D] = []
 var mark_pool_cells: Array[Vector2i] = []
+# The pool that holds each square's marks.
+var mark_pool_at := {}
 var mark_pool_counts := PackedInt32Array()
 var mark_pool_next := PackedInt32Array()
 var mark_pool_lru := PackedInt32Array()
@@ -149,6 +153,7 @@ func _ready() -> void:
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mmi.visibility_range_end = 260.0
 		mmi.visibility_range_end_margin = 20.0
+		mmi.visible = false
 		marks.add_child(mmi)
 		mark_pools.append(mmi)
 		mark_pool_cells.append(Vector2i(2147483647,2147483647))
@@ -161,7 +166,9 @@ func clear() -> void:
 	mark_count = 0
 	next_mark = 0
 	mark_clock = 0
+	mark_pool_at.clear()
 	for p in range(MARK_POOLS):
+		mark_pools[p].visible = false
 		mark_pools[p].multimesh.visible_instance_count = 0
 		mark_pool_cells[p] = Vector2i(2147483647,2147483647)
 		mark_pool_counts[p] = 0
@@ -335,17 +342,16 @@ func floor_sparks(at: Vector3, travel: Vector3) -> void:
 
 func _mark_pool_for(pos: Vector3) -> int:
 	var cell := Vector2i(floori(pos.x/MARK_CELL),floori(pos.z/MARK_CELL))
-	var oldest := 0
-	var oldest_tick := 2147483647
-	for p in range(MARK_POOLS):
-		if mark_pool_cells[p]==cell:
-			mark_clock += 1
-			mark_pool_lru[p] = mark_clock
-			return p
-		if mark_pool_lru[p]<oldest_tick:
-			oldest_tick = mark_pool_lru[p]
-			oldest = p
 	mark_clock += 1
+	var found: int = mark_pool_at.get(cell,-1)
+	if found>=0:
+		mark_pool_lru[found] = mark_clock
+		return found
+	var oldest := 0
+	for p in range(1,MARK_POOLS):
+		if mark_pool_lru[p]<mark_pool_lru[oldest]: oldest = p
+	mark_pool_at.erase(mark_pool_cells[oldest])
+	mark_pool_at[cell] = oldest
 	mark_pool_cells[oldest] = cell
 	mark_pool_counts[oldest] = 0
 	mark_pool_next[oldest] = 0
@@ -353,6 +359,7 @@ func _mark_pool_for(pos: Vector3) -> int:
 	var mmi := mark_pools[oldest]
 	mmi.position = Vector3((cell.x+0.5)*MARK_CELL,pos.y,(cell.y+0.5)*MARK_CELL)
 	mmi.multimesh.visible_instance_count = 0
+	mmi.visible = true
 	return oldest
 
 func add_mark(from: Vector3, to: Vector3, normal: Vector3, strength: float) -> void:

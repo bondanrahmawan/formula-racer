@@ -550,6 +550,11 @@ var hub_mesh: ArrayMesh
 var stripe_mesh: TorusMesh
 var front_wing_part := MeshInstance3D.new()
 var rear_wing_part := MeshInstance3D.new()
+# Beyond FAR_BODY metres the body, wings and tyres are drawn as one mesh. The parts stay for
+# FAR_OVERLAP metres more, as each is measured from its own middle, so nothing is missing between.
+const FAR_BODY := 250.0
+const FAR_OVERLAP := 4.0
+var far_body := MeshInstance3D.new()
 # Hit sensing: the last HIT_TICKS contact velocity changes in m/s, the largest sum already
 # turned into damage in this contact, the ticks since the last contact, the velocity change
 # this car's own forces cause in one tick, and the latest hit's size and contact point.
@@ -602,6 +607,9 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 	rear_wing_part.position = Body.REAR_WING_AT
 	rear_wing_part.set_surface_override_material(Body.PAINT_SURFACE,body)
 	add_child(rear_wing_part)
+	far_body.visibility_range_begin = FAR_BODY
+	far_body.visible = false
+	add_child(far_body)
 	lamp_on.albedo_color = Color("#ff472f")
 	lamp_on.emission_enabled = true
 	lamp_on.emission = Color("#fa3928")
@@ -660,6 +668,8 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 		wheel_nodes.append(holder)
 		spin_nodes.append(spinner)
 	for i in range(2): update_wishbones(i)
+	dress_far_body()
+	show_far_body()
 	for voice in [engine_voice,engine_low_voice,engine_off_voice,shift_voice,pop_voice,tire_voice,impact_voice,exhaust_voice,curb_voice,turbo_voice,mgu_voice]:
 		add_child(voice)
 		voice.max_distance = 65
@@ -740,11 +750,31 @@ func set_team(id: int) -> void:
 	front_wing_part.mesh = Body.get_front_wing(team)
 	rear_wing_part.mesh = Body.get_rear_wing(team)
 	paint_material.albedo_color = Color(Body.Teams.BASE[team])
+	dress_far_body()
 
 # Redraws the car after the graphics level changes between the plain and the detailed model.
 func refresh_model() -> void:
-	set_team(team)
 	shape_wheels()
+	set_team(team)
+
+# The far mesh in this car's team colours, its tyres where they stand on a level road.
+func dress_far_body() -> void:
+	var tyres: Array[Transform3D] = []
+	for mount in MOUNTS: tyres.append(Transform3D(Basis(Vector3.BACK,PI/2.0),mount-Vector3(0,SPRING_LENGTH,0)))
+	far_body.mesh = Body.get_far_mesh(team,tyre_mesh,tyres)
+	far_body.set_surface_override_material(Body.PAINT_SURFACE,paint_material)
+
+# The far mesh has both wings, so a car that has lost one is drawn in parts at any distance.
+func show_far_body() -> void:
+	var whole := front_wing_part.visible and rear_wing_part.visible
+	if far_body.visible==whole: return
+	far_body.visible = whole
+	for piece in far_pieces(): piece.visibility_range_end = FAR_BODY+FAR_OVERLAP if whole else 0.0
+
+func far_pieces() -> Array[GeometryInstance3D]:
+	var pieces: Array[GeometryInstance3D] = [shell,front_wing_part,rear_wing_part]
+	for spinner in spin_nodes: pieces.append(spinner.get_child(0))
+	return pieces
 
 func shape_wheels() -> void:
 	if not wheel_sets.has(Body.detailed):
@@ -933,6 +963,7 @@ func repair_all() -> void:
 	hardest_hit = 0.0
 	rear_wing_part.visible = true
 	rear_wing_part.rotation = Vector3.ZERO
+	show_far_body()
 	# Each car's tyre cuts follow its own fixed sequence, so a session replays the same way.
 	damage_rng.seed = 7919+get_index()
 	clear_hits()
@@ -941,6 +972,7 @@ func repair_front_wing() -> void:
 	front_wing = 0.0
 	front_wing_part.visible = true
 	front_wing_part.rotation = Vector3.ZERO
+	show_far_body()
 
 func clear_hits() -> void:
 	hit_ring.fill(Vector3.ZERO)
@@ -1128,7 +1160,7 @@ var service_lift := 0.0
 func jack_up(height: float) -> void:
 	var delta := height-service_lift
 	service_lift = height
-	for piece in [shell,front_wing_part,rear_wing_part,rear_lamp,exhaust_flash]:
+	for piece in [shell,front_wing_part,rear_wing_part,far_body,rear_lamp,exhaust_flash]:
 		piece.position.y += delta
 	for i in range(4):
 		wheel_nodes[i].position.y = MOUNTS[i].y-spring[i]+height
@@ -1547,10 +1579,13 @@ func show_wings() -> void:
 	front_wing_part.rotation = ReplayBody.wing_sag(true,front_wing)
 	rear_wing_part.visible = rear_wing<WING_LOST
 	rear_wing_part.rotation = ReplayBody.wing_sag(false,rear_wing)
+	show_far_body()
 
 # How the car looks at this moment, for a replay to show again: wing damage, brake glow, brake
 # light, tyre compound, then each wheel's drop, steer and turn. ReplayBody.pose() reads it.
 const LOOK_FLOATS := 17
+# Metres from the camera within which the wheels are seen to turn.
+const SPIN_SEEN := 110.0
 
 func write_look(state: PackedFloat32Array, offset := 0) -> void:
 	state[offset] = front_wing
@@ -1562,7 +1597,7 @@ func write_look(state: PackedFloat32Array, offset := 0) -> void:
 		var base := 5+i*3
 		state[offset+base] = wheel_nodes[i].position.y
 		state[offset+base+1] = wheel_nodes[i].rotation.y
-		state[offset+base+2] = spin_nodes[i].rotation.x
+		state[offset+base+2] = turned[i]
 
 func look() -> PackedFloat32Array:
 	var state := PackedFloat32Array()
@@ -1656,7 +1691,7 @@ func replay_body() -> ReplayBody:
 	for part in get_children():
 		if not ((part is VisualInstance3D and not part is Label3D) or part.get_class()=="Node3D"): continue
 		# The exhaust flash belongs to the live car only.
-		if part==exhaust_flash: continue
+		if part==exhaust_flash or part==far_body: continue
 		var copy: Node3D = part.duplicate()
 		body.add_child(copy)
 		if part==shell:
@@ -1673,6 +1708,9 @@ func replay_body() -> ReplayBody:
 			# The spinner holds the tyre, the hub with its disc, and the compound stripe.
 			body.spinners[i].get_child(1).set_surface_override_material(0,body.discs)
 			body.spinners[i].get_child(2).material_override = body.sidewall
+			body.spinners[i].get_child(0).visibility_range_end = 0.0
+	# The replay's cameras zoom in from far away, so its copies are always drawn in parts.
+	for piece: GeometryInstance3D in [body.steering.get_parent(),body.front_wing,body.rear_wing]: piece.visibility_range_end = 0.0
 	return body
 
 class ReplayBody extends Node3D:
@@ -2112,6 +2150,8 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 				var slide := minf(wheel_slide[i],3.0)
 				wear[i] = minf(1.0,wear[i]+travelled*wear_per_metre*Tyres.WEAR[compound]*(0.5+0.5*slide*slide)*Tyres.wear_factor(compound,tyre_temp[i],wheel_water[i]))
 	var near_wishbones := cam_dist_sq<9500.0
+	# The rims and tyre markings are drawn up to 105 m away; a plain tyre looks the same as it turns.
+	var spin_seen := cam_dist_sq<SPIN_SEEN*SPIN_SEEN
 	var steer_changed := wheel_angle!=_last_wheel_angle
 	_last_wheel_angle = wheel_angle
 	for i in range(4):
@@ -2122,7 +2162,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 			if i<2 and near_wishbones: update_wishbones(i)
 		if i<2 and steer_changed: wheel_nodes[i].rotation.y = wheel_angle
 		turned[i] = fposmod(turned[i]+spin[i]*dt,TAU)
-		spin_nodes[i].rotation.x = turned[i]
+		if spin_seen: spin_nodes[i].rotation.x = turned[i]
 	if cam_dist_sq<225.0 and wheel_angle!=_last_steer_visual:
 		_last_steer_visual = wheel_angle
 		Steering.turn(steering,wheel_angle)
@@ -2275,6 +2315,13 @@ func set_voices_heard() -> void:
 static func doppler(offset: Vector3, velocity: Vector3) -> float:
 	return clampf(343.0/maxf(1.0,343.0+offset.dot(velocity)/sqrt(offset.length_squared()+9.0)),0.6,1.6)
 
+# Out of earshot the pedals and gearbox are still followed, so a car coming back into range does
+# not sound a gear change or a throttle lift that happened while it was away.
+func follow_unheard() -> void:
+	heard_shifts = shifts
+	held_gas = gas
+	settled_throttle = gas
+
 func update_audio(curbed_section := false, dt := 0.016667, nose_view := false, listener_pos := Vector3.INF, listener_velocity := Vector3.ZERO) -> void:
 	update_kerb_cue(curbed_section)
 	if flash_left>-1.0: fade_flash(dt)
@@ -2284,11 +2331,11 @@ func update_audio(curbed_section := false, dt := 0.016667, nose_view := false, l
 			if d2 > 80.0 * 80.0:
 				audio_culled = true
 				_set_loop_voices_paused(true)
-				heard_shifts = shifts
+				follow_unheard()
 				return
 		else:
 			if d2 >= 72.0 * 72.0:
-				heard_shifts = shifts
+				follow_unheard()
 				return
 			audio_culled = false
 			_set_loop_voices_paused(false)
