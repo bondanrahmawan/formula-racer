@@ -1,6 +1,6 @@
 // Godot 4.7 C interface. No engine objects or pointers survive a solver call.
 #include "gdextension_interface.h"
-#include "wheels.hpp"
+#include "drivetrain.hpp"
 
 namespace {
 GDExtensionInterfaceGetProcAddress resolve;
@@ -32,7 +32,7 @@ struct Solver {
     void (*run)(double *);
 };
 Solver solvers[] = {{"suspension", Suspension::SIZE, Suspension::solve},
-                    {"tyres", Tyre::SIZE, Tyre::solve}};
+                    {"drivetrain", Tyre::SIZE, Tyre::drivetrain}};
 
 void call(void *data, GDExtensionClassInstancePtr, const GDExtensionConstVariantPtr *args,
           GDExtensionInt count, GDExtensionVariantPtr result, GDExtensionCallError *error) {

@@ -14,12 +14,14 @@ var limit_speed := 0.0
 var other_contacts := 0
 var over_limit_m := 0.0
 var spacing := 18.0
+# Metres before the pit lane where the player starts.
+var run_up := 180.0
 var rival_entries := {}
 var samples := []
 
 func begin() -> void:
 	circuits = OS.get_cmdline_user_args()
-	if circuits.is_empty(): circuits = ["monza","monaco","barcelona","interlagos"]
+	if circuits.is_empty(): circuits = ["monza","monaco","barcelona","interlagos","interlagos:18:450"]
 	race = preload("res://src/race/race.tscn").instantiate()
 	race.profile = Profile.new()
 	race.profile.persist = false
@@ -41,6 +43,7 @@ func next_circuit() -> void:
 		return
 	var scenario: PackedStringArray = circuits[index].split(":")
 	spacing = float(scenario[1]) if scenario.size()>1 else 18.0
+	run_up = float(scenario[2]) if scenario.size()>2 else 180.0
 	race.select_circuit(scenario[0],false)
 	race.set_weather(true)
 	race.start_rng.seed = 1
@@ -87,8 +90,10 @@ func stage_field() -> void:
 		var car := race.cars[i]
 		if not car.struck.is_connected(struck): car.struck.connect(struck.bind(i))
 		var slot := 5 if i==0 else (i-1 if i<=5 else i)
-		var s := Track.LINE+track.length_m+track.pit_from-180.0+(5-slot)*spacing
+		var s := Track.LINE+track.length_m+track.pit_from-run_up+(5-slot)*spacing
 		var lane := track.line_at(s)
+		# A called car has already begun to move across.
+		if i in [2,4,6,9,12]: lane = race.pit_path(s,s-Track.LINE-track.length_m-track.pit_from)*track.pit_side
 		car.place(track.road(s,lane),track.direction(s),s,lane,track.surface_up(s))
 		car.launch_at(minf(38.0,track.target_speed(s)*0.75))
 		race.clocks[i].last_legal = s
@@ -117,7 +122,7 @@ func step() -> void:
 	for i in range(race.cars.size()):
 		var car := race.cars[i]
 		if car.visible and not car.freeze and not race.clocks[i].out_of_race(): active += 1
-		if i>0 and race.pit_phase[i]==1 and not rival_entries.has(i) and track.pit_approach(car.s)>=track.pit_taper:
+		if i>0 and race.pit_phase[i]==1 and not rival_entries.has(i) and track.pit_approach(car.s)>=track.pit_limit_start():
 			rival_entries[i] = car.speed*3.6
 		if i==0 or d< -50.0 or d>track.pit_taper: continue
 		var gap := player.position.distance_to(car.position)
@@ -151,9 +156,9 @@ func step() -> void:
 		print("Handoff d=%.2f m, lane=%.2f m, road edge=%.2f m, speed=%.1f km/h" % [d,player.lane*track.pit_side,track.half_width,entry_speed])
 		check(ticks_in_control>0 and race.pit_phase[0]==1 and track.inside_pit_entry(player.s,player.lane),"manual approach then physical handoff")
 		axes(Vector3.ZERO)
-	if previous_d<track.pit_taper and d>=track.pit_taper: limit_speed = player.speed*3.6
-	if d>=track.pit_taper and d<track.pit_length()-track.pit_taper*0.4 and player.speed*3.6>80.0:
-		over_limit_m += d-maxf(previous_d,track.pit_taper)
+	if previous_d<track.pit_limit_start() and d>=track.pit_limit_start(): limit_speed = player.speed*3.6
+	if d>=track.pit_limit_start() and d<minf(track.pit_limit_end(),track.pit_length()-track.pit_taper*0.4) and player.speed*3.6>80.0:
+		over_limit_m += d-maxf(previous_d,track.pit_limit_start())
 	previous_d = d
 	if ticks%600==0: print("  simulated seconds ",ticks/60.0," d=",snappedf(d,0.1)," phase=",race.pit_phase[0])
 	if entered and race.pit_phase[0]==0 or ticks>60*100:

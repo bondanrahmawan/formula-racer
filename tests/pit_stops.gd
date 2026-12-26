@@ -139,9 +139,18 @@ func check_layout(id: String) -> void:
 	var tightest := INF
 	for k in range(int(span/Track.STEP)):
 		var s := Track.LINE+track.pit_from+k*Track.STEP
+		if track.pit_stretch(s)!=null: continue
 		tightest = minf(tightest,Track.bend_radius(track.road(s-6),track.road(s),track.road(s+6)))
 	print("  pit lane ",roundi(span)," m from ",roundi(track.pit_from)," to +",roundi(track.pit_to)," m; tightest road radius beside it ",roundi(tightest)," m")
 	check(tightest>Track.PIT_EDGE+20.0,"%s the pit lane does not fold in a bend" % id)
+	# A lane on its own path turns no tighter than its walls and a car need.
+	if track.pit_route!=null:
+		for stretch in track.pit_route.stretches:
+			var bend := INF
+			for k in range(3,stretch.points.size()-3):
+				bend = minf(bend,Track.bend_radius(stretch.points[k-3],stretch.points[k],stretch.points[k+3]))
+			print("  own path from ",roundi(stretch.start)," to ",roundi(stretch.end)," m; tightest radius ",roundi(bend)," m")
+			check(bend>14.0,"%s the pit lane's own path does not fold in a bend" % id)
 	check(track.pit_box_at(0)>=track.pit_taper+20.0 and track.pit_box_at(10)<=span-track.pit_taper,"%s every box is on the level part of the lane" % id)
 	var blocked := []
 	var line_point := track.road(Track.LINE)
@@ -157,9 +166,14 @@ func check_layout(id: String) -> void:
 		if is_equal_approx(size.x,0.5) and is_equal_approx(size.y,0.9): continue
 		for corner in [Vector3(-1,-1,-1),Vector3(1,-1,-1),Vector3(-1,-1,1),Vector3(1,-1,1),Vector3(0,-1,0)]:
 			var world: Vector3 = pose*(0.5*corner)
+			if track.pit_route!=null:
+				var near: Vector2 = track.pit_route.nearest(world.x,world.z)
+				if near.x<4.2 and world.y<near.y+2.0:
+					blocked.append("%s at %s, %.1f m from the lane's own path" % [size,world,near.x])
+					break
 			var s := nearest_station(world)
 			var d := track.pit_progress(s)
-			if d<0.0 or d>span: continue
+			if d<0.0 or d>span or track.pit_stretch(s)!=null: continue
 			var centre := track.road(s)
 			# Roofs can overhang the lane without obstructing a car.
 			if world.y>centre.y+2.0: continue
@@ -211,7 +225,7 @@ func entry_controls(car: Race.Car, d: float) -> Vector3:
 	var track := race.track
 	var look := clampf(car.speed*0.35,9.0,18.0)
 	var ahead := d+look
-	var lane := lerpf(track.line_at(car.s+look),track.pit_join*track.pit_side,smoothstep(-95.0,0.0,ahead))
+	var lane := lerpf(track.line_at(car.s+look),track.pit_join*track.pit_side,smoothstep(track.pit_cross_from+5.0,0.0,ahead))
 	if ahead>0.0:
 		lane = lerpf(track.pit_join,Track.PIT_FAST,smoothstep(0.0,minf(65.0,track.pit_taper),ahead))*track.pit_side
 	var target := car.to_local(track.road(car.s+look,lane))
@@ -263,7 +277,7 @@ func step() -> void:
 	if race.pit_phase[0]==2 and is_nan(box_error): box_error = d-race.box_of(0)
 	if race.pit_phase[0]>0: lane_in_pit = maxf(lane_in_pit,player.lane*track.pit_side)
 	elif d<-1.0 or d>track.pit_length(): lane_outside = maxf(lane_outside,absf(player.lane))
-	if race.pit_phase[0]>0 and d>track.pit_taper+3.0 and d<track.pit_length()-track.pit_taper*0.5: fastest_in_lane = maxf(fastest_in_lane,player.speed)
+	if race.pit_phase[0]>0 and d>track.pit_limit_start()+3.0 and d<minf(track.pit_limit_end(),track.pit_length()-track.pit_taper*0.5): fastest_in_lane = maxf(fastest_in_lane,player.speed)
 	if player.s>Track.LINE+track.pit_to+RUN_OUT:
 		var taken := race.elapsed-started
 		var id: String = circuits[index]

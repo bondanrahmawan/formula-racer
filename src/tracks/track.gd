@@ -5,6 +5,7 @@ extends Node3D
 const DEFAULT_HALF_WIDTH := CarModel.DEFAULT_HALF_WIDTH
 var half_width := DEFAULT_HALF_WIDTH
 const RoadProfile := preload("res://src/tracks/road_profile.gd")
+const PitRoute := preload("res://src/tracks/pit_route.gd")
 var profile_edges: RoadProfile
 const Boundary := preload("res://src/tracks/track_boundaries.gd")
 var boundaries: Boundary
@@ -128,6 +129,8 @@ const PIT_GARAGE_DEPTH := 8.1
 const PIT_JOIN := 6.5
 # On a narrow road the pit lane joins at the racing line's limit instead.
 var pit_join := PIT_JOIN
+# Metres before the pit lane, negative, where cars called in leave the racing line for its side.
+var pit_cross_from := -100.0
 # 80 km/h in m/s.
 const PIT_SPEED := 22.2
 # Tyre walls stand this far from the centreline on both sides, beyond the run-off, BARRIER_HEIGHT
@@ -151,6 +154,15 @@ var pit_taper := 80.0
 var pit_box_from := -42.0
 # The pit lane's side of the start straight: 1 on the right, -1 on the left.
 var pit_side := 1.0
+# Where the 80 km/h limit starts and ends, in metres into the pit lane; negative uses the ends of
+# the tapers.
+var pit_limit_from := -1.0
+var pit_limit_to := -1.0
+# A pit lane that leaves the road's side in places: the surveyed middle of the lane in game metres,
+# and each such stretch's ends in metres into the lane. pit_route holds the paths built from them.
+var pit_survey := PackedVector2Array()
+var pit_stretches: Array[Vector2] = []
+var pit_route: PitRoute = null
 var ground_size := Vector3(1050,1,1050)
 var ground_centre := Vector3(0,0,-100)
 var speed_limits := PackedFloat32Array()
@@ -291,6 +303,7 @@ func _build_layout_inputs() -> void:
 	set_air(usual_temp_c,Vector3.ZERO)
 	build_bank_into()
 	build_elevation()
+	build_pit_route()
 	build_curb_reference()
 	if profile_edges!=null:
 		venue = VenueDetail.new(circuit_id)
@@ -1427,6 +1440,20 @@ func progress(position_3d: Vector3, previous: float) -> float:
 		if best<64.0 and absi(nearest-centre_index)<reach: break
 	return result
 
+# The station nearest a point, within 160 m of the last one along the road, for a car whose
+# distance was measured another way.
+func nearest_station(position_3d: Vector3, previous: float) -> float:
+	var middle := floori(previous/STEP)
+	var best := INF
+	var nearest := middle
+	for raw in range(middle-80,middle+81):
+		var c := centres[posmod(raw,centres.size()-1)]
+		var gap := Vector2(c.x-position_3d.x,c.z-position_3d.z).length_squared()
+		if gap<best:
+			best = gap
+			nearest = raw
+	return progress(position_3d,nearest*STEP)
+
 var wet := false
 # Water on the road, 0 dry to 1 standing water, away from the rubbered line and on it; the
 # road shader blends between them across the line.
@@ -2219,14 +2246,73 @@ func runoff_color_at(s: float) -> Color:
 func pit_length() -> float:
 	return pit_to-pit_from
 
+func build_pit_route() -> void:
+	pit_route = null
+	if pit_stretches.is_empty(): return
+	pit_route = PitRoute.new(self,pit_survey,pit_stretches)
+
+func pit_limit_start() -> float:
+	return pit_taper if pit_limit_from<0.0 else pit_limit_from
+
+func pit_limit_end() -> float:
+	return pit_length()-pit_taper*0.4 if pit_limit_to<0.0 else pit_limit_to
+
+# The stretch of the pit lane's own path at station s, or null where the lane is beside the road.
+func pit_stretch(s: float) -> PitRoute.Stretch:
+	return null if pit_route==null else pit_route.stretch_at(pit_progress(s))
+
+# The pit lane at station s, as driving_frame() gives the road: lanes measured from its origin
+# are the same as beside the road, so the lane's middle is always at pit_lane_at().
+func pit_frame(s: float) -> Transform3D:
+	var stretch := pit_stretch(s)
+	if stretch==null: return driving_frame(s)
+	var d := pit_progress(s)
+	var pose := PitRoute.pose(stretch,d)
+	pose.origin -= pose.basis.x*pit_lane_at(d)
+	return pose
+
+func pit_road(s: float, lane: float) -> Vector3:
+	if pit_stretch(s)==null: return road(s,lane)
+	var pose := pit_frame(s)
+	return pose.origin+pose.basis.x*lane
+
+func pit_direction(s: float) -> Vector3:
+	if pit_stretch(s)==null: return direction(s)
+	return (pit_road(s+0.5,0.0)-pit_road(s-0.5,0.0)).normalized()
+
+# Whether the pit lane, its walls included, takes up the ground beside the road at station s.
+const PIT_ROOM := 23.5
+func pit_beside(s: float) -> bool:
+	if pit_route==null: return pit_progress(s)<=pit_length()
+	if pit_stretch(s)==null and pit_progress(s)<=pit_length(): return true
+	return pit_gap(s)<PIT_ROOM
+
+# Distance from the road's centreline to the nearest part of the pit lane's own path.
+func pit_gap(s: float) -> float:
+	if pit_route==null: return INF
+	return pit_route.road_gaps[int(fposmod(s,length_m)/STEP)]
+
+# How far out the road's own ground runs before the wall of the pit lane's own path.
+func pit_room(s: float) -> float:
+	if pit_route==null or (pit_stretch(s)==null and pit_progress(s)<=pit_length()): return INF
+	var gap := pit_gap(s)
+	return gap-clampf(gap-PIT_WALL,1.8,PitRoute.WALL)-0.4
+
+# How far out the pit lane needs level ground beside the road.
+func pit_level(s: float) -> float:
+	if pit_stretch(s)==null and pit_progress(s)<=pit_length(): return PIT_EDGE+2.0
+	return lerpf(PIT_EDGE+2.0,13.0,smoothstep(15.0,22.0,pit_gap(s)))
+
 # True when a ground point lies within margin metres of the pit lane or its garages: beside the
 # pit straight, from the pit wall out to the garages' back wall.
 func in_pits(location: Vector3, margin := 0.0) -> bool:
 	# A point outside the box round the whole pit lane is not in it: checking every station of the
 	# lane takes about a millisecond, and the dressing asks this thousands of times.
 	if not pit_box_for(pit_from,pit_to).grow(margin+10.0).has_point(Vector2(location.x,location.z)): return false
+	if pit_route!=null and pit_route.nearest(location.x,location.z).x<PitRoute.OUTER_WALL+0.7+margin: return true
 	for k in range(int(pit_length()/STEP)+1):
 		var s := LINE+pit_from+k*STEP
+		if pit_stretch(s)!=null: continue
 		var offset := location-road(s)
 		offset.y = 0.0
 		var along := direction(s)
@@ -2250,6 +2336,7 @@ func pit_box_for(from: float, to: float) -> Rect2:
 			var p := road(s)+across(s)*pit_side*lane
 			pit_box = pit_box.expand(Vector2(p.x,p.z)) if not first else Rect2(Vector2(p.x,p.z),Vector2.ZERO)
 			first = false
+	if pit_route!=null: pit_box = pit_box.merge(pit_route.bounds)
 	pit_box = pit_box.grow(STEP)
 	return pit_box
 
@@ -2283,10 +2370,14 @@ func inside_pit_entry(s: float, lane: float) -> bool:
 	return out>edge_at(s,pit_side) and out>pit_divider(d) and out<=paved_pit_side(s)
 
 # Paved width from the centreline out on the pit lane's side at station s, in metres; 0 away
-# from the pit lane.
+# from the pit lane, and where it follows its own path.
 func paved_pit_side(s: float) -> float:
 	var d := pit_progress(s)
-	if d>pit_length(): return 0.0
+	if d>pit_length() or pit_route!=null and pit_route.stretch_at(d)!=null: return 0.0
+	return pit_width(d)
+
+# How far out the paving reaches d metres into the pit lane.
+func pit_width(d: float) -> float:
 	return minf(PIT_EDGE,absf(pit_lane_at(d))+3.6)
 
 # A strip on the pit lane's side between lanes a and b, measured out from the centreline.
@@ -2311,8 +2402,9 @@ func build_pit_surface(chalk: Color) -> void:
 	for k in range(ceili(span/STEP)):
 		var d := k*STEP
 		var s := LINE+pit_from+d
-		var edge := paved_pit_side(s)
-		var next_edge := paved_pit_side(s+STEP) if d+STEP<=span else edge
+		if pit_route!=null and pit_route.stretch_at(d+STEP*0.5)!=null: continue
+		var edge := pit_width(d)
+		var next_edge := pit_width(d+STEP) if d+STEP<=span else edge
 		var a := road(s,edge_at(s,pit_side)*pit_side)
 		var b := road(s,edge*pit_side)
 		var c := road(s+STEP,edge_at(s+STEP,pit_side)*pit_side)
@@ -2372,10 +2464,85 @@ func build_pit_surface(chalk: Color) -> void:
 				pit_ribbon(s+axle-0.24,s+axle+0.24,wheel_lane-0.17,wheel_lane+0.17,0.0215,PIT_STAIN)
 			pit_ribbon(s-1.36,s+2.8,wheel_lane-0.12,wheel_lane+0.12,0.021,PIT_STREAK)
 	# Painted limit lines across the lane where the 80 km/h limit starts and ends.
-	for limit_at: float in [pit_taper,span-pit_taper*0.4]:
+	for limit_at: float in [pit_limit_start(),pit_limit_end()]:
 		var s := LINE+pit_from+limit_at
 		pit_ribbon(s,s+0.45,PIT_WALL+0.6,PIT_EDGE-0.15,0.028,chalk)
 	build_pit_lines(chalk)
+	if pit_route!=null: build_pit_route_surface(chalk,tarmac)
+
+# The tarmac, edge lines and walls of the pit lane where it follows its own path. The walls are one
+# mesh and one collision body for each stretch.
+func build_pit_route_surface(chalk: Color, tarmac: Color) -> void:
+	var paint := func(a: Array, b: Array, height: float, color: Color) -> void:
+		var st: SurfaceTool = batches[color]
+		for v: Vector3 in ([a[0],a[1],b[0],b[0],a[1],b[1]] if pit_side<0 else [a[0],b[0],a[1],a[1],b[0],b[1]]):
+			st.set_normal(Vector3.UP)
+			st.add_vertex(v+Vector3.UP*height)
+	for color: Color in [chalk,tarmac]:
+		if batches.has(color): continue
+		var surface := SurfaceTool.new()
+		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+		surface.set_material(material(color))
+		batches[color] = surface
+	const RISE := Vector3.UP*0.9
+	const FOOT := Vector3.DOWN*0.4
+	for stretch in pit_route.stretches:
+		var walls := SurfaceTool.new()
+		walls.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var faces := PackedVector3Array()
+		for k in range(stretch.points.size()-1):
+			var rows := []
+			for j: int in [k,k+1]:
+				var out := stretch.rights[j]*pit_side
+				var p := stretch.points[j]
+				var near := PitRoute.inside(stretch,j)
+				rows.append([p-out*near,p-out*(near-0.55),p-out*(near-0.4),p+out*(PitRoute.HALF-0.15),
+					p+out*PitRoute.HALF,p+out*PitRoute.OUTER_WALL,out,p])
+			var a: Array = rows[0]
+			var b: Array = rows[1]
+			paint.call([a[0],a[7]],[b[0],b[7]],0.011,tarmac)
+			paint.call([a[7],a[4]],[b[7],b[4]],0.011,tarmac)
+			if k==0:
+				var on := PitRoute.overlap(stretch,true)
+				paint.call([a[0]+on,a[4]+on],[a[0],a[4]],0.011,tarmac)
+			if k==stretch.points.size()-2:
+				var on := PitRoute.overlap(stretch,false)
+				paint.call([b[0],b[4]],[b[0]+on,b[4]+on],0.011,tarmac)
+			paint.call([a[1],a[2]],[b[1],b[2]],0.02,chalk)
+			paint.call([a[3],a[4]],[b[3],b[4]],0.02,chalk)
+			for wall: Array in [[0,-0.5],[5,0.5]]:
+				var out: Vector3 = a[6]
+				var c: Vector3 = a[wall[0]]
+				var d: Vector3 = b[wall[0]]
+				var e: Vector3 = c+a[6]*wall[1]
+				var g: Vector3 = d+b[6]*wall[1]
+				var lane_side := -out*signf(wall[1])
+				wall_face(walls,c+FOOT,d+FOOT,c+RISE,d+RISE,lane_side)
+				wall_face(walls,e+FOOT,g+FOOT,e+RISE,g+RISE,-lane_side)
+				wall_face(walls,c+RISE,d+RISE,e+RISE,g+RISE,Vector3.UP)
+				faces.append_array(PackedVector3Array([c+FOOT,d+FOOT,c+RISE,d+FOOT,d+RISE,c+RISE]))
+				faces.append_array(PackedVector3Array([e+FOOT,g+FOOT,e+RISE,g+FOOT,g+RISE,e+RISE]))
+				if k==0 or k==stretch.points.size()-2:
+					var at: Vector3 = c if k==0 else d
+					var back: Vector3 = e if k==0 else g
+					var way := out.cross(Vector3.UP)*pit_side*(1.0 if k==0 else -1.0)
+					wall_face(walls,at+FOOT,back+FOOT,at+RISE,back+RISE,way)
+					faces.append_array(PackedVector3Array([at+FOOT,back+FOOT,at+RISE,back+FOOT,back+RISE,at+RISE]))
+		walls.set_material(material(Color("#d9d6c8")))
+		walls.index()
+		var item := MeshInstance3D.new()
+		item.name = "PitRouteWalls"
+		item.mesh = walls.commit()
+		add_child(item)
+		var shape := ConcavePolygonShape3D.new()
+		shape.backface_collision = true
+		shape.set_faces(faces)
+		var collider := CollisionShape3D.new()
+		collider.shape = shape
+		var body := StaticBody3D.new()
+		body.add_child(collider)
+		body.add_to_group(BARRIER_GROUP)
+		item.add_child(body)
 
 # The painted lines where the pit lane leaves and rejoins the road, along the inside edge of a
 # pitting car's path through each taper: they run from the road to the end of the pit wall.
@@ -2453,7 +2620,7 @@ var exit_lamps: Array[MeshInstance3D] = []
 var exit_open := true
 const EXIT_COLOURS := [[Color("#ff352b"),Color("#3a1715")],[Color("#39ee87"),Color("#13301f")]]
 func build_pit_exit_light() -> void:
-	var s := LINE+pit_to-pit_taper
+	var s := LINE+(pit_to-pit_taper if pit_limit_to<0.0 else pit_from+pit_limit_to)
 	exit_light = Node3D.new()
 	exit_light.name = "PitExitLight"
 	add_child(exit_light)
@@ -2497,14 +2664,21 @@ func build_pit_wall() -> void:
 	var span := pit_length()
 	var d := pit_taper
 	while d<span-pit_taper-0.5:
+		var own: PitRoute.Stretch = null if pit_route==null else pit_route.stretch_at(d+0.1)
+		if own!=null:
+			d = own.end
+			continue
 		var piece := minf(8.0,span-pit_taper-d)
+		if pit_route!=null:
+			for stretch in pit_route.stretches:
+				if stretch.start>d: piece = minf(piece,stretch.start-d)
 		var s := LINE+pit_from+d+piece*0.5
 		var wall := block(Vector3(0.5,0.9,piece),road(s,PIT_WALL*pit_side)+Vector3.UP*0.45,Color("#d9d6c8"))
 		wall.rotation.y = atan2(-direction(s).x,-direction(s).z)
 		make_barrier(wall)
 		d += piece
 	sign_at(LINE+pit_from-12.0,18.5*pit_side,"PIT IN",4.5,1.3)
-	speed_limit_sign(LINE+pit_from+pit_taper,18.5*pit_side)
+	speed_limit_sign(LINE+pit_from+pit_limit_start(),18.5*pit_side)
 	# Clear of the pit lane's paved edge: the sign is 4.8 m wide.
 	sign_at(LINE+pit_to-pit_taper*0.4,19.2*pit_side,"PIT EXIT",4.8,1.25)
 	build_pit_exit_light()
@@ -2601,6 +2775,7 @@ func on_dry_ground(_location: Vector3) -> bool:
 
 # Whether a tyre wall may stand at station s on a side (-1 left, 1 right).
 func barrier_allowed(s: float, side: float) -> bool:
+	if pit_route!=null: return not (side*pit_side>0 and (pit_beside(s) or pit_beside(s-8.0) or pit_beside(s+8.0)))
 	return not (side*pit_side>0 and pit_approach(s)>=-8.0 and pit_approach(s)<pit_length()+8.0)
 
 # Whether the barrier at station s is a tyre wall rather than a steel guardrail.

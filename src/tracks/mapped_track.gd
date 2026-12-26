@@ -291,9 +291,9 @@ func build_corner_boards(corner_ranges: Array, braking_corners: Array) -> void:
 				strip.position = Vector3(0,1.22,0.13)
 
 func cue_lane(s: float,side: float) -> float:
-	var first := -pit_side if paved_pit_side(s)>0.0 else side
+	var first := -pit_side if pit_beside(s) else side
 	for preferred: float in [first,-first]:
-		if preferred*pit_side>0 and paved_pit_side(s)>0: continue
+		if preferred*pit_side>0 and pit_beside(s): continue
 		var lane := preferred*clampf(wall_at(s,preferred)+1.15,half_width+2.3,12.0)
 		if clear_of_road(road(s,lane),half_width+2.2) and clear_of_road(road(s,lane-1.05),half_width+1.0) \
 				and clear_of_road(road(s,lane+1.05),half_width+1.0): return lane

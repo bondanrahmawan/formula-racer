@@ -132,7 +132,7 @@ func _init(course) -> void:
 			if d>span*0.54 and d<span+18 and (not merge or -inside!=course.pit_side) and exit_strip.kind==Kerb.NONE:
 				exit_strip.kind = Kerb.EXIT if not street else Kerb.FLAT
 				exit_strip.corner = number
-			if -inside==course.pit_side and join<=course.pit_length(): continue
+			if -inside==course.pit_side and course.pit_beside(s+step*0.5): continue
 			exit_strip.corner = number
 			exit_strip.apron = course.has_outside_runoff(s) or number in spec[3]
 			# Flare the wall before the braking zone and taper it back after the exit.
@@ -153,7 +153,7 @@ func _init(course) -> void:
 			end = span*0.5
 		for k in range(-14,ceili(end/step)):
 			var s := fposmod(roundi(bend.x/step)*step+k*step,length_m)
-			if side==course.pit_side and course.pit_progress(s+step*0.5)<=course.pit_length(): continue
+			if side==course.pit_side and course.pit_beside(s+step*0.5): continue
 			var cell := at(s,side)
 			var d := k*step
 			cell.escape = true
@@ -220,6 +220,9 @@ func _init(course) -> void:
 			for k in range(n+30):
 				var i := posmod(k*direction,n)
 				row[i].wall = maxf(row[i].wall,row[posmod(i-direction,n)].wall-0.36)
+		# The barrier stays on the road's side of the pit lane's own path.
+		if course.pit_route!=null and side==course.pit_side:
+			for i in range(n): row[i].wall = minf(row[i].wall,maxf(course.pit_room(i*step)-1.2,course.edge_at(i*step,side)+row[i].width+0.48))
 		for i in range(n):
 			var cell := row[i]
 			var s := i*step
@@ -271,7 +274,7 @@ func _layers(course, s: float, side: float, cell: Section, spec: Array) -> void:
 	var inner: float = course.edge_at(s,side)+cell.width
 	var outer := cell.wall
 	cell.ends = Vector4.ONE*inner
-	if side==course.pit_side and course.pit_progress(s+step*0.5)<=course.pit_length(): return
+	if side==course.pit_side and course.pit_beside(s+step*0.5): return
 	if course.circuit_id=="silverstone":
 		var slab: float = course.slab_width(s,side)
 		if slab>0:

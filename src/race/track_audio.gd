@@ -184,7 +184,7 @@ func surroundings(race, car: Car, dt: float, gain: float) -> void:
 	var left := 1.0-smoothstep(1,13,track.wall_at(car.s,-1)+car.lane)
 	var right := 1.0-smoothstep(1,13,track.wall_at(car.s,1)-car.lane)
 	var out: float = car.lane*track.pit_side
-	var pit := float(race.pit_phase[race.watch_car]!=0 or (out>track.edge_at(car.s,track.pit_side) and out<=track.paved_pit_side(car.s)))
+	var pit := float(race.pit_phase[race.watch_car]!=0 or (out>track.edge_at(car.s,track.pit_side) and out<=car.paved_pit_side))
 	var roof := zone.z*(1.0-smoothstep(10,12,absf(car.lane)))
 	if track.circuit_id=="abu_dhabi" and out>track.PIT_WALL and pit>0:
 		var d: float = car.s-track.LINE

@@ -467,7 +467,7 @@ func place_cameras() -> void:
 				positions_tv.append(track.camera_towers[s])
 				continue
 			var side: float = track.outside_of(Vector2(at-32,at+32))
-			if track.paved_pit_side(at)>0: side = -track.pit_side
+			if track.pit_beside(at): side = -track.pit_side
 			var distance := minf(track.wall_at(at,side)-0.45,track.half_width+5.0)
 			var height := 4.7 if k==0 else 3.2
 			if track.tunnel_cover(at)>0.0:

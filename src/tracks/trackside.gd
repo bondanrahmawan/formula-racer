@@ -626,7 +626,7 @@ func build_ground_cover() -> void:
 		for side: float in [-1.0,1.0]:
 			var cell = track.boundaries.at(s,side)
 			if cell.apron or cell.escape or cell.access or cell.protected_exit or track.recovery_gap(s,side): continue
-			if track.paved_pit_side(s)>0 and side==track.pit_side: continue
+			if track.pit_beside(s) and side==track.pit_side: continue
 			var inner: float = track.edge_at(s,side)+cell.width+0.85
 			var outer: float = cell.wall-0.8
 			if outer<=inner or scatter.randf()>0.54-dry*0.24: continue

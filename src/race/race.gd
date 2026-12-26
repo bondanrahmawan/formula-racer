@@ -2509,7 +2509,7 @@ func start_school(index: int) -> void:
 func school_progress(previous: float, outside: bool, dt: float) -> void:
 	var car := cars[0]
 	var challenge := challenges[school_index]
-	if outside or car.position.y<track.road(car.s,car.lane).y-1.0:
+	if outside or car.position.y<(track.pit_road(car.s,car.lane) if car.on_pit_route else track.road(car.s,car.lane)).y-1.0:
 		end_school(false,"Off the track    ·    keep the car between the curbs")
 	elif car.s>=challenge.finish:
 		clocks[0].finished_at = elapsed-dt+dt*clampf((challenge.finish-previous)/maxf(car.s-previous,0.001),0.0,1.0)
@@ -4017,8 +4017,12 @@ func release_clear(i: int) -> bool:
 # fast lane: its innermost corner at least PIT_ROOM clear of one, and within PIT_STRAIGHT of
 # the lane's direction.
 func in_box_lane(car: Car) -> bool:
-	var lean := car.global_transform.basis.z.dot(track.across(car.s))
+	var lean := car.global_transform.basis.z.dot(across_way(car))
 	return body_span(car,lean).x>=Track.PIT_FAST+Car.BODY_SIZE.x*0.5+PIT_ROOM and absf(lean)<sin(PIT_STRAIGHT)
+
+# The direction to the driver's right across the way a car is on: the road, or the pit lane's path.
+func across_way(car: Car) -> Vector3:
+	return track.pit_frame(car.s).basis.x if car.on_pit_route else track.across(car.s)
 
 # How far in and out from the centreline toward the pit lane a car's corners reach, given the
 # sine of its angle to the road.
@@ -4048,14 +4052,14 @@ func box_taken(i: int, d: float) -> bool:
 # negative on the approach, where they move across from the racing line.
 func pit_path(s: float, d: float) -> float:
 	if d>=0.0: return track.pit_lane_at(d)*track.pit_side
-	return lerpf(track.line_at(s)*track.pit_side,track.pit_join,smoothstep(-100.0,-20.0,d))
+	return lerpf(track.line_at(s)*track.pit_side,track.pit_join,smoothstep(track.pit_cross_from,-20.0,d))
 
 # Whether a car stands where others drive into, along or out of the pit lane.
 func blocks_pits(car: Car) -> bool:
 	var d := track.pit_approach(car.s)
 	var span := track.pit_length()
 	if d< -100.0 or d>span+10.0: return false
-	var reach := body_span(car,car.global_transform.basis.z.dot(track.across(car.s)))
+	var reach := body_span(car,car.global_transform.basis.z.dot(across_way(car)))
 	# Behind the pit wall every part of the lane is somebody's way through or box.
 	if d>track.pit_taper and d<span-track.pit_taper: return reach.y>Track.PIT_WALL and reach.x<Track.PIT_EDGE
 	var path := pit_path(car.s,minf(d,span))
@@ -4066,13 +4070,13 @@ func blocks_pits(car: Car) -> bool:
 # out, on tarmac. INF when there is no room on either side.
 func way_round(j: int, out: float) -> float:
 	var other := cars[j]
-	var reach := body_span(other,other.global_transform.basis.z.dot(track.across(other.s)))
+	var reach := body_span(other,other.global_transform.basis.z.dot(across_way(other)))
 	var half := Car.BODY_SIZE.x*0.5
 	var inside := reach.x-PIT_ROOM-half
 	var outside := reach.y+PIT_ROOM+half
 	var d := track.pit_approach(other.s)
 	var paved := track.edge_at(other.s,track.pit_side)
-	if d>=0.0: paved = maxf(paved,track.paved_pit_side(other.s))
+	if d>=0.0 and d<=track.pit_length(): paved = maxf(paved,track.pit_width(d))
 	var fits := outside+half<=paved
 	if fits and absf(outside-out)<=absf(inside-out): return outside
 	# On the road's side there must be room left to get back across before the pit wall.
@@ -4111,7 +4115,8 @@ func straighten_in_pits(i: int) -> void:
 		if not clear: continue
 		var lane := out*track.pit_side
 		var original_lane := car.home_lane
-		car.place(track.road(station,lane),track.direction(station),station,lane,track.surface_up(station))
+		car.place(track.pit_road(station,lane),track.pit_direction(station),station,lane,track.surface_up(station))
+		car.on_pit_route = track.pit_stretch(station)!=null
 		car.home_lane = original_lane
 		clocks[i].last_legal = minf(clocks[i].last_legal,station)
 		clocks[i].recoveries += 1
@@ -4138,10 +4143,10 @@ func pit_input(i: int) -> Vector3:
 		out = maxf(out,track.edge_at(car.s+lookahead,side)+0.5)
 	if ahead<0.0:
 		# On the approach, follow the racing line, then move across to the pit lane's side of the road.
-		out = lerpf(line_for(i,car.s+lookahead)*side,track.pit_join,smoothstep(-100.0,-20.0,ahead))
+		out = lerpf(line_for(i,car.s+lookahead)*side,track.pit_join,smoothstep(track.pit_cross_from,-20.0,ahead))
 	# Reach the target before the line. A falling target at the line leaves
 	# the car above it while the proportional brake controller catches up.
-	var braking_room := maxf(0.0,track.pit_taper-d-Track.PIT_SPEED*PIT_BRAKE_LEAD)
+	var braking_room := maxf(0.0,track.pit_limit_start()-d-Track.PIT_SPEED*PIT_BRAKE_LEAD)
 	# Cars usually come in on worn tyres, which brake and corner less; a wet road needs more room.
 	var pace := car.condition_pace()*(1.0-PIT_WET_MARGIN*line_wetness)
 	var limit := sqrt(Track.PIT_SPEED*Track.PIT_SPEED+2.0*11.0*pace*pace*braking_room)
@@ -4166,8 +4171,9 @@ func pit_input(i: int) -> Vector3:
 		if turning_out:
 			limit = minf(limit,7.0)
 			if ahead-box>=8.0: out = maxf(Track.PIT_FAST-0.4*(mine-Track.PIT_FAST),Track.PIT_FAST-0.3)
-	if pit_phase[i] in [3,PIT_THROUGH] and d>span-track.pit_taper*0.4: limit = 90.0
-	if d>=track.pit_taper and d<=span-track.pit_taper*0.4: limit = minf(limit,Track.PIT_SPEED)
+	if pit_phase[i] in [3,PIT_THROUGH] and d>track.pit_limit_end(): limit = 90.0
+	if d>=track.pit_limit_start() and d<=track.pit_limit_end(): limit = minf(limit,Track.PIT_SPEED)
+	if track.pit_route!=null: limit = minf(limit,track.pit_route.speed_at(d)*pace)
 	# Where the lane joins the road, also keep to a speed the bend allows on this line.
 	if d<track.pit_taper or d>span-track.pit_taper: limit = minf(limit,track.target_speed(car.s+lookahead)*0.9*pace)
 	# Pass a car in the other pit lane beside it: from a car's length behind it to just ahead,
@@ -4183,7 +4189,7 @@ func pit_input(i: int) -> Vector3:
 	var upper_ahead := INF
 	var in_lane := mine>Track.PIT_WALL-1.0
 	var leaving := pit_phase[i]==3 and mine>Track.PIT_FAST+1.2
-	var my_span := body_span(car,car.global_transform.basis.z.dot(track.across(car.s)))
+	var my_span := body_span(car,car.global_transform.basis.z.dot(across_way(car)))
 	# A stopped car on the way in is passed where there is room, whatever stopped it: a wreck, a
 	# breakdown, or a car still in the race that is not making a stop itself.
 	var rounding := -1
@@ -4194,7 +4200,7 @@ func pit_input(i: int) -> Vector3:
 			if j==i or not other.visible or other.speed>1.0 or (pit_phase[j]!=0 and not clocks[j].out_of_race()): continue
 			var gap := wrapf(other.s-car.s,-track.length_m*0.5,track.length_m*0.5)
 			if gap< -reach or gap>nearest: continue
-			var their_span := body_span(other,other.global_transform.basis.z.dot(track.across(other.s)))
+			var their_span := body_span(other,other.global_transform.basis.z.dot(across_way(other)))
 			var path := pit_path(other.s,track.pit_approach(other.s))
 			if their_span.x>path+width*0.5+PIT_ROOM or their_span.y<path-width*0.5-PIT_ROOM: continue
 			var beside := way_round(j,mine if gap<reach else path)
@@ -4216,7 +4222,7 @@ func pit_input(i: int) -> Vector3:
 		# The room between the two cars' nearest corners across the lane.
 		var spare := absf(theirs-mine)-width
 		if absf(theirs-mine)<6.0:
-			var their_span := body_span(other,other.global_transform.basis.z.dot(track.across(other.s)))
+			var their_span := body_span(other,other.global_transform.basis.z.dot(across_way(other)))
 			spare = their_span.x-my_span.y if theirs>mine else my_span.x-their_span.y
 		pit_clear.append(spare)
 		# In the pit lane only cars in it count; on the road into it, every car alongside does,
@@ -4281,7 +4287,9 @@ func pit_input(i: int) -> Vector3:
 			limit = minf(limit,sqrt(maxf(0.0,v*v+2.0*PIT_FOLLOW_BRAKE*(gap-PIT_GAP))))
 			# Drop back firmly behind a pitting car ahead before the lanes meet.
 			if merging: limit = minf(limit,maxf(0.0,v+gap-PIT_GAP))
-	var aim := track.road(car.s+lookahead,out*side)
+	# The lane's own path is one car wide, between walls.
+	if track.pit_stretch(car.s+lookahead)!=null: out = clampf(out,Track.PIT_FAST-1.5,Track.PIT_FAST+1.5)
+	var aim := track.pit_road(car.s+lookahead,out*side)
 	var local := car.to_local(aim)
 	var error := atan2(-local.x,local.z)
 	return Vector3(car.aim_turn(error),clampf((limit-car.speed)*0.42,0,1),clampf((car.speed-limit)*0.40,0,1))
@@ -4879,6 +4887,29 @@ static func spectator_news(value: String) -> bool:
 		if upper.begins_with(start): return true
 	return value.contains(" retired · ")
 
+# Where the pit lane follows its own path, places a car in it along that path. Cars get onto the
+# path at its ends; one pushed well clear of it is placed along the road again.
+func follow_pit_route(i: int, previous: float) -> bool:
+	var car := cars[i]
+	var d := track.pit_progress(previous)
+	for stretch in track.pit_route.stretches:
+		if d<stretch.start-4.0 or d>stretch.end+4.0: continue
+		if not car.on_pit_route and pit_phase[i]==0 and d>stretch.start+12.0 and d<stretch.end-12.0: break
+		var at := Track.PitRoute.progress(stretch,car.position,d)
+		if at<stretch.start or at>stretch.end:
+			car.on_pit_route = false
+			return false
+		var pose := Track.PitRoute.pose(stretch,at)
+		var off := absf((car.position-pose.origin).dot(pose.basis.x))
+		if off>(9.0 if car.on_pit_route else (5.0 if pit_phase[i]!=0 else 3.5)): break
+		car.on_pit_route = true
+		car.s = previous+at-d
+		return true
+	if car.on_pit_route:
+		car.on_pit_route = false
+		car.s = track.nearest_station(car.position,previous)
+	return false
+
 func update_progress(i: int,dt: float) -> void:
 	var car := cars[i]
 	var clock := clocks[i]
@@ -4886,12 +4917,13 @@ func update_progress(i: int,dt: float) -> void:
 	# drives it while spectating.
 	var own := i==0 and not is_remote(0) and not spectate
 	var previous := car.s
-	car.s = track.progress(car.position,previous)
-	var road_frame := track.driving_frame(car.s)
+	if track.pit_route!=null and follow_pit_route(i,previous): pass
+	else: car.s = track.progress(car.position,car.s)
+	var road_frame := track.pit_frame(car.s) if car.on_pit_route else track.driving_frame(car.s)
 	var centre := road_frame.origin
 	var right := road_frame.basis.x
 	car.lane = (car.position-centre).dot(right)
-	car.paved_pit_side = track.paved_pit_side(car.s)
+	car.paved_pit_side = track.pit_width(track.pit_progress(car.s)) if car.on_pit_route else track.paved_pit_side(car.s)
 	car.pit_side = track.pit_side
 	car.road_right = right
 	car.road_half_width = track.half_width
@@ -6118,7 +6150,7 @@ func refresh_hud(render_frame := false) -> void:
 		condition += "     "+fuel
 		if pit_phase[0]==2 and pit_timer[0]<=0.0: condition += "     HOLD · CAR IN PIT LANE"
 		elif pit_phase[0]==2: condition += "     FIT %s%s %.1f S" % [Tyres.SHORT_NAMES[next_compound[0]]," + WING" if pit_wing[0] else "",pit_timer[0]]
-		elif pit_phase[0]>0: condition += "     PIT LANE 80 KM/H" if track.pit_approach(player.s)>=track.pit_taper else "     PIT ASSIST"
+		elif pit_phase[0]>0: condition += "     PIT LANE 80 KM/H" if track.pit_approach(player.s)>=track.pit_limit_start() else "     PIT ASSIST"
 		elif pit_called[0]:
 			condition += "     BOX "+Tyres.SHORT_NAMES[next_compound[0]]
 			var approach := track.pit_approach(player.s)

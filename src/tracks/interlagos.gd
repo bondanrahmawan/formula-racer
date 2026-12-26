@@ -4,6 +4,9 @@ extends "res://src/tracks/mapped_city.gd"
 # https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/br-1940.geojson
 # The trace starts on the start/finish line and runs anticlockwise.
 const LAP_METRES := 4309.0
+# Half the widest road: about 14 m there and 13 m on average. No official width was found, so
+# this is an estimate; road_profile.gd varies it by up to 2 m along the lap.
+const HALF := 7.0
 const POINTS := [
 	Vector2(0,0), Vector2(0,-234.4), Vector2(-0.03,-259.1), Vector2(-2.6,-274.01),
 	Vector2(-10.97,-297.76), Vector2(-16.49,-305.28), Vector2(-25.49,-311.97), Vector2(-35.42,-314.65),
@@ -82,6 +85,25 @@ const BENDS := [
 	[107,114,"BICO DE PATO"], [116,127,"MERGULHO"], [132,138,"JUNÇÃO"]
 ]
 
+# The middle of the pit lane from its entry before the start straight to its exit on the Reta
+# Oposta, on the same plan as POINTS. OpenStreetMap way 33779109.
+const PIT_LANE := [
+	Vector2(-67.1,428.2), Vector2(-65.5,419.3), Vector2(-64.5,415.8), Vector2(-62.4,410.6), Vector2(-58.7,403.1), Vector2(-55.3,395.2),
+	Vector2(-51.2,385.1), Vector2(-45.4,368.6), Vector2(-41.9,357.3), Vector2(-38.8,344.5), Vector2(-37.4,337.0), Vector2(-36.0,329.3),
+	Vector2(-34.7,318.4), Vector2(-34.0,304.4), Vector2(-33.5,293.6), Vector2(-33.1,285.6), Vector2(-30.7,223.3), Vector2(-29.6,216.7),
+	Vector2(-28.1,209.8), Vector2(-24.0,198.2), Vector2(-18.9,184.9), Vector2(-17.5,179.5), Vector2(-16.3,173.9), Vector2(-15.4,168.0),
+	Vector2(-15.1,162.1), Vector2(-15.0,128.1), Vector2(-16.9,-252.8), Vector2(-17.5,-260.8), Vector2(-18.4,-264.6), Vector2(-21.2,-271.4),
+	Vector2(-23.7,-275.3), Vector2(-26.4,-277.8), Vector2(-29.9,-280.0), Vector2(-33.7,-281.5), Vector2(-37.6,-282.0), Vector2(-43.4,-281.5),
+	Vector2(-46.9,-280.8), Vector2(-74.2,-273.6), Vector2(-79.6,-271.7), Vector2(-83.3,-270.0), Vector2(-87.7,-268.4), Vector2(-110.2,-254.2),
+	Vector2(-114.0,-251.9), Vector2(-120.3,-248.2), Vector2(-127.0,-244.9), Vector2(-133.7,-242.6), Vector2(-139.5,-242.1), Vector2(-146.6,-243.1),
+	Vector2(-148.9,-244.0), Vector2(-154.5,-246.8), Vector2(-158.4,-249.9), Vector2(-161.9,-253.2), Vector2(-186.8,-279.0), Vector2(-194.4,-287.1),
+	Vector2(-200.5,-293.4), Vector2(-212.5,-302.5), Vector2(-222.1,-308.8), Vector2(-232.3,-313.7), Vector2(-243.3,-317.3), Vector2(-256.7,-320.6),
+	Vector2(-268.8,-322.0), Vector2(-279.5,-322.2), Vector2(-290.0,-321.2), Vector2(-303.1,-318.7), Vector2(-313.2,-315.5), Vector2(-321.9,-311.7),
+	Vector2(-330.1,-307.6), Vector2(-337.2,-302.9), Vector2(-344.6,-297.5), Vector2(-350.8,-291.9), Vector2(-356.6,-286.4), Vector2(-365.4,-275.3),
+	Vector2(-382.0,-252.8), Vector2(-402.8,-223.6), Vector2(-427.4,-188.1), Vector2(-442.0,-165.8), Vector2(-454.8,-145.8), Vector2(-472.3,-116.3),
+	Vector2(-484.0,-96.0), Vector2(-501.4,-65.9), Vector2(-504.3,-61.7), Vector2(-506.3,-59.3), Vector2(-512.0,-54.4)
+]
+
 const Map := preload("res://src/tracks/interlagos_map.gd")
 # Wall colours of the mapped buildings: São Paulo warm plaster, pit/paddock concrete,
 # terracotta brick, apartment tower concrete/glass, and ochre/pastel hillside facades.
@@ -97,15 +119,25 @@ func build_layout() -> void:
 	city_tint = Color("#8b929a")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 24.0
+	set_road_width(HALF)
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	# Real Formula 1 sectors: Sector 1 ends exiting Curva do Sol onto the Reta Oposta,
 	# Sector 2 ends exiting Junção onto Subida dos Boxes.
 	sector_splits = Vector2(bends[1].y+60.0-LINE,bends[8].y+40.0-LINE)/length_m
-	pit_from = -220.0
-	pit_to = 150.0
+	# The pit lane runs on the left, inside the lap. It leaves the road on the climb to the start
+	# straight and rejoins it on the Reta Oposta. Between, it swings away from the road on the way
+	# in, and cuts across the inside of the Senna S and Curva do Sol on the way out.
+	pit_from = -430.0
+	pit_to = 850.0
+	pit_taper = 85.0
+	# The line is still on the pit side here; past it, it swings out for the left bend at the entry.
+	pit_cross_from = -230.0
 	pit_box_from = -100.0
-	# The pit lane runs on the left of the start straight, inside the lap.
 	pit_side = -1.0
+	pit_limit_from = 265.0
+	pit_limit_to = 664.0
+	for point: Vector2 in PIT_LANE: pit_survey.append(point*plan_scale)
+	pit_stretches = [Vector2(85,265),Vector2(670,1195)]
 	apply_profile(PROFILE,LAP_METRES)
 	# Subtle real-life corner camber: positive camber at Curva do Sol, Ferradura, Laranjinha,
 	# and Junção so the car loads naturally through Interlagos's bowl corners.
@@ -351,15 +383,19 @@ func stand_runs(from: float, to: float, side: float, front: float, depth: float)
 		var s := LINE+lap
 		var near := road(s,side*front)
 		var reach := depth
-		while reach>6.0 and not clear_of_road(road(s,side*(front+reach)),BARRIER+4.0): reach -= 2.0
+		while reach>6.0 and (not clear_of_road(road(s,side*(front+reach)),BARRIER+4.0) or near_pit_route(road(s,side*(front+reach)))): reach -= 2.0
 		var rear := road(s,side*(front+reach))
-		if not clear_of_road(near,BARRIER+2.0) or in_building(flat(near),2.0) or in_building(flat(rear),2.0):
+		if not clear_of_road(near,BARRIER+2.0) or near_pit_route(rear) or in_building(flat(near),2.0) or in_building(flat(rear),2.0):
 			if run.size()>1: runs.append(run)
 			run = []
 			continue
 		run.append([near.x/plan_scale,near.z/plan_scale,rear.x/plan_scale,rear.z/plan_scale])
 	if run.size()>1: runs.append(run)
 	return runs
+
+# Whether the back of a stand and its roof would reach the pit lane's own path.
+func near_pit_route(at: Vector3) -> bool:
+	return pit_route.nearest(at.x,at.z).x<8.5
 
 # The Porto Bank's cross sections, square to its front and mitred where its two arms meet.
 func porto_sections() -> Array:

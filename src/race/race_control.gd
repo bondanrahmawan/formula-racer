@@ -834,7 +834,7 @@ func move_safety_car(dt: float) -> void:
 		var d := track.pit_approach(sc_s)
 		if d>-100.0 and d<-20.0: sc_entering = true
 		if sc_entering:
-			lane = lerpf(lane,track.pit_join*track.pit_side,smoothstep(-100.0,-20.0,d))
+			lane = lerpf(lane,track.pit_join*track.pit_side,smoothstep(track.pit_cross_from,-20.0,d))
 			if d>=0.0 and d<track.pit_length():
 				sc_gone = true
 				returning = true

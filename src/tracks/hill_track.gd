@@ -196,6 +196,7 @@ func build_ground() -> void:
 			slopes = slope_chunks[sector]
 		# Beside the pit lane the level ground reaches past the paved edge.
 		var pit_verge := VERGE if paved_pit_side(s)==0.0 and paved_pit_side(s+STEP)==0.0 else PIT_EDGE+2.0
+		if pit_route!=null: pit_verge = maxf(pit_level(s),pit_level(s+STEP))
 		var left_verge := pit_verge if pit_side<0 else VERGE
 		var right_verge := pit_verge if pit_side>0 else VERGE
 		# Collision spans both tires and the runoff. The road paint sits just above it.
@@ -280,6 +281,7 @@ func build_ground() -> void:
 			var end_outer := forest_floor(road(s+STEP,side*embankment_reach_at(s+STEP,side)))
 			add_quad(shoulder,verge,outer,end_verge,end_outer,s)
 			faces.append_array(PackedVector3Array([verge,end_verge,outer,outer,end_verge,end_outer]))
+	if pit_route!=null: add_pit_route_ground(shoulder_chunks,grass_mat,faces)
 	for sh: SurfaceTool in shoulder_chunks.values():
 		add_ground_mesh(sh)
 	if rolling_terrain:
@@ -452,6 +454,65 @@ func sea_share(bearing: float) -> float:
 func shoulder_skipped(_s: float) -> bool:
 	return false
 
+# How far from the pit lane's own path its embankment reaches on a side (-1 left, 1 right) before
+# it is under the ground there. Toward the road it stops at the road's own verge.
+func pit_route_toes(stretch: PitRoute.Stretch, side: float) -> PackedFloat32Array:
+	var toes := PackedFloat32Array()
+	for k in range(stretch.points.size()):
+		var most := 34.0 if side==pit_side else maxf(9.0,stretch.gaps[k]-11.0)
+		var toe := 9.0
+		while toe<most:
+			var at := stretch.points[k]+stretch.rights[k]*side*toe
+			if at.y-0.4-(toe-7.5)*EMBANKMENT_SLOPE<forest_floor(at).y-0.3: break
+			toe += 1.0
+		toes.append(minf(toe,most))
+	for way: int in [1,-1]:
+		for j in range(1,toes.size()):
+			var k := j if way>0 else toes.size()-1-j
+			toes[k] = maxf(toes[k],toes[k-way]-1.0)
+	return toes
+
+# Grass shoulders beside the pit lane's own path, its embankments down to the ground, and the
+# level collision surface under it all.
+func add_pit_route_ground(chunks: Dictionary, grass: Material, faces: PackedVector3Array) -> void:
+	for stretch in pit_route.stretches:
+		var surface := SurfaceTool.new()
+		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+		surface.set_material(grass)
+		chunks["pit%d" % roundi(stretch.start)] = surface
+		var left := pit_route_toes(stretch,-1.0)
+		var right := pit_route_toes(stretch,1.0)
+		for k in range(stretch.points.size()-1):
+			var rows := []
+			for j: int in [k,k+1]:
+				var row: Array[Vector3] = []
+				# On the road's side the level ground stops short of the road and its kerb.
+				var room := clampf(stretch.gaps[j]-bank_reach-0.4,2.4,6.0)
+				var l := room if pit_side>0 else 6.0
+				var r := room if pit_side<0 else 6.0
+				for part: Vector2 in [Vector2(-left[j],-0.4-(left[j]-7.5)*EMBANKMENT_SLOPE),Vector2(-l-1.5,-0.4),Vector2(-l,-0.03),
+					Vector2(r,-0.03),Vector2(r+1.5,-0.4),Vector2(right[j],-0.4-(right[j]-7.5)*EMBANKMENT_SLOPE)]:
+					row.append(stretch.points[j]+stretch.rights[j]*part.x+Vector3.UP*part.y)
+				rows.append(row)
+			for part in range(5): add_quad(surface,rows[0][part],rows[0][part+1],rows[1][part],rows[1][part+1])
+			var lift := Vector3.UP*0.03
+			var a: Vector3 = rows[0][2]+lift
+			var b: Vector3 = rows[0][3]+lift
+			var c: Vector3 = rows[1][2]+lift
+			var d: Vector3 = rows[1][3]+lift
+			# Two halves that meet along the middle, which follow a bend closer than one.
+			var m := stretch.points[k]
+			var n := stretch.points[k+1]
+			faces.append_array(PackedVector3Array([a,c,m,m,c,n,m,n,b,b,n,d]))
+			if k==0:
+				var on := PitRoute.overlap(stretch,true)
+				faces.append_array(PackedVector3Array([a+on,a,b+on,b+on,a,b]))
+				add_quad(surface,rows[0][2]+on,rows[0][3]+on,rows[0][2],rows[0][3])
+			if k==stretch.points.size()-2:
+				var on := PitRoute.overlap(stretch,false)
+				faces.append_array(PackedVector3Array([c,c+on,d,d,c+on,d+on]))
+				add_quad(surface,rows[1][2],rows[1][3],rows[1][2]+on,rows[1][3]+on)
+
 # Concrete walls 1.1 m high along both sides of a street circuit, wall_lane metres from the
 # centreline, with a catch fence fence_height metres tall on top where it is given, or at BARRIER behind run-off. They are left out beside the pit lane, and where two
 # parts of the lap run side by side one wall serves both.
@@ -540,12 +601,14 @@ func build_rolling_heights() -> void:
 			var relief := 2.8*sin(at.x/72.0)*cos(at.y/58.0)+1.6*sin((at.x+at.y)/43.0)
 			hill_heights[z*hill_columns+x] = lerpf(a,b,v-floorf(v))+relief
 	if upland_rise>0.0 or fill_grade>0.0: shape_hillsides()
+	grade_to_pit_route()
 	# Limit only nearby vertices, including the pit-side extension.
 	var radius := ceili(132.0/grid_spacing)
 	for i in range(0,centres.size()-1,4):
 		var p := centres[i]
 		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
 		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
+		if pit_route!=null: verge = pit_level(i*STEP)
 		var clearance := verge+(grid_spacing*sqrt(2.0) if terrain_margin<0 else terrain_margin)
 		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
 			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
@@ -553,6 +616,19 @@ func build_rolling_heights() -> void:
 				var limit := p.y+maxf(0.0,distance-clearance)*terrain_clearance_grade-0.35
 				var index := z*hill_columns+x
 				hill_heights[index] = minf(hill_heights[index],limit)
+	# The road's own limits come first; the pit lane only lowers what they left.
+	grade_to_pit_route(true)
+
+# Levels the ground around a pit lane's own path. A triangle's corners lie up to a cell's diagonal
+# away, so the level part is that much wider than on the banks beside the road.
+func grade_to_pit_route(lower_only := false) -> void:
+	if pit_route==null: return
+	var level := 6.0+grid_spacing*sqrt(2.0)
+	for z in range(hill_rows):
+		for x in range(hill_columns):
+			var k := z*hill_columns+x
+			var graded := pit_route.graded(hill_origin.x+x*grid_spacing,hill_origin.y+z*grid_spacing,hill_heights[k],0.35,level)
+			hill_heights[k] = minf(graded,hill_heights[k]) if lower_only else graded
 
 # Hillsides, with rolling terrain. Uplands are hills that climb away from the road, at most
 # upland_rise metres above the rolling ground, fading in between upland_reach.x and
@@ -587,6 +663,7 @@ func shape_hillsides() -> void:
 		var p := centres[i]
 		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
 		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
+		if pit_route!=null: verge = pit_level(i*STEP)
 		var clearance := verge+(grid_spacing*sqrt(2.0) if terrain_margin<0 else terrain_margin)
 		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
 			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
@@ -620,13 +697,18 @@ const BANK_STRIPS := 4
 # Use the same cross section on both sides of a mesh join at pit entry and exit.
 func bank_start(s: float, side: float) -> float:
 	var start := VERGE
-	if side==pit_side:
+	if side==pit_side and pit_route!=null:
+		var level := pit_level(s)
+		for k in [8.0,16.0]: level = maxf(level,maxf(pit_level(s-k),pit_level(s+k))-k*0.17)
+		start = level
+	elif side==pit_side:
 		var d := pit_approach(s)
 		start = lerpf(PIT_EDGE+2.0,VERGE,smoothstep(0.0,32.0,maxf(-d,d-pit_length())))
 	if boundaries!=null:
 		var cell := boundaries.at(s,side)
 		if cell.apron or cell.protected_exit:
 			start = maxf(start,cell.wall+(3.8 if cell.protected_exit else 0.0))
+	if side==pit_side: start = minf(start,pit_room(s))
 	if embankment_reaches.size()==2:
 		start = minf(start,embankment_reach_at(s,side))
 	return start
@@ -634,6 +716,11 @@ func bank_start(s: float, side: float) -> float:
 func bank_point(s: float, side: float, start: float, width: float, fraction: float) -> Vector3:
 	var point := road(s,side*lerpf(start,width,fraction))
 	var base := forest_floor(road(s,side*width))
+	var by_pits := side==pit_side and pit_route!=null
+	# Beside the pit lane's own path the bank ends under the path, which has its own bank beyond.
+	if by_pits and pit_room(s)<INF:
+		var near := pit_route.nearest(base.x,base.z)
+		if near.x<6.0: base.y = maxf(base.y,near.y-0.35)
 	var blend := lerpf(fraction,smoothstep(0.0,1.0,fraction),0.3)
 	var relief := base.y-point.y
 	point.y = lerpf(point.y,base.y,blend)
@@ -649,6 +736,8 @@ func bank_point(s: float, side: float, start: float, width: float, fraction: flo
 	# and the foundations of trackside objects on the visible surface.
 	if terrain_margin>=0.0 and fraction>0.0 and fraction<1.0:
 		point.y = maxf(point.y,forest_floor(point).y+0.015)
+	if by_pits and fraction>0.0:
+		point.y = minf(point.y,pit_route.graded(point.x,point.z,point.y,0.35 if fraction>=1.0 else 0.15))
 	return point
 
 # Level verge out to VERGE metres, then the embankment down to the hillside.
@@ -659,7 +748,7 @@ func verge_floor(s: float, lane: float) -> Vector3:
 	if rolling_terrain:
 		var start := bank_start(s,side)
 		if absf(lane)<=start: return road(s,lane)
-		if absf(lane)>=reach: return forest_floor(road(s,lane))
+		if absf(lane)>reach: return forest_floor(road(s,lane))
 		var strip := (absf(lane)-start)/(reach-start)*BANK_STRIPS
 		var k := floorf(strip)
 		return bank_point(s,side,start,reach,k/BANK_STRIPS).lerp(
@@ -716,6 +805,10 @@ func build_embankment_reaches() -> void:
 				if not clear_of_road(road(s,side*(start+offset)),margin):
 					reach[i] = start+maxf(0.0,offset-4.0)
 					break
+		# Beside the pit lane's own path the road's embankment ends under it, and the path has its own.
+		if pit_route!=null and side==pit_side:
+			for i in range(count):
+				if pit_room(i*STEP)<60.0: reach[i] = minf(reach[i],maxf(pit_route.road_gaps[i],PIT_EDGE+8.0))
 		# Limit the change in reach at neighbouring stations without widening it.
 		for direction_step in [-1,1]:
 			for k in range(count+24):

@@ -43,7 +43,7 @@ func run() -> void:
 	quit(1 if failures else 0)
 
 func check_road(course: Track) -> void:
-	var target := 12.5 if course.circuit_id in ["monaco","baku"] else 13.0 if course.circuit_id=="imola" else 16.0
+	var target := 12.5 if course.circuit_id in ["monaco","baku"] else 13.0 if course.circuit_id in ["imola","interlagos"] else 16.0
 	var n := course.centres.size()-1
 	var total := 0.0
 	var counted := 0
@@ -95,7 +95,7 @@ func check_road(course: Track) -> void:
 					continue
 			if hit.is_empty() or absf(hit.position.y-at.y)>0.025:
 				misses += 1
-				if misses<=4: print("collision at ",s," lane ",lane," expected ",at.y," got ",hit.get("position",Vector3.INF).y," face ",hit.get("face_index",-1))
+				if misses<=12: print("collision at ",s," lane ",lane," expected ",at.y," got ",hit.get("position",Vector3.INF).y," face ",hit.get("face_index",-1))
 	print("width metres %.3f..%.3f mean %.3f step %.3f line excess %.4f collision misses %d" % [smallest,largest,total/counted,jump,excess,misses])
 	if course.circuit_id=="baku":
 		print("old city passage width metres %.3f" % passage)
@@ -121,7 +121,7 @@ func check_road(course: Track) -> void:
 		var d := i*Track.STEP+0.63
 		var s := Track.LINE+course.pit_from+d
 		var lane := course.pit_lane_at(d)
-		var point := course.road(s,lane)
+		var point := course.pit_road(s,lane)
 		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(point+Vector3.UP*0.2,point-Vector3.UP*0.2,1))
 		if hit.is_empty() or absf(hit.position.y-point.y)>0.025:
 			print("pit ",s," lane ",lane," curb ",course.curb_at(s,lane)," edge ",course.edge_at(s,lane)," delta ",hit.get("position",Vector3.INF).y-point.y)

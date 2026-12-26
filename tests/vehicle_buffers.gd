@@ -61,7 +61,9 @@ func run() -> void:
 					car.s,car.speed,car.fuel,car.fuel_used,race.clocks[i].lap,car.car_contacts,
 					car.wheel_grounded,car.wheel_contact,car.wheel_normal,car.wheel_surface,
 					car.wheel_slide,car.spin,car.spring,car.wear,car.loads,car.slip_ratios,
-					car.brake_heat,car.traction_cut,car.bump,car.ice_power,car.ers_power])
+					car.brake_heat,car.traction_cut,car.bump,car.ice_power,car.ers_power,
+					car.rpm,car.delivered_load,car.regen_brake,car.regen_share,car.ers_source,
+					car.harvested,car.deployed_total,car.power_unit.state() if car.power_unit else null])
 			trace.update(var_to_bytes(snapshot))
 		timings.sort()
 		check(race.cars[0].global_position.distance_to(start_position)>1.0,"cars move during sampled race")

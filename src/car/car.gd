@@ -472,6 +472,9 @@ var wear_per_metre := 0.0
 # Paved width from the centreline out on the pit lane's side beside this car, in metres: the pit
 # lane and its approaches drive like road. 0 where there is only the road.
 var paved_pit_side := 0.0
+# Whether the car is where the pit lane follows its own path, away from the road's side; its lane
+# and station are then measured along that path.
+var on_pit_route := false
 # The track's pit lane side: 1 on the right, -1 on the left.
 var pit_side := 1.0
 # Grip share this car's tyres have on the road's water at its racing line, before temperature
@@ -627,6 +630,24 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 		_tyres[T.PEAK_RATIO] = PEAK_SLIP_RATIO
 		_tyres[T.SLIDING] = SLIDING_GRIP
 		_tyres[T.GRASS] = GRASS
+		_tyres[T.STEPS] = SUBSTEPS
+		_tyres[T.TAU_VALUE] = TAU
+		_tyres[T.IDLE] = IDLE_RPM
+		_tyres[T.EFFICIENCY] = DRIVELINE_EFFICIENCY
+		_tyres[T.SLIP_LIMIT] = PEAK_SLIP_RATIO*TRACTION_SLIP
+		_tyres[T.SLIDE_GAIN] = TRACTION_SLIDE_GAIN
+		_tyres[T.FILL] = SHIFT_FILL
+		_tyres[T.K_TORQUE] = PowerUnit.K_TORQUE
+		_tyres[T.K_POWER] = PowerUnit.K_POWER
+		_tyres[T.ICE_LIMIT] = PowerUnit.ICE_POWER
+		_tyres[T.K_EFF] = PowerUnit.K_EFFICIENCY
+		_tyres[T.STORE_EFF] = PowerUnit.STORE_EFFICIENCY
+		_tyres[T.WINDOW] = PowerUnit.STORE_WINDOW
+		_tyres[T.MIN_OMEGA] = PowerUnit.HARVEST_MIN_OMEGA
+		assert(TORQUE_CURVE.size()*2==T.CURVE_END-T.CURVE)
+		for i in range(TORQUE_CURVE.size()):
+			_tyres[T.CURVE+i*2] = TORQUE_CURVE[i].x
+			_tyres[T.CURVE+i*2+1] = TORQUE_CURVE[i].y
 	mass = dry_mass
 	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
 	# FRONT_WEIGHT of the weight on the front axle.
@@ -2135,9 +2156,39 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 		_tyres[T.SPEED] = forward_speed
 		_tyres[T.AIR_REFERENCE] = airborne_reference
 		_tyres[T.REAR_INERTIA] = rear_inertia
-		_tyres[T.DISC_WORK] = 0.0
-		_tyres[T.MOST_SLIP] = 0.0
-		_tyres[T.HARD_SLIP] = 0.0
+		_tyres[T.RATIO] = ratio
+		_tyres[T.MIN_RPM] = maxf(IDLE_RPM,launch_rpm)
+		_tyres[T.COMMAND] = command
+		_tyres[T.ICE_SCALE] = ice_scale
+		_tyres[T.COOLING] = cooling_keep
+		_tyres[T.HEAT] = heat_keep
+		_tyres[T.CLUTCH] = clutch
+		_tyres[T.SHIFTING] = int(shift_timer>0)
+		_tyres[T.DISCONNECTED] = int(shift_timer>0 or dry)
+		_tyres[T.TRACTION] = int(traction_enabled)
+		_tyres[T.SLIDE_LIMIT] = traction_slide
+		_tyres[T.BRAKE_EFF] = efficiency
+		_tyres[T.PEDAL_TORQUE] = pedal*brake_torque
+		_tyres[T.REAR_REQUEST] = rear_request
+		_tyres[T.RESPONSE] = brake_response
+		_tyres[T.REGEN] = regen_brake
+		_tyres[T.CUT] = traction_cut
+		_tyres[T.USE_ERS] = int(use_ers)
+		if use_ers:
+			_tyres[T.BRAKING_NOW] = int(pedal>=REGEN_PEDAL)
+			_tyres[T.FLAT_OUT] = int(flat_out)
+			_tyres[T.OVERLOAD] = int(command>OVERLOAD_THROTTLE and not dry and shift_timer<=0 and not ers_dump)
+			_tyres[T.CHOICE] = choice
+			_tyres[T.CLIPPING] = clipping
+			_tyres[T.BOOST] = boost_power
+			_tyres[T.CAP] = power_unit.harvest_cap+(PowerUnit.OVERRIDE_HARVEST if power_unit.override_used else 0.0)
+			_tyres[T.DEPLOY_POWER] = PowerUnit.K_POWER*power_unit.taper(speed)
+			_tyres[T.STORED] = power_unit.stored
+			_tyres[T.HARVESTED_LAP] = power_unit.harvested_lap
+			_tyres[T.DEPLOYED_LAP] = power_unit.deployed_lap
+			_tyres[T.CLIPPED_LAP] = power_unit.clipped_lap
+			_tyres[T.DEPLOYED] = deployed_total
+			for i in range(4): _tyres[T.HARVEST+i] = harvested[i]
 		for i in range(4):
 			_tyres[T.SPIN+i] = spin[i]
 			_tyres[T.SLIP+i] = slip_ratios[i]
@@ -2148,77 +2199,90 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 			_tyres[T.REFERENCE+i] = _reference_speed[i]
 			_tyres[T.ROLLING+i] = _rolling_torque[i]
 			_tyres[T.INERTIA+i] = _effective_inertia[i]
-			_tyres[T.LONG_SUM+i] = 0.0
-			_tyres[T.SIDE_SUM+i] = 0.0
-			_tyres[T.SLIDE+i] = 0.0
-	for step in range(steps):
-		var wheel_rpm := (spin[2]+spin[3])*0.5*60.0/TAU
-		rpm = maxf(maxf(IDLE_RPM,launch_rpm),wheel_rpm*ratio)
-		delivered_load = 0.0 if shift_timer>0 or dry else command*traction_cut
-		var full_ice := engine_torque(rpm)*ice_scale*cooling_keep*heat_keep
-		var engine_out := delivered_load*full_ice
-		var crank_omega := rpm*TAU/60.0
-		var engine_drag := (1.0-command)*(30.0+rpm*0.004) if wheel_rpm*ratio>IDLE_RPM else 0.0
-		var k := 0.0
-		var regen_now := 0.0
+		_tyres = ClassDB.class_call_static(&"FormulaWheels",&"drivetrain",_tyres)
+		rpm = _tyres[T.RPM]
+		delivered_load = _tyres[T.LOAD_OUT]
+		traction_cut = _tyres[T.CUT]
+		regen_brake = _tyres[T.REGEN]
+		regen_share = _tyres[T.REGEN_SHARE]
+		ice_power = _tyres[T.ICE_POWER]
+		ers_power = _tyres[T.ERS_POWER]
 		if use_ers:
-			# One MGU-K call a substep, at the crankshaft, so traction control trims its torque
-			# with the engine's. Braking: brake-by-wire asks it for the rear axle's share of the
-			# pedal, less when anti-lock releases a rear wheel. Flat out: it drives, filling part
-			# of a gear change's gap, or harvests (super-clipping) where the map says. Part throttle: the engine runs at full load and it stores what
-			# the driver did not ask for. Off the throttle: it takes the engine braking's place.
-			var request := 0.0
-			var shaft := crank_omega
-			var source := -1
-			if pedal>=REGEN_PEDAL:
-				var release := abs_factor if abs_enabled and minf(slip_ratios[2],slip_ratios[3])<-PEAK_SLIP_RATIO*1.3 else 1.0
-				request = -rear_request*release/(ratio*DRIVELINE_EFFICIENCY)
-				shaft = maxf(wheel_rpm,0.0)*ratio*TAU/60.0
-				source = HARVEST_BRAKING
-			elif flat_out:
-				if choice<0:
-					# Clipping takes clip_power() of the engine's 400 kW at the top of the rev range,
-					# and never more than that share of its torque: at idle revs from a standstill a
-					# flat figure would outpull the engine and drive the wheels backwards.
-					if shift_timer<=0: request = -minf(minf(PowerUnit.K_TORQUE,clipping/crank_omega),engine_out*clipping/PowerUnit.ICE_POWER)
-					source = HARVEST_CLIP
-				elif choice>0:
-					request = minf(PowerUnit.K_TORQUE,boost_power/crank_omega)*command*traction_cut*(SHIFT_FILL if shift_timer>0 else 1.0)
-			elif command>OVERLOAD_THROTTLE and not dry and shift_timer<=0 and not ers_dump:
-				request = -(full_ice-engine_out)
-				source = HARVEST_PART
-			elif engine_drag>0.0:
-				request = -engine_drag
-				source = HARVEST_OVERRUN
-			var before := power_unit.stored
-			k = power_unit.run(request,shaft,speed,h)
-			ers_source = source
-			if source==HARVEST_CLIP and k<0.0: power_unit.clipped_lap += h
-			if source>=0: harvested[source] += power_unit.stored-before
-			elif k>0.0: deployed_total += k*shaft*h
-			if source==HARVEST_PART: engine_out -= k
-			elif source==HARVEST_OVERRUN: engine_drag += k
-			elif source==HARVEST_BRAKING: regen_now = -k*ratio*DRIVELINE_EFFICIENCY
-			ers_power += power_unit.power/steps
-		# The friction brakes follow the regen they make up for a moment late, as brake-by-wire does.
-		regen_brake = lerpf(regen_brake,regen_now,brake_response)
-		if pedal>0.0: regen_share += minf(1.0,regen_brake/(pedal*brake_torque))/steps
-		ice_power += engine_out*crank_omega/steps
-		var torque := engine_out+k-engine_drag
-		var axle_torque := torque*ratio*DRIVELINE_EFFICIENCY*clutch
-		var rear_slide := 0.0
-		var rear_brake := maxf(0.0,rear_request*0.5-regen_brake*0.5)*efficiency
-		if native_wheels:
-			_tyres[T.AXLE] = axle_torque
-			_tyres[T.REAR_BRAKE] = rear_brake
-			_tyres = ClassDB.class_call_static(&"FormulaWheels",&"tyres",_tyres)
-			# Only the driven wheels feed back into the next engine and ABS request.
-			spin[2] = _tyres[T.SPIN+2]
-			spin[3] = _tyres[T.SPIN+3]
-			slip_ratios[2] = _tyres[T.SLIP+2]
-			slip_ratios[3] = _tyres[T.SLIP+3]
-			rear_slide = _tyres[T.REAR_SLIDE]
-		else:
+			ers_source = int(_tyres[T.SOURCE])
+			power_unit.stored = _tyres[T.STORED]
+			power_unit.harvested_lap = _tyres[T.HARVESTED_LAP]
+			power_unit.deployed_lap = _tyres[T.DEPLOYED_LAP]
+			power_unit.clipped_lap = _tyres[T.CLIPPED_LAP]
+			power_unit.power = _tyres[T.MOTOR_POWER]
+			deployed_total = _tyres[T.DEPLOYED]
+			for i in range(4): harvested[i] = _tyres[T.HARVEST+i]
+		disc_work = _tyres[T.DISC_WORK]
+		most_slip = _tyres[T.MOST_SLIP]
+		hard_slip = _tyres[T.HARD_SLIP]
+		for i in range(4):
+			spin[i] = _tyres[T.SPIN+i]
+			slip_ratios[i] = _tyres[T.SLIP+i]
+			wheel_slide[i] = _tyres[T.SLIDE+i]
+			sum_long_force[i] = _tyres[T.LONG_SUM+i]
+			sum_side_force[i] = _tyres[T.SIDE_SUM+i]
+	else:
+		for step in range(steps):
+			var wheel_rpm := (spin[2]+spin[3])*0.5*60.0/TAU
+			rpm = maxf(maxf(IDLE_RPM,launch_rpm),wheel_rpm*ratio)
+			delivered_load = 0.0 if shift_timer>0 or dry else command*traction_cut
+			var full_ice := engine_torque(rpm)*ice_scale*cooling_keep*heat_keep
+			var engine_out := delivered_load*full_ice
+			var crank_omega := rpm*TAU/60.0
+			var engine_drag := (1.0-command)*(30.0+rpm*0.004) if wheel_rpm*ratio>IDLE_RPM else 0.0
+			var k := 0.0
+			var regen_now := 0.0
+			if use_ers:
+				# One MGU-K call a substep, at the crankshaft, so traction control trims its torque
+				# with the engine's. Braking: brake-by-wire asks it for the rear axle's share of the
+				# pedal, less when anti-lock releases a rear wheel. Flat out: it drives, filling part
+				# of a gear change's gap, or harvests (super-clipping) where the map says. Part throttle: the engine runs at full load and it stores what
+				# the driver did not ask for. Off the throttle: it takes the engine braking's place.
+				var request := 0.0
+				var shaft := crank_omega
+				var source := -1
+				if pedal>=REGEN_PEDAL:
+					var release := abs_factor if abs_enabled and minf(slip_ratios[2],slip_ratios[3])<-PEAK_SLIP_RATIO*1.3 else 1.0
+					request = -rear_request*release/(ratio*DRIVELINE_EFFICIENCY)
+					shaft = maxf(wheel_rpm,0.0)*ratio*TAU/60.0
+					source = HARVEST_BRAKING
+				elif flat_out:
+					if choice<0:
+						# Clipping takes clip_power() of the engine's 400 kW at the top of the rev range,
+						# and never more than that share of its torque: at idle revs from a standstill a
+						# flat figure would outpull the engine and drive the wheels backwards.
+						if shift_timer<=0: request = -minf(minf(PowerUnit.K_TORQUE,clipping/crank_omega),engine_out*clipping/PowerUnit.ICE_POWER)
+						source = HARVEST_CLIP
+					elif choice>0:
+						request = minf(PowerUnit.K_TORQUE,boost_power/crank_omega)*command*traction_cut*(SHIFT_FILL if shift_timer>0 else 1.0)
+				elif command>OVERLOAD_THROTTLE and not dry and shift_timer<=0 and not ers_dump:
+					request = -(full_ice-engine_out)
+					source = HARVEST_PART
+				elif engine_drag>0.0:
+					request = -engine_drag
+					source = HARVEST_OVERRUN
+				var before := power_unit.stored
+				k = power_unit.run(request,shaft,speed,h)
+				ers_source = source
+				if source==HARVEST_CLIP and k<0.0: power_unit.clipped_lap += h
+				if source>=0: harvested[source] += power_unit.stored-before
+				elif k>0.0: deployed_total += k*shaft*h
+				if source==HARVEST_PART: engine_out -= k
+				elif source==HARVEST_OVERRUN: engine_drag += k
+				elif source==HARVEST_BRAKING: regen_now = -k*ratio*DRIVELINE_EFFICIENCY
+				ers_power += power_unit.power/steps
+			# The friction brakes follow the regen they make up for a moment late, as brake-by-wire does.
+			regen_brake = lerpf(regen_brake,regen_now,brake_response)
+			if pedal>0.0: regen_share += minf(1.0,regen_brake/(pedal*brake_torque))/steps
+			ice_power += engine_out*crank_omega/steps
+			var torque := engine_out+k-engine_drag
+			var axle_torque := torque*ratio*DRIVELINE_EFFICIENCY*clutch
+			var rear_slide := 0.0
+			var rear_brake := maxf(0.0,rear_request*0.5-regen_brake*0.5)*efficiency
 			var lock := clampf(locking*(spin[2]-spin[3])*0.5,-absf(axle_torque)*0.4-60.0,absf(axle_torque)*0.4+60.0)
 			for i in range(4):
 				var drive_torque := 0.0
@@ -2260,26 +2324,16 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 				if wheel_surface[i]<GRASS: hard_slip = maxf(hard_slip,force.z)
 				if i>=2: rear_slide = maxf(rear_slide,force.z)
 				if step==steps-1: wheel_slide[i] = force.z
-		# Traction control trims engine torque within the substep where the rear wheels pass peak slip.
-		var rear_slip := maxf(slip_ratios[2],slip_ratios[3])
-		var allowed := 1.0
-		if traction_enabled and rear_slip>PEAK_SLIP_RATIO*TRACTION_SLIP:
-			allowed = clampf(1.0-(rear_slip-PEAK_SLIP_RATIO*TRACTION_SLIP)*8.0,0.05,1.0)
-		# Driving through a corner the rears slide past their grip with little wheel spin: the 2026
-		# hybrid's traction control also trims torque by their combined slide.
-		if traction_enabled and torque>0.0 and rear_slide>traction_slide:
-			allowed = minf(allowed,clampf(1.0-(rear_slide-traction_slide)*TRACTION_SLIDE_GAIN,0.05,1.0))
-		traction_cut = allowed if allowed<traction_cut else move_toward(traction_cut,1.0,h*2.5)
-	if native_wheels:
-		disc_work = _tyres[T.DISC_WORK]
-		most_slip = _tyres[T.MOST_SLIP]
-		hard_slip = _tyres[T.HARD_SLIP]
-		for i in range(4):
-			spin[i] = _tyres[T.SPIN+i]
-			slip_ratios[i] = _tyres[T.SLIP+i]
-			wheel_slide[i] = _tyres[T.SLIDE+i]
-			sum_long_force[i] = _tyres[T.LONG_SUM+i]
-			sum_side_force[i] = _tyres[T.SIDE_SUM+i]
+			# Traction control trims engine torque within the substep where the rear wheels pass peak slip.
+			var rear_slip := maxf(slip_ratios[2],slip_ratios[3])
+			var allowed := 1.0
+			if traction_enabled and rear_slip>PEAK_SLIP_RATIO*TRACTION_SLIP:
+				allowed = clampf(1.0-(rear_slip-PEAK_SLIP_RATIO*TRACTION_SLIP)*8.0,0.05,1.0)
+			# Driving through a corner the rears slide past their grip with little wheel spin: the 2026
+			# hybrid's traction control also trims torque by their combined slide.
+			if traction_enabled and torque>0.0 and rear_slide>traction_slide:
+				allowed = minf(allowed,clampf(1.0-(rear_slide-traction_slide)*TRACTION_SLIDE_GAIN,0.05,1.0))
+			traction_cut = allowed if allowed<traction_cut else move_toward(traction_cut,1.0,h*2.5)
 	# Apply the averaged tyre forces. At very low speed each force is limited to what
 	# stops that corner of the car within one tick, so a parked car does not creep or jitter.
 	var corner_mass := dry_mass*0.25

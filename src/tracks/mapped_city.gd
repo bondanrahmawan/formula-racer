@@ -190,7 +190,7 @@ func _build_road_bands() -> void:
 	var run_gap := 0.0
 	for i in range(0,centres.size(),2):
 		var at := Vector2(centres[i].x,centres[i].z)
-		var gap := PIT_BUILDING_GAP if pit_progress(i*STEP)<=pit_length() else BUILDING_GAP
+		var gap := PIT_BUILDING_GAP if pit_progress(i*STEP)<=pit_length() and (pit_route==null or pit_progress(i*STEP)>=pit_limit_start() and pit_progress(i*STEP)<=pit_limit_end()) else BUILDING_GAP
 		if not run.is_empty() and gap!=run_gap:
 			_append_road_band(run,run_gap)
 			run = PackedVector2Array()
@@ -200,6 +200,11 @@ func _build_road_bands() -> void:
 			_append_road_band(run,run_gap)
 			run = PackedVector2Array([at])
 	_append_road_band(run,run_gap)
+	if pit_route==null: return
+	for stretch in pit_route.stretches:
+		run = PackedVector2Array()
+		for point in stretch.points: run.append(Vector2(point.x,point.z))
+		_append_road_band(run,PitRoute.OUTER_WALL+2.5)
 
 func _append_road_band(run: PackedVector2Array, gap: float) -> void:
 	if run.is_empty(): return
@@ -218,7 +223,7 @@ func clear_of_road_pieces(outline: PackedVector2Array) -> Array[PackedVector2Arr
 	for point in outline: bounds = bounds.expand(point)
 	var bound_center := bounds.get_center()
 	var bound_radius := bounds.size.length()*0.5
-	if clear_of_road(Vector3(bound_center.x,0.0,bound_center.y),bound_radius+PIT_BUILDING_GAP+STEP*3.0):
+	if clear_of_road(Vector3(bound_center.x,0.0,bound_center.y),bound_radius+PIT_BUILDING_GAP+STEP*3.0) and (pit_route==null or not pit_route.bounds.intersects(bounds)):
 		return [outline]
 	if _road_bands.is_empty(): _build_road_bands()
 	var pieces: Array[PackedVector2Array] = [outline]
