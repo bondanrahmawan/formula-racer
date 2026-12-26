@@ -232,7 +232,10 @@ func driven_race() -> void:
 	await physics_frame
 	await physics_frame
 	check(control.state==RaceControl.RED and not race.can_order_pit(),"the pile-up stops the driver's race and closes pit orders")
-	check(race.message.begins_with("RED FLAG"),"the driver is told about the red flag")
+	race.refresh_hud()
+	check(race.hud.flag_panel.visible or race.manual_start,"the flag card shows the red flag once the driver has launched")
+	check(control.flag_text(race.cars[0]).begins_with("RED FLAG") and race.radio.visible and race.radio.body.text.begins_with("RED FLAG"),"the driver is told about the red flag (%s)" % race.radio.body.text)
+	print("red flag: still held on the clutch ",race.manual_start)
 	await until_grid()
 	check(paused and race.menu.visible and race.menu.page=="pit_tyres" and race.menu.find_row("box_hard")!=null,"the tyre page opens on the grid")
 	check(race.menu.restart_note.contains("to go"),"it says where the driver restarts: "+race.menu.restart_note)

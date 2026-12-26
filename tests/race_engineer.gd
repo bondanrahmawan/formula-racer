@@ -136,6 +136,8 @@ func step() -> void:
 		if stopping: race.radio.order(2)
 		started = race.elapsed
 	var command := race.rival_input(player)
+	# A booked stop only starts once the driver has steered into the pit lane.
+	if race.pit_called[0] and track.pit_approach(player.s)>track.pit_cross_from: command = race.pit_input(0)
 	for pair in [[JOY_AXIS_LEFT_X,command.x],[JOY_AXIS_TRIGGER_RIGHT,command.y],[JOY_AXIS_TRIGGER_LEFT,command.z]]:
 		var event := InputEventJoypadMotion.new()
 		event.axis = pair[0]

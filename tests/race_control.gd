@@ -235,7 +235,7 @@ func circuit() -> void:
 	await wait(2.0)
 	print("debris: wheel strikes %d, punctures %s" % [heap.struck.size(),player.punctured])
 	check(heap.struck.size()>=6,"the tyres run over the debris pieces")
-	check(player.punctured.has(true) and race.message.contains("Puncture"),"debris punctures a tyre")
+	check(player.punctured.has(true) and announced(race,"Puncture"),"debris punctures a tyre")
 	heap.until = race.elapsed
 	for hazard in control.hazards: hazard.until = race.elapsed
 	await wait(0.1)
@@ -253,10 +253,10 @@ func circuit() -> void:
 	control.vsc_delta = -0.9
 	player.speed = control.vsc_speed(player.s)*3.0
 	control.update_flags(0.5)
-	check(race.clocks[0].penalty==penalty+Race.PENALTY_SECONDS and race.message.contains("VSC delta"),"driving too fast under the VSC is a penalty")
+	check(race.clocks[0].penalty==penalty+Race.PENALTY_SECONDS and announced(race,"VSC delta"),"driving too fast under the VSC is a penalty")
 	for hazard in control.hazards: hazard.until = race.elapsed
 	await wait(0.2)
-	check(control.state==RaceControl.VSC and control.ending and race.message.contains("VSC ENDING"),"the VSC ends once the hazard is cleared")
+	check(control.state==RaceControl.VSC and control.ending and announced(race,"VSC ENDING"),"the VSC ends once the hazard is cleared")
 	await wait(RaceControl.VSC_ENDING+0.3)
 	check(control.state==RaceControl.GREEN and race.message.contains("GREEN"),"racing resumes after the VSC")
 	# Restart from the grid so the safety car can join at this pit exit.
@@ -399,7 +399,7 @@ func check_yellow(race: Race) -> void:
 	check(not c.yellow_told and c.flag_text(player)=="","no warning 400 m before the zone")
 	player.s = at-400.0
 	c.watch_yellow(DT)
-	check(c.yellow_told and race.message.contains("stopped car ahead on the right"),"the driver is told what is ahead and on which side (%s)" % race.message)
+	check(c.yellow_told and announced(race,"stopped car ahead on the right"),"the driver is told what is ahead and on which side (%s)" % race.message)
 	check(race.radio.pending_calls.has("race_control"),"the engineer calls the yellow flag")
 	check(c.flag_text(player)=="YELLOW FLAG AHEAD  200 m","the dashboard counts down to the zone (%s)" % c.flag_text(player))
 	# Flat out through the zone: one penalty, after the grace time.
@@ -598,3 +598,10 @@ func pass_once(race: Race, speed: float) -> void:
 	race.cars[1].s = base+0.5
 	race.cars[1].speed = speed
 	control.judge_passes()
+
+# Whether the driver has been told or is about to be: on the banner or waiting for it, or by the
+# engineer. News the flag card shows does not wait for the banner.
+func announced(race: Race, text: String) -> bool:
+	var said: Array = [race.message,race.radio.body.text]+race.banner_queue
+	for call in race.radio.pending_calls.values(): said.append(call.message)
+	return said.any(func(line: String) -> bool: return line.contains(text))

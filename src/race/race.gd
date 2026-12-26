@@ -376,6 +376,14 @@ var mode := "race"
 var session_active := false
 var message := ""
 var message_until := 0.0
+# Each banner message shows for BANNER_MIN seconds before the next takes its place, and for
+# BANNER_TIME with none waiting. At most BANNER_WAITING wait: the oldest minor one is dropped.
+const BANNER_TIME := 2.5
+const BANNER_MIN := 1.5
+const BANNER_WAITING := 3
+enum BannerRank { MINOR, IMPORTANT, FINAL }
+var banner_queue: Array[String] = []
+var message_since := -INF
 var classification_clock := 0.0
 const Guide := preload("res://src/race/racing_guide.gd")
 var guide := Guide.new()
@@ -1908,8 +1916,7 @@ func reset_grid() -> void:
 	pit_rng.seed = 2611
 	tyre_metres.fill(0.0)
 	pace_rng.seed = 2026 ^ variation
-	message = ""
-	message_until = 0
+	clear_banner()
 	effects.clear()
 	control.reset()
 	stop_rumble()
@@ -2147,8 +2154,7 @@ func red_flag_restart() -> void:
 	judged.clear()
 	spark_pairs.clear()
 	effects.clear()
-	message = ""
-	message_until = 0.0
+	clear_banner()
 	control.ready_to_restart(clocks[order[0]].lap)
 	countdown_total = 3.0+start_rng.randf_range(0.2,1.2)
 	countdown = countdown_total
@@ -4879,26 +4885,83 @@ func notify_driver(value: String) -> void:
 	# Watching, there is no driver to tell. Spectating here, the race's own news shows on the
 	# banner: race control, the rain, retirements and the flag; there is no engineer to say it.
 	if watching():
-		if spectate and spectator_news(value):
-			message = value
-			message_until = elapsed+2.5
+		if spectate and spectator_news(value): post_banner(value)
 		return
 	if has_player_radio() and not finished and not clocks[0].out_of_race():
 		if value=="Pit entry":
 			radio.queue_call("pit_entry",value,Radio.PRIORITY_LEGACY,7.0)
 		elif value.begins_with("SAFETY CAR") or value.begins_with("VSC") or value.begins_with("VIRTUAL SAFETY CAR"):
 			var deployed := value.begins_with("SAFETY CAR ·") or value.begins_with("VIRTUAL SAFETY CAR")
-			radio.queue_call("race_control",value+(radio.caution_note() if deployed else ""),Radio.PRIORITY_LEGACY,9.0)
+			radio.queue_call("race_control",value+(radio.caution_note() if deployed else ""),Radio.PRIORITY_LEGACY,16.0)
 		elif value.begins_with("RED FLAG"):
-			radio.queue_call("race_control",value,Radio.PRIORITY_URGENT,6.0)
+			radio.queue_call("race_control",value,Radio.PRIORITY_RED_FLAG,15.0)
 		elif value.begins_with("YELLOW FLAG"):
 			# Worth hearing only before the hazard, so it goes ahead of other calls.
 			radio.queue_call("race_control",value,Radio.PRIORITY_URGENT,4.0)
 		elif value.begins_with("GREEN FLAG"):
-			if radio.frequency()>0: radio.queue_call("race_control",value,Radio.PRIORITY_STRATEGY,8.0)
+			if radio.frequency()>0: radio.queue_call("race_control",value,Radio.PRIORITY_STRATEGY,12.0)
 			else: radio.pending_calls.erase("race_control")
+	post_banner(value)
+
+func clear_banner() -> void:
+	message = ""
+	message_until = 0.0
+	message_since = -INF
+	banner_queue.clear()
+
+# Shows a message on the banner now, or after those before it. The end of the driver's race shows
+# at once, and before the start the banner has its own text, so nothing waits.
+func post_banner(value: String) -> void:
+	var rank := banner_rank(value)
+	if rank==BannerRank.FINAL: banner_queue.clear()
+	if rank==BannerRank.FINAL or countdown>0 or (banner_queue.is_empty() and not banner_held()):
+		show_banner(value)
+		return
+	if value==message and message_until>elapsed:
+		message_until = elapsed+BANNER_TIME
+		return
+	if banner_queue.has(value) or banner_on_card(value): return
+	# Newer race control news replaces any still waiting.
+	if is_flag_news(value): banner_queue = banner_queue.filter(func(waiting: String) -> bool: return not is_flag_news(waiting))
+	var at := banner_queue.size()
+	if rank==BannerRank.IMPORTANT:
+		while at>0 and banner_rank(banner_queue[at-1])==BannerRank.MINOR: at -= 1
+	banner_queue.insert(at,value)
+	if banner_queue.size()<=BANNER_WAITING: return
+	for k in range(banner_queue.size()):
+		if banner_rank(banner_queue[k])==BannerRank.MINOR:
+			banner_queue.remove_at(k)
+			return
+	banner_queue.remove_at(0)
+
+func show_banner(value: String) -> void:
 	message = value
-	message_until = elapsed+2.5
+	message_since = elapsed
+	message_until = elapsed+BANNER_TIME
+
+func update_banner() -> void:
+	while not banner_queue.is_empty() and not banner_held():
+		var next: String = banner_queue.pop_front()
+		if not banner_on_card(next): show_banner(next)
+
+# Whether the message on the banner still has to stay.
+func banner_held() -> bool:
+	if message_until<=elapsed or banner_on_card(message): return false
+	return banner_rank(message)==BannerRank.FINAL or elapsed-message_since<BANNER_MIN
+
+# Whether the flag card already shows this news for as long as it lasts. The green flag is on the
+# card only while it is the current message, so it takes its turn.
+func banner_on_card(value: String) -> bool:
+	return not watching() and not value.begins_with("GREEN FLAG") and on_flag_card(value)
+
+static func is_flag_news(value: String) -> bool:
+	if value.begins_with("GREEN FLAG"): return true
+	return FLAG_BANNER_PREFIXES.any(func(start: String) -> bool: return value.begins_with(start))
+
+static func banner_rank(value: String) -> BannerRank:
+	if value.begins_with("Chequered flag") or value.begins_with("Retired "): return BannerRank.FINAL
+	if is_flag_news(value) or value.contains(" s penalty · ") or value.begins_with("Puncture"): return BannerRank.IMPORTANT
+	return BannerRank.MINOR
 
 # A message about the whole race, not one for the driver of car 0.
 static func spectator_news(value: String) -> bool:
@@ -5183,6 +5246,7 @@ func _physics_process(dt: float) -> void:
 		return
 	if counting and countdown<=0: lights_out()
 	if countdown<=0: elapsed += dt
+	update_banner()
 	for i in range(cars.size()):
 		if cars[i].visible: update_progress(i,dt)
 	if countdown<=0:

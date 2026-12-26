@@ -9,8 +9,8 @@ const DRIVERS := [["Norris","Piastri"],["Russell","Antonelli"],["Verstappen","Ha
 # How the race engineer's English voice should say the names it reads wrongly by spelling.
 # Only speech uses these; the screen keeps the real spelling. Each was checked against the
 # sounds the Windows voice reports. A short syllable such as "Luh" or "Ahd" is read as letters
-# ("L U H"), so respell with whole syllables.
-const SPOKEN := {"Verstappen":"Ver stappen","Antonelli":"Antoe nelly","Hadjar":"Ad jar","Sainz":"Signs","Ocon":"Oh con","Bortoleto":"Borto letto","Bottas":"Bot tass"}
+# ("L U H"), so respell with whole syllables. "Bot" is read as "bottom" after "points ahead of".
+const SPOKEN := {"Verstappen":"Ver stappen","Antonelli":"Antoe nelly","Hadjar":"Ad jar","Sainz":"Signs","Ocon":"Oh con","Bortoleto":"Borto letto","Bottas":"Bott tass"}
 # The fields a race can have: one car or both cars of every team.
 const FIELDS := [11,22]
 const MOST := 22

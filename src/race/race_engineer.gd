@@ -16,9 +16,28 @@ const PLAN_MARGIN := 0.1
 const PRIORITY_ROUTINE := 0
 const PRIORITY_STRATEGY := 1
 const PRIORITY_LEGACY := 2
-const PRIORITY_URGENT := 3
-const PRIORITY_DIRECT := 4
+# A warning about the car goes ahead of the calls above. Only a yellow flag or a puncture, and a
+# red flag even over those, cuts in on a call already playing. Nothing cuts in on an answer.
+const PRIORITY_WARNING := 3
+const PRIORITY_URGENT := 4
+const PRIORITY_RED_FLAG := 5
+const PRIORITY_DIRECT := 6
+# A card stays up as long as its message takes to say: VOICE_LEAD seconds plus one second for each
+# VOICE_RATE letters, and never under CALL_TIME. CALL_GAP seconds of quiet follow it.
+const CALL_TIME := 5.0
+const VOICE_LEAD := 0.5
+const VOICE_RATE := 10.5
+const CALL_GAP := 1.0
+const FADE := 0.15
+# A call cut off before this share of it was heard is said again, if still true within REPEAT_WAIT
+# seconds. These calls describe a moment that has passed by then.
+const HEARD := 0.5
+const REPEAT_WAIT := 20.0
+const MOMENTARY := ["opening","pit_entry","override"]
 const HEAVY_BRAKING := 0.6
+# The card grows upwards from BOTTOM, just above the marker for a car on the left, which starts at y 292.
+const LEFT := 24.0
+const BOTTOM := 288.0
 const SAMPLE_INTERVAL := 1.0
 const GAP_TREND_INTERVAL := 4.0
 const PIT_ADVICE_FROM := -1000.0
@@ -36,6 +55,10 @@ var orders := false
 var offer_orders := false
 var selected := 0
 var expires := 0.0
+var shown_at := 0.0
+# No call but an urgent one starts before this; closing the radio clears it.
+var quiet_until := 0.0
+var fade := 1.0
 var next_order_refresh := 0.0
 var using_pad := false
 var voice := ""
@@ -61,6 +84,8 @@ var next_routine := 0.0
 var pending_calls: Dictionary = {}
 var active_key := ""
 var active_priority := PRIORITY_DIRECT
+# The queued call now playing; empty for an answer to the driver.
+var active_call: Dictionary = {}
 var position_seen := 0
 var position_stable := 0
 # The rival a waiting start-of-lap call names, -1 with none, and whether it is ahead.
@@ -89,12 +114,13 @@ var next_pit_battle := 0.0
 var championship_place := 0
 
 func _ready() -> void:
-	# Clear of the marker for a car on the left, which is at x 18 to 64.
-	position = Vector2(76,246)
+	# In line with the other cards on the left.
+	position.x = LEFT
+	resized.connect(func() -> void: position.y = BOTTOM-size.y)
 	custom_minimum_size.x = 380
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color("#10151cf5")
+	style.bg_color = Color("#10151cb8")
 	style.border_color = Color("#ffcb64")
 	style.border_width_left = 3
 	style.content_margin_left = 14
@@ -158,11 +184,11 @@ var wet_warned := false
 func mechanical_warning(car) -> void:
 	if car.engine_heat>=0.35 and not engine_warned:
 		engine_warned = true
-		queue_call("engine_temp","Engine overheating. Lift early and reduce throttle.",PRIORITY_URGENT,8)
+		queue_call("engine_temp","Engine overheating. Lift early and reduce throttle.",PRIORITY_WARNING,18.0)
 	var stage := 2 if car.brake_wear>=0.75 else (1 if car.brake_wear>=0.35 else 0)
 	if stage>car.brake_warning:
 		car.brake_warning = stage
-		queue_call("disc_wear","Brakes critical. Coast before braking." if stage==2 else "Brake wear rising. Lift earlier to cool the discs.",PRIORITY_URGENT,8)
+		queue_call("disc_wear","Brakes critical. Coast before braking." if stage==2 else "Brake wear rising. Lift earlier to cool the discs.",PRIORITY_WARNING,18.0)
 
 func read_road(ahead: int) -> void:
 	var car = race.cars[0]
@@ -226,11 +252,15 @@ func dismiss() -> void:
 	offer_orders = false
 	active_key = ""
 	active_priority = PRIORITY_DIRECT
+	active_call = {}
+	quiet_until = 0.0
 	if speaking: speak("",0)
 	hide()
 
-func _process(_dt: float) -> void:
+func _process(dt: float) -> void:
 	if not visible: return
+	fade = minf(1.0,fade+dt/FADE)
+	modulate.a = 1.0 if selecting else minf(fade,clampf((expires-radio_time)/FADE,0.0,1.0))
 	if selecting and orders and race.elapsed>=next_order_refresh:
 		refresh_pit_context()
 	elif not selecting and radio_time>=expires:
@@ -267,6 +297,7 @@ func show_choices() -> void:
 	body.text = "\n".join(lines)
 	update_shortcuts()
 	reset_size()
+	modulate.a = 1.0
 	show()
 
 func handle(event: InputEvent) -> bool:
@@ -331,14 +362,20 @@ func say(message: String) -> void:
 	show_call(message,PRIORITY_DIRECT,"")
 
 func show_call(message: String, priority: int, key: String) -> void:
+	# An answer replaces the driver's menu at once; the engineer's own calls fade in.
+	fade = 1.0 if priority==PRIORITY_DIRECT else 0.0
+	modulate.a = fade
 	selecting = false
+	active_call = {}
 	active_priority = priority
 	active_key = key
 	header.text = "RACE ENGINEER"
 	pit_context.hide()
 	body.text = message
 	update_shortcuts()
-	expires = radio_time+maxf(5.0,message.length()/12.0)
+	shown_at = radio_time
+	expires = radio_time+maxf(CALL_TIME,VOICE_LEAD+race.speech_text(message).length()/VOICE_RATE)
+	quiet_until = expires+CALL_GAP
 	reset_size()
 	show()
 	speak_message(message)
@@ -363,9 +400,10 @@ func dispatch(brake: float) -> void:
 		if call.expires<=radio_time or (not enabled and rank<PRIORITY_LEGACY):
 			pending_calls.erase(key)
 			continue
-		if selecting or (occupied and (rank<=active_priority or rank<PRIORITY_URGENT)): continue
-		if rank<PRIORITY_URGENT and brake>=HEAVY_BRAKING: continue
-		if rank==PRIORITY_ROUTINE and radio_time<next_routine: continue
+		if selecting or (occupied and rank<=active_priority): continue
+		if rank<PRIORITY_URGENT and (occupied or radio_time<quiet_until): continue
+		if rank<PRIORITY_WARNING and brake>=HEAVY_BRAKING: continue
+		if rank==PRIORITY_ROUTINE and radio_time<next_routine and not call.get("repeated",false): continue
 		if rank<=priority: continue
 		if not call_current(key):
 			pending_calls.erase(key)
@@ -375,6 +413,7 @@ func dispatch(brake: float) -> void:
 	if best.is_empty(): return
 	var call: Dictionary = pending_calls[best]
 	pending_calls.erase(best)
+	if occupied: keep_cut_call(best)
 	if best=="championship":
 		# The order can change while the call waits, so it is worded when it is said.
 		var projection := championship_news()
@@ -386,6 +425,20 @@ func dispatch(brake: float) -> void:
 	offer_orders = call.pit_offer and race.can_order_pit() and not race.pit_called[0]
 	using_pad = race.hud.using_pad
 	show_call(call.message,priority,best)
+	active_call = call
+
+# Puts the call that `cutter` is about to cut off back in the queue, unless most of it was heard,
+# newer news of the same kind is waiting, or the cutter makes it out of date.
+func keep_cut_call(cutter: String) -> void:
+	if active_call.is_empty() or active_key==cutter or active_key in MOMENTARY or pending_calls.has(active_key): return
+	if radio_time-shown_at>=HEARD*(expires-shown_at): return
+	if cutter=="puncture" and active_key in ["pit_strategy","tyre_wear","tyre_heat"]: return
+	# The projected place counts as not said yet.
+	if active_key=="championship": championship_place = -1
+	var call := active_call.duplicate()
+	call.expires = radio_time+REPEAT_WAIT
+	call.repeated = true
+	pending_calls[active_key] = call
 
 # Whether a waiting call is still true. Calls wait for the braking zone, the cooldown and other
 # calls, and the order can change meanwhile.
