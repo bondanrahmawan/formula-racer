@@ -13,6 +13,43 @@ func check(ok: bool, label: String) -> void:
 		failures += 1
 		push_error(race.profile.circuit+" "+label)
 
+# Read the render buffers directly. Mesh.get_faces() rounds positions
+# when it builds the triangle mesh, before the wing offsets are applied.
+func surface_vertices(mesh: Mesh, surface: int) -> PackedVector3Array:
+	var arrays := mesh.surface_get_arrays(surface)
+	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	if arrays[Mesh.ARRAY_INDEX]==null: return points
+	var result := PackedVector3Array()
+	for index in arrays[Mesh.ARRAY_INDEX]: result.append(points[index])
+	return result
+
+func check_car_shadows() -> void:
+	var checked := {}
+	for car in race.cars:
+		var shadow := car.body_shadow
+		check(shadow.visible and shadow.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY,"intact car uses one body shadow")
+		check(shadow.visibility_range_end==car.shell.visibility_range_end,"matching shadow distance")
+		for part in [car.shell,car.front_wing_part,car.rear_wing_part]:
+			check(part.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,"no duplicate shadow")
+		if checked.has(car.team):
+			check(checked[car.team]==shadow.mesh,"teammates share the shadow mesh")
+			continue
+		checked[car.team] = shadow.mesh
+		var paint := PackedVector3Array()
+		var trim := PackedVector3Array()
+		for part: MeshInstance3D in [car.shell,car.front_wing_part,car.rear_wing_part]:
+			for surface in part.mesh.get_surface_count():
+				var faces := surface_vertices(part.mesh,surface)
+				if surface==0: paint.append_array(part.transform*faces)
+				else: trim.append_array(part.transform*faces)
+		check(shadow.mesh.get_surface_count()==1 and surface_vertices(shadow.mesh,0)==paint+trim,"body and wing triangles retained")
+	var car := race.cars[0]
+	car.front_wing = 0.1
+	car.show_wings()
+	check(not car.body_shadow.visible and car.front_wing_part.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_ON,"bent wing casts its own shadow")
+	car.repair_front_wing()
+	check(car.body_shadow.visible,"repair restores shared shadow")
+
 func run() -> void:
 	var ids := Array(OS.get_cmdline_user_args())
 	var colour := ids.has("--colour")
@@ -41,6 +78,7 @@ func run() -> void:
 		race.grid_intro = 0
 		check(race.track.circuit_id==id and race.cars.size()==22 and race.driver_lines.size()==22,"grid")
 		print(id," grid ready ",race.cars.size())
+		check_car_shadows()
 		while race.warmup.busy:
 			if race.world_frozen: race.menu_command("resume")
 			await process_frame

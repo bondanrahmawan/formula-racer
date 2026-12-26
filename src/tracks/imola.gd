@@ -67,18 +67,27 @@ const Map := preload("res://src/tracks/imola_map.gd")
 # warm Italian terracotta/sienna, and cream limestone villas.
 const FACADES := [Color("#d8be98"), Color("#a7aeb1"), Color("#b6684c"), Color("#e4dccb")]
 
+# Half the widest road. Track-day guides give 14 m, most often of the figures from 9 to 15 m; no
+# official width was found. road_profile.gd varies it by up to 2 m along the lap.
+const HALF := 7.0
+
 func build_layout() -> void:
 	# True north on the game plane, from fitting the map to its surveyed route.
 	north = Vector2(0.9999,-0.0136)
 	land_tint = Color("#4c613e")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 20.0
+	set_road_width(HALF)
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
 	# Real Formula 1 sectors: Sector 1 ends climbing out of Tosa toward Piratella,
 	# Sector 2 ends after Variante Alta on the descent toward Rivazza.
 	sector_splits = Vector2(bends[2].y+180.0-LINE,bends[5].y+140.0-LINE)/length_m
-	pit_from = -250.0
-	pit_to = 170.0
+	# OpenStreetMap's pit lane: it leaves the road just after the second Rivazza and rejoins on the
+	# way to Tamburello. The taper is the mapped exit's, which narrows over about 260 m; the real
+	# entry moves out in about half that, but the game has one length for both ends.
+	pit_from = -540.0
+	pit_to = 497.0
+	pit_taper = 260.0
 	pit_box_from = -100.0
 	apply_profile(PROFILE,LAP_METRES)
 	# Subtle real-life corner camber: positive camber at Tosa, Acque Minerali, Rivazza 1 & 2,
@@ -139,7 +148,7 @@ func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var flat_s := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# Torre at pit exit. Follow the mapped footprint rather than building
+	# Torre beside the pit lane, past the garages. Follow the mapped footprint rather than building
 	# another tower beside the grid. Seven levels share the static box batch.
 	var ts := LINE+236.0
 	var tf := verge_floor(ts,24.5)
@@ -163,34 +172,105 @@ func build_landmarks() -> void:
 		scenery.add_box(Vector3(17.8,3.0,39.3),Transform3D(basis,centre+Vector3.UP*7.2),paint,flat_s,false,glass)
 		scenery.add_box(Vector3(21.0,0.55,39.4),Transform3D(basis,centre+Vector3.UP*8.95+Vector3.LEFT),paint,flat_s,false,silver)
 		scenery.add_box(Vector3(0.5,0.55,39.4),Transform3D(basis,centre+Vector3.UP*6.15+Vector3.LEFT*9.0),paint,flat_s,false,red)
-	# Emilia-Romagna / Santerno sponsor bridge on the fast descent toward Rivazza.
-	var riv_s := bends[6].x-240.0
-	var mid := road(riv_s)
-	var right := across(riv_s)
-	var along := direction(riv_s)
-	along.y = 0.0
-	along = along.normalized()
-	var bbasis := Basis(right,Vector3.UP,-along)
-	var deck_y := mid.y+6.8
-	var half_span := BARRIER+2.5
-	if clear_of_road(mid-right*half_span,12.0) and clear_of_road(mid+right*half_span,12.0):
-		pavement_profile.spans.append(Vector2(riv_s,1.3))
-		# Exposed concrete cap beams, bearing pads and segmented fascia.
-		for bside: float in [-1.0,1.0]:
-			var foot := verge_floor(riv_s,bside*half_span)
-			var cap := Vector3(foot.x,deck_y-1.49,foot.z)
-			scenery.add_box(Vector3(2.4,0.46,3.1),Transform3D(bbasis,cap),paint,shade,false,Color("#918d80"))
-			scenery.add_box(Vector3(2.1,0.17,2.5),Transform3D(bbasis,cap+Vector3.UP*0.31),paint,shade,false,Color("#494845"))
-			landmark_spots.append(foot)
-			var ph := maxf(2.0,deck_y-1.65-foot.y)
-			scenery.add_box(Vector3(1.6,ph,2.4),Transform3D(bbasis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#c7c4bc"))
-		var span_len := half_span*2.0+1.6
-		for k in range(-4,5):
-			var joint := mid+Vector3.UP*6.8+right*(k*4.2)
-			scenery.add_box(Vector3(0.08,2.25,2.63),Transform3D(bbasis,joint),paint,flat_s,false,Color("#555850"))
-		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(bbasis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,Color("#2f4f45"))
-		for face: float in [-1.34,1.34]:
-			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(bbasis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat_s,false,Color("#c9332b"))
+	build_viale_bridge()
+
+# Viale dei Colli, the public road that crosses over the descent to Rivazza on OpenStreetMap. Its
+# place, its line and its route on both sides follow the map; the width, height and slope of its
+# approaches are estimates.
+const VIALE_AT := 3939.0
+const VIALE_HALF := 4.0
+const VIALE_HEIGHT := 7.2
+const VIALE_ABUTMENT := 17.6
+const VIALE_DESCENT := 0.08
+const VIALE_STEP := 6.0
+const ASPHALT := Color("#4a4c4e")
+const BRIDGE_CONCRETE := Color("#b9b5aa")
+const PARAPET := Color("#cbc7bc")
+var bridge_station := 0.0
+# Points along the approaches, kept free of trees and spectators, and the rectangle round them.
+var viale_points := PackedVector2Array()
+var viale_bounds := Rect2()
+
+func build_viale_bridge() -> void:
+	bridge_station = LINE+VIALE_AT
+	var mid := road(bridge_station)
+	# Toward the driver's right, within two degrees of square to the road.
+	var line := Vector3(-0.791,0,0.612)
+	var paint := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	pavement_profile.spans.append(Vector2(bridge_station,VIALE_HALF))
+	var basis := Basis.looking_at(line,Vector3.UP)
+	var top := mid+Vector3.UP*VIALE_HEIGHT
+	var length := VIALE_ABUTMENT*2.0+1.2
+	scenery.add_box(Vector3(VIALE_HALF*2.0,0.35,length),Transform3D(basis,top+Vector3.DOWN*0.175),paint,shade,false,BRIDGE_CONCRETE)
+	scenery.add_box(Vector3(VIALE_HALF*2.0-0.8,0.06,length),Transform3D(basis,top+Vector3.UP*0.03),paint,shade,false,ASPHALT)
+	for lane: float in [-3.3,-1.1,1.1,3.3]:
+		scenery.add_box(Vector3(0.5,1.1,length),Transform3D(basis,top+Vector3.DOWN*0.9+basis.x*lane),paint,shade,false,Color("#a29e93"))
+	# The abutments stand beside the braking approach to Rivazza.
+	for end: float in [-1.0,1.0]: landmark_spots.append(forest_floor(mid+line*end*(VIALE_ABUTMENT+1.0)))
+	for edge: float in [-1.0,1.0]:
+		scenery.add_box(Vector3(0.3,1.35,length),Transform3D(basis,top+Vector3.UP*0.32+basis.x*edge*(VIALE_HALF-0.1)),paint,shade,false,PARAPET)
+	# To the driver's right the road runs away from the circuit. To the left it turns back beside
+	# the track, where it is held clear of the barrier. The third point is moved 3 m off the map's
+	# line to pass a mapped house.
+	var away := PackedVector3Array([mid+line*VIALE_ABUTMENT,mid+Vector3(-23.1,0,15.8),
+		mid+Vector3(-85.2,0,35.4),mid+Vector3(-132.8,0,44.9)])
+	build_viale_approach(away,top.y)
+	var corner := mid-line*(VIALE_ABUTMENT+7.4)
+	var along := line.cross(Vector3.UP)*-1.0
+	if along.dot(direction(bridge_station))<0.0: along = -along
+	build_viale_approach(PackedVector3Array([mid-line*VIALE_ABUTMENT,corner-line*VIALE_HALF]),top.y,0.0)
+	scenery.add_box(Vector3(0.3,1.35,VIALE_HALF*2.0),Transform3D(Basis.looking_at(along,Vector3.UP),
+		Vector3(corner.x,top.y+0.32,corner.z)-line*(VIALE_HALF-0.1)),paint,shade,false,PARAPET)
+	var back := PackedVector3Array([corner-along*VIALE_HALF])
+	for behind: float in [50.0,85.0,120.0,150.0]: back.append(road(bridge_station-behind,-22.0))
+	build_viale_approach(back,top.y)
+
+# One approach on a walled embankment along a plan route, from the height given down to the ground.
+func build_viale_approach(route: PackedVector3Array, height: float, descent := VIALE_DESCENT) -> void:
+	var paint := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var before := height
+	for i in route.size()-1:
+		var from := Vector3(route[i].x,0,route[i].z)
+		var to := Vector3(route[i+1].x,0,route[i+1].z)
+		var steps := maxi(1,ceili(from.distance_to(to)/VIALE_STEP))
+		var ahead := (to-from).normalized()
+		var side := ahead.cross(Vector3.UP)
+		for k in steps:
+			var a := from.lerp(to,float(k)/steps)
+			var b := from.lerp(to,float(k+1)/steps)
+			var lowest := INF
+			var highest := -INF
+			for point: Vector3 in [a,b]:
+				for lane: float in [-VIALE_HALF,0.0,VIALE_HALF]:
+					var floor_y := forest_floor(point+side*lane).y
+					lowest = minf(lowest,floor_y)
+					highest = maxf(highest,floor_y)
+			a.y = before
+			b.y = maxf(before-a.distance_to(Vector3(b.x,before,b.z))*descent,highest+0.1)
+			before = b.y
+			var basis := Basis.looking_at(b-a,Vector3.UP)
+			var centre := (a+b)*0.5
+			var length := a.distance_to(b)+0.3
+			var fill := centre.y-lowest+0.8
+			scenery.add_box(Vector3(VIALE_HALF*2.0,fill,length),Transform3D(basis,centre-basis.y*fill*0.5),paint,shade,true,BRIDGE_CONCRETE)
+			scenery.add_box(Vector3(VIALE_HALF*2.0-0.8,0.06,length),Transform3D(basis,centre+basis.y*0.03),paint,shade,false,ASPHALT)
+			if centre.y-lowest>0.9:
+				for edge: float in [-1.0,1.0]:
+					# The side the road turns off by stays open.
+					if descent==0.0 and k>0 and side.dot(direction(bridge_station))*edge<0.0: continue
+					scenery.add_box(Vector3(0.3,1.0,length),Transform3D(basis,centre+basis.y*0.5+basis.x*edge*(VIALE_HALF-0.1)),paint,shade,false,PARAPET)
+			var spot := flat(centre)
+			taken_ground.append(Rect2(spot,Vector2.ZERO).grow(VIALE_HALF))
+			viale_bounds = Rect2(spot,Vector2.ZERO) if viale_points.is_empty() else viale_bounds.expand(spot)
+			viale_points.append(spot)
+
+func on_viale(spot: Vector2, margin: float) -> bool:
+	if viale_points.is_empty() or not viale_bounds.grow(margin).has_point(spot): return false
+	for point in viale_points:
+		if point.distance_squared_to(spot)<margin*margin: return true
+	return false
 
 func build_scenery() -> void:
 	build_start_bridge("I M O L A")
@@ -252,7 +332,8 @@ func build_dressing() -> void:
 var crowd_ground: Array = []
 
 func tree_allowed(location: Vector3) -> bool:
-	return not in_building(flat(location),4.0) and not in_pits(location,6.0) and not Dressing.in_crowd(crowd_ground,flat(location))
+	return not in_building(flat(location),4.0) and not in_pits(location,6.0) and not Dressing.in_crowd(crowd_ground,flat(location)) \
+		and not on_viale(flat(location),VIALE_HALF+4.5)
 
 # Whether spectators may stand at a ground point: clear of buildings, stands and the mapped woods.
 func open_ground(location: Vector3) -> bool:

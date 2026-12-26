@@ -1610,7 +1610,10 @@ func set_wetness(off_line: float, on_line: float) -> void:
 # Keep edge markings and kerbs at their authored distance from the white line.
 func paint_lane(s: float, lane: float) -> float:
 	if absf(lane)>half_width+CarModel.CURB_WIDTH+0.5: return lane
-	return lane+signf(lane)*(edge_at(s,lane)-half_width)*smoothstep(half_width-2.0,half_width-0.4,absf(lane))
+	var shift := edge_at(s,lane)-half_width
+	# A much narrower road needs a longer blend, or lanes near its edge would cross over.
+	var blend := 1.6+maxf(0.0,-shift-1.0)*2.5
+	return lane+signf(lane)*shift*smoothstep(half_width-0.4-blend,half_width-0.4,absf(lane))
 
 func ribbon(s: float, end: float, left: float, right: float, height: float, color: Color, pavement := Pavement.NONE) -> void:
 	if profile_edges!=null and (pavement!=Pavement.NONE or absf(absf(left)-half_width)<=1.4 or absf(absf(right)-half_width)<=1.4):

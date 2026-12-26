@@ -30,6 +30,9 @@ var dirty := false
 var upload_age := 0.0
 # Only wheel crossings add displaced water, loose rubber or soil.
 # Keep visiting rows in the same order, including rows with nothing to wash.
+# A row can gain rubber only from a crossing on a sufficiently dry road.
+# Once marked, keep sampling it even after rain washes loose fragments away.
+var rubber_rows := PackedByteArray()
 var wash_rows := PackedByteArray()
 var soil_rows := PackedByteArray()
 var wash_cursor := 0
@@ -41,6 +44,7 @@ func _init(course) -> void:
 	width = centre*2+1
 	rows = ceili(course.length_m/ROW_METRES)
 	rows_per_metre = rows/course.length_m
+	rubber_rows.resize(rows)
 	wash_rows.resize(rows)
 	soil_rows.resize(rows)
 	cells = Image.create(width,rows,false,Image.FORMAT_RGBA8)
@@ -84,12 +88,18 @@ func _init(course) -> void:
 		material.set_shader_parameter("residue",residue_texture)
 		material.set_shader_parameter("lap_metres",course.length_m)
 
-func sample_at(s: float, lane: float, with_residue := false) -> Color:
+# Dry tyre contact needs only rubber, fragments and any transferred soil.
+func sample_at(s: float, lane: float, with_residue := false, dry_contact := false) -> Color:
 	var y := fposmod(s*rows_per_metre,rows)
 	var x := clampf(lane+centre,0,2*centre-0.001)
 	var left := int(x)
 	var first := int(y)
 	var second := (first+1)%rows
+	var rubber := rubber_rows[first]!=0 or rubber_rows[second]!=0
+	var soil := with_residue and (soil_rows[first]!=0 or soil_rows[second]!=0)
+	if dry_contact and not rubber and not soil:
+		if with_residue: sampled_residue = Color.BLACK
+		return Color(0,0,0,0)
 	var tx := x-left
 	var ty := y-first
 	var i00 := (first*width+left)*4
@@ -102,15 +112,15 @@ func sample_at(s: float, lane: float, with_residue := false) -> Color:
 	var w11 := tx*ty*INV_255
 	if with_residue:
 		sampled_residue = Color(
-			residue_bytes[(i00>>1)]*w00+residue_bytes[(i10>>1)]*w10+residue_bytes[(i01>>1)]*w01+residue_bytes[(i11>>1)]*w11,
-			residue_bytes[(i00>>1)+1]*w00+residue_bytes[(i10>>1)+1]*w10+residue_bytes[(i01>>1)+1]*w01+residue_bytes[(i11>>1)+1]*w11,
+			residue_bytes[(i00>>1)]*w00+residue_bytes[(i10>>1)]*w10+residue_bytes[(i01>>1)]*w01+residue_bytes[(i11>>1)]*w11 if soil else 0.0,
+			residue_bytes[(i00>>1)+1]*w00+residue_bytes[(i10>>1)+1]*w10+residue_bytes[(i01>>1)+1]*w01+residue_bytes[(i11>>1)+1]*w11 if not dry_contact else 0.0,
 			0.0,1.0
 		)
 	return Color(
-		cell_bytes[i00]*w00+cell_bytes[i10]*w10+cell_bytes[i01]*w01+cell_bytes[i11]*w11,
-		cell_bytes[i00+1]*w00+cell_bytes[i10+1]*w10+cell_bytes[i01+1]*w01+cell_bytes[i11+1]*w11,
-		cell_bytes[i00+2]*w00+cell_bytes[i10+2]*w10+cell_bytes[i01+2]*w01+cell_bytes[i11+2]*w11,
-		cell_bytes[i00+3]*w00+cell_bytes[i10+3]*w10+cell_bytes[i01+3]*w01+cell_bytes[i11+3]*w11
+		cell_bytes[i00]*w00+cell_bytes[i10]*w10+cell_bytes[i01]*w01+cell_bytes[i11]*w11 if rubber else 0.0,
+		cell_bytes[i00+1]*w00+cell_bytes[i10+1]*w10+cell_bytes[i01+1]*w01+cell_bytes[i11+1]*w11 if rubber else 0.0,
+		cell_bytes[i00+2]*w00+cell_bytes[i10+2]*w10+cell_bytes[i01+2]*w01+cell_bytes[i11+2]*w11 if not dry_contact else 0.0,
+		cell_bytes[i00+3]*w00+cell_bytes[i10+3]*w10+cell_bytes[i01+3]*w01+cell_bytes[i11+3]*w11 if not dry_contact else 0.0
 	)
 
 func residue_at(s: float, lane: float) -> Color:
@@ -165,6 +175,7 @@ func cross_row(row: int, lane: float, slip: float, depth: float, speed: float, b
 	# Shed fragments either side of the swept path. Passing cars clean a
 	# second line by rolling over the loose rubber.
 	if laid>0.0:
+		rubber_rows[row] = 1
 		var min_edge := centre+ceili(limits.x)
 		var max_edge := centre+floori(limits.y)
 		var out_row := outside[row]

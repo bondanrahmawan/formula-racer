@@ -72,9 +72,10 @@ const BRAKING := [0, 1, 2, 3, 14, 15]
 # Turns 17 to 20, flat out in a real car, turn up to 40 degrees at single points. Each entry is a map point index and the spread, in metres, over which the centreline is
 # eased around it (mapped_track.gd ease_points).
 const EASED := [[9,8.0], [15,8.0], [18,12.0], [32,8.0], [45,8.0], [51,15.0], [54,25.0], [63,10.0], [67,40.0], [70,60.0], [73,55.0], [77,50.0]]
-# Half the road's width: Baku's streets are narrower than a permanent circuit, down to about
-# 7.6 m past the Old City walls.
+# Half the road's width: Baku's streets are narrower than a permanent circuit. Past the Old City
+# walls, from Turn 8 to Turn 10, the road is 7.6 m wide, its real width there.
 const HALF := 6.5
+const CASTLE_HALF := 3.8
 # Concrete walls line the streets this far from the centreline, with catch fences this tall.
 const WALL := 9.4
 const FENCE_HEIGHT := 3.5
@@ -116,6 +117,13 @@ const Map := preload("res://src/tracks/baku_map.gd")
 # towers, and ochre/terracotta Old City stone.
 const FACADES := [Color("#dfd2b4"),Color("#e8dec8"),Color("#5e7588"),Color("#c9a97c")]
 
+# How far the road has closed to its width past the Old City walls, from 0 to 1. It narrows over
+# the 90 m before Turn 8 and opens out again from Turn 10 to the exit of Turn 12.
+func castle_from() -> float: return bends[7].x-90.0
+func castle_to() -> float: return bends[11].y
+func castle_at(s: float) -> float:
+	return smoothstep(castle_from(),bends[7].x,s)*(1.0-smoothstep(bends[9].y,castle_to(),s))
+
 func build_layout() -> void:
 	# True north on the game plane, from the map's own longitude and latitude.
 	north = Vector2(-0.919,-0.394)
@@ -125,9 +133,9 @@ func build_layout() -> void:
 	usual_temp_c = 24.0
 	set_road_width(HALF)
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
-	# Real Formula 1 sectors: Sector 1 ends on the run after Turn 4 approaching Turn 5,
-	# Sector 2 ends exiting Turn 16 onto the 2.2 km flat-out return to the line.
-	sector_splits = Vector2(bends[3].y+80.0-LINE,bends[15].y+30.0-LINE)/length_m
+	# The FIA's 2025 circuit map: Sector 1 ends 46 m before Turn 5, Sector 2 56 m before Turn 16.
+	# Each turn is taken at the middle of its bend, next to its corner marker in the timing data.
+	sector_splits = Vector2((bends[4].x+bends[4].y)*0.5-46.0-LINE,(bends[15].x+bends[15].y)*0.5-56.0-LINE)/length_m
 	# The pit lane runs on the left of the start straight, in front of Government House. As
 	# OpenStreetMap shows it, it leaves the road about 470 m before the line and rejoins after
 	# Turn 1, about 740 m in all. The game's lane rejoins at the entry to Turn 1, a slow left-hander
@@ -494,6 +502,19 @@ func _append_road_band(run: PackedVector2Array, gap: float) -> void:
 		var p := run[run.size()/2]/plan_scale
 		if Rect2(-320,1340,250,300).has_point(p):
 			gap = WALL+3.0
+			# Past the Old City the fronts come in with the wall. Short pieces follow it.
+			for i in range(0,centres.size(),2):
+				if flat(centres[i])!=run[0]: continue
+				var s := i*STEP
+				if s+run.size()*STEP*2.0<castle_from() or s>castle_to(): break
+				for k in range(0,run.size()-1,4):
+					var piece := run.slice(k,k+5)
+					var room := 0.0
+					for m in range(k,k+piece.size()):
+						var at := s+m*STEP*2.0
+						room = maxf(room,minf(gap,maxf(wall_at(at,-1),wall_at(at,1))+4.15))
+					super._append_road_band(piece,room)
+				return
 		elif p.y>0 and p.y<1320 and p.x<-60:
 			gap = 17.5
 	super._append_road_band(run,gap)
@@ -877,23 +898,39 @@ func build_government_house() -> void:
 const CITY_WALL_HEIGHT := 9.0
 const CITY_WALL_REACH := 120.0
 
-# Fit the old masonry around the game's widened castle passage. Move shared
-# endpoints together so the corner does not disappear where the survey crosses
-# the game's fence line.
-func castle_edge(point: Vector2) -> Vector2:
-	if not Rect2(-210,1410,115,160).has_point(point/plan_scale): return point
-	var nearest := Vector2.ZERO
+# The nearest point of the centreline between Turns 7 and 12, with the concrete wall's
+# distance from the centreline there.
+func castle_road(point: Vector2) -> Vector3:
+	var nearest := Vector3.ZERO
 	var distance := INF
 	for j in range(1280,1430):
 		var candidate := Geometry2D.get_closest_point_to_segment(point,flat(centres[j]),flat(centres[j+1]))
 		var d := point.distance_squared_to(candidate)
 		if d<distance:
 			distance = d
-			nearest = candidate
-	if distance>=15*15: return point
-	var away := (point-nearest).normalized()
+			nearest = Vector3(candidate.x,maxf(wall_at(j*STEP,-1),wall_at(j*STEP,1)),candidate.y)
+	return nearest
+
+func beside_castle(point: Vector2) -> bool:
+	return Rect2(-210,1410,115,160).has_point(point/plan_scale)
+
+# Whether masonry whose middle is here stays this far beyond the concrete wall.
+func clear_of_castle(point: Vector2, gap: float) -> bool:
+	if not beside_castle(point): return clear_of_road(Vector3(point.x,0,point.y),WALL+gap)
+	var nearest := castle_road(point)
+	return point.distance_to(flat(nearest))>=nearest.y+gap
+
+# Fit the old masonry around the castle passage. Move shared endpoints together
+# so the corner does not disappear where the survey crosses the game's fence line.
+func castle_edge(point: Vector2) -> Vector2:
+	if not beside_castle(point): return point
+	var nearest := castle_road(point)
+	var reach := nearest.y+5.0
+	var from := flat(nearest)
+	if point.distance_to(from)>=reach: return point
+	var away := (point-from).normalized()
 	if away.dot(Vector2(1,1))<0: away = -away
-	return nearest+away*15
+	return from+away*reach
 
 func build_city_walls() -> void:
 	var stone := material(Color.WHITE)
@@ -912,7 +949,7 @@ func build_city_walls() -> void:
 			var middle := (from+to)*0.5
 			var foot := forest_floor(Vector3(middle.x,0,middle.y))
 			since_tower += from.distance_to(to)
-			if clear_of_road(foot,CITY_WALL_REACH) or not clear_of_road(foot,13.0): continue
+			if clear_of_road(foot,CITY_WALL_REACH) or not clear_of_castle(middle,3.6): continue
 			var turn := Basis(Vector3.UP,atan2(-(to.x-from.x),-(to.y-from.y)))
 			var size := Vector3(3.0,CITY_WALL_HEIGHT+2.0,from.distance_to(to)+0.4)
 			var tint := Color("#b69770").lerp(Color("#dfc49a"),0.5+0.32*sin(k*4.0+p))
@@ -923,7 +960,7 @@ func build_city_walls() -> void:
 			for j in merlons:
 				var at := foot+turn.z*((j+0.5)/merlons-0.5)*size.z
 				scenery.add_box(Vector3(3.0,1.05,1.25),Transform3D(turn,at+Vector3.UP*(CITY_WALL_HEIGHT+0.5)),stone,flat_sh,false,tint.lightened(0.1))
-			if since_tower>=40.0 and clear_of_road(foot,15.6):
+			if since_tower>=40.0 and clear_of_castle(middle,6.2):
 				since_tower = 0.0
 				for spin: float in [0.0,PI*0.25]:
 					var frame := turn*Basis(Vector3.UP,spin)

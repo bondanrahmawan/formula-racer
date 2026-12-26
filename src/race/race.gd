@@ -45,6 +45,9 @@ var sounds := {}
 var cars: Array[Car] = []
 var _wake_positions := PackedVector3Array()
 var _wake_stations := PackedFloat32Array()
+var _wake_forward := PackedVector3Array()
+var _wake_left := PackedVector3Array()
+var _wake_velocity := PackedVector3Array()
 # Keep AI distances in double precision. Wake calculations use the
 # original single precision positions for aerodynamic forces.
 var _traffic_stations := PackedFloat64Array()
@@ -3546,7 +3549,8 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 	if heat>0 or wear>0:
 		# Extra preview may start braking earlier, never accelerate sooner on exit.
 		planned = minf(planned,speed_for(index,car.s+car.speed*(preview+0.18*heat+0.06*wear)))
-	var target_speed := planned*car.pace*lap_pace[index]*car.condition_pace()
+	var damage := car.damage_pace()
+	var target_speed := planned*car.pace*lap_pace[index]*car.condition_pace(damage)
 	if ai and (held_back or recovering) and mistake_kind[index]>=0: end_mistake(index)
 	if not held_back and not recovering: roll_mistake(index)
 	if mistake_kind[index]==LATE_BRAKE and car.s<mistake_apex[index]: target_speed *= 1.0+mistake_extra[index]
@@ -3554,7 +3558,7 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 	# In another car's dirty air through a bend, slow down only when the grip left is less than the share
 	# of the car's grip this skill level plans to use.
 	var top := track.top_speed_at(car.s)
-	var flat_out := ai and planned>=top-0.5 and car.damage_pace()>FLAT_OUT_DAMAGE
+	var flat_out := ai and planned>=top-0.5 and damage>FLAT_OUT_DAMAGE
 	if flat_out:
 		target_speed = maxf(target_speed,top+FLAT_OUT_MARGIN)
 	elif planned<top-0.5 and car.wake>0.0:
@@ -3612,11 +3616,12 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 		var other := cars[j]
 		if not other.visible: continue
 		# The lane test uses track distance even when a hairpin shortens the physical gap.
-		if absf(along)<11.0: ai_beside.append(other)
+		var distance_along := absf(along)
+		if distance_along<11.0: ai_beside.append(other)
 		var gap := along
-		if absf(along)<close_range:
+		if distance_along<close_range:
 			var other_pos := _wake_positions[j] if use_snapshot else other.global_position
-			gap = signf(along)*minf(absf(along),position.distance_to(other_pos))
+			gap = signf(along)*minf(distance_along,position.distance_to(other_pos))
 		if check_crowd and absf(gap)<22.0: traffic += 1
 		var apart := other.lane-car.lane
 		if ai and gap< -5.0 and absf(apart)<5.0 and other.speed>15.0 and pit_phase[j]==0 and not clocks[j].out_of_race():
@@ -5407,13 +5412,20 @@ func update_air() -> void:
 	# Each car's position is read once here rather than once for every pair of cars.
 	var count := cars.size()
 	_wake_stations.resize(count)
+	_wake_forward.resize(count)
+	_wake_left.resize(count)
+	_wake_velocity.resize(count)
 	_traffic_stations.resize(count)
 	var share := online_setup.is_empty() and countdown<=0
 	if share:
 		_traffic_gaps.resize(count*count)
 		_traffic_line_t.resize(count)
 	for j in range(count):
-		_wake_positions[j] = cars[j].global_position
+		var pose := cars[j].global_transform
+		_wake_positions[j] = pose.origin
+		_wake_forward[j] = pose.basis.z
+		_wake_left[j] = pose.basis.x
+		_wake_velocity[j] = cars[j].linear_velocity
 		_traffic_stations[j] = cars[j].s
 		if share: _traffic_line_t[j] = fposmod(_traffic_stations[j],track.length_m)/Track.STEP
 		_wake_stations[j] = _traffic_stations[j]
@@ -5443,13 +5455,14 @@ func take_air(i: int, j: int, half_lap: float) -> void:
 	if wake_gap<=0.0 or wake_gap>Car.TOW_RANGE+5.0: return
 	var other := cars[j]
 	if not other.visible or other.collision_layer==0: return
-	var frame := car.global_transform.basis
 	var rel := _wake_positions[j]-_wake_positions[i]
-	var ahead := rel.dot(frame.z)
+	var ahead := rel.dot(_wake_forward[i])
 	if ahead<=0.0 or ahead>=Car.TOW_RANGE: return
-	var flow := smoothstep(0.0,10.0,other.linear_velocity.dot(frame.z))
+	var side := absf(rel.dot(_wake_left[i]))
+	if side>=Car.AIR_EDGE: return
+	var flow := smoothstep(0.0,10.0,_wake_velocity[j].dot(_wake_forward[i]))
 	if flow==0.0: return
-	var shares := Car.air_shares(ahead,absf(rel.dot(frame.x)))*flow
+	var shares := Car.air_shares(ahead,side)*flow
 	car.tow = maxf(car.tow,shares.x)
 	car.wake = maxf(car.wake,shares.y)
 

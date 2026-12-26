@@ -43,9 +43,11 @@ func run() -> void:
 	quit(1 if failures else 0)
 
 func check_road(course: Track) -> void:
-	var target := 12.5 if course.circuit_id in ["monaco","baku"] else 16.0
+	var target := 12.5 if course.circuit_id in ["monaco","baku"] else 13.0 if course.circuit_id=="imola" else 16.0
 	var n := course.centres.size()-1
 	var total := 0.0
+	var counted := 0
+	var passage := INF
 	var smallest := INF
 	var largest := 0.0
 	var shift := 0.0
@@ -60,8 +62,13 @@ func check_road(course: Track) -> void:
 		var width := edges.y-edges.x
 		var radius := Track.bend_radius(course.centres[posmod(i-1,n)],course.centres[i],course.centres[i+1])
 		clearance = minf(clearance,radius-maxf(-edges.x,edges.y)-Race.Car.CURB_WIDTH)
-		total += width
-		smallest = minf(smallest,width)
+		# Baku's Old City passage has its own width. The rest keeps the usual range.
+		if course.circuit_id=="baku" and course.castle_at(s)>0.0:
+			passage = minf(passage,width)
+		else:
+			total += width
+			counted += 1
+			smallest = minf(smallest,width)
 		largest = maxf(largest,width)
 		shift = maxf(shift,absf(edges.x+edges.y))
 		jump = maxf(jump,edges.distance_to(course.profile_edges.at(s+Track.STEP)))
@@ -89,8 +96,20 @@ func check_road(course: Track) -> void:
 			if hit.is_empty() or absf(hit.position.y-at.y)>0.025:
 				misses += 1
 				if misses<=4: print("collision at ",s," lane ",lane," expected ",at.y," got ",hit.get("position",Vector3.INF).y," face ",hit.get("face_index",-1))
-	print("width metres %.3f..%.3f mean %.3f step %.3f line excess %.4f collision misses %d" % [smallest,largest,total/n,jump,excess,misses])
-	check(absf(total/n-target)<0.001 and largest-smallest>0.25 and shift>0.04,"width and asymmetry")
+	print("width metres %.3f..%.3f mean %.3f step %.3f line excess %.4f collision misses %d" % [smallest,largest,total/counted,jump,excess,misses])
+	if course.circuit_id=="baku":
+		print("old city passage width metres %.3f" % passage)
+		check(absf(passage-7.6)<0.001,"old city passage width")
+		# The cars' quick edge check has to know the passage on every lap.
+		for lap in range(3):
+			for i in range(n):
+				var s := i*Track.STEP
+				var edges := course.profile_edges.at(s)
+				if course.profile_edges.clearance_at(s+lap*course.length_m)>minf(-edges.x,edges.y)+0.001:
+					check(false,"edge check at %d m on lap %d" % [i*2,lap+1])
+					break
+	# The lap mean was set before Baku's passage closed in, so its other roads average 0.02 m more.
+	check(absf(total/counted-target)<(0.03 if course.circuit_id=="baku" else 0.001) and largest-smallest>0.25 and shift>0.04,"width and asymmetry")
 	check(largest<=course.half_width*2+0.001 and smallest>=2*target-course.half_width*2-0.001,"width range")
 	check(jump<0.13 and excess<0.001,"continuous edges and legal lines")
 	check(clearance>0,"inside kerb cannot fold")

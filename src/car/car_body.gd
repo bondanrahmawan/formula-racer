@@ -21,6 +21,21 @@ static var detailed_fronts := {}
 static var detailed_rears := {}
 static var team_looks := {}
 
+# The near shadow uses the same body and wing positions as the distant
+# mesh, before tyres are added. The four live tyres cast their own shadows.
+static var body_shadows := {}
+
+static func body_shadow(team: int) -> ArrayMesh:
+	return body_shadows[team*2+int(detailed)]
+
+static func make_shadow(paint: PackedVector3Array, trim: PackedVector3Array) -> ArrayMesh:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for point in paint: surface.add_vertex(point)
+	for point in trim: surface.add_vertex(point)
+	surface.index()
+	return surface.commit()
+
 static var far_meshes := {}
 static var _far_mat: StandardMaterial3D = null
 
@@ -38,6 +53,7 @@ static func get_far_mesh(team: int, tyres: Array[Mesh], places: Array[Transform3
 		for s in range(mesh.get_surface_count()):
 			var accent: bool = mesh.surface_get_material(s)==look[1]
 			add_far(paint if s==PAINT_SURFACE else rest,mesh,s,Transform3D(Basis.IDENTITY,part[1]),look[1].albedo_color if accent else FAR_CARBON)
+	body_shadows[key] = make_shadow(paint[0],rest[0])
 	for i in range(tyres.size()): add_far(rest,tyres[i],0,places[i],FAR_RUBBER)
 	if _far_mat==null:
 		_far_mat = StandardMaterial3D.new()

@@ -142,6 +142,7 @@ func check_scale_and_visibility(track: Track) -> void:
 		var cell: Array = cells[key]
 		if DisplayServer.get_name()!="headless":
 			check(centre.distance_to(cell[0])<0.01 and reach==cell[1],"matching tree visibility thresholds")
+			check(box.grow(0.001).encloses(item.multimesh.get_aabb()),"all tree instances inside culling bounds")
 		cell[2 if item.visibility_range_begin==0 else 3] += item.multimesh.instance_count
 	for cell: Array in cells.values(): check(cell[2]==cell[3],"matching tree populations")
 	print(track.circuit_id," width_m=",snappedf(minimum,0.01),"..",snappedf(maximum,0.01)," tree_cells=",cells.size())

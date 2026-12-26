@@ -87,7 +87,10 @@ func run() -> void:
 				var castle: float = track.bends[8].x+12
 				var boulevard: float = track.bends[19].y+210
 				check(track.edge_at(castle,1)+track.edge_at(castle,-1)<track.edge_at(boulevard,1)+track.edge_at(boulevard,-1),"castle pinch")
-				check(track.wall_at(castle,1)<8.6 and track.acoustics.at(castle).w>0.9,"old city walls")
+				# FIA circuit map: the sectors end 46 m before Turn 5 and 56 m before Turn 16.
+				var splits := track.sector_splits*track.length_m
+				check(absf((track.bends[4].x+track.bends[4].y)*0.5-Track.LINE-splits.x-46)<0.5 and absf((track.bends[15].x+track.bends[15].y)*0.5-Track.LINE-splits.y-56)<0.5,"sector points")
+				check(track.wall_at(castle,1)<5.6 and track.acoustics.at(castle).w>0.9,"old city walls")
 			"singapore":
 				check(track.acoustics.at(Track.LINE+130).z>0.9,"pit straight overpass")
 				check(track.acoustics.at(track.bends[7].x).w>0.85,"street enclosure")
@@ -174,7 +177,7 @@ func run() -> void:
 				var exit: float = track.bends[5].y-4
 				var band := track.boundaries.at(exit,1)
 				check(band.layers.z==Track.Boundary.Ground.DEEP and not band.escape,"Variante Alta gravel exit")
-				check(track.acoustics.at(track.bends[6].x-240).z>0.85,"Rivazza bridge")
+				check(track.acoustics.at(track.get("bridge_station")).z>0.85,"Rivazza bridge")
 			"interlagos":
 				var entry: float = track.bends[0].x
 				check(track.bank_at(entry+18)<-0.02 and track.road(entry).y-track.road(entry+120).y>5,"Senna S braking")
@@ -259,7 +262,7 @@ func run() -> void:
 				"mexico": stations = [track.bends[12].x-46,track.bends[0].x-80]
 				"sepang": stations = [track.bends[14].x-65,track.length_m-305]
 				"suzuka": stations = [track.bends[1].x+25,track.get("under_station")-60]
-				"imola": stations = [track.bends[5].x-24,track.bends[6].x-295]
+				"imola": stations = [track.bends[5].x-24,track.get("bridge_station")-55]
 				"interlagos": stations = [track.bends[0].x-48,track.bends[2].x-95]
 				"spielberg": stations = [track.bends[2].x-92,track.bends[3].x-90]
 				"hungaroring": stations = [track.bends[3].x-70,track.bends[7].x-18]

@@ -12,6 +12,8 @@ const CASES := ["wreck_entry","wreck_lane","player_wreck","parked","knocked_roun
 # Seconds a car may stand still on its way in or out, and seconds for the whole field to stop.
 const STILL_LIMIT := 14.0
 const TIME_LIMIT := 150.0
+# A lane longer than this many metres (Barcelona's) adds the time its extra length takes at pit speed.
+const LIMIT_LANE := 870.0
 const SPACING := 35.0
 # The race ends 60 s after the player retires: by PLAYER_LIMIT seconds this many
 # cars are past the wreck.
@@ -136,7 +138,7 @@ func step() -> void:
 		if race.clocks[i].stops>0 or race.pit_phase[i]>0 and d>race.track.pit_taper: past += 1
 		if race.clocks[i].stops<1 or race.pit_phase[i]>0: waiting.append(i)
 	var out: bool = cases[at]=="player_wreck"
-	if not waiting.is_empty() and race.elapsed-started<(PLAYER_LIMIT if out else TIME_LIMIT): return
+	if not waiting.is_empty() and race.elapsed-started<(PLAYER_LIMIT if out else TIME_LIMIT+maxf(0.0,race.track.pit_length()-LIMIT_LANE)/Track.PIT_SPEED): return
 	running = false
 	var name := "%s %s" % [circuit,cases[at]]
 	print("  %.0f s for the field to stop, longest standing still on the way %.1f s" % [race.elapsed-started,worst])

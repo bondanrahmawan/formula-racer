@@ -203,5 +203,14 @@ func finish() -> void:
 		for item: MultiMeshInstance3D in cell_items:
 			bounds = bounds.merge(item.transform*item.multimesh.get_aabb())
 		if not bounds.has_volume(): continue
+		# Keep the common centre for distance checks, but only include this
+		# batch's trees in the camera and shadow frustum tests. Batch nodes
+		# have translation only. Mirror the larger extent on each axis.
+		var centre := bounds.get_center()
 		for item: MultiMeshInstance3D in cell_items:
-			item.custom_aabb = item.transform.affine_inverse()*bounds
+			var local := centre-item.position
+			var box := item.multimesh.get_aabb()
+			var radius := (local-box.position).max(box.end-local)
+			# Leave room for crown variation and wind without enlarging the original cell.
+			radius = (radius+Vector3.ONE*4.0).min(bounds.size*0.5)
+			item.custom_aabb = AABB(local-radius,2.0*radius)

@@ -181,8 +181,8 @@ func _init(course) -> void:
 					gap = minf(gap,lerpf(2.65,margin,weight))
 				cell.wall = maxf(edge+cell.width+0.38,lerpf(cell.wall,edge+gap,clampf((2.65-gap)*3,0,1)))
 			elif course.circuit_id=="baku" and not cell.escape:
-				var castle := smoothstep(course.bends[7].x-42,course.bends[7].x,s)*(1.0-smoothstep(course.bends[10].y,course.bends[11].y,s))
-				cell.wall = lerpf(cell.wall,maxf(8.25,edge+cell.width+0.48),castle)
+				# An even gap, wide enough for the kerbs, keeps the wall parallel to the road.
+				cell.wall = lerpf(cell.wall,edge+maxf(1.55,cell.width+0.48),course.castle_at(s))
 			elif course.circuit_id=="miami" and side<0 and not cell.escape:
 				# Leave room for the bank between T19 and the pit complex.
 				var last: Vector2 = course.bends[18]

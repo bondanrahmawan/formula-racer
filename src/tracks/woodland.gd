@@ -407,6 +407,9 @@ func crown_arrays(name: String, simpler: bool) -> Array:
 				cluster(st,centre,Vector3(radius,height,radius),foliage.lightened(0.025*(i%3)),4 if simpler else 6,angle)
 			cluster(st,Vector3.UP*0.77,Vector3(0.31,0.24,0.31),foliage,4 if simpler else 7,1.6)
 	st.index()
+	# Keep neighbouring triangles together in both index lists so the GPU
+	# can reuse transformed vertices in the colour and shadow passes.
+	st.optimize_indices_for_cache()
 	return st.commit_to_arrays()
 
 func palm(st: SurfaceTool, foliage: Color, simpler: bool) -> void:

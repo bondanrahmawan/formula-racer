@@ -34,6 +34,12 @@ const FEATURES := {
 
 # Signed left and right offsets in metres. No track reference is retained by cars.
 var edges := PackedVector2Array()
+# Linear interpolation cannot put either edge closer than its nearest endpoint.
+var inner_clearance := INF
+# One stretch, in stations, much narrower than the rest of the lap, and the clearance
+# inside it. Only cars there pay for the closer edge checks.
+var narrow := Vector2(INF,-INF)
+var narrow_clearance := INF
 var crown := PackedFloat32Array()
 var slopes := PackedFloat32Array()
 var step: float
@@ -43,6 +49,11 @@ func at(s: float) -> Vector2:
 	var t := fposmod(s,length_m)/step
 	var i := int(t)%(edges.size()-1)
 	return edges[i].lerp(edges[i+1],t-floorf(t))
+
+# A car's station keeps counting up from lap to lap, so it is wrapped here.
+func clearance_at(s: float) -> float:
+	var at_s := fposmod(s,length_m)
+	return narrow_clearance if at_s>narrow.x and at_s<narrow.y else inner_clearance
 
 func _init(course) -> void:
 	step = course.STEP
@@ -188,6 +199,14 @@ func _init(course) -> void:
 		peak = maxf(peak,maxf(delta.x,delta.y))
 	for i in range(n):
 		edges[i] = Vector2(-average,average)+(edges[i]-mean)*(reduction/peak)
+		inner_clearance = minf(inner_clearance,minf(-edges[i].x,edges[i].y))
+	if course.circuit_id=="baku":
+		# The Old City passage, at its real width. The margin covers wheels ahead of
+		# or behind the car's own station.
+		narrow = Vector2(course.castle_from()-6.0,course.castle_to()+6.0)
+		for i in range(floori(narrow.x/step),ceili(narrow.y/step)+1):
+			edges[i] = edges[i].lerp(Vector2(-course.CASTLE_HALF,course.CASTLE_HALF),course.castle_at(i*step))
+			narrow_clearance = minf(narrow_clearance,minf(-edges[i].x,edges[i].y))
 	edges[n] = edges[0]
 	crown[n] = crown[0]
 	slopes[n] = slopes[0]

@@ -4,6 +4,8 @@ extends SceneTree
 # --script res://tests/vehicle_buffers.gd. Timings run from the physics_frame signal to the
 # next process_frame signal, covering the physics step but excluding trace hashing; they can
 # include other engine work in that interval. Hashes are for same-machine A/B comparison.
+# For native parity, run --full with --native-wheels and --script-wheels
+# separately. Use the same --wet and --hybrid options on both runs.
 const Race := preload("res://src/race/race.gd")
 const Profile := preload("res://src/data/driver_profile.gd")
 const WARMUP := 120
@@ -24,18 +26,23 @@ func run() -> void:
 	race.profile.file = "user://vehicle_buffers_disposable_%d.cfg" % Time.get_ticks_usec()
 	race.profile.persist = false
 	race.profile.circuit = "monza"
-	race.profile.options.detail = 1
+	var args := OS.get_cmdline_user_args()
+	var full := args.has("--full")
+	race.profile.options.detail = Race.ULTRA if full else 1
 	race.profile.options.weather = 0
-	race.profile.options.grid_size = 2
+	race.profile.options.grid_size = 22 if full else 2
 	race.profile.options.engine = 0.0
 	race.profile.options.effects = 0.0
 	race.profile.options.music = 0.0
-	race.hybrid_forced = false
+	race.hybrid_forced = args.has("--hybrid")
 	root.add_child(race)
 	race.rival_mistakes = false
-	var full := OS.get_cmdline_user_args().has("--full")
 	for size in ([22] if full else [2,6,11]):
 		prepare(race,size)
+		if args.has("--script-wheels"):
+			for car in race.cars: car.native_wheels = false
+		if args.has("--native-wheels"):
+			check(race.cars.all(func(c): return c.native_wheels),"native solver active on every car")
 		check(race.cars.size()==size and race.team_ids.size()==size,"grid resized to %d" % size)
 		for tick in range(WARMUP): await physics_frame
 		var start_position: Vector3 = race.cars[0].global_position
@@ -53,7 +60,8 @@ func run() -> void:
 				snapshot.append([car.global_transform,car.linear_velocity,car.angular_velocity,
 					car.s,car.speed,car.fuel,car.fuel_used,race.clocks[i].lap,car.car_contacts,
 					car.wheel_grounded,car.wheel_contact,car.wheel_normal,car.wheel_surface,
-					car.wheel_slide,car.spin,car.spring,car.wear])
+					car.wheel_slide,car.spin,car.spring,car.wear,car.loads,car.slip_ratios,
+					car.brake_heat,car.traction_cut,car.bump,car.ice_power,car.ers_power])
 			trace.update(var_to_bytes(snapshot))
 		timings.sort()
 		check(race.cars[0].global_position.distance_to(start_position)>1.0,"cars move during sampled race")
@@ -81,7 +89,7 @@ func prepare(race: Race, size: int) -> void:
 	race.profile.options.grid_size = size
 	race.configure_grid()
 	race.set_spectate(true)
-	race.set_weather(false)
+	race.set_weather(OS.get_cmdline_user_args().has("--wet"))
 	race.qualifying_rng.seed = 101
 	race.start_rng.seed = 102
 	race.pit_rng.seed = 103

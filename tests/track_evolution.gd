@@ -56,8 +56,13 @@ func check_race() -> void:
 	map = race.surface_map
 	var s := 20.0/map.rows_per_metre
 	var clean := map.sample_at(s,0)
+	check(Evolution.grip(map.sample_at(s,0,false,true),0)==1.0,"untouched dry asphalt has neutral grip")
 	check(clean.r==0 and clean.g==0 and clean.b==0,"restart replaces the worn surface")
 	for n in range(18): map.cross_row(20,0,1.4,0,45)
+	var between := 19.5/map.rows_per_metre
+	var mixed := map.sample_at(between,0.25)
+	var dry := map.sample_at(between,0.25,false,true)
+	check(mixed.r>0 and dry.r==mixed.r and dry.g==mixed.g,"dry grip includes rubber from the second row")
 	var rubber := map.sample_at(s,0)
 	var marbles := map.sample_at(s,3)
 	check(Evolution.grip(rubber,0)>1 and Evolution.grip(rubber,1)==1,"rubber improves dry grip only")
@@ -82,6 +87,11 @@ func check_race() -> void:
 	check(map.sample_at(s,-3).b==0,"fully dry road retains no displacement")
 	# A row that has washed clean must reactivate on a later crossing.
 	map.cross_row(20,0,0.5,0.8,45,0,0,1.0)
+	var film := map.residue_at(between,0.25)
+	map.sample_at(between,0.25,true,true)
+	check(film.r>0 and map.sampled_residue.r==film.r,"dry contact includes soil from the next row")
+	map.sample_at(30.0/map.rows_per_metre,0,true,true)
+	check(map.sampled_residue.r==0,"clean rows discard the previous soil sample")
 	var soil := map.residue_at(s,0).r
 	map.advance(1.0,true,1)
 	var remaining := map.residue_at(s,0).r
@@ -97,6 +107,10 @@ func check_race() -> void:
 	map.advance(1,false,0)
 	map.cross_row(20,0,1,0,45)
 	check(not map.dirty and not map.residue_dirty,"saturated track skips identical uploads")
+	map.cross_row(0,0,1,0,45)
+	var seam := -0.5/map.rows_per_metre
+	var wrapped := map.sample_at(seam,0,false,true)
+	check(wrapped.r>0 and wrapped.r==map.sample_at(seam,0).r,"dry grip interpolates across the finish line")
 	race.set_weather(true)
 	race.start_session("race")
 	race.countdown = 0
