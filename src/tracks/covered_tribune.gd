@@ -8,7 +8,8 @@ const LIGHT := Color("#d6dce0")
 const UP := Vector3.UP
 var mat := StandardMaterial3D.new()
 
-func _init(accent: Color) -> void:
+# least_turnout is the smallest share of seats taken in any block: 0 leaves the usual 0.72 to 0.96.
+func _init(accent: Color, least_turnout := 0.0) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = accent.to_rgba32()
 	var colours := [accent,accent,Color("#262833"),Color("#284975"),Color("#d9dce2"),
@@ -25,7 +26,7 @@ func _init(accent: Color) -> void:
 			if col%32<2:
 				image.fill_rect(Rect2i(x,y,12,22),CONCRETE)
 				continue
-			var turnout := 0.84+0.12*sin(floorf(col/8.0)*2.4+accent.h*TAU+row*0.15)
+			var turnout := maxf(least_turnout,0.84+0.12*sin(floorf(col/8.0)*2.4+accent.h*TAU+row*0.15))
 			draw_fan(image,rng,x,y,accent,colours,turnout)
 	image.generate_mipmaps()
 	mat.albedo_texture = ImageTexture.create_from_image(image)

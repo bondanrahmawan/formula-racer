@@ -1,5 +1,6 @@
-# Build the Windows x64 Godot 4.7 extension with MSYS2 UCRT64 g++.
-param([string]$Godot, [string]$Compiler = "g++")
+# Build the Windows x64 Godot 4.7 extensions with MSYS2 UCRT64 g++: the wheel solver and the
+# replay video writer. -Only builds one of them.
+param([string]$Godot, [string]$Compiler = "g++", [ValidateSet("all","wheels","video")][string]$Only = "all")
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 if (!$Godot) { $Godot = Join-Path $root ".tools/Godot_v4.7.2-stable_win64_console.exe" }
@@ -11,15 +12,22 @@ Push-Location $work
 try {
     & $engine --headless --quit-after 2 --dump-gdextension-interface --log-file "$work/header.log"
     if ($LASTEXITCODE) { throw "Godot interface generation failed" }
-    $layout = Get-Content -Raw -LiteralPath "$PSScriptRoot/wheel_layout.gd"
-    $header = foreach ($name in "Suspension","Tyre") {
-        if ($layout -notmatch "(?s)enum $name\s*(\{[^}]+\})") { throw "Missing $name layout" }
-        "namespace $name { enum Field $($Matches[1]); }"
+    if ($Only -ne "video") {
+        $layout = Get-Content -Raw -LiteralPath "$PSScriptRoot/wheel_layout.gd"
+        $header = foreach ($name in "Suspension","Tyre") {
+            if ($layout -notmatch "(?s)enum $name\s*(\{[^}]+\})") { throw "Missing $name layout" }
+            "namespace $name { enum Field $($Matches[1]); }"
+        }
+        Set-Content -Encoding Ascii -Path layout.hpp -Value $header
+        & $Compiler -std=c++17 -O3 -ffp-contract=off -fno-fast-math -Wall -Wextra -shared -static -s -I. "$PSScriptRoot/extension.cpp" -o "$bin/formula_wheels.dll"
+        if ($LASTEXITCODE) { throw "Wheel extension compilation failed" }
+        Copy-Item "$PSScriptRoot/wheels.gdextension.in" "$bin/wheels.gdextension" -Force
     }
-    Set-Content -Encoding Ascii -Path layout.hpp -Value $header
-    & $Compiler -std=c++17 -O3 -ffp-contract=off -fno-fast-math -Wall -Wextra -shared -static -s -I. "$PSScriptRoot/extension.cpp" -o "$bin/formula_wheels.dll"
-    if ($LASTEXITCODE) { throw "Wheel extension compilation failed" }
-    Copy-Item "$PSScriptRoot/wheels.gdextension.in" "$bin/wheels.gdextension" -Force
+    if ($Only -ne "wheels") {
+        & $Compiler -std=c++17 -O3 -Wall -Wextra -shared -static -s -I. "$PSScriptRoot/video.cpp" -o "$bin/formula_video.dll" -lole32 -luuid -lmfuuid -lopengl32
+        if ($LASTEXITCODE) { throw "Video extension compilation failed" }
+        Copy-Item "$PSScriptRoot/video.gdextension.in" "$bin/video.gdextension" -Force
+    }
 } finally {
     Pop-Location
 }

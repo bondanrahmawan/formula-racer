@@ -6,6 +6,56 @@ extends "res://src/tracks/trackside.gd"
 # places what suits it.
 
 const Woodland := preload("res://src/tracks/woodland.gd")
+const PACKED_SHADER := preload("res://src/tracks/packed_crowd.gdshader")
+
+# A packed crowd: groups of CLUMP_PEOPLE simple people, one piece each, between the detailed people
+# of trackside.gd. A detailed person has three times the triangles of a simple one, so past
+# DETAIL_REACH metres, 100 beyond the corner of a square, a packed hillside draws groups only.
+const CLUMP_PEOPLE := 8
+# A group's width and depth in metres.
+const CLUMP_SIZE := 4.0
+const DETAIL_REACH := 100.0+SceneryBatch.CELL*0.71
+const CROWD_REACH := SceneryBatch.SMALL_REACH+SceneryBatch.CELL*0.71
+var clump: ArrayMesh
+var packed_people: ShaderMaterial
+# Apart from the circuit's own numbers, so that a packed crowd moves nothing else.
+var packing := RandomNumberGenerator.new()
+
+# Adds a group whose people face +Z of the pose, drawn from begin to end metres away.
+func add_clump(pose: Transform3D, begin := 0.0, end := CROWD_REACH) -> void:
+	if clump==null:
+		clump = clump_mesh()
+		packed_people = ShaderMaterial.new()
+		packed_people.shader = PACKED_SHADER
+	track.scenery.add(clump,pose,packed_people,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,Color.WHITE,begin,end,true)
+
+# Eight people in three staggered lines, each a three-sided body and head with a flat front: 14
+# triangles a person. packed_crowd.gdshader dresses them by their UV.
+static func clump_mesh() -> ArrayMesh:
+	const PLACES := [Vector2(-1.35,1.3),Vector2(0.0,1.35),Vector2(1.35,1.3),Vector2(-0.75,0.0),
+		Vector2(0.75,0.05),Vector2(-1.4,-1.3),Vector2(0.05,-1.35),Vector2(1.4,-1.3)]
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for who in PLACES.size():
+		var at := Vector3(PLACES[who].x,0,PLACES[who].y)
+		# Foot and top of the part, half its width, its depth, and whether it is the head.
+		for piece: Array in [[0.0,1.05,0.22,0.15,false],[1.05,1.30,0.105,0.11,true]]:
+			var corners := [Vector3(-piece[2],0,piece[3]),Vector3(piece[2],0,piece[3]),Vector3(0,0,-piece[3])]
+			var foot: Vector3 = Vector3.UP*piece[0]
+			var top: Vector3 = Vector3.UP*piece[1]
+			for side in 3:
+				var a: Vector3 = at+corners[side]
+				var b: Vector3 = at+corners[(side+1)%3]
+				surface.set_normal((b-a).cross(Vector3.UP).normalized())
+				for corner: Array in [[a+foot,0.0],[b+top,0.45],[b+foot,0.0],[a+foot,0.0],[a+top,0.45],[b+top,0.45]]:
+					surface.set_uv(Vector2(who,(1.0 if side==0 else 2.0) if piece[4] else corner[1]))
+					surface.add_vertex(corner[0])
+			surface.set_normal(Vector3.UP)
+			for k in [0,2,1]:
+				surface.set_uv(Vector2(who,2.0 if piece[4] else 0.45))
+				surface.add_vertex(at+corners[k]+top)
+	surface.index()
+	return surface.commit()
 
 # A concrete wall with a catch fence and boards behind the barrier, on one side from one station
 # to another.
@@ -110,9 +160,10 @@ func level_enough(s: float, lane: float, depth: float) -> bool:
 # reach is how far behind the barrier the crowd stands, lines how many lines of people fill each
 # ROW metres of depth, and shirts the colours they wear, the flags taking all but the first two.
 # start is how far behind the barrier the crowd begins: a circuit whose walls stand nearer the road
-# than the barrier may give less, down to its walls.
+# than the barrier may give less, down to its walls. packed adds that many groups of simple people,
+# on average, to each cell: 1 is 8 people in 32 square metres.
 func hillside_crowd(from: float, to: float, side: float, random: RandomNumberGenerator, open := Callable(),
-		reach := 28.0, lines := 2, shirts: Array = SHIRTS, start := 6.0) -> Array:
+		reach := 28.0, lines := 2, shirts: Array = SHIRTS, start := 6.0, packed := 0.0) -> Array:
 	const BLOCK := 8.0
 	# Room is checked once for each cell of a block, ROW metres deep, and the cell's ground taken
 	# as a plane through three of its corners: checking each spectator is slow.
@@ -135,6 +186,7 @@ func hillside_crowd(from: float, to: float, side: float, random: RandomNumberGen
 			var corner := ground(s,side*(row-ROW))
 			var along := ground(s+BLOCK,side*(row-ROW))-corner
 			var outward := ground(s,side*row)-corner
+			if packed>0.0: pack_cell(corner,along/BLOCK,outward/ROW,packed)
 			for k in range(5*lines):
 				if random.randf()>0.6: continue
 				var u := ((k%5)*1.6+random.randf_range(0.2,1.4))/BLOCK
@@ -142,7 +194,7 @@ func hillside_crowd(from: float, to: float, side: float, random: RandomNumberGen
 				var spot := Transform3D(cell.basis,corner+along*u+outward*v)
 				var look := Basis(Vector3.UP,PI*0.5+random.randf_range(-0.5,0.5))
 				track.scenery.add(person,Transform3D(spot.basis*look.scaled(Vector3(1,random.randf_range(0.9,1.1),1)),spot.origin),people,
-					GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,shirts[random.randi_range(0,shirts.size()-1)],0.0,-1.0,true)
+					GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,shirts[random.randi_range(0,shirts.size()-1)],0.0,DETAIL_REACH if packed>0.0 else -1.0,true)
 				var point := Vector2(spot.origin.x,spot.origin.z)
 				patch = patch.expand(point) if used else Rect2(point,Vector2.ZERO)
 				used = true
@@ -161,6 +213,18 @@ func hillside_crowd(from: float, to: float, side: float, random: RandomNumberGen
 	if blocks.is_empty(): return []
 	track.crowd_spots.append(ground((from+to)*0.5,side*(near+12.0))+Vector3.UP*2.0)
 	return [bounds,blocks]
+
+# Groups on one 8 by 4 m cell of a slope, given its corner and its slope for each metre along the
+# road and away from it. One more group stands in for the detailed people far away.
+func pack_cell(corner: Vector3, along: Vector3, outward: Vector3, packed: float) -> void:
+	var sideways := along if along.cross(Vector3.UP).dot(-outward)>0.0 else -along
+	var basis := Basis(sideways,Vector3.UP,-outward)
+	var count := floori(packed)+(1 if packing.randf()<fposmod(packed,1.0) else 0)
+	for k in range(count+1):
+		var u: float = [2.0,6.0,4.0][k%3]+packing.randf_range(-0.2,0.2)
+		var pose := Transform3D(basis,corner+along*u+outward*2.0)
+		if k<count: add_clump(pose)
+		else: add_clump(pose,DETAIL_REACH)
 
 # Whether a ground point lies on a slope that hillside_crowd() filled, among the slopes it returned.
 static func in_crowd(slopes: Array, at: Vector2) -> bool:

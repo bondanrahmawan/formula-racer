@@ -105,6 +105,40 @@ func replay_after_finish() -> void:
 	check(root.gui_get_focus_owner()==race.menu.find_row("replay"),"returning to the results restores Watch replay focus")
 	check(dyn_dust.layers==1 and dyn_debris_piece.layers==1 and race.effects.active_layer==1 and race.control.active_layer==1,"stopping replay restores dynamically spawned dust and debris back to layer 1")
 
+# F12 holds the replay still while a video is prepared, at the video's own frame limit. Y on a
+# controller before the first picture calls it off, and no file is left.
+func video_key() -> void:
+	var video: Race.Replay.Video = race.replay.video
+	if not Race.Replay.Video.available():
+		print("SKIP the video key: native/bin/formula_video.dll is not built")
+		return
+	video.folder = ProjectSettings.globalize_path("user://replay_key_test")
+	press_f12()
+	var at: float = race.replay.clock
+	for tick in range(3): await process_frame
+	check(video.active and video.holding() and race.replay.clock==at,"F12 holds the replay while a video is prepared")
+	check(Engine.max_fps==60 and video.visible and not race.replay.layer.visible,"at the video's frame rate, under a note and without the replay's labels")
+	press_y()
+	await process_frame
+	check(race.replay.playing and not video.active and not video.visible and race.replay.layer.visible,"Y on a controller calls the video off and the replay plays on")
+	check(Engine.max_fps!=60 and not DirAccess.dir_exists_absolute(video.folder),"with the frame limit back and no file left")
+
+func press_f12() -> void:
+	for down in [true,false]:
+		var event := InputEventKey.new()
+		event.physical_keycode = KEY_F12
+		event.pressed = down
+		Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+func press_y() -> void:
+	for down in [true,false]:
+		var event := InputEventJoypadButton.new()
+		event.button_index = JOY_BUTTON_Y
+		event.pressed = down
+		Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
 func run() -> void:
 	race = load("res://src/race/race.tscn").instantiate()
 	race.profile.options.grid_size = 22
@@ -148,6 +182,7 @@ func run() -> void:
 	press_menu("Replay")
 	check(race.replay.playing and race.replay.camera.current and not race.menu.visible and not race.hud.visible,"the replay plays through its own camera with the menu and dashboard hidden")
 	check(race.replay.listener.is_current(),"the replay is heard from its listener far above the circuit")
+	await video_key()
 	check(race.replay.puppets[0].global_position.distance_to(first.origin)<0.5,"the replay starts where the player's car was at the start of the kept seconds")
 	var body = race.replay.puppets[0]
 	check(body.front_wing.visible and not player.front_wing_part.visible,"the replay shows the front wing the car still had then, not the damage since")

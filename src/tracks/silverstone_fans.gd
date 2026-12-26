@@ -27,6 +27,9 @@ const STANDING := [
 	[5080.0,5215.0,-1.0,20.0],
 ]
 
+# Groups of eight simple people added to each 8 by 4 m of a standing area, on average.
+const PACKED := 2.25
+
 # The ground of the main stage and its audience, of the fan park, and of the campsites beyond Stowe
 # and behind Vale.
 const STAGE_GROUND := Rect2(-170,-1010,110,92)
@@ -68,6 +71,7 @@ static func ring(points: Array) -> PackedVector2Array:
 	return outline
 
 func build_fans(random: RandomNumberGenerator) -> void:
+	packing.seed = 1952
 	cell = SPREAD_CELL
 	main_stage(random)
 	boxpark(random)
@@ -75,7 +79,7 @@ func build_fans(random: RandomNumberGenerator) -> void:
 	food_stalls(random)
 	cell = SceneryBatch.CELL
 	for area: Array in STANDING:
-		var slope := hillside_crowd(track.LINE+area[0],track.LINE+area[1],area[2],random,track.spectator_ground,area[3])
+		var slope := hillside_crowd(track.LINE+area[0],track.LINE+area[1],area[2],random,track.spectator_ground,area[3],2,SHIRTS,6.0,PACKED)
 		if not slope.is_empty(): slopes.append(slope)
 	for bank: Array in track.Map.STANDING_BANKS: fill_terrace(bank[1],random)
 	for camp: Array in CAMPSITES:
@@ -95,6 +99,10 @@ func stand_person(place: Transform3D, at: Vector3, random: RandomNumberGenerator
 	var look := Basis(Vector3.UP,random.randf_range(-0.5,0.5)).scaled(Vector3(1,random.randf_range(0.9,1.1),1))
 	track.scenery.add(person,Transform3D(place.basis*look,spot),people,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
 		SHIRTS[random.randi_range(0,SHIRTS.size()-1)],0.0,-1.0,true)
+
+# A group of simple people on level ground at a point of the frame, facing +Z.
+func stand_clump(place: Transform3D, at: Vector3) -> void:
+	add_clump(Transform3D(place.basis,track.forest_floor(place*at)))
 
 # A lit video screen on the +Z side of the point, size metres wide and high.
 func lit_panel(place: Transform3D, at: Vector3, size: Vector2) -> void:
@@ -138,6 +146,13 @@ func main_stage(random: RandomNumberGenerator) -> void:
 				stand_person(toward,Vector3.ZERO,random)
 			z += 1.7
 		x += 1.6
+	# Groups between them, all but solid at the front, on a grid clear of the mixing tower.
+	var facing := Transform3D(Basis(Vector3.UP,PI)*place.basis,place.origin)
+	for row in range(14):
+		for column in range(-11,12):
+			var spot := Vector3(column*CLUMP_SIZE,0,15.0+row*CLUMP_SIZE)
+			if absf(spot.x)<6.0 and absf(spot.z-38.0)<5.5: continue
+			if packing.randf()<1.25-spot.z*0.011-absf(spot.x)*0.009: stand_clump(facing,Vector3(-spot.x,0,-spot.z))
 	# Food along both edges of the audience.
 	for side: float in [-1.0,1.0]:
 		for k in range(5): kiosk(place,Vector3(side*52.0,0,16.0+k*11.0),random)
@@ -164,6 +179,12 @@ func boxpark(random: RandomNumberGenerator) -> void:
 		var at := Vector3(random.randf_range(-24,24),0,random.randf_range(-24,28))
 		if absf(absf(at.x)-17.0)<2.6: continue
 		stand_person(Transform3D(place.basis*Basis(Vector3.UP,random.randf_range(0,TAU)),place*at),Vector3.ZERO,random)
+
+	# Groups in the middle of the yard, watching its screen.
+	var facing := Transform3D(Basis(Vector3.UP,PI)*place.basis,place.origin)
+	for row in range(12):
+		for column in range(6):
+			if packing.randf()<0.95-row*0.04: stand_clump(facing,Vector3(-10.0+column*CLUMP_SIZE,0,22.0-row*CLUMP_SIZE))
 
 # A 6 m shipping container with a lit hatch on one long side; two high, or with people on its roof.
 func container(place: Transform3D, at: Vector3, turn: float, hatch: float, stacked: bool, random: RandomNumberGenerator) -> void:
@@ -245,3 +266,11 @@ func fill_terrace(sections: Array, random: RandomNumberGenerator) -> void:
 				if random.randf()>0.62: continue
 				var spot: Vector3 = track.standing_point(sections,i,(n+random.randf_range(0.2,0.8))/count,k,random.randf_range(0.3,0.7))
 				stand_person(Transform3D(basis,spot),Vector3.ZERO,random,false)
+		# Two groups deep between them, on the slope through the steps.
+		var bays := maxi(1,floori(along.length()/CLUMP_SIZE))
+		for n in range(bays):
+			var low: Vector3 = track.standing_point(sections,i,(n+0.5)/bays,0,0.0)
+			var high: Vector3 = track.standing_point(sections,i,(n+0.5)/bays,track.STANDING_STEPS-1,1.0)
+			var run := high-low
+			var slope := Basis(basis.x,Vector3.UP,-run*0.5/CLUMP_SIZE)
+			for deep: float in [0.25,0.75]: add_clump(Transform3D(slope,low+run*deep))

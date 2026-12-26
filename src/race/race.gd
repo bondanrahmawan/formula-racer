@@ -634,6 +634,7 @@ func _ready() -> void:
 	add_child(ghost)
 	add_child(replay)
 	replay.finished.connect(replay_finished)
+	replay.video.changed.connect(apply_frame_limit)
 	menu.replay_ready = replay.has_frames
 	menu.crash_ready = replay.has_crash
 	sounds = {"engine":Sound.engine_sample(true),"engine_low":Sound.engine_sample(true,true),"engine_off":Sound.engine_sample(false),"exhaust":Sound.exhaust_sample(),"turbo":Sound.turbo_sample(),"mgu":Sound.mgu_sample(),"curb":Sound.curb_sample(),"shift":Sound.shift_sample(),"pop":Sound.pop_sample(),"tires":Sound.tire_sample(),"impact":Sound.impact_sample()}
@@ -1286,6 +1287,11 @@ func set_driver_aids() -> void:
 	cars[0].aero_assist = bool(profile.options.aero_aid)
 
 func apply_frame_limit() -> void:
+	# A video being saved keeps its own rate, also while another window is in front.
+	if replay.video.active:
+		if DisplayServer.get_name()!="headless": DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+		Engine.max_fps = replay.video.fps
+		return
 	if not window_focused and DisplayServer.get_name()!="headless":
 		Engine.max_fps = 12
 		return

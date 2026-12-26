@@ -8,7 +8,8 @@ extends Node
 # themselves, which the replay camera does not see and cannot hear; so a race still running,
 # say rivals finishing after the player, runs on while the replay plays.
 #
-# Left and Right cycle TV and driving views. Holding Down plays at SLOW speed.
+# Left and Right cycle TV and driving views. Holding Down plays at SLOW speed. F12, or Y on a
+# controller, saves the replay from that moment as a video, and again ends the video.
 
 signal finished
 const Car := preload("res://src/car/car.gd")
@@ -20,6 +21,8 @@ const CRASH_BEFORE := 8.0
 const CRASH_AFTER := 4.0
 const SLOW := 0.25
 const DrivingView := preload("res://src/race/driving_view.gd")
+const Video := preload("res://src/race/replay_video.gd")
+const Podium := preload("res://src/race/podium.gd")
 var driving_fov := 65.0
 var stations_tv := PackedFloat32Array()
 var positions_tv := PackedVector3Array()
@@ -83,6 +86,7 @@ var current_camera := -1
 var label := Label.new()
 var help := Label.new()
 var layer := CanvasLayer.new()
+var video := Video.new()
 
 func _ready() -> void:
 	name = "Replay"
@@ -106,7 +110,9 @@ func _ready() -> void:
 	label.add_theme_font_size_override("font_size",34)
 	help.position = Vector2(38,74)
 	help.add_theme_font_size_override("font_size",17)
-	help.text = "Left / Right  camera     Hold Down  slow motion     Enter / Escape  end"
+	add_child(video)
+	# The video shows the replay without its labels.
+	video.changed.connect(func() -> void: layer.visible = playing and not video.active)
 
 func _notification(what: int) -> void:
 	if what==NOTIFICATION_PREDELETE and not listener.is_inside_tree(): listener.free()
@@ -297,12 +303,14 @@ func play(on_track, with_cars: Array, which := "last", also_hidden: Array = [], 
 			voice.play()
 		shift.stream = car.shift_voice.stream
 		for key: String in surfaces: surfaces[key].stream = car.curb_voice.stream if key=="kerb" else TrackAudio.stream(key)
+	help.text = "Left / Right  camera     Hold Down  slow motion     %sEnter / Escape  end" % ("F12 / Y  save video     " if Video.available() else "")
 	layer.visible = true
 	show_frame(0.0)
 
 func stop() -> void:
 	if not playing: return
 	playing = false
+	video.end()
 	DrivingView.hide_mirrors(camera)
 	for voice in [motor,coast,tyres,hit,shift]+surfaces.values(): voice.stop()
 	reel = []
@@ -326,6 +334,7 @@ func stop() -> void:
 
 func _process(dt: float) -> void:
 	if not playing: return
+	if video.holding(): return
 	var slow := Input.is_action_pressed("ui_down")
 	clock += dt*(SLOW if slow else 1.0)
 	if clock*RATE>=reel_count-1:
@@ -341,6 +350,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_accept") or event.is_action_pressed("ui_cancel") or (event is InputEventJoypadButton and event.pressed and event.button_index==JOY_BUTTON_START):
 		get_viewport().set_input_as_handled()
 		stop()
+	elif Podium.is_picture_key(event):
+		get_viewport().set_input_as_handled()
+		if not event.pressed or event.is_echo(): return
+		if video.active: video.end()
+		else: video.begin()
 	elif event.is_action_pressed("ui_left") or event.is_action_pressed("ui_right"):
 		get_viewport().set_input_as_handled()
 		step_view(1 if event.is_action_pressed("ui_right") else -1)
