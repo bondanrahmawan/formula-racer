@@ -93,6 +93,24 @@ const BENDS := [
 	[101,109,"STOWE"], [117,120,"VALE"], [121,132,"CLUB"]
 ]
 
+# The middle of the pit lane from its entry after Stowe to its exit between Abbey and Farm, on the
+# same plan as POINTS. OpenStreetMap way 227902927.
+const PIT_LANE := [
+	Vector2(433.8,266.5), Vector2(397.1,252.1), Vector2(361.4,237.9), Vector2(264.5,201.8), Vector2(254.8,198.2), Vector2(248.7,196),
+	Vector2(243.9,194.4), Vector2(237.9,192.8), Vector2(233.5,192), Vector2(106.8,168.4), Vector2(60.7,160.7), Vector2(57,160),
+	Vector2(53.6,158.9), Vector2(50.5,157.6), Vector2(48.8,156.8), Vector2(46.3,155.4), Vector2(44,153.9), Vector2(41.5,152),
+	Vector2(38.5,149.2), Vector2(36,146.6), Vector2(33.8,144), Vector2(31.9,141.2), Vector2(30,137.7), Vector2(28.1,133.5),
+	Vector2(26.9,129.9), Vector2(25.9,126), Vector2(25.1,117), Vector2(24.9,112.8), Vector2(24.7,109.7), Vector2(24.1,91.4),
+	Vector2(23.7,80.1), Vector2(23.2,69.4), Vector2(22.6,48), Vector2(21.8,26.8), Vector2(20.8,5.8), Vector2(20.2,-16),
+	Vector2(19.4,-37.2), Vector2(18.9,-58.1), Vector2(18.1,-79.9), Vector2(17,-112), Vector2(16.2,-132.7), Vector2(15.5,-155.6),
+	Vector2(14.4,-180.8), Vector2(13.8,-202.1), Vector2(12.9,-222.9), Vector2(12.6,-239.7), Vector2(12.9,-246.8), Vector2(13.5,-251.1),
+	Vector2(14.6,-255.1), Vector2(15.8,-259.3), Vector2(17.7,-264.1), Vector2(20.1,-268.9), Vector2(22.8,-273.7), Vector2(25.4,-277.5),
+	Vector2(28.4,-281.2), Vector2(32.6,-285.6), Vector2(38,-290.8), Vector2(59,-309.9), Vector2(78.2,-327.4), Vector2(137.4,-380.9),
+	Vector2(144.7,-387.5), Vector2(153.5,-395.4), Vector2(163.3,-404.2), Vector2(171.1,-411.9), Vector2(176.8,-418.3), Vector2(181.7,-424.2),
+	Vector2(186.1,-430.2), Vector2(190.8,-438.2), Vector2(194.6,-445.6), Vector2(198,-453.2), Vector2(201.1,-460.8), Vector2(204.3,-469.1),
+	Vector2(203.9,-480.7)
+]
+
 const Map := preload("res://src/tracks/silverstone_map.gd")
 # Wall colours of the mapped buildings: Northamptonshire stone/cream, silver-grey cladding of the
 # Wing and Silverstone Park units, dark architectural glass (Hilton, Museum, Porsche Centre), and
@@ -109,9 +127,20 @@ func build_layout() -> void:
 	# Real Formula 1 sectors: Sector 1 ends on the Wellington Straight 110 m before Brooklands,
 	# Sector 2 ends on the Hangar Straight 50 m after Chapel.
 	sector_splits = Vector2(bends[5].x-110.0-LINE,bends[11].y+50.0-LINE)/length_m
-	pit_from = -190.0
-	pit_to = 230.0
-	pit_box_from = -90.0
+	# The pit lane leaves the road after Stowe, cuts inside Vale and Club, runs along the front of the
+	# Wing, passes inside Abbey and rejoins before Farm. Beside the garages it lies parallel to the
+	# road, where the mapped lane is 12 to 19 m out.
+	pit_from = -715.0
+	pit_to = 515.0
+	pit_taper = 65.0
+	# Cars making a stop keep to the inside on the way out of Stowe.
+	pit_cross_from = -230.0
+	pit_box_from = 40.0
+	# The limit starts where the lane straightens after Club and ends past the last box.
+	pit_limit_from = 600.0
+	pit_limit_to = 950.0
+	for point: Vector2 in PIT_LANE: pit_survey.append(point*plan_scale)
+	pit_stretches = [Vector2(65,705),Vector2(958,1165)]
 	# The profile's mean height, about 153 m, sets the air density.
 	apply_profile(PROFILE,LAP_METRES)
 	# Subtle real-life corner camber at the sweeping corners: Abbey, Luffield, Copse,
@@ -216,8 +245,8 @@ func build_wing() -> void:
 	var last: Array[Vector3] = []
 	for i in range(heights.size()):
 		var t := float(i)/(heights.size()-1)
-		var z := lerpf(145.0,-245.0,t)*plan_scale
-		var x := lerpf(32.0,20.0,t)*plan_scale
+		var z := lerpf(130.0,-245.0,t)*plan_scale
+		var x := lerpf(31.5,20.0,t)*plan_scale
 		var base := forest_floor(Vector3(x+13,0,z)).y+17.0
 		var front := Vector3(maxf(19.5,x-6.0),base+heights[i],z)
 		var rear := Vector3(x+30.0,base+0.8,z)
@@ -226,7 +255,9 @@ func build_wing() -> void:
 		var bottom := Vector3(top.x,base-9.0,z)
 		var panel_a := front.lerp(rear,0.32)
 		var panel_b := front.lerp(rear,0.90)
+		# The ground floor stands behind the pit lane's outer wall and signs; the upper floors reach over it.
 		var foot := Vector3(maxf(27.0,x),bottom.y,z)
+		while pit_route.nearest(foot.x,z).x<PitRoute.OUTER_WALL+4.0: foot.x += 0.5
 		var plinth := Vector3(foot.x,base-20.0,z)
 		var tail := Vector3(rear.x,plinth.y,z)
 		if i>0:
@@ -307,8 +338,8 @@ func build_scenery() -> void:
 	# Pit garages on the right of the Hamilton Straight and grandstands opposite on the left.
 	build_pit_garages(Color("#3d4f86"))
 	var stand := Tribune.new(STAND_BLUE)
-	# It starts just past the mapped Hamilton Straight A.
-	stand.build(self,"HamiltonStraight",LINE-58.0,LINE+41.0,-20.0,17.0,0.0,STAND_BLUE)
+	# Hamilton Straight B fills the ground between the Hilton and Abbey A.
+	stand.build(self,"HamiltonStraight",LINE+80.0,LINE+161.0,-20.0,17.0,0.0,STAND_BLUE)
 	build_stands(stand.mat)
 	landmark_spots.append(forest_floor(road(LINE+4930.0,-59.0)))
 	build_landmarks()
@@ -320,29 +351,30 @@ func build_scenery() -> void:
 	tree_mix = {"broadleaf":0.82,"conifer":0.18}
 	build_forest(rng,490)
 
-# Whether a mapped building keeps off every mapped stand. The two that do not, the Jim Clark stand
-# drawn as a plain block and a low building under Woodcote A, make way for the stands.
+# Whether a mapped building keeps off every mapped stand. The two that do not are left out: the old
+# Jim Clark stand, which the 2027 ticket map no longer shows, and a low building under Woodcote A.
 func off_stands(footprint: Array) -> bool:
 	var outline := plan_outline(footprint[3])
 	for stand: Array in Map.STANDS:
 		if not Geometry2D.intersect_polygons(outline,plan_outline(stand[2])).is_empty(): return false
 	return true
 
-# Stands newer than the map, placed by hand: [name, covered, sections] as in Map.STAND_BANKS. The
-# sections come from lap stations in metres from the start line: the Landostand 4790-5070 on the
-# left, 46 m out and 26 m deep; The Loop 990-1060 on the left, 36 m out and 14 m deep; Boxpark
-# 4600-4680 on the right, 40 m out and 12 m deep; Club C 5668-5725 on the left, 36 m out and 15 m
-# deep. The Landostand replaced the mapped Stowe stands: about 400 m long and 15 m high at the back,
-# outside Stowe. The map does not show on which side of the road The Loop and Boxpark stand, nor
-# that Club C fills the gap between Club B and Hamilton Straight A; those are inferred.
+# Stands newer than the map, placed by eye from the 2027 ticket map, which is not to scale: [name,
+# covered, sections] as in Map.STAND_BANKS. In lap metres from the start line: the Landostand
+# 4790-5070 on the left, 46 m out and 26 m deep, which replaced the mapped Stowe stands; The Loop
+# 830-890 on the right, along the link from Village; Hangar 4340-4420 on the right, 40 m out; Village
+# A 690-760 on the left, before Village B; Woodcote C 2475-2530 on the left, between Woodcote B and
+# the National Pit Straight stand; Club C 5668-5725 on the left, in the gap between Club B and
+# Hamilton Straight A.
 const STAND_SITES := [
 	["Landostand",false,[[709,154,734,152],[710,175,736,173],[712,196,737,195],[712,218,738,218],
 		[711,243,736,246],[705,269,730,276],[695,296,717,308],[678,320,697,337],
 		[656,340,671,360],[631,354,641,377],[606,362,613,387],[576,367,577,392],
 		[544,362,537,387],[519,353,508,376],[499,343,487,366]]],
-	["The Loop",false,[[365,-660,352,-657],[361,-674,348,-670],[356,-689,343,-684],[350,-703,337,-698],
-		[343,-718,331,-712]]],
-	["Boxpark",false,[[614,54,602,56],[611,35,599,37],[608,15,596,17],[605,-4,593,-2],[602,-24,590,-22]]],
+	["The Loop",false,[[332,-601,323,-590],[310,-618,301,-606],[288,-634,280,-623]]],
+	["Hangar",false,[[574,-199,562,-197],[571,-218,559,-216],[568,-238,556,-236],[565,-257,553,-255],[562,-277,550,-275]]],
+	["Village A",false,[[192,-608,179,-611],[200,-640,187,-643],[208,-672,195,-675]]],
+	["Woodcote C",true,[[-491,-995,-507,-1004],[-476,-1021,-490,-1032],[-468,-1033,-482,-1044]]],
 	["Club C",true,[[-23,237,-37,243],[-32,211,-46,213],[-34,188,-49,189],[-35,167,-50,168]]],
 ]
 const Terraces := preload("res://src/tracks/terrace_batch.gd")
@@ -352,9 +384,10 @@ const Terraces := preload("res://src/tracks/terrace_batch.gd")
 # buildings and trees off it, and gives the crowd sound a spot between it and the road.
 func build_stands(atlas: Material) -> void:
 	var stands := Terraces.new(self,atlas,STAND_BLUE)
-	for item: Array in Map.STAND_BANKS+STAND_SITES:
-		var sections: Array = item[2]
-		stands.bank(sections,item[1])
+	for item: Array in Map.STAND_BANKS+STAND_SITES+Map.STANDING_BANKS:
+		var sections: Array = item.back()
+		if item.size()==3: stands.bank(sections,item[1])
+		else: standing_steps(stands.surface,sections)
 		var outline := PackedVector2Array()
 		for p: Array in sections: outline.append(Vector2(p[0],p[1])*plan_scale)
 		for k in range(sections.size()-1,-1,-1):
@@ -373,17 +406,41 @@ func build_stands(atlas: Material) -> void:
 		crowd_spots.append(nearest.lerp(Vector3(middle.x,nearest.y,middle.y),0.5)+Vector3.UP*4.0)
 	stands.finish("MappedStands")
 
-# Race-weekend dressing: the mapped car parks, walls with boards down the straights, and crowds
-# before the braking zones. Mapped OSM buildings replace generic infield and village clutter.
+# A standing terrace's shallow concrete steps, low enough for the stand behind to see over.
+const STANDING_STEPS := 6
+func standing_steps(surface: SurfaceTool, sections: Array) -> void:
+	for i in range(sections.size()-1):
+		for k in range(STANDING_STEPS):
+			var foot := standing_point(sections,i,0.0,k,0.0)
+			var foot_next := standing_point(sections,i,1.0,k,0.0)
+			var riser := Vector3.UP*(1.0 if k==0 else 0.2)
+			Tribune.panel(surface,foot-riser,foot_next-riser,foot_next,foot,Color("#8b8d8c"))
+			Tribune.panel(surface,foot,foot_next,standing_point(sections,i,1.0,k,1.0),standing_point(sections,i,0.0,k,1.0),
+				Tribune.CONCRETE if k%2==0 else Color("#a9aba8"))
+
+# The point along (0 to 1) bay i of a standing terrace and deep (0 to 1) into its step k.
+func standing_point(sections: Array, i: int, along: float, k: int, deep: float) -> Vector3:
+	var a: Array = sections[i]
+	var b: Array = sections[i+1]
+	var front := forest_floor(plan_point(Vector2(a[0],a[1]))).lerp(forest_floor(plan_point(Vector2(b[0],b[1]))),along)
+	var rear := forest_floor(plan_point(Vector2(a[2],a[3]))).lerp(forest_floor(plan_point(Vector2(b[2],b[3]))),along)
+	return front.lerp(rear,(k+deep)/STANDING_STEPS)+Vector3.UP*(0.15+k*0.2)
+
+# Race-weekend dressing: the fans' ground (silverstone_fans.gd), the mapped car parks, walls with
+# boards down the straights, and crowds before the braking zones. Mapped OSM buildings replace
+# generic infield and village clutter.
 const Dressing := preload("res://src/tracks/dressing.gd")
+const Fans := preload("res://src/tracks/silverstone_fans.gd")
+var fans: Fans
 func build_dressing() -> void:
 	gather_boxes(self)
-	var dressing := Dressing.new(self)
+	fans = Fans.new(self)
+	var dressing := fans
 	dressing.mark_taken()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1951
+	dressing.build_fans(rng)
 	build_car_parks(dressing,rng)
-	# Leave the airfield sightlines along Hangar and Wellington open.
 	dressing.wall_straights()
 	# Crowds along both sides on the way into each bend.
 	for i in range(1,bends.size()):
@@ -578,9 +635,13 @@ func build_farmland() -> void:
 				u += 140.0
 			v += 90.0
 
+# Whether a ground point keeps clear of the pit lane where it cuts inside the bends.
+func clear_of_pit_route(at: Vector2) -> bool:
+	return pit_route.nearest(at.x,at.y).x>=PitRoute.LEVEL+4.0
+
 # Whether part of a field may lie at a ground point.
 func field_ground(at: Vector2) -> bool:
-	return on_ground(at,8.0) and land_at(at) in [Land.OPEN,Land.HEDGE] and clear_of_road(Vector3(at.x,0,at.y),FIELD_CLEARANCE) and not in_building(at,4.0)
+	return on_ground(at,8.0) and land_at(at) in [Land.OPEN,Land.HEDGE] and clear_of_road(Vector3(at.x,0,at.y),FIELD_CLEARANCE) and clear_of_pit_route(at) and not in_building(at,4.0) and not Fans.on_fan_ground(at/plan_scale)
 
 # Rows in two tones along a field's longest side, cut off at its outline and laid over the ground
 # in short pieces that follow it.
@@ -664,14 +725,16 @@ func lay_campsite(spot: Transform3D, outline: PackedVector2Array, rng: RandomNum
 		a += 9.0
 
 func camp_ground(at: Vector2) -> bool:
-	return on_ground(at,8.0) and land_at(at)==Land.USED and clear_of_road(Vector3(at.x,0,at.y),FIELD_CLEARANCE) and not in_building(at,4.0)
+	return on_ground(at,8.0) and land_at(at)==Land.USED and clear_of_road(Vector3(at.x,0,at.y),FIELD_CLEARANCE) and clear_of_pit_route(at) and not in_building(at,4.0)
 
+# Trees keep off buildings, the fans' ground and the standing crowds.
 func tree_allowed(location: Vector3) -> bool:
-	return not in_building(flat(location),4.0)
+	var at := flat(location)
+	return not in_building(at,4.0) and not Fans.on_fan_ground(at/plan_scale) and not Dressing.in_crowd(fans.slopes,at)
 
 # Whether spectators may stand at a ground point: clear of buildings, stands and anything growing.
 func spectator_ground(location: Vector3) -> bool:
-	return tree_allowed(location) and land_at(flat(location)) in [Land.OPEN,Land.USED]
+	return not in_building(flat(location),4.0) and land_at(flat(location)) in [Land.OPEN,Land.USED]
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:

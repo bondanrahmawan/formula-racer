@@ -172,6 +172,8 @@ const PIT_YIELD := 2.5
 # Two cars side by side in the pit lane pass each other with at least this many metres between
 # their nearest corners.
 const PIT_CLEAR := 0.3
+# Metres before a one-car-wide stretch of the pit lane where a car waits to join the fast lane.
+const PIT_MERGE_ROOM := 10.0
 # Up to where the pit wall starts, a pitting car goes round a stopped car at PIT_ROUND m/s.
 const PIT_ROUND := 9.0
 # Seconds a car making a stop may be unable to move before it is put straight.
@@ -4287,6 +4289,11 @@ func pit_input(i: int) -> Vector3:
 			limit = minf(limit,sqrt(maxf(0.0,v*v+2.0*PIT_FOLLOW_BRAKE*(gap-PIT_GAP))))
 			# Drop back firmly behind a pitting car ahead before the lanes meet.
 			if merging: limit = minf(limit,maxf(0.0,v+gap-PIT_GAP))
+	# Short of a stretch where the lane is one car wide, a car still in the box lane lets those in the
+	# fast lane go first.
+	if leaving and lower>Track.PIT_FAST+1.5:
+		var narrows := track.pit_narrows_after(d)-PIT_MERGE_ROOM-d
+		limit = minf(limit,sqrt(maxf(0.0,2.0*4.5*narrows)))
 	# The lane's own path is one car wide, between walls.
 	if track.pit_stretch(car.s+lookahead)!=null: out = clampf(out,Track.PIT_FAST-1.5,Track.PIT_FAST+1.5)
 	var aim := track.pit_road(car.s+lookahead,out*side)

@@ -14,7 +14,12 @@ const STILL_LIMIT := 14.0
 const TIME_LIMIT := 150.0
 # A lane longer than this many metres (Barcelona's) adds the time its extra length takes at pit speed.
 const LIMIT_LANE := 870.0
+# Seconds added where every car files into the lane slowly: at Monaco it leaves the road straight
+# after a hairpin, at about 30 km/h, and runs 340 m further than the boxes need.
+const SLOW_WAY_IN := {"monaco":10.0}
 const SPACING := 35.0
+# The shortest way in, in metres, the places of the cars standing in it are set for.
+const ENTRY_LENGTH := 55.0
 # The race ends 60 s after the player retires: by PLAYER_LIMIT seconds this many
 # cars are past the wreck.
 const PLAYER_LIMIT := 55.0
@@ -85,7 +90,9 @@ func put(i: int, d: float, out: float, yaw: float) -> void:
 	var track := race.track
 	var s := Track.LINE+track.pit_from+d
 	var lane := out*track.pit_side
-	race.cars[i].place(track.road(s,lane),track.direction(s).rotated(Vector3.UP,yaw),s,lane,track.surface_up(s))
+	# Where the pit lane follows its own path, away from the road, out is measured along that path.
+	race.cars[i].place(track.pit_road(s,lane),track.pit_direction(s).rotated(Vector3.UP,yaw),s,lane,track.surface_up(s))
+	race.cars[i].on_pit_route = track.pit_stretch(s)!=null
 	race.clocks[i].restart_in_lap(1,s,race.elapsed)
 
 # The field runs up to the pit entry in line, called in, with the blocking car already there.
@@ -100,19 +107,24 @@ func stage() -> void:
 		race.pit_called[i] = true
 		place += 1
 	var car := race.cars[blocker]
+	# A short way in, as at Monaco, has the standing car as far through it as a long one does.
+	var short := minf(1.0,race.track.pit_taper/ENTRY_LENGTH)
 	match cases[at]:
 		"wreck_entry","player_wreck":
-			put(blocker,30.0,race.track.pit_join+1.0,1.2)
+			put(blocker,30.0*short,race.track.pit_join+1.0,1.2)
 			car.retire("accident")
 		"wreck_lane":
 			put(blocker,race.track.pit_taper+15.0,13.3,1.3)
 			car.retire("suspension")
 		"parked":
-			put(blocker,45.0,race.track.pit_join+1.5,1.2)
+			put(blocker,45.0*short,race.track.pit_join+1.5,1.2)
 			car.freeze = true
 		"knocked_round":
 			put(blocker,race.track.pit_taper+15.0,13.4,1.5*race.track.pit_side)
 			race.pit_phase[blocker] = 1
+
+func time_limit() -> float:
+	return TIME_LIMIT+maxf(0.0,race.track.pit_length()-LIMIT_LANE)/Track.PIT_SPEED+SLOW_WAY_IN.get(circuit,0.0)
 
 func step() -> void:
 	if not running or race.countdown>0: return
@@ -138,7 +150,7 @@ func step() -> void:
 		if race.clocks[i].stops>0 or race.pit_phase[i]>0 and d>race.track.pit_taper: past += 1
 		if race.clocks[i].stops<1 or race.pit_phase[i]>0: waiting.append(i)
 	var out: bool = cases[at]=="player_wreck"
-	if not waiting.is_empty() and race.elapsed-started<(PLAYER_LIMIT if out else TIME_LIMIT+maxf(0.0,race.track.pit_length()-LIMIT_LANE)/Track.PIT_SPEED): return
+	if not waiting.is_empty() and race.elapsed-started<(PLAYER_LIMIT if out else time_limit()): return
 	running = false
 	var name := "%s %s" % [circuit,cases[at]]
 	print("  %.0f s for the field to stop, longest standing still on the way %.1f s" % [race.elapsed-started,worst])

@@ -35,10 +35,44 @@ func run() -> void:
 	# From the chicane to the pool the harbour lies open on the driver's left.
 	for lap in range(2200,2640,20):
 		if not track.in_sea(track.flat(track.road(track.LINE+lap,-28.0))): faults.append("no water on the left at lap %d" % lap)
-	# The pit lane over its whole length, and the garages behind it where they stand.
+	# The pit lane where it runs beside the start straight, and the garages behind it where they stand.
+	var origin: float = track.LINE+track.pit_from
+	var beside := Vector2(track.pit_stretches[0].y,track.pit_stretches[1].x)
 	var pits := PackedVector2Array()
-	for k in range(int(track.pit_length()/10.0)+1): pits.append(track.flat(track.road(track.LINE+track.pit_from+k*10.0,track.pit_side*track.PIT_WALL)))
-	for k in range(int(track.pit_length()/10.0),-1,-1): pits.append(track.flat(track.road(track.LINE+track.pit_from+k*10.0,track.pit_side*track.PIT_EDGE)))
+	for k in range(31): pits.append(track.flat(track.road(origin+lerpf(beside.x,beside.y,k/30.0),track.pit_side*track.PIT_WALL)))
+	for k in range(30,-1,-1): pits.append(track.flat(track.road(origin+lerpf(beside.x,beside.y,k/30.0),track.pit_side*track.PIT_EDGE)))
+	# As mapped, the lane leaves the road after La Rascasse, before Anthony Noghes, and rejoins it
+	# after Sainte Devote.
+	var leaves: float = origin+track.length_m+track.pit_stretches[0].x
+	if leaves<track.bends[13].y or leaves>track.bends[14].x: faults.append("pit entry not between La Rascasse and Anthony Noghes")
+	if track.LINE+track.pit_to<track.bends[0].y: faults.append("pit exit before the end of Sainte Devote")
+	# Its own path keeps clear of every part of the road, the buildings, the water and the hills.
+	var apart := INF
+	var steepest := 0.0
+	for stretch in track.pit_route.stretches:
+		for k in range(stretch.points.size()):
+			var point: Vector3 = stretch.points[k]
+			apart = minf(apart,stretch.gaps[k]-track.PitRoute.inside(stretch,k)-track.half_width)
+			if k>0: steepest = maxf(steepest,absf(point.y-stretch.points[k-1].y)/track.flat(point).distance_to(track.flat(stretch.points[k-1])))
+			if track.in_sea(track.flat(point)): faults.append("water under the pit lane at %d m" % (stretch.start+k*2))
+			for out: float in [-4.4,0.0,4.4]:
+				var at: Vector3 = point+stretch.rights[k]*out
+				if track.in_building(track.flat(at),0.0): faults.append("building on the pit lane at %d m" % (stretch.start+k*2))
+				if track.forest_floor(at).y>point.y: faults.append("ground above the pit lane at %d m" % (stretch.start+k*2))
+	print("PIT PATH ",snappedf(apart,0.1)," m from the road's edge to its wall; steepest ",snappedf(steepest*100.0,0.1),"%")
+	# Rail outside both ends of the lane, joined to the path's outer wall and in front of the buildings.
+	var mouths: Array = track.pit_mouth_rails()
+	var joins := 0
+	for k in range(mouths.size()):
+		var piece: Array = mouths[k]
+		if track.in_building(track.flat(piece[0]),0.3) or track.in_building(track.flat(piece[1]),0.3): faults.append("building through the pit lane's rail")
+		for end in [piece[0],piece[1]]:
+			for wall in [[track.pit_route.stretches[0],0],[track.pit_route.stretches[1],-1]]:
+				var foot: Vector3 = wall[0].points[wall[1]]+wall[0].rights[wall[1]]*track.PitRoute.OUTER_WALL
+				if track.flat(foot).distance_to(track.flat(end))<0.6: joins += 1
+	if joins!=2: faults.append("open side at the end of the pit lane's path: %d of 2 joined" % joins)
+	if apart<1.0: faults.append("the pit lane's wall stands on the road")
+	if steepest>0.12: faults.append("the pit lane is too steep")
 	var row := PackedVector2Array()
 	var first: float = track.LINE+track.pit_from+track.pit_box_at(0)-8.0
 	var last: float = track.LINE+track.pit_from+track.pit_box_at(10)+8.0
@@ -53,6 +87,7 @@ func run() -> void:
 			for step in range(5):
 				var at := outline[k].lerp(outline[(k+1)%outline.size()],step/5.0)
 				if track.in_building(at,0.0): faults.append("stand %s in a building" % site[0])
+				if track.pit_route.nearest(at.x,at.y).x<track.PitRoute.OUTER_WALL+0.5: faults.append("stand %s in the pit lane's path" % site[0])
 				if track.in_sea(at) and not site[7]: faults.append("stand %s in the water" % site[0])
 		for lane: PackedVector2Array in [pits,row]:
 			if not Geometry2D.intersect_polygons(outline,lane).is_empty(): faults.append("stand %s in the pits" % site[0])

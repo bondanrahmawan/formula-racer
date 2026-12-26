@@ -11,7 +11,7 @@ const ROW := 1.45
 # [name, from, to, lane of the front row (negative on the driver's left), rows, covered, colour,
 # on a pontoon in the harbour], in metres from the start line.
 const SITES := [
-	["A1",254,284,12.6,8,false,RED,false],
+	["A1",216,236,20.0,8,false,RED,false],
 	["B",932,984,-12.6,10,false,RED,false],
 	# One guide leaves C out and none says which side it is on: the outside of Portier, where the
 	# corner and the one before it are both in view.

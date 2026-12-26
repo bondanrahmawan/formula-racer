@@ -106,6 +106,16 @@ func stage_field() -> void:
 	check(race.book_pit(Tyres.WET),"booked wet tyres")
 	race.cars[0].wear.fill(0.35)
 
+# The isolated passes' driver, slowed for the tyres and the water as rivals are: at Monaco the way
+# in follows a hairpin, which must be braked for on standing water.
+func entry_controls(car: Race.Car, d: float) -> Vector3:
+	var controls := super(car,d)
+	var look := clampf(car.speed*0.35,9.0,18.0)
+	var pace := car.condition_pace()*(1.0-Race.PIT_WET_MARGIN*race.line_wetness)
+	var speed := minf(race.track.target_speed(car.s+look)*0.85*pace,sqrt(33.33**2+22.0*maxf(0.0,-d-30.0)))
+	var pedal := (speed-car.speed)*0.4
+	return Vector3(controls.x,clampf(pedal,0,1),clampf(-pedal,0,1))
+
 func step() -> void:
 	if race.countdown>0.0 or index>=circuits.size(): return
 	if ticks==0: stage_field()
@@ -134,12 +144,12 @@ func step() -> void:
 	grid_min = mini(grid_min,active)
 	water_min = minf(water_min,minf(player.wetness,player.line_wetness))
 	if not entered and race.pit_phase[0]==0:
-		# The simulated driver also watches slower traffic on the way in.
+		# The simulated driver also watches slower traffic on the way in, cars crossing over included.
 		var command := entry_controls(player,d)
 		for i in range(1,race.cars.size()):
 			var other := race.cars[i]
 			var gap := race.gap_to(player,other)
-			if gap<=0.0 or gap>20.0 or absf(player.lane-other.lane)>3.0: continue
+			if gap<=0.0 or gap>20.0 or absf(player.lane-other.lane)>4.5: continue
 			var pedal := (other.speed+gap-Race.PIT_GAP-player.speed)*0.4
 			command.y = minf(command.y,maxf(0.0,pedal))
 			command.z = maxf(command.z,minf(1.0,-pedal))

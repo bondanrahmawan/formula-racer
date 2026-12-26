@@ -73,7 +73,7 @@ static func _eased(values: PackedVector3Array, reach: int) -> PackedVector3Array
 
 func _lay(course, survey: PackedVector2Array, along: PackedFloat32Array, ends: Vector2) -> Stretch:
 	const EXTRA := 30
-	const JOIN := 40.0
+	var join: float = course.pit_path_join
 	var stretch := Stretch.new()
 	stretch.start = ends.x
 	stretch.end = ends.y
@@ -119,9 +119,9 @@ func _lay(course, survey: PackedVector2Array, along: PackedFloat32Array, ends: V
 	for k in range(count+1):
 		var j := k+EXTRA
 		var inset := minf(k,count-k)*STEP
-		var p := beside[j].lerp(path[j],smoothstep(0.0,JOIN,inset))
-		var level := lerpf(heights[j].x,eased[j].x,smoothstep(17.0,26.0,heights[j].y))
-		p.y = lerpf(beside[j].y,level,smoothstep(0.0,JOIN,inset))
+		var p := beside[j].lerp(path[j],smoothstep(0.0,join,inset))
+		var level := lerpf(heights[j].x,eased[j].x,smoothstep(course.pit_path_level.x,course.pit_path_level.y,heights[j].y))
+		p.y = lerpf(beside[j].y,level,smoothstep(0.0,join,inset))
 		stretch.points.append(p)
 		stretch.gaps.append(heights[j].y)
 	for k in range(count+1):

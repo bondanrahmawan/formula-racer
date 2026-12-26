@@ -72,6 +72,23 @@ const HAIRPIN_CLEARANCE := 0.4
 const RAIL_OFFSET := 2.9
 const FENCE_HEIGHT := 3.2
 
+# The pit lane's middle on the plan, from OpenStreetMap ways 850261588 (Voie des stands) and
+# 1388331347 (Sortie des stands): it turns off between La Rascasse and Anthony Noghes, runs between
+# the harbour and the start straight, and rejoins inside Sainte Devote. The first bend is eased to
+# a radius of about 17 m and stands up to 7 m from the map. The game's garages stand beside the
+# road, 16 m nearer to it than the real ones, so from 220 m into the lane the path comes over to
+# meet them, and the points beside the straight only join the two paths.
+const PIT_LANE := [
+	Vector2(101.7,251.6), Vector2(95.9,251.9), Vector2(92.2,251.7), Vector2(88.7,250.7),
+	Vector2(85.4,249.0), Vector2(82.5,246.7), Vector2(80.2,243.8), Vector2(78.6,240.5),
+	Vector2(77.6,237.0), Vector2(79.8,215.5), Vector2(76.0,205.5), Vector2(71.0,196.6),
+	Vector2(64.8,185.5), Vector2(58.6,170.8), Vector2(51.0,150.5), Vector2(44.6,127.5),
+	Vector2(38.8,110.1), Vector2(17.4,71.0), Vector2(15.1,51.5), Vector2(12.0,2.7),
+	Vector2(12.4,-46.4), Vector2(15.8,-95.2), Vector2(23.8,-143.0), Vector2(50.6,-226.0),
+	Vector2(53.4,-232.0), Vector2(57.0,-237.8), Vector2(61.5,-242.4), Vector2(66.7,-245.6),
+	Vector2(73.0,-248.0), Vector2(80.0,-249.6), Vector2(99.4,-252.5)
+]
+
 # The town, the shoreline and the ground heights, from OpenStreetMap and EU-DEM.
 const Map := preload("res://src/tracks/monaco_map.gd")
 const Harbour := preload("res://src/tracks/monaco_harbour.gd")
@@ -129,10 +146,18 @@ func build_layout() -> void:
 	embankment_most = embankment_width
 	# The town lines the streets in place of trackside furniture.
 	trackside_furniture = false
-	pit_from = -155
-	pit_to = 175
-	pit_taper = 58
+	pit_from = -337
+	pit_to = 334
+	pit_taper = 27
 	pit_box_from = -62
+	# The limit ends beside the road, before the way out inside Sainte Devote.
+	pit_limit_to = 530
+	# Between the road and the lane, just after they part.
+	pit_in_sign = Vector2(52,12.3)
+	for point: Vector2 in PIT_LANE: pit_survey.append(point*plan_scale)
+	pit_stretches = [Vector2(27,264),Vector2(540,644)]
+	pit_path_join = 8.0
+	pit_path_level = Vector2(11.5,14.0)
 	sprint_finish = bends[3].y+18
 	grass_color = Color("#756d64")
 	verge_color = Color("#777571")
@@ -277,6 +302,7 @@ func apply_dem_hills() -> void:
 			height = quay-0.5 if pool.has_point(at) else maxf(height,quay)
 			if edge<SHORE_REACH: height = minf(height,quay+maxf(0.0,edge-12.0)*1.2)
 			hill_heights[k] = minf(height,ceiling[k])
+	grade_to_pit_route(true)
 
 # Green gardens and the bare rock of the steepest slopes among the paving.
 func hill_colours(vertices: PackedVector3Array, normals: PackedVector3Array) -> PackedColorArray:
@@ -456,10 +482,26 @@ func _build_road_bands() -> void:
 		tunnel_rects.append(bounds_of(piece))
 		tunnel_feet.append(road(s+10.0).y+7.2)
 		s += 20.0
-	for from in range(0,int(pit_length()),60):
+	# Beside the road the pit lane and its garages; elsewhere the lane's own path and its walls.
+	var beside := pit_stretches[0].y
+	while beside<pit_stretches[1].x:
+		var length := minf(60.0,pit_stretches[1].x-beside)
 		var strip := PackedVector2Array()
-		for k in range(7): strip.append(flat(road(LINE+pit_from+from+k*10.0)))
-		for k in range(6,-1,-1): strip.append(flat(road(LINE+pit_from+from+k*10.0,pit_side*PIT_BUILDING_GAP)))
+		for k in range(7): strip.append(flat(road(LINE+pit_from+beside+k*length/6.0)))
+		for k in range(6,-1,-1): strip.append(flat(road(LINE+pit_from+beside+k*length/6.0,pit_side*PIT_BUILDING_GAP)))
+		keep_open(strip)
+		beside += length
+	for stretch in pit_route.stretches:
+		var run := PackedVector2Array()
+		for point in stretch.points: run.append(flat(point))
+		_append_road_band(run,PitRoute.OUTER_WALL+2.5)
+	# Where the lane leaves the road and rejoins it, past the rail outside its paving.
+	for from: float in [0.0,pit_length()-pit_taper]:
+		var strip := PackedVector2Array()
+		for k in range(7): strip.append(flat(road(LINE+pit_from+from+k*pit_taper/6.0)))
+		for k in range(6,-1,-1):
+			var d := from+k*pit_taper/6.0
+			strip.append(flat(road(LINE+pit_from+d,pit_side*(pit_width(d)+PitRoute.OUTER_WALL-PitRoute.HALF+1.2))))
 		keep_open(strip)
 	for outline in Stands.outlines(self): keep_open(outline)
 
@@ -601,6 +643,30 @@ func in_stand(at: Vector2) -> bool:
 func build_barriers() -> void:
 	pass
 
+# Pieces of the rail outside the paving where the pit lane leaves the road and where it rejoins it,
+# up to the outer wall of its own path, as [from, to, inward].
+func pit_mouth_rails() -> Array:
+	var span := pit_length()
+	var start := fposmod(LINE+pit_from,length_m)
+	var finish := LINE+pit_to
+	# The rail along the road stops and starts again at these stations.
+	var first := ceilf((start-8.0)/(2.0*STEP))*2.0*STEP
+	var last := ceilf((finish+8.0)/(2.0*STEP))*2.0*STEP
+	var pieces := []
+	for ends: Vector2 in [Vector2(first,start+pit_taper),Vector2(finish-pit_taper,last)]:
+		var count := ceili((ends.y-ends.x)/STEP)
+		var points := []
+		for k in range(count+1):
+			var s := lerpf(ends.x,ends.y,float(k)/count)
+			var d := pit_approach(s)
+			var out := wall_at(s,pit_side)
+			if d>=0.0 and d<=span: out = maxf(out,pit_width(d)+PitRoute.OUTER_WALL-PitRoute.HALF)
+			points.append(verge_floor(s,out*pit_side))
+		for k in range(count):
+			var s := lerpf(ends.x,ends.y,(k+0.5)/count)
+			pieces.append([points[k],points[k+1],-across(s)*pit_side])
+	return pieces
+
 func build_rails() -> void:
 	var steel := SurfaceTool.new()
 	steel.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -613,28 +679,37 @@ func build_rails() -> void:
 	var lane := half_width+RAIL_OFFSET
 	var segments := centres.size()-1
 	var fence_runs := []
+	var pieces := []
 	for side in [-1,1]:
 		for i in range(0,segments,2):
 			var s := i*STEP
-			if side*pit_side>0 and pit_approach(s)>=-8 and pit_approach(s)<pit_length()+8: continue
+			if side*pit_side>0 and pit_stretch(s)==null and pit_approach(s)>=-8 and pit_approach(s)<pit_length()+8: continue
 			var end := mini(i+2,segments)*STEP
 			if recovery_gap(s,side): continue
 			var a := verge_floor(s,side*wall_at(s,side))
 			var b := verge_floor(end,side*wall_at(end,side))
+			# The pit lane's own path has walls of its own.
+			var pit_wall_near := pit_route.nearest((a.x+b.x)*0.5,(a.z+b.z)*0.5).x
+			if pit_wall_near<PitRoute.OUTER_WALL+0.6: continue
 			# The hairpin and harbour switchbacks bring separate streets close together.
 			if not clear_of_road((a+b)*0.5,minf(lane-1.2,wall_at(s,side)-0.5)): continue
-			if side<0:
-				add_quad(steel,b,a,b+Vector3.UP*0.95,a+Vector3.UP*0.95)
-			else:
-				add_quad(steel,a,b,a+Vector3.UP*0.95,b+Vector3.UP*0.95)
-			var inward: Vector3 = -across((s+end)*0.5)*side
-			for row in range(3):
-				var lower := Vector3.UP*(0.035+0.31*row)+inward*0.012
-				var rib := lower+Vector3.UP*0.15+inward*0.055
-				var upper := lower+Vector3.UP*0.29
-				wall_face(folds,a+lower,b+lower,a+rib,b+rib,(inward-Vector3.UP*0.4).normalized(),true,Vector2(0,0.5))
-				wall_face(folds,a+rib,b+rib,a+upper,b+upper,(inward+Vector3.UP*0.4).normalized(),false,Vector2(0.5,1))
-			fence_runs.append([a+Vector3.UP*0.95,b+Vector3.UP*0.95,inward])
+			pieces.append([a,b,-across((s+end)*0.5)*side,side])
+	for piece: Array in pit_mouth_rails(): pieces.append(piece+[int(pit_side)])
+	for piece: Array in pieces:
+		var a: Vector3 = piece[0]
+		var b: Vector3 = piece[1]
+		var inward: Vector3 = piece[2]
+		if piece[3]<0:
+			add_quad(steel,b,a,b+Vector3.UP*0.95,a+Vector3.UP*0.95)
+		else:
+			add_quad(steel,a,b,a+Vector3.UP*0.95,b+Vector3.UP*0.95)
+		for row in range(3):
+			var lower := Vector3.UP*(0.035+0.31*row)+inward*0.012
+			var rib := lower+Vector3.UP*0.15+inward*0.055
+			var upper := lower+Vector3.UP*0.29
+			wall_face(folds,a+lower,b+lower,a+rib,b+rib,(inward-Vector3.UP*0.4).normalized(),true,Vector2(0,0.5))
+			wall_face(folds,a+rib,b+rib,a+upper,b+upper,(inward+Vector3.UP*0.4).normalized(),false,Vector2(0.5,1))
+		fence_runs.append([a+Vector3.UP*0.95,b+Vector3.UP*0.95,inward])
 	# Where two legs run side by side, one rail midway between them serves both.
 	var middle := {}
 	for pair in side_by_side(segments,2.0*lane):

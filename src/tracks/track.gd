@@ -158,11 +158,17 @@ var pit_side := 1.0
 # the tapers.
 var pit_limit_from := -1.0
 var pit_limit_to := -1.0
+# Where the PIT IN sign stands: metres into the pit lane, and out from the road's centreline.
+var pit_in_sign := Vector2(-12.0,18.5)
 # A pit lane that leaves the road's side in places: the surveyed middle of the lane in game metres,
 # and each such stretch's ends in metres into the lane. pit_route holds the paths built from them.
 var pit_survey := PackedVector2Array()
 var pit_stretches: Array[Vector2] = []
 var pit_route: PitRoute = null
+# Metres over which each path eases away from the lane beside the road, and the distances from the
+# road's centreline between which its height goes from the road's own to one smoothed along the path.
+var pit_path_join := 40.0
+var pit_path_level := Vector2(17,26)
 var ground_size := Vector3(1050,1,1050)
 var ground_centre := Vector3(0,0,-100)
 var speed_limits := PackedFloat32Array()
@@ -2358,6 +2364,13 @@ func pit_lane_at(d: float) -> float:
 	elif d>span-pit_taper: lane = lerpf(PIT_FAST,pit_join,smoothstep(span-pit_taper,span,d))
 	return lane*pit_side
 
+# Where the next stretch on the pit lane's own path starts, in metres into the lane; INF past the last.
+func pit_narrows_after(d: float) -> float:
+	if pit_route!=null:
+		for stretch in pit_route.stretches:
+			if stretch.start>=d: return stretch.start
+	return INF
+
 func pit_divider(d: float) -> float:
 	return absf(pit_lane_at(d))-1.6
 
@@ -2424,8 +2437,9 @@ func build_pit_surface(chalk: Color) -> void:
 					st.add_vertex(v+Vector3.UP*0.011)
 				a = near
 				c = far
-		# Keep the Yas tunnel floor front-facing under the overhead lamps.
-		for v in ([a,c,b,b,c,e] if pit_side>0 and circuit_id=="abu_dhabi" else [a,b,c,b,e,c]):
+		# Keep the Yas tunnel floor front-facing under the overhead lamps, and the lane one shade
+		# where it meets the part on its own path.
+		for v in ([a,c,b,b,c,e] if pit_side>0 and (circuit_id=="abu_dhabi" or pit_route!=null) else [a,b,c,b,e,c]):
 			st.set_normal(Vector3.UP)
 			st.add_vertex(v+Vector3.UP*0.011)
 		if d>=pit_taper and d<span-pit_taper:
@@ -2465,6 +2479,7 @@ func build_pit_surface(chalk: Color) -> void:
 			pit_ribbon(s-1.36,s+2.8,wheel_lane-0.12,wheel_lane+0.12,0.021,PIT_STREAK)
 	# Painted limit lines across the lane where the 80 km/h limit starts and ends.
 	for limit_at: float in [pit_limit_start(),pit_limit_end()]:
+		if pit_route!=null and pit_route.stretch_at(limit_at)!=null: continue
 		var s := LINE+pit_from+limit_at
 		pit_ribbon(s,s+0.45,PIT_WALL+0.6,PIT_EDGE-0.15,0.028,chalk)
 	build_pit_lines(chalk)
@@ -2484,6 +2499,14 @@ func build_pit_route_surface(chalk: Color, tarmac: Color) -> void:
 		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 		surface.set_material(material(color))
 		batches[color] = surface
+	for limit_at: float in [pit_limit_start(),pit_limit_end()]:
+		if pit_route.stretch_at(limit_at)==null: continue
+		var ends := []
+		for d: float in [limit_at,limit_at+0.45]:
+			var at := PitRoute.pose(pit_route.stretch_at(limit_at),d)
+			var out := at.basis.x*pit_side
+			ends.append([at.origin-out*(PitRoute.HALF-0.3),at.origin+out*(PitRoute.HALF-0.15)])
+		paint.call(ends[0],ends[1],0.028,chalk)
 	const RISE := Vector3.UP*0.9
 	const FOOT := Vector3.DOWN*0.4
 	for stretch in pit_route.stretches:
@@ -2677,8 +2700,12 @@ func build_pit_wall() -> void:
 		wall.rotation.y = atan2(-direction(s).x,-direction(s).z)
 		make_barrier(wall)
 		d += piece
-	sign_at(LINE+pit_from-12.0,18.5*pit_side,"PIT IN",4.5,1.3)
-	speed_limit_sign(LINE+pit_from+pit_limit_start(),18.5*pit_side)
+	sign_at(LINE+pit_from+pit_in_sign.x,pit_in_sign.y*pit_side,"PIT IN",4.5,1.3)
+	var limit_at := LINE+pit_from+pit_limit_start()
+	var limit_sign := speed_limit_sign(limit_at,18.5*pit_side)
+	if pit_stretch(limit_at)!=null:
+		var pose := pit_frame(limit_at)
+		limit_sign.transform = Transform3D(pose.basis,pit_road(limit_at,18.5*pit_side))
 	# Clear of the pit lane's paved edge: the sign is 4.8 m wide.
 	sign_at(LINE+pit_to-pit_taper*0.4,19.2*pit_side,"PIT EXIT",4.8,1.25)
 	build_pit_exit_light()
