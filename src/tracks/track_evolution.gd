@@ -19,6 +19,8 @@ var residue: Image
 var residue_bytes := PackedByteArray()
 var residue_texture: ImageTexture
 var residue_dirty := false
+var _road_materials: Array[ShaderMaterial] = []
+var _soil_visible := false
 var dirty_cells := 0
 var has_dirt: bool:
 	get: return dirty_cells>0
@@ -76,6 +78,8 @@ func _init(course) -> void:
 	residue_texture = ImageTexture.create_from_image(residue)
 	texture = ImageTexture.create_from_image(cells)
 	for material: ShaderMaterial in course.pavement_materials.values():
+		_road_materials.append(material)
+		material.set_shader_parameter("has_soil",false)
 		material.set_shader_parameter("evolution",texture)
 		material.set_shader_parameter("residue",residue_texture)
 		material.set_shader_parameter("lap_metres",course.length_m)
@@ -216,7 +220,12 @@ func advance(dt: float, raining: bool, off_line: float) -> void:
 	if upload_age>=UPLOAD_INTERVAL and (dirty or residue_dirty):
 		upload_age = 0.0
 		if dirty: texture.update(cells)
-		if residue_dirty: residue_texture.update(residue)
+		if residue_dirty:
+			residue_texture.update(residue)
+			# Switch the shader with the uploaded image, including the last wash.
+			if _soil_visible!=has_dirt:
+				_soil_visible = has_dirt
+				for material in _road_materials: material.set_shader_parameter("has_soil",_soil_visible)
 		dirty = false
 		residue_dirty = false
 

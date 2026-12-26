@@ -49,7 +49,8 @@ var _wake_stations := PackedFloat32Array()
 # original single precision positions for aerodynamic forces.
 var _traffic_stations := PackedFloat64Array()
 var _traffic_gaps := PackedFloat64Array()
-var _traffic_along := PackedFloat64Array()
+# The interpolation coordinate is shared by every driver sampling this car's station.
+var _traffic_line_t := PackedFloat64Array()
 var camera := Camera3D.new()
 var events := preload("res://src/race/trackside_events.gd").new()
 const RaceControl := preload("res://src/race/race_control.gd")
@@ -301,8 +302,8 @@ const SKILL_WOBBLE := [0.025,0.015,0.008,0.004]
 var rival_bias := PackedFloat32Array()
 # Scratch for rival_input: metres from the rival being driven to each other car (gap_to), by index.
 var ai_gaps := PackedFloat64Array()
-# The cars near enough to matter to the rival being decided (rival_input()).
-var ai_near := PackedInt32Array()
+# Only cars within 11 metres along the track can block a lane change.
+var ai_beside: Array[Car] = []
 # Cars that limit this rival's speed, kept in grid index order.
 var ai_follow := PackedInt32Array()
 # Following: seconds of gap kept at speed on top of the 7 m, and the braking in m/s² a rival
@@ -314,7 +315,15 @@ const FOLLOW_TIME := 0.15
 const YIELD_TURNING := 0.8
 const YIELD_MARGIN := 1.5
 const YIELD_SPEED := 9.0
+# Braking (m/s²) a rival counts on to stay behind the car ahead: this plus FOLLOW_BRAKING_AERO ×
+# speed², about a third of what the car can do at 340 km/h. More closes the gap later but adds
+# collisions in a full field.
 const FOLLOW_BRAKING := 9.0
+const FOLLOW_BRAKING_AERO := 0.0012
+# Where its plan is flat out a rival aims this many m/s above the plan's top speed, which keeps the
+# throttle fully open. A car whose damage_pace() is FLAT_OUT_DAMAGE or less slows down instead.
+const FLAT_OUT_MARGIN := 3.0
+const FLAT_OUT_DAMAGE := 0.9
 # Cars are 1.95 m wide, so a car less than FOLLOW_APART metres to the side of another's path
 # is in its way; up to FOLLOW_APART_BENDS where the cars swing out through bends and chicanes.
 const FOLLOW_APART := 2.3
@@ -999,7 +1008,8 @@ func energy_control(event: InputEvent) -> bool:
 # A rival's energy management: Qualifying in qualifying; in other sessions Balanced, but Harvest
 # behind the safety car or VSC. Its skill sets how well it follows its map (SKILL_ERS_NOISE), and
 # in a race it Boosts to defend when another car is alongside on a straight, and to attack a car
-# close ahead on the main straight, but not where the circuit's energy plan stops spending.
+# close ahead on the main straight. Above the ease speed of the circuit's energy plan it neither
+# Boosts nor keeps Override on.
 func rival_energy(i: int) -> void:
 	var car := cars[i]
 	var unit := car.power_unit
@@ -1010,6 +1020,7 @@ func rival_energy(i: int) -> void:
 		unit.mode = wanted
 		car.map_value = track.ers_value_at(unit.mode,car.s)
 		car.map_price = track.ers_price_at(unit.mode,car.s)
+	if unit.override_armed and car.map_value<=0.0: unit.set_override(false)
 	var noise: float = SKILL_ERS_NOISE[int(profile.options.rival_skill)]
 	if car.map_value>0.0 and noise>0.0:
 		var hashed := fposmod(sin(track.ers_block(car.s)*12.9898+i*78.233)*43758.5453,1.0)*2.0-1.0
@@ -3539,13 +3550,14 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 	if ai and (held_back or recovering) and mistake_kind[index]>=0: end_mistake(index)
 	if not held_back and not recovering: roll_mistake(index)
 	if mistake_kind[index]==LATE_BRAKE and car.s<mistake_apex[index]: target_speed *= 1.0+mistake_extra[index]
-	# In another car's slipstream where the plan is flat out, use the extra speed the tow gives.
-	# In its dirty air through a bend, slow down only when the grip left is less than the share
+	# Where the plan is flat out, keep the throttle open and let power and drag set the speed.
+	# In another car's dirty air through a bend, slow down only when the grip left is less than the share
 	# of the car's grip this skill level plans to use.
 	var top := track.top_speed_at(car.s)
-	if planned>=top-0.5:
-		if car.tow>0.02: target_speed = maxf(target_speed,minf(top*(1.0+car.tow*0.4),Track.GEARED_TOP_SPEED/car.gear_scale))
-	elif car.wake>0.0:
+	var flat_out := ai and planned>=top-0.5 and car.damage_pace()>FLAT_OUT_DAMAGE
+	if flat_out:
+		target_speed = maxf(target_speed,top+FLAT_OUT_MARGIN)
+	elif planned<top-0.5 and car.wake>0.0:
 		var airspeed := maxf((car.linear_velocity-car.wind).dot(car.global_transform.basis.z),0.0)
 		var aero := Track.CAR_LATERAL_AERO*car.downforce_scale*track.air_density*airspeed*airspeed
 		var grip_left := 1.0-Track.CAR_WAKE_LOSS*car.wake*aero/(Track.CAR_LATERAL+aero)
@@ -3564,32 +3576,15 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 	var check_crowd := cars.size()>6
 	if ai_gaps.size()!=cars.size():
 		ai_gaps.resize(cars.size())
-		_traffic_along.resize(cars.size())
 	# While rejoining, check farther back for fast traffic closing on a slow car.
 	var rear_limit := -95.0 if recovering else -40.0
-	ai_near.clear()
+	ai_beside.clear()
 	var half_lap := track.length_m*0.5
 	var station := car.s
 	var position := _wake_positions[index] if use_snapshot else car.global_position
 	var own_drift := car.linear_velocity.dot(car.road_right)*0.4
 	var close_range := 12.0 if in_queue else 40.0
 	var row := index*cars.size()
-	for j in range(cars.size()):
-		if j==index: continue
-		var along := _traffic_gaps[row+j] if use_snapshot else wrapf(cars[j].s-station,-half_lap,half_lap)
-		if along<=rear_limit or along>150.0 or not cars[j].visible: continue
-		# A hairpin can shorten the physical gap. Lane checks still need
-		# the original distance measured along the circuit.
-		var g := along
-		if absf(along)<close_range:
-			var other_pos := _wake_positions[j] if use_snapshot else cars[j].global_position
-			g = signf(along)*minf(absf(along),position.distance_to(other_pos))
-		_traffic_along[j] = along
-		ai_gaps[j] = g
-		ai_near.append(j)
-		if check_crowd and absf(g)<22.0: traffic += 1
-	var crowded := traffic>=3
-	var buffer := 4.0 if crowded else 0.0
 	var threatened := false
 	var pursuit := 0.0
 	var overlap := false
@@ -3607,9 +3602,22 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 	# A car turned across the road in a slow bend sweeps more of its width.
 	var room_beside := 3.4/sqrt(car.weather_grip)+0.5*minf(turning,2.0)
 	ai_follow.clear()
-	for j in ai_near:
+	var bias := rival_bias[index]
+	var own_line := driver_lines[index] if index<driver_lines.size() else track.line
+	var line_size := own_line.size()
+	for j in range(cars.size()):
+		if j==index: continue
+		var along := _traffic_gaps[row+j] if use_snapshot else wrapf(cars[j].s-station,-half_lap,half_lap)
+		if along<=rear_limit or along>150.0: continue
 		var other := cars[j]
-		var gap := ai_gaps[j]
+		if not other.visible: continue
+		# The lane test uses track distance even when a hairpin shortens the physical gap.
+		if absf(along)<11.0: ai_beside.append(other)
+		var gap := along
+		if absf(along)<close_range:
+			var other_pos := _wake_positions[j] if use_snapshot else other.global_position
+			gap = signf(along)*minf(absf(along),position.distance_to(other_pos))
+		if check_crowd and absf(gap)<22.0: traffic += 1
 		var apart := other.lane-car.lane
 		if ai and gap< -5.0 and absf(apart)<5.0 and other.speed>15.0 and pit_phase[j]==0 and not clocks[j].out_of_race():
 			pursuit = maxf(pursuit,1.0-smoothstep(0.20,0.78,-gap/other.speed))
@@ -3634,7 +3642,12 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 		# Check the current lane first. Only sample the racing line if it could change the answer.
 		var blocked := false
 		if gap>0.0:
-			blocked = absf(apart)<follow_width or (gap>7.5 and absf(other.lane-line_for(index,other.s)-rival_bias[index])<follow_width)
+			blocked = absf(apart)<follow_width
+			if not blocked and gap>7.5:
+				var t := _traffic_line_t[j] if use_snapshot else fposmod(other.s,track.length_m)/Track.STEP
+				var sample_index := int(t)%line_size
+				var future_line := lerpf(own_line[sample_index],own_line[(sample_index+1)%line_size],t-floorf(t))
+				blocked = absf(other.lane-future_line-bias)<follow_width
 			# The inside line saves lateral separation times turn angle in
 			# metres. Leave that room before turning into a tight wet bend.
 			var converging := false
@@ -3643,6 +3656,7 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 				converging = gap-gain<room_beside+Car.BODY_SIZE.z
 			# Under flags also follow nearby racing cars in other lanes.
 			if blocked or converging or (held_back and not control.released.has(j) and gap<40.0 and other.speed>=pass_below and not clocks[j].out_of_race() and pit_phase[j]==0):
+				ai_gaps[j] = gap
 				ai_follow.append(j)
 		# Keep the target while pulling alongside, even after clearing its lane.
 		if gap>0.0 and gap<nearest_ahead and (blocked or (j==passing[index] and absf(apart)<4.5)):
@@ -3651,6 +3665,8 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 		if gap < -8.0 and -gap<DEFEND_RANGE[skill] and other.speed>car.speed+0.5:
 			threatened = true
 
+	var crowded := traffic>=3
+	var buffer := 4.0 if crowded else 0.0
 	if ai:
 		if held_back or recovering or countdown>0:
 			pressure[index] = 0.0
@@ -3700,7 +3716,7 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 		var to_line := control.next_line(car.s)-car.s
 		if to_line>65.0+skill*18.0+traits.y*20.0 and control.leader(true)==index:
 			target_speed = minf(target_speed,36.0)
-	var decel := FOLLOW_BRAKING*car.weather_grip
+	var decel := (FOLLOW_BRAKING+FOLLOW_BRAKING_AERO*car.speed*car.speed)*car.weather_grip
 	var reaction := decel*FOLLOW_TIME
 	var spacing := lerpf(7.0,(8.0+buffer)/car.weather_grip,clampf(car.speed/15.0,0.0,1.0))
 	if in_queue and not control.sc_gone:
@@ -3772,7 +3788,7 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 		highest = lowest
 		target_speed *= 0.94
 	rival_bias[index] = clampf(rival_bias[index],lowest-line_ahead,highest-line_ahead)
-	if absf(rival_bias[index])>1.5: target_speed *= 0.96
+	if absf(rival_bias[index])>1.5 and not flat_out: target_speed *= 0.96
 	var aim_lane := line_ahead+rival_bias[index]
 	# Leave room for the sideways motion already carrying the car toward the verge.
 	var outward_speed := car.linear_velocity.dot(car.road_right)*signf(car.lane)
@@ -4511,12 +4527,8 @@ func follow_remote(i: int, dt := 1.0/60.0) -> void:
 	else: cars[i].chase(state)
 
 func lane_available(_car: Car, obstacle: Car, lane: float) -> bool:
-	# The nearby list already excludes hidden cars and the rival itself. Use the
-	# distance along the track here, since ai_gaps can be shorter in a hairpin.
-	for j in ai_near:
-		var other := cars[j]
-		if other!=obstacle and absf(other.lane-lane)<2.3 and absf(_traffic_along[j])<11:
-			return false
+	for other in ai_beside:
+		if other!=obstacle and absf(other.lane-lane)<2.3: return false
 	return true
 
 func recover(i: int) -> void:
@@ -4870,8 +4882,9 @@ func update_progress(i: int,dt: float) -> void:
 	var own := i==0 and not is_remote(0) and not spectate
 	var previous := car.s
 	car.s = track.progress(car.position,previous)
-	var centre := track.road(car.s)
-	var right := track.across(car.s)
+	var road_frame := track.driving_frame(car.s)
+	var centre := road_frame.origin
+	var right := road_frame.basis.x
 	car.lane = (car.position-centre).dot(right)
 	car.paved_pit_side = track.paved_pit_side(car.s)
 	car.pit_side = track.pit_side
@@ -5396,10 +5409,13 @@ func update_air() -> void:
 	_wake_stations.resize(count)
 	_traffic_stations.resize(count)
 	var share := online_setup.is_empty() and countdown<=0
-	if share: _traffic_gaps.resize(count*count)
+	if share:
+		_traffic_gaps.resize(count*count)
+		_traffic_line_t.resize(count)
 	for j in range(count):
 		_wake_positions[j] = cars[j].global_position
 		_traffic_stations[j] = cars[j].s
+		if share: _traffic_line_t[j] = fposmod(_traffic_stations[j],track.length_m)/Track.STEP
 		_wake_stations[j] = _traffic_stations[j]
 		cars[j].tow = 0.0
 		cars[j].wake = 0.0
@@ -5410,7 +5426,8 @@ func update_air() -> void:
 		var row := i*count
 		for j in range(i+1,count):
 			# Share the lap wrap. AI uses full precision, wake uses rounded endpoints.
-			var gap := wrapf(_traffic_stations[j]-station,-half_lap,half_lap)
+			var gap := _traffic_stations[j]-station
+			if gap< -half_lap or gap>=half_lap: gap = wrapf(gap,-half_lap,half_lap)
 			if share:
 				_traffic_gaps[row+j] = gap
 				_traffic_gaps[j*count+i] = -gap
@@ -5667,7 +5684,7 @@ func _process(dt: float) -> void:
 		if not warmup.busy:
 			update_camera(dt,false)
 			if not replay.playing and DisplayServer.get_name()!="headless":
-				effects.update_contacts(cars,camera.global_position)
+				effects.update_contacts(cars,camera.global_position,remotes,camera.global_basis.z)
 		update_tags()
 		hud_text_wait -= dt
 		refresh_hud(true)
@@ -5680,7 +5697,8 @@ func _process(dt: float) -> void:
 			elif control.state==RaceControl.SAFETY_CAR: flag_mode = 2
 			elif control.state==RaceControl.VSC: flag_mode = 3
 			elif not control.hazards.is_empty(): flag_mode = 1
-			track.update_flag_panels(flag_mode,elapsed,control.panel_zones() if flag_mode==1 else PackedVector2Array())
+			if flag_mode==1: track.update_flag_panels(flag_mode,elapsed,control.panel_zones())
+			else: track.update_flag_panels(flag_mode,elapsed)
 		if track.garages!=null and session_active and not warmup.busy:
 			update_pit_crew(dt)
 	if wet and session_active: rain.global_position = camera.global_position+camera_direction*10.0+Vector3.UP*16.0
@@ -5710,31 +5728,16 @@ func update_ultra_night_lights() -> void:
 		for pool in night_pools: pool.visible = false
 		if tail_glow!=null: tail_glow.visible = false
 		return
-	var lamp_col: Color = day_mood().lamp
-	var view := camera.global_position
-	var heads := track.nearby_masts(view)
-	var first := INF
-	var second := INF
-	var closest := Vector3.ZERO
-	var next := Vector3.ZERO
-	for head: Vector3 in heads:
-		var d := head.distance_squared_to(view)
-		if d<first:
-			second = first
-			next = closest
-			first = d
-			closest = head
-		elif d<second:
-			second = d
-			next = head
+	var lamp_col: Color = track.illumination.tint if track.illumination!=null else day_mood().lamp
+	var heads := track.nearest_heads(camera.global_position)
 	for k in range(night_pools.size()):
 		var pool := night_pools[k]
-		if (first if k==0 else second)<14400.0:
-			pool.visible = true
-			pool.light_color = lamp_col
-			pool.global_position = (closest if k==0 else next)+Vector3.DOWN*3.0
-		else:
-			pool.visible = false
+		var active_pool := k<heads.size()
+		if pool.visible!=active_pool: pool.visible = active_pool
+		if active_pool:
+			if pool.light_color!=lamp_col: pool.light_color = lamp_col
+			var location := heads[k]+Vector3.DOWN*3.0
+			if pool.global_position!=location: pool.global_position = location
 	if tail_glow!=null and not cars.is_empty() and watch_car<cars.size():
 		var car: Car = cars[watch_car]
 		var lit: bool = wet or car.brake_pedal>0.15

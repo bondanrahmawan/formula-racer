@@ -195,7 +195,7 @@ func service(race,dt: float,gain: float) -> void:
 				people[k].position += crew.global_basis.inverse()*car.global_basis.x*wheel.position.x
 				people[k].rotation.z = side*heading*0.34*deployed[i]
 				if k==3 and progress>fitted-0.37:
-					car.sidewall.albedo_color = race.Tyres.COLOURS[race.next_compound[i]]
+					car.wheel_finish.stripe = race.Tyres.COLOURS[race.next_compound[i]]
 			if phase==2 and gain>0.0 and DisplayServer.get_name()!="headless" and ((previous_service[i]<cue and progress>=cue) or (previous_service[i]<fitted and progress>=fitted)):
 				var gun: AudioStreamPlayer3D = guns[i][k]
 				gun.volume_db = linear_to_db(gain*0.65)

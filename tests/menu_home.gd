@@ -3,6 +3,7 @@ extends SceneTree
 const Race := preload("res://src/race/race.gd")
 const Menu := preload("res://src/race/race_menu.gd")
 const Profile := preload("res://src/data/driver_profile.gd")
+const CarSetup := preload("res://src/car/car_setup.gd")
 const VIEWPORT_SIZE := Vector2i(1280,720)
 const HOME_ROWS := ["race","circuit","race_options","championship","championship_details",
 	"trial","more","online","garage","driver","settings","credits","quit"]
@@ -224,7 +225,7 @@ func run() -> void:
 		if focus_row("round_setup"):
 			key(KEY_ENTER)
 			key(KEY_RIGHT)
-			check(race.profile.setups.get("spa",{}).get("wing")==6 and race.profile.circuit=="austin",
+			check(race.profile.setups.get("spa",{}).get("wing")==CarSetup.CIRCUIT_WINGS.spa+1 and race.profile.circuit=="austin",
 				"the round editor changes Spa without replacing the selected circuit")
 			key(KEY_ESCAPE)
 		if focus_row("championship"):
@@ -251,7 +252,7 @@ func run() -> void:
 	pad(JOY_BUTTON_A)
 	check(race.session_active and race.championship and race.current_round==2 and race.profile.circuit=="spa",
 		"one confirm on Continue championship starts the scheduled round")
-	check(race.cars[0].car_setup.wing==6 and race.cars[1].car_setup.wing==5,
+	check(race.cars[0].car_setup.wing==CarSetup.CIRCUIT_WINGS.spa+1 and race.cars[1].car_setup.wing==CarSetup.CIRCUIT_WINGS.spa,
 		"the scheduled setup reaches the player's car while the rivals retain the circuit default")
 	print("FAILURES ",failures)
 	quit(1 if failures else 0)

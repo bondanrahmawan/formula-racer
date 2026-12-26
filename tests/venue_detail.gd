@@ -45,9 +45,9 @@ func run() -> void:
 		check_vegetation(track)
 		check_scale_and_visibility(track)
 		for car in race.cars:
-			check(car.tyre_mesh==race.cars[0].tyre_mesh and car.hub_mesh==race.cars[0].hub_mesh and car.stripe_mesh==race.cars[0].stripe_mesh,"shared wheel meshes")
+			check(car.tyre_mesh==race.cars[0].tyre_mesh and car.hub_mesh==race.cars[0].hub_mesh and car.opposite_hub_mesh==race.cars[0].opposite_hub_mesh,"shared wheel meshes")
 			for spinner in car.spin_nodes:
-				check(spinner.get_child(1).get_surface_override_material(0)==car.discs and spinner.get_child(2).material_override==car.sidewall,"independent tyre and brake finish")
+				check(spinner.get_child(1).material_override==car.wheel_finish and spinner.get_child(1).mesh.get_surface_count()==1,"independent tyre and brake finish")
 		var venue := track.venue
 		check(venue.GALLERIES.has(id),"pit gallery profile")
 		var garages := track.garages

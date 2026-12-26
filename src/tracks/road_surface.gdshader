@@ -9,6 +9,7 @@ uniform float line_wetness = 0.0;
 uniform sampler2D evolution : filter_linear, repeat_enable;
 uniform float lap_metres = 0.0;
 uniform sampler2D residue : filter_linear, repeat_enable;
+uniform bool has_soil = false;
 uniform sampler2D paving : filter_nearest, repeat_enable;
 uniform float road_length = 0.0;
 uniform vec2 tunnel = vec2(0.0);
@@ -199,18 +200,22 @@ void fragment() {
 		rubber = ((0.045 + 0.24 * UV2.y) * band + (0.025 + 0.18 * UV2.y) * wheel_paths) * (0.74 + 0.42 * detail);
 	}
 	// The line dries first: within about 1.5 m of it the road shows the line's water.
-	float water = mix(line_wetness, wetness, smoothstep(1.5, 4.0, distance_to_line));
+	bool damp = wetness > 0.0 || line_wetness > 0.0;
+	float water = damp ? mix(line_wetness, wetness, smoothstep(1.5, 4.0, distance_to_line)) : 0.0;
 	float fragments = 0.0;
 	if (lap_metres > 0.0 && !kerb && !apron) {
 		vec2 grid = vec2(textureSize(evolution, 0));
 		vec2 coord = vec2(clamp(0.5 + UV.x / grid.x, 0.5 / grid.x, 1.0 - 0.5 / grid.x), UV.y / lap_metres + 0.5 / grid.y);
 		vec4 state = texture(evolution, coord);
-		float pool = state.a * 0.36 * smoothstep(0.0, 0.48, wetness);
-		vec2 film = texture(residue, coord).rg;
-		float retained = film.g * 0.32 * (1.0 - water) * smoothstep(0.0, 0.35, wetness);
-		water = clamp(water + pool + retained - state.b, 0.0, 1.0);
-		soil = film.r * (0.42 + 0.58 * detail) * (marking ? 0.55 : 1.0);
-		paint = mix(paint, vec3(0.39, 0.28, 0.17), soil);
+		// Dry, clean asphalt needs only the rubber and fragment texture.
+		if (damp || has_soil) {
+			vec2 film = texture(residue, coord).rg;
+			float pool = state.a * 0.36 * smoothstep(0.0, 0.48, wetness);
+			float retained = film.g * 0.32 * (1.0 - water) * smoothstep(0.0, 0.35, wetness);
+			water = clamp(water + pool + retained - state.b, 0.0, 1.0);
+			soil = film.r * (0.42 + 0.58 * detail) * (marking ? 0.55 : 1.0);
+			paint = mix(paint, vec3(0.39, 0.28, 0.17), soil);
+		}
 		rubber = min(0.72, rubber + state.r * (0.19 + 0.12 * detail) * (marking ? 0.65 : 1.0));
 		// Break up the edges of loose rubber and fade tiny specks in the distance.
 		float chips = smoothstep(0.55, 0.78, detail);

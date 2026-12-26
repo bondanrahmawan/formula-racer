@@ -40,6 +40,13 @@ func check_figures() -> void:
 	var stats := FrameStats.new()
 	# Corners at 100 m and 500 m of a 1000 m lap whose start line is at 60 m.
 	var marks := [[100.0,"One"],[500.0,"Two"]]
+	stats.open(setting("monza"),marks,1000.0,60.0,Vector2(0.44,0.70))
+	stats.record(499.0)
+	stats.last_frame = Engine.get_process_frames()-1
+	stats.settled_at = 0
+	stats.last_usec -= 20000
+	stats.record(501.0)
+	check(stats.late[0]==1 and stats.late[2]==1,"the frame crossing a corner and sector belongs to its starting position")
 	stats.open(setting("monza"),marks,1000.0,60.0,Vector2(0.35,0.70))
 	# 900 frames of 10 ms, 90 of 20 ms and 10 of 50 ms.
 	for k in range(1000): stats.add(200.0,10000 if k<900 else (20000 if k<990 else 50000))

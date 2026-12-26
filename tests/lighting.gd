@@ -93,6 +93,17 @@ func run() -> void:
 		check(rainy.is_equal_approx(Vector3(race.env.tonemap_exposure,race.env.adjustment_contrast,race.env.adjustment_saturation)),"night grade")
 		check(race.track.tree_material.get_shader_parameter("clear_day")==0.0 and mat.get_shader_parameter("night"),"night surfaces")
 		check(light.fixtures.size()==race.track.mast_heads.size() and light.fixtures.size()>0,"placed lamps")
+		for step in range(0,race.track.mast_heads.size(),7):
+			var view := race.track.mast_heads[step]+Vector3(13,-9,6)
+			var distances: Array[float] = []
+			for head in race.track.mast_heads:
+				var d := head.distance_squared_to(view)
+				if d<14400.0: distances.append(d)
+			distances.sort()
+			var heads := race.track.nearest_heads(view)
+			check(heads.size()==mini(distances.size(),4),"nearest light count")
+			for k in range(mini(heads.size(),distances.size())):
+				check(heads[k].distance_squared_to(view)==distances[k],"nearest light distance")
 		check(mat.get_shader_parameter("fixture_map")==light.lights and race.night,"night texture")
 		var field := light.spill.get_image()
 		var extent := Vector2(light.bounds.size)*light.metres

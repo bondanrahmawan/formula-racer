@@ -39,6 +39,7 @@ var longest := PackedInt64Array()
 var late := PackedInt32Array()
 var last_usec := -1
 var last_frame := -1
+var last_station := 0.0
 var settled_at := 0
 
 # circuit, detail, gpu, size, limit, cars, night and wet.
@@ -91,7 +92,8 @@ func record(station: float) -> void:
 	elif now-last_usec>GAP_USEC:
 		settled_at = now+SETTLE_USEC
 	elif last_usec>=settled_at:
-		add(station,now-last_usec)
+		add(last_station,now-last_usec)
+	last_station = station
 	last_usec = now
 	last_frame = frame
 

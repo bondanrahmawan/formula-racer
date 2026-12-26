@@ -76,21 +76,35 @@ func build_contacts() -> void:
 	contacts.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(contacts)
 
-func update_contacts(cars: Array[Car], eye: Vector3) -> void:
+func update_contacts(cars: Array[Car], eye: Vector3, remotes: Array = [], behind := Vector3.ZERO) -> void:
 	var count := 0
 	var mesh := contacts.multimesh
-	for car in cars:
+	for index in range(cars.size()):
+		var car := cars[index]
 		if not car.visible or car.global_position.distance_squared_to(eye)>10000: continue
 		var pose := car.get_global_transform_interpolated()
+		# Even the floor quad and the outer tyre corners fit inside a 5 m sphere.
+		if (pose.origin-eye).dot(behind)>5.0: continue
+		var remote := index<remotes.size() and remotes[index]!=null
 		var delta := pose.origin-car.global_position
 		var centre := Vector3.ZERO
 		var normal := Vector3.ZERO
 		var start := count
 		for i in 4:
-			if not car.wheel_grounded[i]: continue
-			var up := car.wheel_normal[i]
+			var up: Vector3
+			var point: Vector3
+			if remote:
+				# Snapshots give hub positions and suspension travel, without contact normals.
+				var hub := car.wheel_nodes[i].position
+				if hub.y<=Car.MOUNTS[i].y-Car.SPRING_LENGTH+0.001: continue
+				up = pose.basis.y
+				point = pose*hub-up*Car.WHEEL_RADIUS
+			else:
+				if not car.wheel_grounded[i]: continue
+				up = car.wheel_normal[i]
+				point = car.wheel_contact[i]+delta
 			var right := up.cross(pose.basis.z).normalized()
-			var point := car.wheel_contact[i]+delta+up*0.029
+			point += up*0.029
 			centre += point
 			normal += up
 			mesh.set_instance_transform(count,Transform3D(Basis(right,up,right.cross(up)),point))
@@ -499,7 +513,7 @@ func update_car(car: Car,view := Vector3.INF, remote := false) -> void:
 			water += car.wheel_water[i]*0.25
 			if car.spring[i]<=0.09: compressed = true
 			if locked and car.speed>18.0 and car.wheel_water[i]<0.25: smoke_wheel = i
-		if car.wheel_grounded[i] and car.speed>4:
+		if not remote and car.wheel_grounded[i] and car.speed>4:
 			if car.wheel_surface[i]==2: grass += 1
 			elif car.wheel_surface[i]==3: gravel += 1
 			elif car.wheel_surface[i]==1: curb += 1

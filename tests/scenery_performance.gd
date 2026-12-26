@@ -4,7 +4,7 @@ extends SceneTree
 # godot --path . --quit-after 30000 -s tests/scenery_performance.gd -- baseline-only frames=60
 # Omit baseline-only to measure each scenery group. Add vsync for a paced run, or
 # screenshots=D:/existing/output to save the first pose of each sector in the full pass.
-# Other settings: circuit=spa, cars=6, detail=1 (0 Low, 1 Standard, 2 High), size=1280x720 (the
+# Other settings: circuit=spa, cars=22, wet, night, detail=1 (0 Low through 3 Ultra), size=1280x720 (the
 # screen's own size runs fullscreen), passes=full,msaa4,... (any of PASSES and CANDIDATES), and
 # live=SECONDS, which times a running spectator race instead of the fixed poses.
 const Race := preload("res://src/race/race.gd")
@@ -35,7 +35,9 @@ var baseline_only := false
 var use_vsync := false
 var screenshot_dir := ""
 var circuit := "spa"
-var car_count := 6
+var car_count := 22
+var wet := false
+var night := false
 var detail := 1
 var size := Vector2i(1280,720)
 var pass_list: Array[String] = []
@@ -49,6 +51,8 @@ func read_args() -> bool:
 	for arg: String in OS.get_cmdline_user_args():
 		var value := arg.get_slice("=",1)
 		if arg=="baseline-only": baseline_only = true
+		elif arg=="wet": wet = true
+		elif arg=="night": night = true
 		elif arg=="vsync": use_vsync = true
 		elif arg.begins_with("frames=") and value.is_valid_int() and int(value)>0:
 			frames_per_pose = int(value)
@@ -97,20 +101,21 @@ func run() -> void:
 	race.profile.options.grid_size = car_count
 	race.profile.options.detail = detail
 	race.profile.options.fullscreen = fullscreen
-	race.profile.options.weather = 0
-	race.profile.options.time_of_day = 1
+	race.profile.options.weather = 1 if wet else 0
+	race.profile.options.time_of_day = 2 if night else 1
 	race.profile.options.frame_limit = 0 if use_vsync else 3
 	race.rival_mistakes = false
 	root.add_child(race)
 	race.start_rng.seed = 1
 	race.qualifying_rng.seed = 1
 	race.menu_command("watch_race")
-	if race.cars.size()!=car_count or race.wet or not race.spectate:
-		printerr("Expected %d cars in a dry %s spectator race." % [car_count,circuit])
+	if race.cars.size()!=car_count or race.wet!=wet or race.night!=night or not race.spectate:
+		printerr("Expected %d cars at %s wet=%s night=%s" % [car_count,circuit,wet,night])
 		quit(1)
 		return
 	viewport_rid = root.get_viewport_rid()
 	RenderingServer.viewport_set_measure_render_time(viewport_rid,true)
+	while race.warmup.busy: await process_frame
 	for frame in range(30): await process_frame
 	if root.size!=size:
 		printerr("Window is %s, not the requested %s." % [root.size,size])
@@ -188,7 +193,7 @@ func apply_pass(pass_name: String) -> void:
 	race.env.ssao_enabled = false
 	race.sun.directional_shadow_mode = original_shadow_mode
 	race.sun.directional_shadow_max_distance = original_shadow_distance
-	RenderingServer.directional_shadow_atlas_set_size(4096,true)
+	RenderingServer.directional_shadow_atlas_set_size(Race.ULTRA_SHADOW_MAP if detail>=Race.ULTRA else Race.SHADOW_MAP,true)
 	for proxy in car_proxies: proxy.visible = false
 	var all := pass_name=="ultra_all"
 	if all or pass_name=="msaa4": root.msaa_3d = Viewport.MSAA_4X
@@ -243,6 +248,8 @@ func place_view(distance_from_line: float) -> void:
 	ahead = ahead.normalized()
 	race.camera.global_position = centre-ahead*7.6+Vector3.UP*3.1
 	race.camera.look_at(centre+ahead*10.0+Vector3.UP*0.75)
+	race.track.update_lights(race.camera.global_position)
+	race.update_ultra_night_lights()
 
 func still_valid() -> bool:
 	if not root.has_focus() or race.menu.visible or root.size!=size:
@@ -254,14 +261,14 @@ func measure_sector(pass_name: String, sector: String) -> bool:
 	var sample := Sample.new()
 	for distance: float in SECTORS[sector]:
 		place_view(distance)
+		for frame in range(warmup_per_pose):
+			await process_frame
 		if pass_name=="full" and distance==SECTORS[sector][0] and not screenshot_dir.is_empty():
 			await RenderingServer.frame_post_draw
 			var path := screenshot_dir.path_join("%s_%s.png" % [circuit,sector])
 			if root.get_texture().get_image().save_png(path)!=OK:
 				printerr("Could not save screenshot: ",path)
 				return false
-		for frame in range(warmup_per_pose):
-			await process_frame
 		var previous := Time.get_ticks_usec()
 		for frame in range(frames_per_pose):
 			await process_frame

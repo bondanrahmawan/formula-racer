@@ -202,6 +202,10 @@ func nearby_masts(view: Vector3) -> Array[Vector3]:
 
 var wet_lights: Array[OmniLight3D] = []
 var last_light_view := Vector3.INF
+var _mast_view := Vector3.INF
+var _nearest_heads: Array[Vector3] = []
+var _mast_distances := PackedFloat64Array([0,0,0,0])
+var _lit_heads := -1
 const GROUND_SHADER := preload("res://src/tracks/trackside_ground.gdshader")
 const FENCE_SHADER := preload("res://src/tracks/catch_fence.gdshader")
 var ground_materials := {}
@@ -214,7 +218,10 @@ var tree_material := ShaderMaterial.new()
 var board_material := ShaderMaterial.new()
 var flag_panel_material := ShaderMaterial.new()
 # What the panels last showed: mode, blink, night and the hazard zones.
-var _last_flag_state := []
+var _last_flag_mode := -1
+var _last_flag_blink := false
+var _last_flag_night := false
+var _last_flag_zones := PackedVector2Array()
 var ultra_extras := Node3D.new()
 var batches := {}
 var materials := {}
@@ -1332,8 +1339,22 @@ func target_speed(s: float) -> float:
 func road(s: float, lane := 0.0) -> Vector3:
 	var t := fposmod(s,length_m)/STEP
 	var i := int(t)
-	var h := lerp_angle(headings[i], headings[i+1], t-i)
-	var point := centres[i].lerp(centres[i+1], t-i) + Vector3(cos(h), 0, sin(h)) * lane
+	var point := centres[i].lerp(centres[i+1],t-i)
+	if lane!=0.0:
+		var h := lerp_angle(headings[i],headings[i+1],t-i)
+		point += Vector3(cos(h),0,sin(h))*lane
+	return _road_height(point,lane,t,i)
+
+# The timing and lane checks need the centre and cross-track axis at the same station.
+func driving_frame(s: float) -> Transform3D:
+	var t := fposmod(s,length_m)/STEP
+	var i := int(t)
+	var h := lerp_angle(headings[i],headings[i+1],t-i)
+	var origin := centres[i].lerp(centres[i+1],t-i)
+	var right := (origin+Vector3(cos(h),0,sin(h))-origin).normalized()
+	return Transform3D(Basis(right,Vector3.UP,right.cross(Vector3.UP)),_road_height(origin,0.0,t,i))
+
+func _road_height(point: Vector3, lane: float, t: float, i: int) -> Vector3:
 	if profile_edges!=null:
 		# Blend the two cross-section heights, including their centre lift.
 		# Taking the absolute value after interpolation cuts a dip at a bank reversal.
@@ -1606,10 +1627,13 @@ func ribbon(s: float, end: float, left: float, right: float, height: float, colo
 		return
 	_draw_strip(s,end,Vector2(left,right),Vector2(left,right),height,color,pavement)
 
+# Long, thin strips can share a draw without changing the collision mesh or detail.
+const ROAD_BATCH_METRES := 440.0
+
 func _draw_strip(s: float, end: float, start_pair: Vector2, end_pair: Vector2, height: float, color: Color, pavement: int, heights := Vector4.ZERO, kerb_mesh := false, apron := false, strip_coord := Vector2.ZERO) -> void:
 	var left := start_pair.x
 	var right := start_pair.y
-	var sector := floori(fposmod(s,maxf(length_m,1.0))/220.0)
+	var sector := floori(fposmod(s,maxf(length_m,1.0))/ROAD_BATCH_METRES)
 	var base_key: Variant = color if pavement==Pavement.NONE else pavement
 	var key := [base_key,sector]
 	if not batches.has(key):
@@ -2940,9 +2964,11 @@ func set_ultra_scenery(on: bool) -> void:
 const PANEL_ZONES := 8
 func update_flag_panels(mode: int, clock: float, zones := PackedVector2Array()) -> void:
 	var blink := mode==0 or fmod(clock*3.2,1.0)<0.55
-	var shown := [mode,blink,night,zones]
-	if shown==_last_flag_state: return
-	_last_flag_state = shown
+	if mode==_last_flag_mode and blink==_last_flag_blink and night==_last_flag_night and zones==_last_flag_zones: return
+	_last_flag_mode = mode
+	_last_flag_blink = blink
+	_last_flag_night = night
+	_last_flag_zones = zones
 	var flashing := (3.2 if night else 2.2) if blink else 0.35
 	var col := Color("#18c852")
 	match mode:
@@ -2973,6 +2999,8 @@ func set_night(value: bool) -> void:
 	if not value: hide_wet_lights()
 
 func hide_wet_lights() -> void:
+	_lit_heads = -1
+	_mast_view = Vector3.INF
 	for light in wet_lights: light.hide()
 	for mat: ShaderMaterial in pavement_materials.values(): mat.set_shader_parameter("lit_heads",0)
 	last_light_view = Vector3.INF
@@ -2981,16 +3009,39 @@ func hide_wet_lights() -> void:
 func update_lights(view: Vector3) -> void:
 	update_wet_lights(view)
 
+# The two Ultra lights and four wet reflections share a search when both update.
+func nearest_heads(view: Vector3) -> Array[Vector3]:
+	if view==_mast_view: return _nearest_heads
+	_mast_view = view
+	_nearest_heads.clear()
+	for head in nearby_masts(view):
+		var d := head.distance_squared_to(view)
+		if d>=120.0*120.0: continue
+		var at := _nearest_heads.size()
+		while at>0 and d<_mast_distances[at-1]: at -= 1
+		if at==4: continue
+		if _nearest_heads.size()<4: _nearest_heads.append(head)
+		for j in range(_nearest_heads.size()-1,at,-1):
+			_nearest_heads[j] = _nearest_heads[j-1]
+			_mast_distances[j] = _mast_distances[j-1]
+		_nearest_heads[at] = head
+		_mast_distances[at] = d
+	return _nearest_heads
+
 # Reuse four lamps near the camera so a full lap of masts fits the compatibility renderer.
 func update_wet_lights(view: Vector3) -> void:
 	if not wet or floodlights==null or not floodlights.visible or mast_heads.is_empty(): return
 	if view.distance_squared_to(last_light_view)<36.0: return
 	last_light_view = view
-	var nearby: Array[Vector3] = []
-	for head in nearby_masts(view):
-		if view.distance_squared_to(head)<100.0*100.0: nearby.append(head)
-	nearby.sort_custom(func(a: Vector3,b: Vector3) -> bool: return view.distance_squared_to(a)<view.distance_squared_to(b))
-	var count := mini(nearby.size(),4)
+	var nearby := nearest_heads(view)
+	var count := 0
+	while count<nearby.size() and _mast_distances[count]<100.0*100.0: count += 1
+	if count==_lit_heads:
+		var same := true
+		for i in range(count):
+			if wet_lights[i].position!=nearby[i]: same = false
+		if same: return
+	_lit_heads = count
 	var heads := PackedVector3Array(nearby)
 	heads.resize(4)
 	for mat: ShaderMaterial in pavement_materials.values():
@@ -3024,6 +3075,7 @@ func mast_sites() -> Array:
 	return []
 
 func build_floodlights() -> void:
+	_mast_view = Vector3.INF
 	const CHUNK := 250.0
 	floodlights = Node3D.new()
 	floodlights.name = "Floodlights"

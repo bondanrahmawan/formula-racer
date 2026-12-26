@@ -214,7 +214,7 @@ func run() -> void:
 	check(thin.x<sea_level.x-0.5,"thinner air lowers grip in a fast bend")
 	# Slipstream and dirty air: full effect close behind and in line, none far back or to the side.
 	check(Car.air_shares(4.0,0.0).is_equal_approx(Vector2(Car.TOW_DRAG,Car.WAKE_DOWNFORCE)),"right behind another car, the slipstream and wake are at full strength")
-	check(Car.air_shares(60.0,0.0)==Vector2.ZERO and Car.air_shares(10.0,3.0)==Vector2.ZERO,"no slipstream far behind or to the side")
+	check(Car.air_shares(Car.TOW_RANGE+10.0,0.0)==Vector2.ZERO and Car.air_shares(10.0,3.0)==Vector2.ZERO,"no slipstream far behind or to the side")
 	check(Car.air_shares(30.0,0.0).x>0.0 and Car.air_shares(30.0,0.0).y==0.0,"at 30 m the slipstream remains and the wake has gone")
 	air_tow = Car.TOW_DRAG
 	var towed_top := await top_speed_from(55.0)

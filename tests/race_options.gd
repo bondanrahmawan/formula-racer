@@ -177,10 +177,12 @@ func check_driving_audio() -> void:
 	car.shift_timer = 0
 	check(car.engine_voice.panning_strength==0 and race.cars[1].engine_voice.panning_strength>0,"the driver motor stays centred and rivals keep directional sound")
 	car.wheel_grounded[0] = true
-	car.wheel_surface[0] = 1
+	car.wheel_surface[0] = car.CURB
+	car.kerb_roughness[0] = 1.0
 	car.update_audio(true)
 	check(car.curb_voice.playing and not car.impact_voice.playing,"a grounded wheel on the curb rumbles independently of collisions")
 	car.wheel_grounded[0] = false
+	car.kerb_roughness[0] = 0.0
 	car.update_audio(true)
 	check(not car.curb_voice.playing,"leaving the curb stops the rumble")
 	car.delivered_load = 1
@@ -263,7 +265,7 @@ func begin() -> void:
 	for car in race.cars:
 		for w in car.spin_nodes.size():
 			var spinner: Node3D = car.spin_nodes[w]
-			if spinner.get_child(0).mesh!=(race.cars[0].tyre_mesh if w<2 else race.cars[0].rear_tyre_mesh) or spinner.get_child(1).get_surface_override_material(0)!=car.discs or spinner.get_child(2).material_override!=car.sidewall:
+			if spinner.get_child(0).mesh!=(race.cars[0].tyre_mesh if w<2 else race.cars[0].rear_tyre_mesh) or spinner.get_child(1).material_override!=car.wheel_finish or spinner.get_child(1).mesh!=(car.hub_mesh if car.MOUNTS[w].x>0 else car.opposite_hub_mesh):
 				wheels_match = false
 	check(wheels_match and race.cars.size()==22,"Ultra switches all 22 cars to shared wheels with separate brakes and tyre markings")
 	check(far_trees or race.track.scenery.drawn.all(func(item): return item.material_override!=race.track.tree_material),"Ultra graphics draws detailed trees farther out")
@@ -274,7 +276,9 @@ func begin() -> void:
 	race.apply_options()
 	check(race.camera.global_position.distance_to(race.cars[0].global_position)>5,"the chase camera starts behind the car")
 	race.toggle_camera()
-	check(race.profile.options.camera==1 and race.camera.global_position.distance_to(race.cars[0].global_position)<1.5,"the camera button switches to the nose view")
+	var nose := Race.DrivingView.Mount.NOSE
+	var eye: Vector3 = race.cars[0].global_transform*Race.DrivingView.EYES[nose]
+	check(race.profile.options.camera==nose and race.camera.global_position.is_equal_approx(eye),"the camera button switches to the nose view")
 	race.toggle_camera()
 	check(race.profile.options.camera==2,"the next view is inside the cockpit")
 	race.toggle_camera()

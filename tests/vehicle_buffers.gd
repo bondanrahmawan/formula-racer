@@ -33,7 +33,8 @@ func run() -> void:
 	race.hybrid_forced = false
 	root.add_child(race)
 	race.rival_mistakes = false
-	for size in [2,6,11]:
+	var full := OS.get_cmdline_user_args().has("--full")
+	for size in ([22] if full else [2,6,11]):
 		prepare(race,size)
 		check(race.cars.size()==size and race.team_ids.size()==size,"grid resized to %d" % size)
 		for tick in range(WARMUP): await physics_frame
@@ -57,6 +58,10 @@ func run() -> void:
 		timings.sort()
 		check(race.cars[0].global_position.distance_to(start_position)>1.0,"cars move during sampled race")
 		print("cars=%d ticks=%d physics median=%.3f ms p99=%.3f ms trace_sha256=%s" % [size,SAMPLES,timings[SAMPLES/2],timings[ceili(SAMPLES*0.99)-1],trace.finish().hex_encode()])
+	if full:
+		print("FAILURES ",failures)
+		quit(1 if failures else 0)
+		return
 	# Reuse the same pool after growing it, then test independent contact outputs.
 	prepare(race,2)
 	check(race.cars.size()==2 and race.car_pool.size()>=11,"grid shrinks after growing")
