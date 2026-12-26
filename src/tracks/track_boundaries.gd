@@ -162,6 +162,7 @@ func _init(course) -> void:
 			cell.route = smoothstep(-28.0,8.0,d)*(1.0-smoothstep(end*0.45,end,d))
 			cell.wall = maxf(cell.wall,lerpf(spec[4],spec[5],0.4+0.6*cell.route))
 	if course.circuit_id=="monza": _monza_chicanes(course)
+	if course.circuit_id=="spa": _bus_stop_trap(course)
 	for side: float in [-1.0,1.0]:
 		var row := left if side<0 else right
 		for i in range(n):
@@ -242,6 +243,21 @@ func _init(course) -> void:
 				var end := maxf(inner,next.wall-0.23)
 				cell.next_ends = Vector4(minf(end,cell.ends.x+shift),minf(end,cell.ends.y+shift),end,next.wall)
 	_find_access(course,course.bends[spec[6]-1].x)
+
+# The run-off straight on from the Bus Stop, on the left once the road has turned back: asphalt,
+# then the gravel trap at its far end. OpenStreetMap maps the trap 33 to 75 m past the last turn
+# and from 15 m out; the asphalt before it is an estimate.
+const BUS_STOP_TRAP := Vector2(33.0,75.0)
+const BUS_STOP_ASPHALT := 15.0
+func _bus_stop_trap(course) -> void:
+	var exit: float = course.bends[12].y
+	for k in range(floori(12.0/step),ceili(96.0/step)):
+		var cell := at(exit+k*step,-1.0)
+		if cell.escape: continue
+		var d := k*step
+		cell.apron = true
+		cell.corner = 13
+		cell.wall = maxf(cell.wall,lerpf(16.8,22.0,smoothstep(12.0,30.0,d)*(1.0-smoothstep(76.0,96.0,d))))
 
 # FIA Monza 2026 competition notes, section 12. Bends 0, 2 and 6
 # contain Turns 1, 4 and 8. Local transitions are estimates.
@@ -332,6 +348,12 @@ func _layers(course, s: float, side: float, cell: Section, spec: Array) -> void:
 			middle = Ground.ASPHALT if fraction<0.94 else Ground.SHALLOW
 			last = Ground.DEEP
 			split = inner+(4.2 if fraction<0.94 else 2.1)
+	if course.circuit_id=="spa" and cell.corner==13 and side<0 and cell.apron and not cell.escape:
+		var past: float = fposmod(s-course.bends[12].y,length_m)
+		first = Ground.ASPHALT
+		middle = Ground.ASPHALT
+		last = Ground.DEEP if past>=BUS_STOP_TRAP.x and past<=BUS_STOP_TRAP.y else Ground.ASPHALT
+		split = BUS_STOP_ASPHALT
 	if course.circuit_id=="spielberg" and cell.corner in [9,10] and side<0 and not course.runoff_paved_at(s):
 		# FIA 2024 event layout, 2.5 m of gravel then a painted apron.
 		first = Ground.SHALLOW

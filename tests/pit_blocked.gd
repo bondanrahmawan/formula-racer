@@ -15,8 +15,9 @@ const TIME_LIMIT := 150.0
 # A lane longer than this many metres (Barcelona's) adds the time its extra length takes at pit speed.
 const LIMIT_LANE := 870.0
 # Seconds added where every car files into the lane slowly: at Monaco it leaves the road straight
-# after a hairpin, at about 30 km/h, and runs 340 m further than the boxes need.
-const SLOW_WAY_IN := {"monaco":10.0}
+# after a hairpin, at about 30 km/h, and runs 340 m further than the boxes need. At Spa it leaves in
+# the Bus Stop, and its own bends allow about 48 km/h.
+const SLOW_WAY_IN := {"monaco":10.0,"spa":10.0}
 const SPACING := 35.0
 # The shortest way in, in metres, the places of the cars standing in it are set for.
 const ENTRY_LENGTH := 55.0

@@ -4114,7 +4114,7 @@ func straighten_in_pits(i: int) -> void:
 		var clear := true
 		for other in cars:
 			if other==car or not other.visible or absf(other.lane*track.pit_side-out)>2.6: continue
-			var behind := wrapf(station-other.s,-track.length_m*0.5,track.length_m*0.5)
+			var behind := track.pit_ahead(other.s,station)
 			# Room to stop for a car coming down the lane behind.
 			var room := PIT_GAP-2.0+other.speed*other.speed/(2.0*PIT_FOLLOW_BRAKE) if behind>0.0 else PIT_GAP-2.0
 			if absf(behind)<room:
@@ -4144,8 +4144,13 @@ func pit_input(i: int) -> Vector3:
 	var lookahead := clampf(4.0+car.speed*0.35,5.0,16.0)
 	var turning_out := pit_phase[i]==3 and car.lane*side>Track.PIT_FAST+0.5
 	if absf(d-box)<18.0 or turning_out: lookahead = clampf(2.5+car.speed*0.35,3.0,16.0)
+	# From here on lookahead counts road metres; on the lane's own path they differ from those driven.
+	var look := lookahead
+	if track.pit_stretch(car.s)!=null: lookahead *= lookahead/maxf(1.0,track.pit_ahead(car.s,car.s+lookahead))
 	var ahead := d+lookahead
 	var out := track.pit_lane_at(ahead)*side
+	# Its walls run to the taper: turn towards the road only past them.
+	if track.pit_stretch(car.s)!=null and ahead>span-track.pit_taper: out = maxf(out,Track.PIT_FAST)
 	if player_drives(i) and d>=0.0 and d<track.pit_taper:
 		# An early entrant is already outside the road. Don't steer back into traffic.
 		out = maxf(out,track.edge_at(car.s+lookahead,side)+0.5)
@@ -4182,6 +4187,8 @@ func pit_input(i: int) -> Vector3:
 	if pit_phase[i] in [3,PIT_THROUGH] and d>track.pit_limit_end(): limit = 90.0
 	if d>=track.pit_limit_start() and d<=track.pit_limit_end(): limit = minf(limit,Track.PIT_SPEED)
 	if track.pit_route!=null: limit = minf(limit,track.pit_route.speed_at(d)*pace)
+	if d<track.pit_taper and is_finite(track.pit_entry_speed):
+		limit = minf(limit,sqrt((track.pit_entry_speed*pace)**2+2.0*Track.PitRoute.BRAKES*maxf(0.0,-track.pit_taper-d)))
 	# Where the lane joins the road, also keep to a speed the bend allows on this line.
 	if d<track.pit_taper or d>span-track.pit_taper: limit = minf(limit,track.target_speed(car.s+lookahead)*0.9*pace)
 	# Pass a car in the other pit lane beside it: from a car's length behind it to just ahead,
@@ -4206,7 +4213,7 @@ func pit_input(i: int) -> Vector3:
 		for j in range(cars.size()):
 			var other := cars[j]
 			if j==i or not other.visible or other.speed>1.0 or (pit_phase[j]!=0 and not clocks[j].out_of_race()): continue
-			var gap := wrapf(other.s-car.s,-track.length_m*0.5,track.length_m*0.5)
+			var gap := track.pit_ahead(car.s,other.s)
 			if gap< -reach or gap>nearest: continue
 			var their_span := body_span(other,other.global_transform.basis.z.dot(across_way(other)))
 			var path := pit_path(other.s,track.pit_approach(other.s))
@@ -4222,7 +4229,7 @@ func pit_input(i: int) -> Vector3:
 	for j in range(cars.size()):
 		var other := cars[j]
 		if j==i or not other.visible: continue
-		var gap := wrapf(other.s-car.s,-track.length_m*0.5,track.length_m*0.5)
+		var gap := track.pit_ahead(car.s,other.s)
 		var theirs := other.lane*side
 		var fast := theirs>Track.PIT_WALL and theirs<Track.PIT_FAST+1.2
 		if gap< -reach-(other.speed*PIT_YIELD if leaving and fast else 0.0) or gap>PIT_FOLLOW: continue
@@ -4235,7 +4242,7 @@ func pit_input(i: int) -> Vector3:
 		pit_clear.append(spare)
 		# In the pit lane only cars in it count; on the road into it, every car alongside does,
 		# apart from a pitting car fully ahead where the lane narrows: that one is followed in.
-		if (in_lane and theirs<Track.PIT_WALL) or gap>reach+lookahead+2.0: continue
+		if (in_lane and theirs<Track.PIT_WALL) or gap>reach+look+2.0: continue
 		if gap>reach and merging_behind(j,d): continue
 		if into_box and gap>box-d+PIT_OVERRUN+Car.BODY_SIZE.z+0.3: continue
 		if j==rounding: continue
@@ -4270,7 +4277,7 @@ func pit_input(i: int) -> Vector3:
 	for k in range(pit_near.size()):
 		var j := pit_near[k]
 		var other := cars[j]
-		var gap := wrapf(other.s-car.s,-track.length_m*0.5,track.length_m*0.5)
+		var gap := track.pit_ahead(car.s,other.s)
 		var theirs := other.lane*side
 		var clear := pit_clear[k]>=PIT_CLEAR
 		if leaving and theirs>Track.PIT_WALL and theirs<Track.PIT_FAST+1.2 and gap<=reach and clear and other.speed>3.0:

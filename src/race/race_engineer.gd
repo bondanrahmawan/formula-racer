@@ -1035,7 +1035,9 @@ func pit_loss(i := 0) -> float:
 			limit = minf(limit,track.pit_route.speed_at(mid))
 		if mid<box: limit = minf(limit,sqrt(9.0*maxf(0.2,box-mid)))
 		else: limit = minf(limit,sqrt(11.0*maxf(0.2,mid-box)))
-		loss += metres/minf(normal,limit)-metres/normal
+		# Where the lane has its own path, it can be shorter or longer than the road beside it.
+		var driven: float = track.pit_ahead(s-metres*0.5,s+metres*0.5)
+		loss += driven/minf(normal,limit)-metres/normal
 		d += metres
 	return loss
 

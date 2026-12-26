@@ -27,6 +27,9 @@ class Stretch:
 	var speeds := PackedFloat32Array()
 	# Distance from the path to the nearest part of the road's centreline.
 	var gaps := PackedFloat32Array()
+	# Metres driven along the path to each sample. Samples stand STEP apart along the road, and the
+	# path can be much shorter or longer than the road beside it.
+	var driven := PackedFloat32Array()
 	var boxes: Array[Rect2] = []
 
 var stretches: Array[Stretch] = []
@@ -130,13 +133,15 @@ func _lay(course, survey: PackedVector2Array, along: PackedFloat32Array, ends: V
 			continue
 		var ahead := stretch.points[k+1]-stretch.points[k-1]
 		stretch.rights.append(Vector3(-ahead.z,0,ahead.x).normalized())
+	stretch.driven.append(0.0)
+	for k in range(1,count+1): stretch.driven.append(stretch.driven[k-1]+stretch.points[k].distance_to(stretch.points[k-1]))
 	for k in range(count+1):
 		var a := stretch.rights[maxi(0,k-3)]
 		var b := stretch.rights[mini(count,k+3)]
-		var span := (mini(count,k+3)-maxi(0,k-3))*STEP
+		var span := stretch.driven[mini(count,k+3)]-stretch.driven[maxi(0,k-3)]
 		stretch.speeds.append(minf(90.0,sqrt(GRIP/maxf(a.angle_to(b)/span,0.0001))))
 	for k in range(count-1,-1,-1):
-		stretch.speeds[k] = minf(stretch.speeds[k],sqrt(stretch.speeds[k+1]**2+2.0*BRAKES*STEP))
+		stretch.speeds[k] = minf(stretch.speeds[k],sqrt(stretch.speeds[k+1]**2+2.0*BRAKES*(stretch.driven[k+1]-stretch.driven[k])))
 	for k in range(0,count,CHUNK):
 		var box := Rect2(Vector2(stretch.points[k].x,stretch.points[k].z),Vector2.ZERO)
 		for j in range(k+1,mini(k+CHUNK,count)+1): box = box.expand(Vector2(stretch.points[j].x,stretch.points[j].z))
@@ -189,6 +194,17 @@ static func overlap(stretch: Stretch, first: bool) -> Vector3:
 	var last := stretch.points.size()-1
 	var way := (stretch.points[0]-stretch.points[1]) if first else (stretch.points[last]-stretch.points[last-1])
 	return way.normalized()*2.5+Vector3.DOWN*0.015
+
+# How much further than d a car has driven d metres into the pit lane as the road counts them;
+# negative where the path is shorter than the road.
+func extra(d: float) -> float:
+	var total := 0.0
+	for stretch in stretches:
+		if d<=stretch.start: break
+		var t := minf((d-stretch.start)/STEP,stretch.driven.size()-1.0)
+		var i := mini(int(t),stretch.driven.size()-2)
+		total += lerpf(stretch.driven[i],stretch.driven[i+1],t-i)-t*STEP
+	return total
 
 func speed_at(d: float) -> float:
 	var limit := INF

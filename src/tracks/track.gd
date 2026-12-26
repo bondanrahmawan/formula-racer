@@ -131,6 +131,8 @@ const PIT_JOIN := 6.5
 var pit_join := PIT_JOIN
 # Metres before the pit lane, negative, where cars called in leave the racing line for its side.
 var pit_cross_from := -100.0
+# Speed in m/s through the bend a pit lane leaves the road in, where that is tighter than the road's.
+var pit_entry_speed := INF
 # 80 km/h in m/s.
 const PIT_SPEED := 22.2
 # Tyre walls stand this far from the centreline on both sides, beyond the run-off, BARRIER_HEIGHT
@@ -2266,6 +2268,13 @@ func pit_limit_end() -> float:
 # The stretch of the pit lane's own path at station s, or null where the lane is beside the road.
 func pit_stretch(s: float) -> PitRoute.Stretch:
 	return null if pit_route==null else pit_route.stretch_at(pit_progress(s))
+
+# Metres to drive from station from to station to by way of the pit lane; negative when to is behind.
+func pit_ahead(from: float, to: float) -> float:
+	var gap := wrapf(to-from,-length_m*0.5,length_m*0.5)
+	if pit_route==null: return gap
+	var d := pit_approach(from)
+	return gap+pit_route.extra(d+gap)-pit_route.extra(d)
 
 # The pit lane at station s, as driving_frame() gives the road: lanes measured from its origin
 # are the same as beside the road, so the lane's middle is always at pit_lane_at().

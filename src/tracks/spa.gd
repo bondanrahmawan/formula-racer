@@ -49,6 +49,21 @@ const BENDS := [
 	[98,103,"STAVELOT"], [105,113,"PAUL FRÈRE"],
 	[129,134,"BLANCHIMONT"], [141,150,"BUS STOP"]
 ]
+# The middle of the Formula 1 pit lane in the plane of POINTS, from OpenStreetMap (© OpenStreetMap
+# contributors, ODbL), fitted to the route: out of the Bus Stop, inside its second turn, past the
+# garages, then across the inside of La Source to the descent. The game's road is wider than the
+# real one, so the turn at La Source is one arc that ends further from the road than the real lane.
+const PIT_LANE := [
+	Vector2(-39.2,324.5), Vector2(-32.3,333.8), Vector2(-24.2,340.1), Vector2(-17.1,345.4), Vector2(-12.9,347.7),
+	Vector2(-8.2,349.5), Vector2(-4.0,350.4), Vector2(1.5,350.3), Vector2(5.9,349.2), Vector2(9.4,347.6),
+	Vector2(12.6,345.4), Vector2(16.5,341.9), Vector2(18.8,338.8), Vector2(21.4,333.9), Vector2(22.9,329.8),
+	Vector2(23.7,325.0), Vector2(25.3,307.7), Vector2(26.1,292.1), Vector2(26.2,267.7), Vector2(26.2,239.0),
+	Vector2(26.3,231.4), Vector2(25.4,224.8), Vector2(21.0,204.7), Vector2(16.5,184.7), Vector2(15.4,179.5),
+	Vector2(13.5,172.3), Vector2(13.3,160.1), Vector2(13.6,147.9), Vector2(13.5,63.1), Vector2(15.3,-151.4),
+	Vector2(15.2,-173.0), Vector2(15.9,-178.0), Vector2(18.0,-182.6), Vector2(21.2,-186.5), Vector2(25.4,-189.3),
+	Vector2(30.2,-190.8), Vector2(35.3,-190.9), Vector2(40.2,-189.6), Vector2(44.5,-187.0), Vector2(47.9,-183.4),
+	Vector2(60.9,-165.0), Vector2(66.6,-156.8), Vector2(72.2,-148.6), Vector2(77.8,-140.5), Vector2(83.4,-132.3)
+]
 const LAP_METRES := 7004.0
 # Lap distance and altitude in metres: EU-DEM 25 m elevation sampled every 40 m along the mapped
 # trace through OpenTopoData and gently smoothed, with the Route du Circuit underpass dip before
@@ -105,9 +120,22 @@ func build_layout() -> void:
 	# Real Formula 1 sectors: Sector 1 ends on the Kemmel Straight before Les Combes,
 	# Sector 2 ends exiting Paul Frère toward Blanchimont.
 	sector_splits = Vector2(bends[3].x-120.0-LINE,bends[10].y+80.0-LINE)/length_m
-	pit_from = -270.0
-	pit_to = 170.0
+	# Pit in at the Bus Stop, out after La Source. The two parts away from the road follow
+	# PIT_LANE; the pit limit covers the straight part between them.
+	pit_from = -378.0
+	pit_to = 372.0
+	pit_taper = 20.0
+	# Cars making a stop keep to the inside into the Bus Stop.
+	pit_cross_from = -230.0
+	# At 14 m/s some cars ran wide into the start of the lane's wall.
+	pit_entry_speed = 12.0
 	pit_box_from = -100.0
+	pit_limit_from = 200.0
+	pit_limit_to = 548.0
+	for point: Vector2 in PIT_LANE: pit_survey.append(point*plan_scale)
+	pit_stretches = [Vector2(20,200),Vector2(518,730)]
+	# The road bends hard beside both ends of the lane, so its own path takes over within metres.
+	pit_path_join = 8.0
 	sprint_finish = bends[2].y+75
 	apply_profile(PROFILE,LAP_METRES)
 	# Subtle real-life corner camber: positive camber at La Source, Pouhon, Stavelot and Paul
@@ -237,8 +265,9 @@ func clear_of_other_road(location: Vector3, s: float, margin: float) -> bool:
 		if Vector2(centres[j].x-location.x,centres[j].z-location.z).length_squared()<margin*margin: return false
 	return true
 
-# Outside run-off at La Source, Eau Rouge/Raidillon, Les Combes, Bruxelles, Pouhon, Fagnes,
-# Stavelot, Blanchimont and the Bus Stop.
+# Outside run-off at La Source, Eau Rouge/Raidillon, Les Combes, Malmedy, Bruxelles, No Name,
+# Pouhon, Fagnes, Stavelot, Paul Frère and Blanchimont. The Bus Stop's is its escape road, on the
+# left (track_boundaries.gd); the pit lane is on its right.
 func minimum_reach(s: float, side: float) -> float:
 	# Allow space for the bank beyond wider runoff without moving
 	# the tree line on the straights. The stream cuts below Raidillon.
@@ -247,12 +276,12 @@ func minimum_reach(s: float, side: float) -> float:
 	return embankment_width
 
 func has_outside_runoff(s: float) -> bool:
-	for i in [0,1,2,3,5,6,7,8,9,10,11,12]:
+	for i in range(12):
 		if s>=bends[i].x-15 and s<=bends[i].y+10: return true
 	return false
 
-# Spa restored gravel at La Source in 2022. Eau Rouge/Raidillon and Bus Stop retain
-# asphalt runoff.
+# Gravel lies where OpenStreetMap maps it. Eau Rouge/Raidillon has none, and the Bus Stop has one
+# trap, at the far end of its asphalt escape area (track_boundaries.gd lays it).
 func runoff_paved_at(s: float) -> bool:
 	var at := fposmod(s,length_m)
 	for i in [1,2,12]:
@@ -268,7 +297,9 @@ func runoff_color_at(s: float) -> Color:
 		return APRON_RED if posmod(floori(at/8.0),2)==0 else APRON_YELLOW
 	return super.runoff_color_at(s)
 
-func tree_excluded(s: float,_side: float) -> bool:
+func tree_excluded(s: float,side: float) -> bool:
+	# The pit lane leaves the road at the Bus Stop and comes back to it after La Source.
+	if side*pit_side>0 and (s<LINE+pit_to+20.0 or s>length_m+LINE+pit_from-20.0): return true
 	return s<LINE+300 or s>length_m-220 or (s>bends[1].x-90 and s<bends[2].y+55)
 
 func build_scenery() -> void:
@@ -372,8 +403,8 @@ func build_landmarks() -> void:
 		var base := road(at,37.5)
 		scenery.add_box(Vector3(25.0,0.65,47.95),Transform3D(Basis.IDENTITY,base+Vector3.UP*14.7),paint,flat,false,Color("#c2c6c9"))
 		scenery.add_box(Vector3(1.25,4.6,47.4),Transform3D(Basis.IDENTITY,base+Vector3(-11.3,12.1,0)),paint,flat,false,Color("#30404c"))
-	# Race Control tower on the inside right of La Source / pit exit.
-	var ts := bends[0].x-36.0
+	# Race Control tower at the La Source end of the garages, before the pit lane turns away.
+	var ts := LINE+134.0
 	var tf := forest_floor(road(ts,28.0))
 	if clear_of_road(tf,22.0):
 		var tb := Basis(Vector3.UP,atan2(-direction(ts).x,-direction(ts).z))
