@@ -77,6 +77,13 @@ const HEIGHT := 5.0
 const FENCE_HEIGHT := 3.5
 # Concrete walls line the street circuit this far from the centreline.
 const WALL := 11.4
+# The paved ground inside Turn 27 reaches from one leg of the hairpin to the other between these
+# distances past the line. Its wall leaves the road's side at the middle two and runs round the
+# back of the painted circle, INFIELD_RADIUS metres from its centre.
+const INFIELD := Vector2(5233.0,5413.0)
+const INFIELD_OPEN := Vector2(5245.0,5397.0)
+const INFIELD_CENTRE := Vector2(-84.0,813.7)
+const INFIELD_RADIUS := 42.0
 const Map := preload("res://src/tracks/jeddah_map.gd")
 # The surveyed ground (ground_cover.gd) and the pictures painted on the run-off (runoff_paint.gd).
 const Ground := preload("res://src/tracks/jeddah_ground.gd")
@@ -144,6 +151,7 @@ func _init() -> void:
 	cover_tints = {GroundCover.ASPHALT:Color("#5b5c5e"),GroundCover.CONCRETE:Color("#b3ada1"),GroundCover.EARTH:Color("#97815f"),
 		GroundCover.GRASS:Color("#74764a"),GroundCover.PITCH:Color("#3f6f8f")}
 	const PAINT := Boundary.Ground.PAINT
+	const ASPHALT := Boundary.Ground.ASPHALT
 	runoff_zones = [
 		# Turn 1 straight on, and the outside of Turn 2 beyond the pit exit.
 		[230.0,302.0,1.0,[Vector2(230,11.4),Vector2(236,16),Vector2(240,24),Vector2(244,40),Vector2(248,70),Vector2(251,104),Vector2(256,80),
@@ -163,7 +171,9 @@ func _init() -> void:
 		# Turn 22, and both sides of Turn 27.
 		[4033.0,4166.0,1.0,[Vector2(4033,11.4),Vector2(4046,18),Vector2(4054,25),Vector2(4062,33),Vector2(4070,45),Vector2(4078,51),Vector2(4086,45),
 			Vector2(4102,36),Vector2(4126,27),Vector2(4142,20),Vector2(4166,11.4)],PAINT,PAINT,2.0,0.0,0.0],
-		[5255.0,5392.0,-1.0,26.0,PAINT,PAINT,2.0,20.0,20.0],
+		[INFIELD.x,INFIELD.y,-1.0,[Vector2(5233,11.4),Vector2(5237,46),Vector2(5241,52.5),Vector2(5249,50),Vector2(5257,47),Vector2(5265,44),Vector2(5273,42),
+			Vector2(5281,39.5),Vector2(5289,37.3),Vector2(5297,36),Vector2(5305,35.5),Vector2(5317,35.5),Vector2(5329,35.5),Vector2(5345,35.5),Vector2(5353,37),
+			Vector2(5361,38.5),Vector2(5369,41),Vector2(5377,44),Vector2(5385,46.5),Vector2(5393,50),Vector2(5401,53),Vector2(5409,55),Vector2(5413,11.4)],ASPHALT,ASPHALT,2.0,0.0,0.0],
 		[5281.0,5352.0,1.0,[Vector2(5281,11.4),Vector2(5285,22),Vector2(5295,34),Vector2(5305,49),Vector2(5310,64),Vector2(5320,73),Vector2(5325,70),
 			Vector2(5330,43),Vector2(5340,21),Vector2(5352,11.4)],PAINT,PAINT,2.0,0.0,0.0],
 	]
@@ -323,6 +333,22 @@ func runoff_color_at(s: float) -> Color:
 
 func tree_excluded(_s: float,_side: float) -> bool:
 	return true
+
+# The road has no wall of its own inside Turn 27: spare_walls has all of it.
+func recovery_gap(s: float, side: float) -> bool:
+	var d := s-LINE
+	return (side<0 and d>=INFIELD.x and d<INFIELD.y) or super.recovery_gap(s,side)
+
+# The wall inside Turn 27, from the way out back to the way in: along the road, round behind the
+# painted circle and along the road again.
+func spare_walls() -> Array[PackedVector3Array]:
+	var line := PackedVector3Array()
+	for d in range(int(INFIELD.y),int(INFIELD_OPEN.y)-1,-4): line.append(road(LINE+d,-WALL))
+	for angle in range(-50,-163,-6):
+		var at := INFIELD_CENTRE+Vector2.from_angle(deg_to_rad(angle))*INFIELD_RADIUS
+		line.append(Vector3(at.x,road(LINE+INFIELD.x).y,at.y))
+	for d in range(int(INFIELD_OPEN.x),int(INFIELD.x)-1,-4): line.append(road(LINE+d,-WALL))
+	return [line]
 
 # Concrete walls stand where the tyre walls would on a permanent circuit.
 func build_road() -> void:

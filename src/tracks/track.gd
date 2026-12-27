@@ -115,7 +115,8 @@ var floodlight_count := 0
 # The pit lane runs beside the start straight on the pit_side side, behind a wall, from pit_from
 # metres before the line to pit_to metres after it. Lateral positions are metres out from the
 # centreline toward the pit lane: the fast lane, the box lane in front of the garages, the paved
-# edge and the wall. Each end tapers to or from PIT_JOIN on the road over pit_taper metres.
+# edge and the wall. Each end tapers to or from PIT_JOIN on the road over pit_taper metres, the
+# exit over pit_exit_taper where that is set.
 # Horizontal limits of the pit-side retaining wall in the depressed exit.
 const CUT_IN := 10.25
 const CUT_OUT := 10.52
@@ -152,6 +153,7 @@ var sprint_finish := 0.0
 var pit_from := -130.0
 var pit_to := 95.0
 var pit_taper := 80.0
+var pit_exit_taper := -1.0
 # Where the first pit box is, in metres from the line.
 var pit_box_from := -42.0
 # The pit lane's side of the start straight: 1 on the right, -1 on the left.
@@ -1349,7 +1351,7 @@ func curb_at(station: float, lane := 0.0) -> bool:
 	if not has_curb(segment): return false
 	if lane*pit_side<=0: return true
 	var d := pit_progress(segment+STEP*0.5)
-	return d>pit_length() or (d>=pit_taper and d<=pit_length()-pit_taper)
+	return d>pit_length() or (d>=pit_taper and d<=pit_length()-pit_merge())
 
 func curb_at_contact(point: Vector3, station: float) -> bool:
 	var at := progress(point,station)
@@ -2331,11 +2333,15 @@ func build_pit_route() -> void:
 	if pit_stretches.is_empty(): return
 	pit_route = PitRoute.new(self,pit_survey,pit_stretches)
 
+# Metres over which the pit exit tapers back to the road.
+func pit_merge() -> float:
+	return pit_taper if pit_exit_taper<0.0 else pit_exit_taper
+
 func pit_limit_start() -> float:
 	return pit_taper if pit_limit_from<0.0 else pit_limit_from
 
 func pit_limit_end() -> float:
-	return pit_length()-pit_taper*0.4 if pit_limit_to<0.0 else pit_limit_to
+	return pit_length()-pit_merge()*0.4 if pit_limit_to<0.0 else pit_limit_to
 
 # The stretch of the pit lane's own path at station s, or null where the lane is beside the road.
 func pit_stretch(s: float) -> PitRoute.Stretch:
@@ -2442,7 +2448,7 @@ func pit_lane_at(d: float) -> float:
 	var span := pit_length()
 	var lane := PIT_FAST
 	if d<pit_taper: lane = lerpf(pit_join,PIT_FAST,smoothstep(0.0,pit_taper,d))
-	elif d>span-pit_taper: lane = lerpf(PIT_FAST,pit_join,smoothstep(span-pit_taper,span,d))
+	elif d>span-pit_merge(): lane = lerpf(PIT_FAST,pit_join,smoothstep(span-pit_merge(),span,d))
 	return lane*pit_side
 
 # Where the next stretch on the pit lane's own path starts, in metres into the lane; INF past the last.
@@ -2484,7 +2490,7 @@ static func grid_station(slot: int) -> float:
 	return START+floori(slot/2.0)*8.0+(2.8 if posmod(slot,2)==1 else 0.0)
 
 func pit_box_at(i: int) -> float:
-	var gap := minf(PIT_BOX_GAP,(pit_to-pit_taper-4.0-pit_box_from)/10.0)
+	var gap := minf(PIT_BOX_GAP,(pit_to-pit_merge()-4.0-pit_box_from)/10.0)
 	return pit_box_from-pit_from+i*gap
 
 func pit_cut_at(s: float) -> bool:
@@ -2523,7 +2529,7 @@ func build_pit_surface(chalk: Color) -> void:
 		for v in ([a,c,b,b,c,e] if pit_side>0 and (circuit_id=="abu_dhabi" or pit_route!=null) else [a,b,c,b,e,c]):
 			st.set_normal(Vector3.UP)
 			st.add_vertex(v+Vector3.UP*0.011)
-		if d>=pit_taper and d<span-pit_taper:
+		if d>=pit_taper and d<span-pit_merge():
 			pit_ribbon(s,s+STEP,edge,PIT_EDGE+0.65,0.012,tarmac)
 			pit_ribbon(s,s+STEP,PIT_WALL+0.45,PIT_WALL+0.6,0.02,chalk)
 			pit_ribbon(s,s+STEP,PIT_EDGE-0.15,PIT_EDGE,0.02,chalk)
@@ -2657,7 +2663,7 @@ func build_pit_lines(chalk: Color) -> void:
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	surface.set_material(material(chalk))
 	batches[key] = surface
-	for part: Vector2 in [Vector2(pit_taper*0.2,pit_taper),Vector2(span-pit_taper,span-pit_taper*0.2)]:
+	for part: Vector2 in [Vector2(pit_taper*0.2,pit_taper),Vector2(span-pit_merge(),span-pit_merge()*0.2)]:
 		var d := part.x
 		while d<part.y-0.01:
 			var e := minf(d+1.0,part.y)
@@ -2724,7 +2730,7 @@ var exit_lamps: Array[MeshInstance3D] = []
 var exit_open := true
 const EXIT_COLOURS := [[Color("#ff352b"),Color("#3a1715")],[Color("#39ee87"),Color("#13301f")]]
 func build_pit_exit_light() -> void:
-	var s := LINE+(pit_to-pit_taper if pit_limit_to<0.0 else pit_from+pit_limit_to)
+	var s := LINE+(pit_to-pit_merge() if pit_limit_to<0.0 else pit_from+pit_limit_to)
 	exit_light = Node3D.new()
 	exit_light.name = "PitExitLight"
 	add_child(exit_light)
@@ -2767,12 +2773,12 @@ func set_pit_exit_open(open: bool) -> void:
 func build_pit_wall() -> void:
 	var span := pit_length()
 	var d := pit_taper
-	while d<span-pit_taper-0.5:
+	while d<span-pit_merge()-0.5:
 		var own: PitRoute.Stretch = null if pit_route==null else pit_route.stretch_at(d+0.1)
 		if own!=null:
 			d = own.end
 			continue
-		var piece := minf(8.0,span-pit_taper-d)
+		var piece := minf(8.0,span-pit_merge()-d)
 		if pit_route!=null:
 			for stretch in pit_route.stretches:
 				if stretch.start>d: piece = minf(piece,stretch.start-d)
@@ -2788,7 +2794,7 @@ func build_pit_wall() -> void:
 		var pose := pit_frame(limit_at)
 		limit_sign.transform = Transform3D(pose.basis,pit_road(limit_at,18.5*pit_side))
 	# Clear of the pit lane's paved edge: the sign is 4.8 m wide.
-	sign_at(LINE+pit_to-pit_taper*0.4,19.2*pit_side,"PIT EXIT",4.8,1.25)
+	sign_at(LINE+pit_to-pit_merge()*0.4,19.2*pit_side,"PIT EXIT",4.8,1.25)
 	build_pit_exit_light()
 
 # Gives a scenery piece a collision body that damages the cars that hit it.
@@ -2922,6 +2928,44 @@ func build_access() -> void:
 	make_barrier(shield,true)
 	build_catch_fence(runs,2.4)
 
+# Walls away from the road's own stations, such as the far edge of a deep run-off: lines of ground
+# points, each with the run-off on its left. They are built as the circuit's other walls are.
+func spare_walls() -> Array[PackedVector3Array]:
+	return []
+
+# Those lines in pieces of 4 m at most, each [from, to, level direction toward the run-off].
+func spare_wall_pieces() -> Array:
+	var pieces := []
+	for line in spare_walls():
+		for i in range(line.size()-1):
+			var count := maxi(1,ceili(line[i].distance_to(line[i+1])/4.0))
+			var toward := Vector3.UP.cross(line[i+1]-line[i]).normalized()
+			for k in range(count): pieces.append([line[i].lerp(line[i+1],float(k)/count),line[i].lerp(line[i+1],float(k+1)/count),toward])
+	return pieces
+
+# One length of tyre stacks between foot points a and b, with vertical seam gaps and a proud dark
+# rubber conveyor belt along the impact face.
+func build_tyre_stack(face: SurfaceTool, rubber: SurfaceTool, a: Vector3, b: Vector3, rise: Vector3, toward: Vector3) -> void:
+	var depth := -toward*0.7
+	var join := b.lerp(a,0.04)
+	wall_face(face,a,join,a+rise,join+rise,toward,true)
+	wall_face(rubber,join,b,join+rise,b+rise,toward,true)
+	var belt_lo := Vector3.UP*0.52+toward*0.035
+	var belt_hi := Vector3.UP*1.04+toward*0.035
+	wall_face(rubber,a+belt_lo,b+belt_lo,a+belt_hi,b+belt_hi,toward)
+	wall_face(rubber,a+rise,b+rise,a+rise+depth,b+rise+depth,Vector3.UP)
+	wall_face(rubber,a+depth,b+depth,a+rise+depth,b+rise+depth,-toward,true)
+
+func barrier_belts(colours: Array) -> Array[SurfaceTool]:
+	var belts: Array[SurfaceTool] = []
+	for k in range(colours.size()):
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		if k==4: st.set_material(metal_material(colours[k],0.45,0.52))
+		else: st.set_material(barrier_finish(colours[k],k==3))
+		belts.append(st)
+	return belts
+
 func build_barriers() -> void:
 	var colours := [Color("#c8423a"),Color("#ebe6d8"),Color("#26272b"),ARMCO,ARMCO_POST]
 	var sector_belts := {}
@@ -2936,15 +2980,7 @@ func build_barriers() -> void:
 			var b := verge_floor(end,side*wall_at(end,side))+Vector3.DOWN*0.4
 			if not (clear_of_road(a,BARRIER-1.2) and clear_of_road(b,BARRIER-1.2)): continue
 			var sector := floori(s/220.0)
-			if not sector_belts.has(sector):
-				var sb: Array[SurfaceTool] = []
-				for k in range(colours.size()):
-					var st := SurfaceTool.new()
-					st.begin(Mesh.PRIMITIVE_TRIANGLES)
-					if k==4: st.set_material(metal_material(colours[k],0.45,0.52))
-					else: st.set_material(barrier_finish(colours[k],k==3))
-					sb.append(st)
-				sector_belts[sector] = sb
+			if not sector_belts.has(sector): sector_belts[sector] = barrier_belts(colours)
 			var belts: Array = sector_belts[sector]
 			if illumination!=null: illumination.segment(a,b,BARRIER_HEIGHT)
 			var rise := Vector3.UP*(BARRIER_HEIGHT+0.4)
@@ -2963,19 +2999,19 @@ func build_barriers() -> void:
 				wall_face(face,a+rise,b+rise,a+rise+depth,b+rise+depth,Vector3.UP)
 				wall_face(belts[2],a+depth,b+depth,a+rise+depth,b+rise+depth,-toward,true)
 			elif tyres_at((s+end)*0.5):
-				# Tyre stacks with vertical seam gaps and a proud dark rubber conveyor belt along the impact face.
-				var join := b.lerp(a,0.04)
-				var face: SurfaceTool = belts[0 if i%4<2 else 1]
-				wall_face(face,a,join,a+rise,join+rise,toward,true)
-				wall_face(belts[2],join,b,join+rise,b+rise,toward,true)
-				var belt_lo := Vector3.UP*0.52+toward*0.035
-				var belt_hi := Vector3.UP*1.04+toward*0.035
-				wall_face(belts[2],a+belt_lo,b+belt_lo,a+belt_hi,b+belt_hi,toward)
-				wall_face(belts[2],a+rise,b+rise,a+rise+depth,b+rise+depth,Vector3.UP)
-				wall_face(belts[2],a+depth,b+depth,a+rise+depth,b+rise+depth,-toward,true)
+				build_tyre_stack(belts[0 if i%4<2 else 1],belts[2],a,b,rise,toward)
 			else:
 				build_guardrail(belts[3],belts[4],a+Vector3.UP*0.4,b+Vector3.UP*0.4,toward)
 			faces.append_array(PackedVector3Array([a,b,a+rise,b,b+rise,a+rise]))
+	var spare := spare_wall_pieces()
+	if not spare.is_empty(): sector_belts[-1] = barrier_belts(colours)
+	for k in range(spare.size()):
+		var a: Vector3 = spare[k][0]+Vector3.DOWN*0.4
+		var b: Vector3 = spare[k][1]+Vector3.DOWN*0.4
+		var rise := Vector3.UP*(BARRIER_HEIGHT+0.4)
+		if illumination!=null: illumination.segment(a,b,BARRIER_HEIGHT)
+		build_tyre_stack(sector_belts[-1][k%2],sector_belts[-1][2],a,b,rise,spare[k][2])
+		faces.append_array(PackedVector3Array([a,b,a+rise,b,b+rise,a+rise]))
 	if faces.is_empty(): return
 	walls_root = Node3D.new()
 	walls_root.name = "TyreWalls"

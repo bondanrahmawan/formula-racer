@@ -191,7 +191,7 @@ func _build_road_bands() -> void:
 	for i in range(0,centres.size(),2):
 		var at := Vector2(centres[i].x,centres[i].z)
 		var into := pit_progress(i*STEP)
-		var gap := PIT_BUILDING_GAP if into<=pit_length() and (pit_route==null or pit_stretch(i*STEP)==null and into>=pit_taper and into<=pit_length()-pit_taper) else BUILDING_GAP
+		var gap := PIT_BUILDING_GAP if into<=pit_length() and (pit_route==null or pit_stretch(i*STEP)==null and into>=pit_taper and into<=pit_length()-pit_merge()) else BUILDING_GAP
 		if not run.is_empty() and gap!=run_gap:
 			_append_road_band(run,run_gap)
 			run = PackedVector2Array()

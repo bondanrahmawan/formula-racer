@@ -132,7 +132,7 @@ func _init(course) -> void:
 			var exit_strip := at(s,-inside)
 			var number := j+1
 			var join: float = course.pit_progress(s+step*0.5)
-			var merge: bool = join<course.pit_taper or (join>course.pit_length()-course.pit_taper and join<=course.pit_length())
+			var merge: bool = join<course.pit_taper or (join>course.pit_length()-course.pit_merge() and join<=course.pit_length())
 			if d>=-3 and d<span and (not merge or inside!=course.pit_side) and absf(turn)>0.025:
 				apex.kind = spec[1].get(number,spec[0])
 				apex.corner = number

@@ -707,7 +707,7 @@ func send_out_safety_car() -> void:
 	var start_station: float = race.cars[first].s
 	first_restart_line = next_line(maxf(Track.LINE,start_station))
 	var exit_s := Track.LINE+track.pit_to
-	sc_s = start_station+fposmod(exit_s-start_station,length_m())-track.pit_taper
+	sc_s = start_station+fposmod(exit_s-start_station,length_m())-track.pit_merge()
 	if sc_s<start_station+20.0: sc_s += length_m()
 	sc_lane = track.pit_lane_at(track.pit_progress(sc_s))
 	sc_offset = 0.0

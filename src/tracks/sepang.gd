@@ -109,19 +109,21 @@ func build_layout() -> void:
 	# Sector 2 ends exiting Turn 11 approaching Turn 12.
 	sector_splits = Vector2(bends[3].y+80.0-LINE,bends[10].y+90.0-LINE)/length_m
 	# The pit lane runs on the right of the start straight, in front of the pit building. It leaves
-	# the road at the end of the back straight, goes round the outside of Turn 15 on its own path
+	# the road on the way out of Turn 15, goes round behind the bend's exit on its own path
 	# (PIT_LANE is its middle) and joins the road again just before Turn 1.
-	pit_from = -410.0
+	pit_from = -360.0
 	pit_to = 540.0
-	pit_taper = 40.0
+	pit_taper = 20.0
+	pit_exit_taper = 40.0
 	pit_box_from = 60.0
 	pit_side = 1.0
 	for point: Vector2 in PIT_LANE: pit_survey.append(point*plan_scale)
-	pit_stretches = [Vector2(40,395)]
+	pit_stretches = [Vector2(20,345)]
 	pit_path_join = 8.0
+	pit_in_sign = Vector2(8,19)
 	pit_entry_speed = 18.0
-	pit_limit_from = 250.0
-	pit_limit_to = 820.0
+	pit_limit_from = 200.0
+	pit_limit_to = 770.0
 	apply_profile(PROFILE,LAP_METRES)
 	# Subtle real-life corner camber: positive camber through Turn 1, the fast Turn 5/6 sweepers,
 	# the Turn 9 hairpin, and the heavy-braking Turns 14 and 15. Localized banking only subdivides
@@ -160,14 +162,15 @@ func _init() -> void:
 	curb_dark = Color("#c82b2b")
 	# The run-off areas, measured from the satellite imagery of July 2025 (track.gd runoff_zones):
 	# gravel nearly everywhere, behind teal bands at Turns 1 and 14, behind a strip of asphalt at
-	# Turns 4, 5, 13 and 14, and behind a wide paved area at Turn 12.
+	# Turns 4, 5, 7, 8, 13 and 14, and behind a wide paved area at Turn 12.
 	runoff_paved = false
 	shared_footbridges = false
-	cover_tints = {GroundCover.ASPHALT:Color("#5b5c5e"),GroundCover.CONCRETE:Color("#b5b0a4"),GroundCover.GRAVEL:Color("#b8a888"),
+	cover_tints = {GroundCover.ASPHALT:Color("#5b5c5e"),GroundCover.CONCRETE:Color("#b5b0a4"),GroundCover.GRAVEL:Color("#d8be91"),
 		GroundCover.EARTH:Color("#a08560"),GroundCover.GRASS:Color("#648844"),GroundCover.PITCH:Color("#8f4a3c")}
 	const ASPHALT := Boundary.Ground.ASPHALT
 	const SHALLOW := Boundary.Ground.SHALLOW
 	const DEEP := Boundary.Ground.DEEP
+	const GRASS := Boundary.Ground.GRASS
 	runoff_zones = [
 		# Turn 1.
 		[612.0,738.0,-1.0,[Vector2(612,17),Vector2(614,22),Vector2(626,32),Vector2(634,46),Vector2(638,62),Vector2(642,74),Vector2(656,66),
@@ -196,11 +199,12 @@ func _init() -> void:
 		[2582.0,2834.0,-1.0,[Vector2(2582,17),Vector2(2588,28),Vector2(2598,49),Vector2(2606,71),Vector2(2612,81),Vector2(2626,81),Vector2(2656,70),
 			Vector2(2682,62),Vector2(2696,56),Vector2(2710,55),Vector2(2724,57),Vector2(2744,59),Vector2(2764,58),Vector2(2782,53),
 			Vector2(2804,42),Vector2(2824,33),Vector2(2834,17)],
+			ASPHALT,DEEP,7.0,0.0,0.0],
+		# Turn 9: gravel on the way in, then grass.
+		[3160.0,3200.0,1.0,[Vector2(3160,17),Vector2(3166,30),Vector2(3178,49),Vector2(3182,63),Vector2(3187,70),Vector2(3192,67),Vector2(3200,64)],
 			SHALLOW,DEEP,2.1,0.0,0.0],
-		# Turn 9.
-		[3160.0,3318.0,1.0,[Vector2(3160,17),Vector2(3166,30),Vector2(3178,49),Vector2(3182,63),Vector2(3187,70),Vector2(3192,67),Vector2(3198,65),
-			Vector2(3206,62),Vector2(3212,52),Vector2(3228,47),Vector2(3264,38),Vector2(3304,29),Vector2(3318,17)],
-			SHALLOW,DEEP,2.1,0.0,0.0],
+		[3200.0,3318.0,1.0,[Vector2(3200,64),Vector2(3206,62),Vector2(3212,52),Vector2(3228,47),Vector2(3264,38),Vector2(3304,29),Vector2(3318,17)],
+			GRASS,GRASS,2.1,0.0,0.0],
 		# Turns 10 and 11.
 		[3278.0,3680.0,-1.0,[Vector2(3278,17),Vector2(3312,29),Vector2(3340,38),Vector2(3362,44),Vector2(3388,48),Vector2(3414,49),Vector2(3442,49),
 			Vector2(3474,44),Vector2(3510,39),Vector2(3536,45),Vector2(3556,57),Vector2(3570,68),Vector2(3584,72),Vector2(3608,66),
@@ -216,9 +220,33 @@ func _init() -> void:
 			Vector2(4284,45),Vector2(4312,36),Vector2(4332,24),Vector2(4340,17)],
 			ASPHALT,DEEP,17.0,0.0,0.0,7.0],
 		# Turn 15, up to the pit entry.
-		[5106.0,5166.0,1.0,[Vector2(5106,17),Vector2(5112,21),Vector2(5140,50),Vector2(5152,94),Vector2(5158,88),Vector2(5166,82)],
+		[5106.0,5186.0,1.0,[Vector2(5106,17),Vector2(5112,21),Vector2(5140,50),Vector2(5152,94),Vector2(5158,88),Vector2(5166,82),Vector2(5184,74),Vector2(5186,17)],
 			SHALLOW,DEEP,2.1,0.0,0.0],
 	]
+
+# The pit lane's own path only narrows the run-off beside it. The gravel of Turn 15 before the pit
+# entry runs on past the path's first metres. Beyond it the wall stays on the level ground beside
+# the road, 28 m out.
+func pit_room(s: float) -> float:
+	var d := pit_approach(s)
+	if d<0.0: return INF
+	return minf(super.pit_room(s),29.2) if d>40.0 and d<220.0 else super.pit_room(s)
+
+# The tyre wall behind that gravel goes on from the road's own to the wall of the pit lane.
+const TURN_15_WALL: Array[Vector2] = [Vector2(13,420),Vector2(30,402),Vector2(40.5,384),Vector2(47,366),Vector2(49,350)]
+func spare_walls() -> Array[PackedVector3Array]:
+	var from := LINE+5173.0
+	var line := PackedVector3Array([verge_floor(from,wall_at(from,1.0))])
+	for point in TURN_15_WALL: line.append(forest_floor(Vector3(point.x,0,point.y)*plan_scale))
+	return [line]
+
+# The ground between that wall, the end of the gravel and the pit lane.
+const TURN_15_GROUND: Array[Vector2] = [Vector2(-10,412),Vector2(-10,427),Vector2(15,426),Vector2(34,406),Vector2(45,387),Vector2(52,367),
+	Vector2(54,350),Vector2(50,332),Vector2(58,318),Vector2(62,304),Vector2(26,298),Vector2(16,322),Vector2(4,345),Vector2(-3,370)]
+func spare_ground() -> Array[PackedVector2Array]:
+	var outline := PackedVector2Array()
+	for point in TURN_15_GROUND: outline.append(point*plan_scale)
+	return [outline]
 
 # The painted bands behind the kerbs of Turns 1 and 14 carry the title sponsor's teal.
 const PETRONAS_TEAL := Color("#00a19c")

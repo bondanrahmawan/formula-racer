@@ -4075,7 +4075,7 @@ func blocks_pits(car: Car) -> bool:
 	if d< -100.0 or d>span+10.0: return false
 	var reach := body_span(car,car.global_transform.basis.z.dot(across_way(car)))
 	# Behind the pit wall every part of the lane is somebody's way through or box.
-	if d>track.pit_taper and d<span-track.pit_taper: return reach.y>Track.PIT_WALL and reach.x<Track.PIT_EDGE
+	if d>track.pit_taper and d<span-track.pit_merge(): return reach.y>Track.PIT_WALL and reach.x<Track.PIT_EDGE
 	var path := pit_path(car.s,minf(d,span))
 	var half := Car.BODY_SIZE.x*0.5+PIT_ROOM
 	return reach.x<path+half and reach.y>path-half
@@ -4156,7 +4156,7 @@ func pit_input(i: int) -> Vector3:
 	var ahead := d+lookahead
 	var out := track.pit_lane_at(ahead)*side
 	# Its walls run to the taper: turn towards the road only past them.
-	if track.pit_stretch(car.s)!=null and ahead>span-track.pit_taper: out = maxf(out,Track.PIT_FAST)
+	if track.pit_stretch(car.s)!=null and ahead>span-track.pit_merge(): out = maxf(out,Track.PIT_FAST)
 	if player_drives(i) and d>=0.0 and d<track.pit_taper:
 		# An early entrant is already outside the road. Don't steer back into traffic.
 		out = maxf(out,track.edge_at(car.s+lookahead,side)+0.5)
@@ -4196,7 +4196,7 @@ func pit_input(i: int) -> Vector3:
 	if d<track.pit_taper and is_finite(track.pit_entry_speed):
 		limit = minf(limit,sqrt((track.pit_entry_speed*pace)**2+2.0*Track.PitRoute.BRAKES*maxf(0.0,-track.pit_taper-d)))
 	# Where the lane joins the road, also keep to a speed the bend allows on this line.
-	if d<track.pit_taper or d>span-track.pit_taper: limit = minf(limit,track.target_speed(car.s+lookahead)*0.9*pace)
+	if d<track.pit_taper or d>span-track.pit_merge(): limit = minf(limit,track.target_speed(car.s+lookahead)*0.9*pace)
 	# Pass a car in the other pit lane beside it: from a car's length behind it to just ahead,
 	# the aim stays a car's width and PIT_ROOM clear of it. A car leaving its box passes the car in
 	# the next box on the fast lane's side, and stays in the box lane for a car in the fast lane

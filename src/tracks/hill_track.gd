@@ -288,6 +288,7 @@ func build_ground() -> void:
 			add_quad(shoulder,verge,outer,end_verge,end_outer,s)
 			faces.append_array(PackedVector3Array([verge,end_verge,outer,outer,end_verge,end_outer]))
 	if pit_route!=null: add_pit_route_ground(shoulder_chunks,grass_mat,faces)
+	for outline in spare_ground(): add_hill_collision(outline,faces)
 	for sh: SurfaceTool in shoulder_chunks.values():
 		add_ground_mesh(sh)
 	if rolling_terrain:
@@ -478,6 +479,27 @@ func pit_route_toes(stretch: PitRoute.Stretch, side: float) -> PackedFloat32Arra
 			toes[k] = maxf(toes[k],toes[k-way]-1.0)
 	return toes
 
+# Outlines in game metres on the plan where cars can reach the hillside itself, away from the level
+# ground beside the road: the hillside is solid only there.
+func spare_ground() -> Array[PackedVector2Array]:
+	return []
+
+# The hillside's own triangles inside an outline, for the ground's collision shape.
+func add_hill_collision(outline: PackedVector2Array, faces: PackedVector3Array) -> void:
+	var box := Rect2(outline[0],Vector2.ZERO)
+	for point in outline: box = box.expand(point)
+	var first := ((box.position-hill_origin)/grid_spacing).floor()
+	var last := ((box.end-hill_origin)/grid_spacing).ceil()
+	for z in range(int(first.y),int(last.y)):
+		for x in range(int(first.x),int(last.x)):
+			var corners := PackedVector3Array()
+			for offset: Vector2 in [Vector2(0,0),Vector2(1,0),Vector2(0,1),Vector2(1,1)]:
+				var at := hill_origin+(Vector2(x,z)+offset)*grid_spacing
+				corners.append(forest_floor(Vector3(at.x,0,at.y)))
+			var middle := (corners[0]+corners[3])*0.5
+			if not Geometry2D.is_point_in_polygon(Vector2(middle.x,middle.z),outline): continue
+			for k in [0,2,1,1,2,3]: faces.append(corners[k])
+
 # Grass shoulders beside the pit lane's own path, its embankments down to the ground, and the
 # level collision surface under it all.
 func add_pit_route_ground(chunks: Dictionary, grass: Material, faces: PackedVector3Array) -> void:
@@ -524,6 +546,7 @@ func add_pit_route_ground(chunks: Dictionary, grass: Material, faces: PackedVect
 # parts of the lap run side by side one wall serves both.
 func build_concrete_walls(wall_lane: float, fence_height := 0.0) -> void:
 	const CHUNK := 220.0
+	var pieces := []
 	var fence_runs := []
 	var surfaces := {}
 	var faces := PackedVector3Array()
@@ -541,21 +564,27 @@ func build_concrete_walls(wall_lane: float, fence_height := 0.0) -> void:
 			var mid := (a+b)*0.5
 			var clearance := minf(wall_lane,lane) if circuit_id=="baku" else wall_lane
 			if not clear_of_road(mid,clearance-1.2): continue
-			if illumination!=null: illumination.segment(a,b,1.1)
-			var key := Vector2i(floori(mid.x/CHUNK),floori(mid.z/CHUNK))
-			if not surfaces.has(key):
-				var st := SurfaceTool.new()
-				st.begin(Mesh.PRIMITIVE_TRIANGLES)
-				st.set_material(wall_mat)
-				surfaces[key] = st
-			var concrete: SurfaceTool = surfaces[key]
-			var p0 := b if side<0 else a
-			var p1 := a if side<0 else b
-			var p2 := p0+Vector3.UP*1.1
-			var p3 := p1+Vector3.UP*1.1
-			wall_face(concrete,p0,p1,p2,p3,-across(s)*side,true)
-			faces.append_array(PackedVector3Array([p0,p1,p2,p1,p3,p2]))
+			# With the road on the left from the first point to the second.
+			pieces.append([b if side<0 else a,a if side<0 else b,-across(s)*side])
 			fence_runs.append([a+Vector3.UP*1.1,b+Vector3.UP*1.1,-across(s)*side])
+	for piece: Array in spare_wall_pieces():
+		pieces.append(piece)
+		fence_runs.append([piece[0]+Vector3.UP*1.1,piece[1]+Vector3.UP*1.1,piece[2]])
+	for piece: Array in pieces:
+		var p0: Vector3 = piece[0]
+		var p1: Vector3 = piece[1]
+		var mid := (p0+p1)*0.5
+		if illumination!=null: illumination.segment(p0,p1,1.1)
+		var key := Vector2i(floori(mid.x/CHUNK),floori(mid.z/CHUNK))
+		if not surfaces.has(key):
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			st.set_material(wall_mat)
+			surfaces[key] = st
+		var p2 := p0+Vector3.UP*1.1
+		var p3 := p1+Vector3.UP*1.1
+		wall_face(surfaces[key],p0,p1,p2,p3,piece[2],true)
+		faces.append_array(PackedVector3Array([p0,p1,p2,p1,p3,p2]))
 	var walls := Node3D.new()
 	walls.name = "ConcreteWalls"
 	add_child(walls)
