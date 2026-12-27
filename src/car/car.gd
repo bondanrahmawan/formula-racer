@@ -274,10 +274,17 @@ const PUNCTURE_GRIP := 0.30
 const PUNCTURE_DRAG := 0.06
 const PUNCTURE_FLOOR_SPEED := 25.0
 const PUNCTURE_FLOOR := 0.00015
-# Cooling damage above COOLING_SAFE overheats the engine: heat rises by the excess per
-# ENGINE_LIFE_M metres, faster at full throttle, and the engine fails at 1.
+# Cooling damage above COOLING_SAFE overheats the engine: at full throttle heat rises by the
+# excess per ENGINE_LIFE_M metres, and the engine fails at 1. The hot air behind another car
+# counts as WAKE_HEAT times the wake of extra damage, at most 0.15, so an intact car never
+# overheats in traffic. Off the throttle the air through the radiators takes ENGINE_COOLS.x of
+# heat out over the same distance, less ENGINE_COOLS.y times the damage: lifting can bring an
+# engine with moderate damage to the finish and only delays the failure of one whose cooling is
+# destroyed.
 const COOLING_SAFE := 0.35
 const ENGINE_LIFE_M := 4000.0
+const WAKE_HEAT := 0.6
+const ENGINE_COOLS := Vector2(0.5,0.4)
 # The hybrid's energy store and MGU-K sit in the floor beside the driver: side hits damage them
 # (ERS_HIT), and an engine past ERS_HEAT overheats them too. At ERS_LIMP the system shuts down
 # and the car runs on its engine alone; at 1, rarely reached short of a hit that breaks the car,
@@ -1193,7 +1200,7 @@ func needs_repair() -> bool:
 
 # The damage the driver sees, in short words; empty when the car is intact.
 func damage_text() -> String:
-	if front_wing<0.05 and rear_wing<0.05 and floor_damage<0.05 and brake_wear<0.35 and engine_heat<=0.0 and cooling<0.05 and ers_fault<0.05 and not punctured[0] and not punctured[1] and not punctured[2] and not punctured[3] and suspension[0]<0.05 and suspension[1]<0.05 and suspension[2]<0.05 and suspension[3]<0.05:
+	if front_wing<0.05 and rear_wing<0.05 and floor_damage<0.05 and brake_wear<0.35 and engine_heat<0.01 and cooling<0.05 and ers_fault<0.05 and not punctured[0] and not punctured[1] and not punctured[2] and not punctured[3] and suspension[0]<0.05 and suspension[1]<0.05 and suspension[2]<0.05 and suspension[3]<0.05:
 		return ""
 	var parts := PackedStringArray()
 	if front_wing>=0.05: parts.append("FRONT WING %d%%" % roundi(front_wing*100.0) if front_wing<WING_LOST else "NO FRONT WING")
@@ -1203,7 +1210,7 @@ func damage_text() -> String:
 		if punctured[i]: parts.append("PUNCTURE "+DAMAGE_CORNERS[i])
 		elif suspension[i]>=0.05: parts.append("SUSPENSION %s %d%%" % [DAMAGE_CORNERS[i],roundi(suspension[i]*100.0)])
 	if brake_wear>=0.35: parts.append("BRAKE WEAR %d%%" % roundi(brake_wear*100))
-	if engine_heat>0.0: parts.append("ENGINE HOT %d%%" % roundi(engine_heat*100.0))
+	if engine_heat>=0.01: parts.append("ENGINE HOT %d%%" % roundi(engine_heat*100.0))
 	elif cooling>=0.05: parts.append("COOLING %d%%" % roundi(cooling*100.0))
 	if ers_fault>=ERS_LIMP: parts.append("ERS FAILED")
 	elif ers_fault>=0.05: parts.append("ERS %d%%" % roundi(ers_fault*100.0))
@@ -2373,8 +2380,10 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 		fuel_used += burnt
 		if absf(mass-(dry_mass+fuel))>0.2: mass = dry_mass+fuel
 	# An overheating engine fails after a distance; a flat tyre at speed breaks the floor.
-	if cooling>COOLING_SAFE and retired.is_empty():
-		engine_heat = minf(1.0,engine_heat+travelled*(cooling-COOLING_SAFE)*(0.4+0.6*throttle)/ENGINE_LIFE_M)
+	var overheating := cooling+WAKE_HEAT*wake-COOLING_SAFE
+	if (overheating>0.0 or engine_heat>0.0) and retired.is_empty():
+		var shed := (1.0-throttle)*(ENGINE_COOLS.x-ENGINE_COOLS.y*cooling)
+		engine_heat = clampf(engine_heat+travelled*(throttle*overheating-shed)/ENGINE_LIFE_M,0.0,1.0)
 		if engine_heat>=1.0: retire("engine")
 		if power_unit and engine_heat>ERS_HEAT: ers_fault = maxf(ers_fault,ERS_LIMP)
 	if speed>PUNCTURE_FLOOR_SPEED:

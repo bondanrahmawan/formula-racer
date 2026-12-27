@@ -2,6 +2,7 @@ extends SceneTree
 
 const Display := preload("res://src/race/race_display.gd")
 const Body := preload("res://src/car/car_body.gd")
+const Teams := Body.Teams
 var failures := 0
 
 func _initialize() -> void:
@@ -44,18 +45,31 @@ func check_cards(hud: Display) -> void:
 	for k in range(4):
 		var car := FakeCar.new()
 		car.visible = k!=1
+		car.team = k
 		cars.append(car)
 	hud.map.update_markers(cars,3)
 	check(hud.map.markers.size()==3 and hud.map.marked==2,"The map marks the car it follows, past a hidden one")
+	var map := hud.map
+	check(map.marker_colors==PackedColorArray([Color(Teams.BASE[0]),Color(Teams.BASE[2]),Color(Teams.BASE[3])]),"Every car, the marked one too, has its team's main colour on the map")
+	check(map.ring_colors==PackedColorArray([Color(Teams.BASE[0]),Color(Teams.ACCENT[2]),Color(Teams.ACCENT[3])]),"The ring has the team's second colour, and McLaren's near-black one is left out")
+	# Two teams may share one colour, not both: each pair differs clearly over the dot and ring together.
+	for a in range(Teams.NAMES.size()):
+		for b in range(a):
+			var dot := color_gap(Color(Teams.BASE[a]),Color(Teams.BASE[b]))
+			var ring := color_gap(map.ring_color(a),map.ring_color(b))
+			check(Vector2(dot,ring).length()>0.35,"%s and %s look different on the map (%.2f, %.2f)" % [Teams.NAMES[a],Teams.NAMES[b],dot,ring])
 	hud.map.update_markers(cars,1)
 	check(hud.map.marked==-1,"A hidden car is not marked")
 	hud.show_flag("")
 	hud.show_circuit = true
 
+func color_gap(a: Color, b: Color) -> float:
+	return Vector3(a.r,a.g,a.b).distance_to(Vector3(b.r,b.g,b.b))
+
 class FakeCar:
 	var visible := true
 	var position := Vector3.ZERO
-	var paint_material := StandardMaterial3D.new()
+	var team := 0
 
 func run() -> void:
 	var hud := Display.new()

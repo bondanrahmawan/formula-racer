@@ -1,5 +1,6 @@
 extends CanvasLayer
 
+const Teams := preload("res://src/data/team_grid.gd")
 const CREAM := Color("#fff2d2")
 const INK := Color("#10151ced")
 # The game's shared palette: carbon cards with a faint light edge, the logo's racing orange as
@@ -96,7 +97,15 @@ const BEHIND_RED := Color("#ff8a7a")
 class CourseMap extends Control:
 	var outline := PackedVector2Array()
 	var markers := PackedVector2Array()
+	# Each car's team: the main colour in the middle and the second colour as a ring around it.
 	var marker_colors := PackedColorArray()
+	var ring_colors := PackedColorArray()
+	const RADIUS := 4.4
+	const CORE := 0.68
+	# The highlighted car is larger, with a gold ring outside a dark gap.
+	const MARKED_SCALE := 1.3
+	const GOLD_RADIUS := 7.9
+	const OUTLINE := Color("#05070a")
 	# The highlighted car's marker, -1 while that car is hidden.
 	var marked := -1
 	var origin := Vector2.ZERO
@@ -112,6 +121,7 @@ class CourseMap extends Control:
 	func set_course(points: PackedVector3Array) -> void:
 		markers.clear()
 		marker_colors.clear()
+		ring_colors.clear()
 		dots.queue_redraw()
 		outline.clear()
 		var bounds := Rect2(Vector2(points[0].x,points[0].z),Vector2.ZERO)
@@ -130,6 +140,7 @@ class CourseMap extends Control:
 	func update_markers(cars: Array, highlight: int) -> void:
 		markers.resize(cars.size())
 		marker_colors.resize(cars.size())
+		ring_colors.resize(cars.size())
 		var count := 0
 		marked = -1
 		for i in range(cars.size()):
@@ -137,11 +148,19 @@ class CourseMap extends Control:
 			if not car.visible: continue
 			markers[count] = project_point(car.position)
 			if i==highlight: marked = count
-			marker_colors[count] = GOLD if i==highlight else car.paint_material.albedo_color.lightened(0.22)
+			marker_colors[count] = Color(Teams.BASE[car.team])
+			ring_colors[count] = ring_color(car.team)
 			count += 1
 		markers.resize(count)
 		marker_colors.resize(count)
+		ring_colors.resize(count)
 		dots.queue_redraw()
+
+	# A second colour as dark as the dot's outline would not show, so that team's dot is all its
+	# main colour.
+	static func ring_color(team: int) -> Color:
+		var accent := Color(Teams.ACCENT[team])
+		return accent if accent.get_luminance()>0.15 else Color(Teams.BASE[team])
 
 	func _draw() -> void:
 		if outline.size()<2: return
@@ -157,15 +176,17 @@ class CourseMap extends Control:
 	func _draw_markers() -> void:
 		if outline.size()<2: return
 		for i in range(markers.size()-1,-1,-1):
-			if i!=marked: draw_marker(i,3.2)
+			if i!=marked: draw_marker(i,RADIUS)
 		# The highlighted car last, over the others.
 		if marked<0: return
-		draw_marker(marked,4.8)
-		dots.draw_arc(markers[marked],6.4,0.0,TAU,16,GOLD,1.3,true)
+		dots.draw_circle(markers[marked],GOLD_RADIUS+1.4,OUTLINE)
+		dots.draw_arc(markers[marked],GOLD_RADIUS,0.0,TAU,24,GOLD,1.5,true)
+		draw_marker(marked,RADIUS*MARKED_SCALE)
 
 	func draw_marker(i: int, r: float) -> void:
-		dots.draw_circle(markers[i],r+1.3,Color("#05070ae0"))
-		dots.draw_circle(markers[i],r,marker_colors[i])
+		dots.draw_circle(markers[i],r+1.0,OUTLINE)
+		dots.draw_circle(markers[i],r,ring_colors[i],true,-1.0,true)
+		if ring_colors[i]!=marker_colors[i]: dots.draw_circle(markers[i],r*CORE,marker_colors[i],true,-1.0,true)
 
 var map := CourseMap.new()
 var map_time := -1.0
@@ -259,7 +280,7 @@ func set_course(points: PackedVector3Array,title: String) -> void:
 	map.set_course(points)
 	circuit_label.text = title.to_upper()
 
-# The highlighted car, gold on the map: the player's, or the one watched.
+# The highlighted car, ringed in gold on the map: the player's, or the one watched.
 func update_map(cars: Array,time: float,highlight := 0) -> void:
 	if time>=map_time and time-map_time<0.10: return
 	map_time = time

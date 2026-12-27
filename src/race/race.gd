@@ -212,6 +212,9 @@ var pit_extra := PackedFloat32Array()
 var pit_delay := PackedFloat32Array()
 var pit_slow_wheel := PackedInt32Array()
 var pit_wing := PackedByteArray()
+# Which cars are called in to retire, and each car's engine heat at the last lap's decision.
+var pit_retire := PackedByteArray()
+var called_heat := PackedFloat32Array()
 var pit_rng := RandomNumberGenerator.new()
 # Each car's pit box, counted from the first box at the pit entry (Profile.box_teams()).
 var pit_slot := PackedInt32Array()
@@ -329,6 +332,14 @@ const FOLLOW_BRAKING_AERO := 0.0012
 # throttle fully open. A car whose damage_pace() is FLAT_OUT_DAMAGE or less slows down instead.
 const FLAT_OUT_MARGIN := 3.0
 const FLAT_OUT_DAMAGE := 0.9
+# A rival nurses an overheating engine: from LIFT_HEAT.x of engine heat it comes off the throttle
+# before its braking points and coasts, LIFT_AHEAD.x metres before the slowing starts, up to
+# LIFT_AHEAD.y metres at LIFT_HEAT.y. Once a lap, on the way to the pit entry, its team calls it
+# in to retire when the heat is past RETIRE_HEAT.x and another lap adding as much as the last one
+# would take it past RETIRE_HEAT.y.
+const LIFT_HEAT := Vector2(0.25,0.6)
+const LIFT_AHEAD := Vector2(60.0,300.0)
+const RETIRE_HEAT := Vector2(0.5,0.95)
 # Cars are 1.95 m wide, so a car less than FOLLOW_APART metres to the side of another's path
 # is in its way; up to FOLLOW_APART_BENDS where the cars swing out through bends and chicanes.
 const FOLLOW_APART := 2.3
@@ -782,7 +793,7 @@ func configure_grid() -> void:
 	pit_timer.resize(cars.size())
 	pit_total.resize(cars.size())
 	pit_called.resize(cars.size())
-	for list in [pit_extra,pit_delay,pit_slow_wheel,pit_wing]: list.resize(cars.size())
+	for list in [pit_extra,pit_delay,pit_slow_wheel,pit_wing,pit_retire,called_heat]: list.resize(cars.size())
 	events.prepare(team_ids)
 	assign_boxes()
 	tyre_metres.resize(cars.size())
@@ -1913,6 +1924,8 @@ func reset_grid() -> void:
 	pit_delay.fill(0.0)
 	pit_slow_wheel.fill(-1)
 	pit_wing.fill(0)
+	pit_retire.fill(0)
+	called_heat.fill(0.0)
 	pit_rng.seed = 2611
 	tyre_metres.fill(0.0)
 	pace_rng.seed = 2026 ^ variation
@@ -2141,6 +2154,7 @@ func red_flag_restart() -> void:
 	pit_called.fill(false)
 	pit_timer.fill(0.0)
 	pit_wing.fill(0)
+	pit_retire.fill(0)
 	tyre_metres.fill(0.0)
 	passing.fill(-1)
 	pass_side.fill(0.0)
@@ -3840,9 +3854,18 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 	if ai and not recovering:
 		throttle *= 1.0-0.24*wear*smoothstep(0.08,0.40,absf(error)+car.front_scrub)
 		if heat>0 and braking_ahead: throttle *= 1.0-0.85*heat
+		if car.engine_heat>LIFT_HEAT.x and throttle>0.0 and coasts(index): throttle = 0.0
 	# Never override a traffic brake with an exit mistake or steer across a car alongside.
 	if mistake_kind[index]==EXIT_SLIDE and (overlap or nearest_ahead<10.0+car.speed*0.45): end_mistake(index)
 	return apply_mistake(index,Vector3(car.aim_turn(error),throttle,clampf((car.speed-target_speed)*pedal,0,1)),dt)
+
+# Whether car i, its engine overheating, is close enough to its next braking point to coast there.
+func coasts(i: int) -> bool:
+	var car := cars[i]
+	var reach := lerpf(LIFT_AHEAD.x,LIFT_AHEAD.y,smoothstep(LIFT_HEAT.x,LIFT_HEAT.y,car.engine_heat))
+	for k in range(1,4):
+		if speed_for(i,car.s+reach*k/3.0)<car.speed*0.9: return true
+	return false
 
 # The chance a rival makes a mistake at the next braking zone.
 func mistake_chance(i: int) -> float:
@@ -3972,6 +3995,10 @@ func update_pit(i: int, dt: float) -> void:
 			var across := in_box_lane(car)
 			if (box-d<1.5 and car.speed<1.5 and across) or (box-d<-1.5 and car.speed<0.5 and car.lane*track.pit_side>Track.PIT_BOX-1.5) or box-d<-PIT_OVERRUN:
 				pit_phase[i] = 2
+				if pit_retire[i]:
+					pit_timer[i] = 0.0
+					car.retire("engine")
+					return
 				pit_wing[i] = 1 if car.front_wing>=WING_CHANGE_FROM else 0
 				pit_delay[i] = 0.0
 				pit_slow_wheel[i] = -1
@@ -4320,6 +4347,22 @@ func pit_input(i: int) -> Vector3:
 	var error := atan2(-local.x,local.z)
 	return Vector3(car.aim_turn(error),clampf((limit-car.speed)*0.42,0,1),clampf((car.speed-limit)*0.40,0,1))
 
+# Whether car i stands in its own pit box.
+func in_box(i: int) -> bool:
+	var car := cars[i]
+	return car.speed<1.5 and absf(car.lane*track.pit_side-Track.PIT_BOX)<1.5 and absf(box_of(i)-track.pit_approach(car.s))<PIT_OVERRUN+1.0
+
+# Calls a car in to retire when its engine would not last another lap. Not on the last lap.
+func heat_call(i: int) -> void:
+	var heat := cars[i].engine_heat
+	var rise := heat-called_heat[i]
+	called_heat[i] = heat
+	pit_retire[i] = 0
+	if pit_phase[i]>0 or race_laps-clocks[i].lap<1: return
+	if heat>=RETIRE_HEAT.x and rise>0.0 and heat+rise>=RETIRE_HEAT.y:
+		pit_retire[i] = 1
+		pit_called[i] = true
+
 # Decide once on the approach, while there is still room to take the pit entry.
 func plan_stop(i: int) -> void:
 	var laps_left := race_laps-clocks[i].lap
@@ -4408,6 +4451,7 @@ func hand_to_remote(i: int) -> void:
 	reset_rival_focus(i)
 	end_mistake(i)
 	pit_called[i] = false
+	pit_retire[i] = 0
 	pit_phase[i] = 0
 	remote_pitting.erase(i)
 	drivers[i] = Driver.REMOTE
@@ -4649,9 +4693,11 @@ func retire_car(i: int) -> void:
 			notify_driver("Retired · "+reason)
 			message_until = elapsed+4.0
 
-# A retired car coasts to the nearer edge of the road and brakes to a stop.
+# A retired car coasts to the nearer edge of the road and brakes to a stop. One that retired in
+# its box stays there.
 func retired_input(i: int) -> Vector3:
 	var car := cars[i]
+	if pit_phase[i]==2: return Vector3(0,0,1)
 	var lookahead := clampf(5+car.speed*0.37,6,30)
 	var side := signf(car.lane if absf(car.lane)>0.5 else 1.0)
 	var aim := track.road(car.s+lookahead,side*(track.edge_at(car.s+lookahead,side)+4.0))
@@ -5037,7 +5083,9 @@ func update_progress(i: int,dt: float) -> void:
 		if is_ai(i):
 			weather_call(i)
 			var decision := Track.LINE+track.pit_from+PIT_ENTRY_TRIGGER-120.0+clock.lap*track.length_m
-			if previous<decision and car.s>=decision: plan_stop(i)
+			if previous<decision and car.s>=decision:
+				heat_call(i)
+				plan_stop(i)
 		# A player at another computer makes their own stops there.
 		if not is_remote(i): update_pit(i,dt)
 		# A car making its stop is in the pit lane, not off the track.
@@ -5278,6 +5326,7 @@ func _physics_process(dt: float) -> void:
 			# A retired rival pulls off and stops; marshals take it away in time. The player's own
 			# car stays where it stopped, unless it closes the pits to the others.
 			if (i!=0 or spectate or control.pit_wrecks.has(0)) and car.visible and elapsed>control.cleared_at(i):
+				pit_phase[i] = 0
 				car.visible = false
 				car.freeze = true
 				car.collision_layer = 0

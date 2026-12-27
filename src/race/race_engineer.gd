@@ -185,6 +185,7 @@ func mechanical_warning(car) -> void:
 	if car.engine_heat>=0.35 and not engine_warned:
 		engine_warned = true
 		queue_call("engine_temp","Engine overheating. Lift early and reduce throttle.",PRIORITY_WARNING,18.0)
+	elif car.engine_heat<0.2: engine_warned = false
 	var stage := 2 if car.brake_wear>=0.75 else (1 if car.brake_wear>=0.35 else 0)
 	if stage>car.brake_warning:
 		car.brake_warning = stage

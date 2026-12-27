@@ -165,6 +165,19 @@ func open_ground(car: Car) -> void:
 	car.engine_heat = 0.98
 	await drive([car],4.0,0.0,1.0)
 	check(car.retired=="engine","an overheated engine fails")
+	# Lifting cools it, less the worse the damage; the air behind another car heats it further.
+	var lifted := await heat_change(car,0.5,0.0,0.0)
+	var broken := await heat_change(car,1.0,0.0,0.0)
+	var clear := await heat_change(car,0.5,0.0,1.0)
+	var close := await heat_change(car,0.5,Car.WAKE_DOWNFORCE,1.0)
+	print("engine heat change over 3 s from 0.50: half-damaged cooling lifting %.4f, destroyed cooling lifting %.4f, half-damaged flat out %.4f, the same behind another car %.4f" % [lifted,broken,clear,close])
+	check(lifted<0.0 and broken<0.0 and lifted<broken*1.5,"lifting cools an overheating engine, less with worse damage")
+	check(clear>0.0 and close>clear*1.5,"following closely heats a damaged car's engine faster")
+	var traffic := await heat_change(car,0.0,Car.WAKE_DOWNFORCE,1.0)
+	check(traffic<=0.0,"an intact car's engine does not overheat behind another car")
+	car.engine_heat = 0.0
+	car.cooling = 0.0
+	car.wake = 0.0
 	await ers_faults(car)
 
 # The hybrid's ERS sits in the floor beside the driver: side hits damage it, a hard one shuts it
@@ -199,6 +212,15 @@ func ers_faults(car: Car) -> void:
 	print("engine heat %.3f, ERS %.2f, retired '%s'" % [car.engine_heat,car.ers_fault,car.retired])
 	check(not car.ers_working() and car.retired.is_empty(),"an overheating engine shuts the ERS down before the engine fails")
 	car.set_hybrid(false)
+
+# How much the engine heat changes from 0.5 over 3 s from 60 m/s.
+func heat_change(car: Car, damage: float, dirty_air: float, throttle: float) -> float:
+	await start(car,AREA+Vector3(-900,0,-1500),Vector3(0,0,1),60.0)
+	car.cooling = damage
+	car.wake = dirty_air
+	car.engine_heat = 0.5
+	await drive([car],3.0,0.0,throttle)
+	return car.engine_heat-0.5
 
 func on_struck(_other: Node, closing: float) -> void:
 	strongest = maxf(strongest,closing)

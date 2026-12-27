@@ -469,6 +469,10 @@ func car_retired(i: int) -> void:
 	if not racing_session(): return
 	var car: Car = race.cars[i]
 	var reason: String = race.clocks[i].retired
+	# Its crew takes a car that retires in its own box into the garage: no flag, no marshals.
+	if race.in_box(i):
+		pit_wrecks[i] = race.elapsed+PIT_WRECK_CLEAR
+		return
 	add_hazard(car.s,car.lane,clear_after(reason),"car",i)
 	if race.mode!="race" or state==RED: return
 	if piled_up(car) and can_stop_race():
