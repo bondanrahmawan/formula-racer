@@ -318,6 +318,7 @@ func _build_layout_inputs() -> void:
 		pavement_profile = PavementProfile.new(self)
 		illumination = CircuitLight.new(self)
 		boundaries = Boundary.new(self)
+		survey_runoff_ground()
 
 func _build_track_line() -> void:
 	build_racing_line()
@@ -1536,6 +1537,7 @@ func ground_material(color: Color, mown := false) -> ShaderMaterial:
 		m.set_shader_parameter("mown",mown)
 		m.set_shader_parameter("cloud_shadow",cloud_shadow)
 		m.set_shader_parameter("cloud_drift",cloud_drift)
+		if ground_cover!=null: ground_cover.paint(m)
 		ground_materials[key] = m
 	return ground_materials[key]
 
@@ -1820,6 +1822,51 @@ var service_vehicles := false
 # Ground under a circuit's own large buildings, as bounding boxes on the plan: trackside pieces
 # and town blocks keep off it. The buildings' meshes are too large for them to find it there.
 var taken_ground: Array[Rect2] = []
+# Wide run-off areas measured from aerial pictures, which replace the standard apron between the
+# road and the wall. Each is [from, to (metres past the line), side (-1 left, 1 right), the wall's
+# lane at its deepest, the ground next to the kerb, the ground beyond it (Boundary.Ground), the
+# width of the first, metres over which the wall opens, metres over which it closes, and optionally
+# the width of a painted band at the kerb].
+var runoff_zones: Array[Array] = []
+# The ground those areas cover, in cells of RUNOFF_CELL metres, where nothing may stand.
+const RUNOFF_CELL := 6.0
+var runoff_ground := {}
+
+func survey_runoff_ground() -> void:
+	runoff_ground.clear()
+	for zone: Array in runoff_zones:
+		var side: float = zone[2]
+		var s: float = LINE+zone[0]
+		while s<=LINE+zone[1]:
+			var lane := BARRIER
+			var wall := boundaries.wall_at(s,side)
+			while lane<=wall+3.0:
+				var at := road(s,side*lane)
+				runoff_ground[Vector2i(floori(at.x/RUNOFF_CELL),floori(at.z/RUNOFF_CELL))] = true
+				lane += RUNOFF_CELL*0.5
+			# Outside a tight bend the far edge of deep run-off covers more ground than the road.
+			var along := road(s,side*wall).distance_to(road(s+3.0,side*wall))
+			s += 3.0*minf(1.0,RUNOFF_CELL*0.5/maxf(along,0.5))
+	for cell: Vector2i in runoff_ground: taken_ground.append(Rect2(Vector2(cell)*RUNOFF_CELL,Vector2.ONE*RUNOFF_CELL))
+
+func on_runoff(location: Vector3) -> bool:
+	return runoff_ground.has(Vector2i(floori(location.x/RUNOFF_CELL),floori(location.z/RUNOFF_CELL)))
+
+# The surveyed ground round the circuit (ground_cover.gd), on circuits that have a *_ground.gd
+# script: hill_track.gd makes it from surveyed_cover(), with the circuit's own colours by kind in
+# cover_tints.
+const GroundCover := preload("res://src/tracks/ground_cover.gd")
+var ground_cover: GroundCover
+var cover_tints := {}
+func surveyed_cover() -> Array:
+	return []
+
+# Whether run-off, paving, a pitch or water covers this point, where nothing grows.
+func bare_ground(location: Vector3) -> bool:
+	return on_runoff(location) or ground_cover!=null and not ground_cover.is_open(Vector2(location.x,location.z))
+
+func on_water(location: Vector3) -> bool:
+	return ground_cover!=null and ground_cover.kind_at(Vector2(location.x,location.z))==GroundCover.WATER
 # Ultra graphics draws the woodland's faceted trees out to FAR_TREES metres, and their few-sided
 # stand-ins only beyond.
 const FAR_TREES := 900.0
@@ -1985,6 +2032,23 @@ func build_big_screen(s: float, lane: float) -> void:
 		make_barrier(leg)
 	landmark_zones.append(Vector3(s-40.0,s+40.0,signf(lane)))
 
+# A big screen on two legs for the spectators, drawn with the batched scenery, facing the road and
+# partly the cars coming up to station s. The caller finds a clear place for it.
+func add_screen(s: float, lane: float, wide := 13.0) -> void:
+	var foot := road(s,lane)
+	foot.y = forest_floor(foot).y
+	var facing := (-across(s)*signf(lane)*0.8-direction(s)*0.6).slide(Vector3.UP).normalized()
+	var frame := Basis(Vector3.UP.cross(facing),Vector3.UP,facing)
+	var plain := material(Color.WHITE)
+	var unshaded := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var high := wide*0.56
+	var middle := foot+Vector3.UP*(4.5+high*0.5)
+	scenery.add_box(Vector3(wide,high,0.7),Transform3D(frame,middle),plain,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,false,Color("#2b3036"))
+	scenery.add_box(Vector3(wide-0.8,high-0.8,0.1),Transform3D(frame,middle+facing*0.38),night_material(Color("#3f78ab"),Color("#3d79b0")),unshaded,false,Color.WHITE)
+	for x: float in [-0.32,0.32]:
+		scenery.add_box(Vector3(0.6,6.5,0.6),Transform3D(frame,foot+frame.x*wide*x+Vector3.UP*2.0),plain,unshaded,false,Color("#4b5259"))
+	taken_ground.append(Rect2(foot.x-wide*0.5,foot.z-wide*0.5,wide,wide))
+
 # Landmarks: large objects beside a braking approach that a driver can recognise lap after
 # lap. Trees are kept out of each (from station, to station, side) zone around them.
 var landmark_zones: Array[Vector3] = []
@@ -2136,6 +2200,13 @@ func build_edge(s: float, side: float) -> void:
 			var kind := Pavement.NONE if paint==GRAVEL else Pavement.APRON
 			# Negative coordinates identify the drainage channel on the apron.
 			var coord := Vector2(-1,-2) if ground==Boundary.Ground.DRAIN else Vector2(0,1)
+			# A wide surveyed strip bends where the road's banking levels out, like the ground under it.
+			if cell.zone>=0 and minf(c,d)>bank_reach and maxf(a,b)<bank_reach:
+				var fold := (bank_reach-a)/(c-a)
+				_draw_strip(s,s+STEP,Vector2(a,bank_reach)*side,Vector2(b,bank_reach)*side,0.009,paint,kind,Vector4.ZERO,false,true,Vector2(0,fold))
+				a = bank_reach
+				b = bank_reach
+				coord.x = fold
 			_draw_strip(s,s+STEP,Vector2(a,c)*side,Vector2(b,d)*side,0.009,paint,kind,Vector4.ZERO,false,true,coord)
 		a = c
 		b = d

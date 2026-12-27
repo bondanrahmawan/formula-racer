@@ -358,8 +358,17 @@ func step() -> void:
 			check(race.hud.race_label.text.contains("LAP 1 / 1"),"the HUD counts laps out of the chosen total")
 		if race.finished and race.results.has(0):
 			check(race.clocks[0].lap==2,"the player finishes after one lap")
-			check(race.profile.last_race.contains("1 lap "),"the race summary names the lap count")
 			check(most_lights==race.hud.lights.size(),"all shift lights come on before an upshift")
+			axes(0,0,0)
+			phase = "settle"
+			ticks = 0
+		elif ticks>LIMIT_TICKS:
+			check(false,"the one-lap race finishes within %d s" % (LIMIT_TICKS/60))
+			quit(1)
+	elif phase=="settle":
+		# The result is recorded once every car has finished, or 60 s after the player's finish.
+		if not race.profile.last_race.is_empty() or ticks>60*90:
+			check(race.profile.last_race.contains("1 lap "),"the race summary names the lap count")
 			race.menu_command("home")
 			check(race.grid_order.is_empty(),"returning to the menu clears the qualifying grid")
 			# Traction control off: a full-throttle launch spins the rear wheels, then full
@@ -370,9 +379,6 @@ func step() -> void:
 			race.menu_command("trial")
 			phase = "slide"
 			ticks = 0
-		elif ticks>LIMIT_TICKS:
-			check(false,"the one-lap race finishes within %d s" % (LIMIT_TICKS/60))
-			quit(1)
 	elif phase=="slide":
 		var launching := ticks<60*6
 		# A short lift at high revs before the turn.

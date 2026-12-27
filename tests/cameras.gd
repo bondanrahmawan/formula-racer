@@ -61,7 +61,10 @@ func run() -> void:
 		paused = true
 		var car := race.cars[race.watch_car]
 		var speed := car.speed
-		for entry in race.cars:
+		# The game turns the steering wheel only of cars within 15 m of the camera (car.gd).
+		var close := race.cars.filter(func(entry) -> bool: return entry.global_position.distance_to(race.camera.global_position)<14.0)
+		check(close.has(car),"watched car is close to the camera")
+		for entry in close:
 			var instrument: ShaderMaterial = entry.steering.material_override
 			check(is_equal_approx(instrument.get_shader_parameter("turn"),-entry.wheel_angle*4.2),"hands follow steering")
 		car.reset_physics_interpolation()

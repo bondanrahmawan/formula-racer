@@ -98,6 +98,10 @@ func plot(at: Vector2, width: float, depth: float, yaw: float) -> void:
 	var reach := maxf(width,depth)*0.71
 	var area := Rect2(at.x-reach,at.y-reach,reach*2.0,reach*2.0)
 	if not track.town_allowed(Vector3(at.x,0,at.y)) or is_taken(area): return
+	if track.ground_cover!=null:
+		if track.bare_ground(Vector3(at.x,0,at.y)): return
+		for c in corners:
+			if track.bare_ground(c): return
 	var gap: float = track.half_width+ROAD_GAP+reach
 	if not track.clear_of_road(Vector3(at.x,0,at.y),gap): return
 	var extra: bool = track.clear_of_road(Vector3(at.x,0,at.y),gap+NEAR_TOWN)

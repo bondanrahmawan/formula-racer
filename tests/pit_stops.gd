@@ -140,6 +140,9 @@ func check_layout(id: String) -> void:
 	for k in range(int(span/Track.STEP)):
 		var s := Track.LINE+track.pit_from+k*Track.STEP
 		if track.pit_stretch(s)!=null: continue
+		# Only a lane on the inside of a bend can fold.
+		var turn := (track.road(s)-track.road(s-6)).cross(track.road(s+6)-track.road(s)).y
+		if turn*track.pit_side>0.0: continue
 		tightest = minf(tightest,Track.bend_radius(track.road(s-6),track.road(s),track.road(s+6)))
 	print("  pit lane ",roundi(span)," m from ",roundi(track.pit_from)," to +",roundi(track.pit_to)," m; tightest road radius beside it ",roundi(tightest)," m")
 	check(tightest>Track.PIT_EDGE+20.0,"%s the pit lane does not fold in a bend" % id)
@@ -178,7 +181,8 @@ func check_layout(id: String) -> void:
 			# Roofs can overhang the lane without obstructing a car.
 			if world.y>centre.y+2.0: continue
 			var lane := (world-centre).dot(track.road(s,1)-centre)*track.pit_side
-			if lane>Track.PIT_WALL+0.4 and lane<Track.PIT_EDGE:
+			# At its ends the lane narrows and runs in to the road, and scenery may stand beyond it.
+			if lane>minf(Track.PIT_WALL+0.4,track.pit_divider(d)+0.2) and lane<Track.PIT_EDGE-Track.PIT_FAST+absf(track.pit_lane_at(d)):
 				blocked.append("%s at %d m, %.1f m out" % [size,roundi(d),lane])
 				break
 	check(blocked.is_empty(),"%s no scenery stands in the pit lane %s" % [id,str(blocked.slice(0,3))])

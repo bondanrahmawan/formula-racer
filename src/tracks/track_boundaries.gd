@@ -32,16 +32,19 @@ const VENUES := {
 	"hungaroring": [Kerb.RIBBED,{1:Kerb.BEVEL,6:Kerb.SAUSAGE,7:Kerb.STEPPED},[1,6],[4,11],16.0,18.2,2],
 	"barcelona": [Kerb.BEVEL,{1:Kerb.RAISED,5:Kerb.RIBBED,10:Kerb.STEPPED},[1,10],[3,9,12],16.9,19.6,10],
 	"montreal": [Kerb.RAISED,{3:Kerb.STEPPED,8:Kerb.RIBBED,13:Kerb.SAUSAGE,14:Kerb.BEVEL},[1,3,8,13],[7],12.0,16.5,10],
-	"melbourne": [Kerb.BEVEL,{1:Kerb.RAISED,6:Kerb.FLAT,9:Kerb.RIBBED},[1,3,11],[5,9],12.0,16.6,3],
+	"melbourne": [Kerb.BEVEL,{1:Kerb.RAISED,6:Kerb.FLAT,9:Kerb.RIBBED},[],[5,9],12.0,16.6,3],
 	"las_vegas": [Kerb.FLAT,{1:Kerb.RAISED,7:Kerb.BEVEL,15:Kerb.STEPPED},[1,5,14],[],12.0,16.8,5],
 	"baku": [Kerb.FLAT,{3:Kerb.BEVEL,8:Kerb.RAISED,15:Kerb.STEPPED},[1,3,15],[],9.4,16.4,3],
 	"singapore": [Kerb.RAISED,{1:Kerb.STEPPED,5:Kerb.FLAT,13:Kerb.BEVEL},[1,7,14],[],12.0,16.5,7],
 	"abu_dhabi": [Kerb.BEVEL,{5:Kerb.RAISED,6:Kerb.STEPPED,9:Kerb.FLAT},[5,6,9],[11,14],17.0,19.6,5],
-	"shanghai": [Kerb.BEVEL,{3:Kerb.RECESSED,6:Kerb.RAISED,14:Kerb.STEPPED},[6,14],[8,13],17.1,19.8,6],
+	"shanghai": [Kerb.BEVEL,{3:Kerb.RECESSED,6:Kerb.RAISED,14:Kerb.STEPPED},[],[],17.1,19.8,6],
 	"portimao": [Kerb.RIBBED,{1:Kerb.BEVEL,5:Kerb.RAISED,11:Kerb.STEPPED},[1,5],[8,14],16.6,19.4,5],
 	"sepang": [Kerb.BEVEL,{1:Kerb.RIBBED,9:Kerb.RAISED,15:Kerb.STEPPED},[1,4,15],[6,13],17.0,20.1,4],
-	"miami": [Kerb.FLAT,{1:Kerb.BEVEL,14:Kerb.STEPPED,15:Kerb.RAISED},[1,11,17],[6],12.0,16.6,11],
+	"miami": [Kerb.FLAT,{1:Kerb.BEVEL,14:Kerb.STEPPED,15:Kerb.RAISED},[1,11,17],[],12.0,16.6,11],
 }
+
+# Metres a wall may move sideways per STEP outside a surveyed run-off area.
+const WALL_FLARE := 0.36
 
 class Section:
 	var kind := Kerb.NONE
@@ -54,6 +57,10 @@ class Section:
 	var access := false
 	var protected_exit := false
 	var apron := false
+	# A surveyed run-off area: its row in the course's runoff_zones, or -1.
+	var zone := -1
+	# Most the wall may move sideways per STEP.
+	var flare := WALL_FLARE
 	# Ordered bands from the kerb outward. At a change of material the
 	# common endpoints are shared by the mesh and the wheel query.
 	var ends := Vector4.ZERO
@@ -163,6 +170,7 @@ func _init(course) -> void:
 			cell.wall = maxf(cell.wall,lerpf(spec[4],spec[5],0.4+0.6*cell.route))
 	if course.circuit_id=="monza": _monza_chicanes(course)
 	if course.circuit_id=="spa": _bus_stop_trap(course)
+	_survey_zones(course)
 	for side: float in [-1.0,1.0]:
 		var row := left if side<0 else right
 		for i in range(n):
@@ -220,7 +228,8 @@ func _init(course) -> void:
 		for direction: int in [-1,1]:
 			for k in range(n+30):
 				var i := posmod(k*direction,n)
-				row[i].wall = maxf(row[i].wall,row[posmod(i-direction,n)].wall-0.36)
+				var beside := row[posmod(i-direction,n)]
+				row[i].wall = maxf(row[i].wall,beside.wall-maxf(row[i].flare,beside.flare))
 		# The barrier stays on the road's side of the pit lane's own path.
 		if course.pit_route!=null and side==course.pit_side:
 			for i in range(n): row[i].wall = minf(row[i].wall,maxf(course.pit_room(i*step)-1.2,course.edge_at(i*step,side)+row[i].width+0.48))
@@ -286,6 +295,37 @@ func _monza_chicanes(course) -> void:
 			outside.apron = true
 			outside.corner = 3
 
+# Metres between a surveyed run-off's wall and the middle of any other part of the road.
+const CLEAR_OF_LEG := 34.0
+
+# The run-off areas measured from aerial pictures (track.gd, runoff_zones). Each replaces the
+# standard apron on its stretch. The wall stops short of any other part of the road.
+func _survey_zones(course) -> void:
+	for index in range(course.runoff_zones.size()):
+		var zone: Array = course.runoff_zones[index]
+		var from: float = zone[0]+course.LINE
+		var span: float = zone[1]-zone[0]
+		var side: float = zone[2]
+		var opening: float = zone[7]
+		var closing: float = zone[8]
+		var steepest := 0.0
+		var cells: Array[Section] = []
+		for k in range(ceili(span/step)+1):
+			var s := fposmod(roundi(from/step)*step+k*step,length_m)
+			if side==course.pit_side and course.pit_beside(s+step*0.5): continue
+			var cell := at(s,side)
+			var base := maxf(cell.wall,VENUES[course.circuit_id][4])
+			var share := minf(clampf(k*step/opening,0.0,1.0),clampf((span-k*step)/closing,0.0,1.0))
+			var wall := maxf(base,lerpf(base,zone[3],share))
+			while wall>base and not course.clear_of_road(course.road(s,side*wall),minf(wall-2.0,CLEAR_OF_LEG)): wall -= 1.0
+			cell.wall = maxf(base,wall)
+			cell.zone = index
+			cell.apron = true
+			cell.escape = false
+			if not cells.is_empty(): steepest = maxf(steepest,absf(cell.wall-cells[-1].wall))
+			cells.append(cell)
+		for cell in cells: cell.flare = minf(maxf(WALL_FLARE,steepest),step*1.5)
+
 func _layers(course, s: float, side: float, cell: Section, spec: Array) -> void:
 	var inner: float = course.edge_at(s,side)+cell.width
 	var outer := cell.wall
@@ -316,7 +356,19 @@ func _layers(course, s: float, side: float, cell: Section, spec: Array) -> void:
 	else:
 		first = Ground.PAINT
 		middle = Ground.PAINT
-	if cell.corner in spec[3] and cell.kind==Kerb.EXIT and not cell.escape:
+	if cell.zone>=0:
+		var zone: Array = course.runoff_zones[cell.zone]
+		first = zone[4]
+		middle = zone[4]
+		last = zone[5]
+		split = inner+zone[6]
+		if zone[4]==Ground.SHALLOW:
+			first = Ground.GRASS
+			split = inner+border+zone[6]
+		elif zone.size()>9:
+			first = Ground.PAINT
+			border = zone[9]
+	elif cell.corner in spec[3] and cell.kind==Kerb.EXIT and not cell.escape:
 		first = Ground.TURF
 		border = 0.8
 	if course.circuit_id=="barcelona" and cell.corner==13 and side<0 and cell.apron:

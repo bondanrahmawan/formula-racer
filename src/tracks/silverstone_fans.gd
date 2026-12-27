@@ -27,9 +27,6 @@ const STANDING := [
 	[5080.0,5215.0,-1.0,20.0],
 ]
 
-# Groups of eight simple people added to each 8 by 4 m of a standing area, on average.
-const PACKED := 2.25
-
 # The ground of the main stage and its audience, of the fan park, and of the campsites beyond Stowe
 # and behind Vale.
 const STAGE_GROUND := Rect2(-170,-1010,110,92)
@@ -71,7 +68,6 @@ static func ring(points: Array) -> PackedVector2Array:
 	return outline
 
 func build_fans(random: RandomNumberGenerator) -> void:
-	packing.seed = 1952
 	cell = SPREAD_CELL
 	main_stage(random)
 	boxpark(random)
@@ -79,7 +75,7 @@ func build_fans(random: RandomNumberGenerator) -> void:
 	food_stalls(random)
 	cell = SceneryBatch.CELL
 	for area: Array in STANDING:
-		var slope := hillside_crowd(track.LINE+area[0],track.LINE+area[1],area[2],random,track.spectator_ground,area[3],2,SHIRTS,6.0,PACKED)
+		var slope := hillside_crowd(track.LINE+area[0],track.LINE+area[1],area[2],random,track.spectator_ground,area[3])
 		if not slope.is_empty(): slopes.append(slope)
 	for bank: Array in track.Map.STANDING_BANKS: fill_terrace(bank[1],random)
 	for camp: Array in CAMPSITES:

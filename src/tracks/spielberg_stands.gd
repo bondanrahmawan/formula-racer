@@ -25,7 +25,7 @@ static func crowd_texture() -> ImageTexture:
 			if col%32<2:
 				img.fill_rect(Rect2i(x,y,12,22),WALL)
 				continue
-			Tribune.draw_fan(img,rng,x,y,FASCIA,palette,0.91+0.06*sin(floorf(col/8.0)+row*0.18))
+			Tribune.draw_fan(img,rng,x,y,FASCIA,palette,Tribune.TURNOUT)
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 

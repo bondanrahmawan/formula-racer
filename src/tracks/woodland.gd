@@ -148,7 +148,7 @@ func plant(count: int, mix: Dictionary) -> void:
 			var at := origin+(Vector2(x,z)+Vector2(rng.randf_range(0.15,0.85),rng.randf_range(0.15,0.85)))*SPACING
 			if not road_allows(at) or (not track.camp_outlines.is_empty() and track.in_camps(at)): continue
 			var floor: Vector3 = track.forest_floor(Vector3(at.x,0,at.y))
-			if not track.tree_allowed(floor): continue
+			if track.bare_ground(floor) or not track.tree_allowed(floor): continue
 			var species: Dictionary = SPECIES[kind]
 			var height := rng.randf_range(species.low,species.high)
 			var width: float = height*species.width*rng.randf_range(0.85,1.15)
@@ -173,7 +173,7 @@ func plant(count: int, mix: Dictionary) -> void:
 				# Keep the understorey in the parent tree's cleared planting cell.
 				var foot := floor+Vector3(1.95*cos(at.y),0,1.95*sin(at.x))
 				foot = track.forest_floor(foot)
-				if road_allows(Vector2(foot.x,foot.z)) and track.tree_allowed(foot) and track.on_dry_ground(foot) and absf(foot.y-floor.y)<1.25:
+				if road_allows(Vector2(foot.x,foot.z)) and track.tree_allowed(foot) and not track.bare_ground(foot) and track.on_dry_ground(foot) and absf(foot.y-floor.y)<1.25:
 					var small := Transform3D(Basis(Vector3.UP,at.x).scaled(Vector3(3.2+irregular,1.4+irregular,2.4)),foot-Vector3.UP*0.1)
 					track.scenery.add(models["bush"],small,material,shadows,tint.darkened(0.14),0.0,BUSH_REACH,true,CELL)
 					track.venue.understory += 1
@@ -217,7 +217,7 @@ func plant_row(row: Array) -> void:
 		var cell := Vector2i(((at-origin)/SPACING).floor())
 		if cell.x<0 or cell.x>=columns or cell.y<0 or cell.y>=rows: continue
 		var index := cell.y*columns+cell.x
-		if occupied[index]==1 or not track.clear_of_road(base,22.0) or track.in_pits(base,6.0): continue
+		if occupied[index]==1 or not track.clear_of_road(base,22.0) or track.bare_ground(base) or track.in_pits(base,6.0): continue
 		occupied[index] = 2
 		var h: float = row[5]*(1.0+0.08*sin(i*4.7))
 		var w := h*float(SPECIES[species].width)

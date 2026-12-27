@@ -403,7 +403,7 @@ func build_dressing() -> void:
 		var s: float = area[0]
 		while s<area[1]:
 			var to := minf(s+160.0,area[1])
-			var slope := dressing.hillside_crowd(LINE+s,LINE+to,area[2],rng,dry,FAN_DEPTH,4,FAN_SHIRTS)
+			var slope := dressing.hillside_crowd(LINE+s,LINE+to,area[2],rng,dry,FAN_DEPTH,4,FAN_SHIRTS,6.0,FAN_PACKED)
 			if not slope.is_empty(): crowd_ground.append(slope)
 			s = to
 	# The long straights have walls on both sides.
@@ -413,6 +413,8 @@ func build_dressing() -> void:
 
 # The fans fill the banks from just behind the barrier to FAN_DEPTH metres back, most in orange.
 const FAN_DEPTH := 36.0
+# Groups of simple people on each 8 by 4 m, fewer than elsewhere: twice as many are detailed.
+const FAN_PACKED := 1.5
 const FAN_SHIRTS := [Color("#e7ded1"),Color("#474f60"),Color("#ef7d22"),Color("#f08a2c"),Color("#e56f1c"),Color("#f39a3d"),
 	Color("#ef7d22"),Color("#b94038"),Color("#447c9c"),Color("#f2efe6")]
 

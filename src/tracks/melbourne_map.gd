@@ -39,9 +39,6 @@ const FOOTPRINTS := [
 	[9.9,0.0,0,[390,945.3,396.4,936.9,400.9,940.4,404.6,935.6,417.9,945.7,409.5,956.7,397.4,947.4,395.7,949.7]],
 	[11.5,0.0,1,[563.7,781.8,498.3,745.8,514,718.2,578.7,754.9]],
 	[8.5,0.0,1,[480,894.1,430.9,867.1,425.8,877.4,476.1,904.9]],
-	[12,0.0,1,[587.2,-1035.8,628.1,-938.5,617.4,-934,576.5,-1031.3]],
-	[11.5,0.0,1,[427.9,-962.1,429.7,-946.6,439.6,-922.9,464.9,-932.3,451.4,-964.5,449.7,-964.2,448.7,-971.8,444.3,-971.3,444.2,-972.5,429.2,-970.4,432.7,-962.6]],
-	[11.5,0.0,1,[439.6,-922.9,448.3,-902,452.1,-896.9,469.4,-882.6,474.3,-886.6,466.8,-909.9,469,-910.9,464.5,-921.6,468.6,-923.3,464.9,-932.3]],
 	[8.5,0.0,1,[575.8,717.7,536.5,695.2,527.9,710.3,567.3,732.7]],
 	[11.5,0.0,1,[500.4,894,436.1,857.7,454,825.7,517.5,862.4]], # Monarch
 	[8.5,0.0,1,[527,831.9,518.1,849.3,469.3,823.5,478.7,806.9]],
@@ -52,8 +49,6 @@ const FOOTPRINTS := [
 	[13.2,0.0,1,[582.2,621.3,558.4,662.7,590.5,679.3,597.3,680.3,603.5,678.2,609.8,665.9,616.5,669.2,627.9,647.1]], # Pullman Melbourne Albert Park
 	[11.5,0.0,1,[470.1,937.5,426.4,915.4,422.1,924.2,456.1,942.6,450.4,952.3,405.6,920.1,399.7,928.2,453.8,967.6]],
 	[14,0.0,2,[891,-1094.7,917.7,-1080.5,927.3,-1105.9,902.9,-1117.7]],
-	[12,0.0,1,[487.1,-931.1,468.5,-975.6,450,-967.9,468.4,-923.8]],
-	[12,0.0,1,[464.5,-921.6,482.9,-877.6,505.5,-887.1,487.1,-931.1,468.4,-923.8,468.6,-923.3]],
 	[8.5,0.0,1,[667.2,574.6,620.8,549.9,612,566.9,657.2,592]],
 	[29.7,0.0,2,[582.2,621.3,627.9,647.1,633.3,636.7,614.5,625.5,624.1,609.7,645.8,620.9,657.4,601.5,632.2,588.4,634.2,584.1,610.6,572]],
 	[9.9,0.0,0,[434.7,962.5,424.2,975.9,407.8,963.2,418.3,949.7]],
@@ -400,28 +395,30 @@ const FOOTPRINTS := [
 # Mercedes-AMG Grandstand and Lauda stand back behind gravel or a viewing mound, as the 2026 map
 # draws them. roof is how far a roof reaches forward over the seats, as a share of their depth: the
 # organiser sells undercover seats in the stands given 0.5, and Fangio is roofed throughout.
+# A last value of true marks a stand built in one straight line, as that map draws Brabham from Turn 1
+# to Turn 2 and Ricciardo from Turn 3 to Turn 4.
 # [name, from, to, side, front, rows, roof]
 # https://www.austadiums.com/stadiums/seatingmaps/F126_009_Visitor-Map_A3_V9-Digi-3.jpg
 const STANDS := [
 	["Piastri",5170.0,5303.0,-1.0,21.0,30,0.5],
-	["Fangio",4970.0,5166.0,-1.0,21.0,30,1.04],
-	["Senna",4808.0,4942.0,-1.0,21.0,30,0.5],
-	["Prost",4752.0,4802.0,-1.0,22.0,22,0.5],
-	["Schumacher",4662.0,4748.0,-1.0,22.0,22,0.5],
-	["Jones",270.0,362.0,-1.0,24.0,22,0.0],
-	["Brabham",290.0,455.0,1.0,24.0,22,0.0],
-	["Ricciardo",1037.0,1200.0,1.0,22.0,18,0.5],
-	["Hill",1095.0,1140.0,-1.0,36.0,18,0.0],
-	["American Express",1232.0,1290.0,-1.0,24.0,18,0.5],
-	["Stewart",1490.0,1572.0,-1.0,22.0,18,0.0],
-	["Engineers Australia",1912.0,1992.0,-1.0,34.0,18,0.0],
-	["Button",2112.0,2204.0,-1.0,22.0,18,0.5],
-	["Clark",2467.0,2527.0,-1.0,45.0,18,0.5],
-	["Waite",3370.0,3450.0,-1.0,22.0,18,0.0],
-	["Mercedes-AMG",3470.0,3515.0,-1.0,40.0,18,0.0],
-	["Vettel",4005.0,4095.0,-1.0,22.0,18,0.0],
-	["Webber",4135.0,4190.0,1.0,22.0,14,0.0],
-	["Lauda",4358.0,4408.0,-1.0,40.0,18,0.0],
+	["Fangio",4971.0,5166.0,-1.0,21.0,30,1.04],
+	["Senna",4809.0,4943.0,-1.0,21.0,30,0.5],
+	["Prost",4754.0,4803.0,-1.0,22.0,22,0.5],
+	["Schumacher",4664.0,4750.0,-1.0,22.0,22,0.5],
+	["Jones",269.0,361.0,-1.0,24.0,22,0.0],
+	["Brabham",289.0,454.0,1.0,24.0,22,0.0,true],
+	["Ricciardo",1034.0,1196.0,1.0,22.0,18,0.5,true],
+	["Hill",1092.0,1137.0,-1.0,36.0,18,0.0],
+	["American Express",1228.0,1286.0,-1.0,24.0,18,0.5],
+	["Stewart",1486.0,1567.0,-1.0,22.0,18,0.0],
+	["Engineers Australia",1906.0,1986.0,-1.0,34.0,18,0.0],
+	["Button",2106.0,2197.0,-1.0,22.0,18,0.5],
+	["Clark",2460.0,2520.0,-1.0,45.0,18,0.5],
+	["Waite",3360.0,3440.0,-1.0,22.0,18,0.0],
+	["Mercedes-AMG",3460.0,3505.0,-1.0,40.0,18,0.0],
+	["Vettel",3993.0,4082.0,-1.0,22.0,18,0.0],
+	["Webber",4137.0,4195.0,1.0,22.0,14,0.0],
+	["Lauda",4361.0,4411.0,-1.0,40.0,18,0.0],
 ]
 
 # The viewing mounds on the 2026 visitor map, where general admission fans stand: [from, to, side,
@@ -429,31 +426,40 @@ const STANDS := [
 # draws behind the mound. The beige patches the map draws inside the track's edge at Turns 1, 3, 6,
 # 9 and 10, 11 and 12 are gravel (GRAVEL), not mounds, and have no crowd.
 const GENERAL_ADMISSION := [
-	[585.0,715.0,1.0,15.0,32.0],    # infield after Turn 2
-	[2350.0,2460.0,-1.0,18.0,45.0], # Lakeside Drive, after Turn 8
-	[2460.0,2530.0,-1.0,15.0,36.0], # in front of Clark
-	[2530.0,2560.0,-1.0,22.0,52.0],
-	[2560.0,2670.0,-1.0,38.0,62.0],
-	[3245.0,3335.0,-1.0,16.0,38.0], # before Turn 9
-	[3090.0,3300.0,1.0,15.0,23.0],  # the lakeside strip from footbridge OP5 to Turn 9
-	[3300.0,3340.0,1.0,22.0,36.0],
-	[3340.0,3500.0,1.0,46.0,70.0],  # behind the gravel inside Turns 9 and 10, by Slipstream
-	[3500.0,3570.0,1.0,22.0,45.0],
-	[3570.0,3712.0,1.0,14.0,21.0],  # the lakeside strip after Turn 10
-	[4335.0,4470.0,1.0,22.0,54.0],  # infield of Turn 12
+	[583.0,713.0,1.0,15.0,32.0],    # infield after Turn 2
+	[2343.0,2453.0,-1.0,18.0,45.0], # Lakeside Drive, after Turn 8
+	[2453.0,2523.0,-1.0,15.0,36.0], # in front of Clark
+	[2523.0,2552.0,-1.0,22.0,52.0],
+	[2552.0,2662.0,-1.0,38.0,62.0],
+	[3235.0,3325.0,-1.0,16.0,38.0], # before Turn 9
+	[3081.0,3290.0,1.0,15.0,23.0],  # the lakeside strip from footbridge OP5 to Turn 9
+	[3290.0,3330.0,1.0,22.0,36.0],
+	[3330.0,3490.0,1.0,46.0,70.0],  # behind the gravel inside Turns 9 and 10, by Slipstream
+	[3490.0,3559.0,1.0,22.0,45.0],
+	[3559.0,3701.0,1.0,14.0,21.0],  # the lakeside strip after Turn 10
+	[4338.0,4472.0,1.0,22.0,54.0],  # infield of Turn 12
 ]
 
 # Wheelchair viewing platforms on the official maps: [from, to, side, front, depth, roofed]. The
 # Turn 12 Reserved Accessible Platform is sold as undercover.
 const PLATFORMS := [
-	[945.0,1013.0,-1.0,15.0,10.0,false],  # between Turns 2 and 3
-	[1321.0,1385.0,-1.0,15.0,11.0,false], # between Turns 4 and 5
-	[4265.0,4317.0,-1.0,18.0,10.0,true],  # Turn 12 Reserved Accessible Platform
-	[4430.0,4482.0,-1.0,40.0,10.0,false], # between Turns 12 and 13, behind the gravel
+	[942.0,1010.0,-1.0,15.0,10.0,false],  # between Turns 2 and 3
+	[1317.0,1381.0,-1.0,15.0,11.0,false], # between Turns 4 and 5
+	[4269.0,4321.0,-1.0,18.0,10.0,true],  # Turn 12 Reserved Accessible Platform
+	[4433.0,4484.0,-1.0,40.0,10.0,false], # between Turns 12 and 13, behind the gravel
 ]
 
 # The pedestrian overpasses OP1 to OP8 on the 2026 visitor map, by lap distance.
-const OVERPASSES := [136.0,833.0,1697.0,2917.0,3063.0,3877.0,4255.0,4519.0]
+const OVERPASSES := [136.0,831.0,1692.0,2908.0,3054.0,3866.0,4259.0,4521.0]
+
+# The big screens the 2026 visitor map marks beside the track: [lap distance, lane], the lane in
+# metres from the centreline, right positive. A screen stands farther back where the wall does.
+const SCREENS := [
+	[174.0,14.0],[264.0,16.0],[368.0,-58.0],[438.0,40.0],[454.0,-19.0],[560.0,33.0],[624.0,-22.0],[722.0,24.0],
+	[1036.0,22.0],[1136.0,-25.0],[1204.0,24.0],[1284.0,-42.0],[1518.0,30.0],[1890.0,36.0],[2122.0,16.0],[2218.0,-44.0],
+	[2308.0,18.0],[2372.0,34.0],[2570.0,21.0],[2716.0,16.0],[3274.0,16.0],[3298.0,-50.0],[3480.0,61.0],[3582.0,21.0],
+	[4024.0,17.0],[4166.0,-41.0],[4396.0,30.0],[4498.0,-30.0],[4554.0,-20.0],[4596.0,59.0],[4706.0,45.0],[4906.0,49.0]
+]
 
 # The gravel the 2026 visitor map draws beyond the run-off, in the same plan metres as POINTS,
 # traced from the map within about 10 m; no tree grows there.

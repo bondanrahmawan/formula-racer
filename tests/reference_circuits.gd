@@ -114,7 +114,7 @@ func run() -> void:
 					if span.y>6 and span.x>track.bends[9].x: hotel = true
 				check(hotel,"hotel bridge")
 			"melbourne":
-				for d in [136,833,1697,2917,3063,3877,4255,4519]:
+				for d in [136,831,1692,2908,3054,3866,4259,4521]:
 					check(track.acoustics.at(Track.LINE+d).z>0.9,"park overpass")
 			"montreal":
 				check(track.wall_at(track.bends[13].y+12,1)<11.2,"Wall of Champions")

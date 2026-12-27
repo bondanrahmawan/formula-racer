@@ -7,6 +7,7 @@ extends RefCounted
 # is placed where it would stand on another part of the road, in the pits or on other scenery.
 
 const CROWD_SHADER := preload("res://src/tracks/crowd.gdshader")
+const PACKED_SHADER := preload("res://src/tracks/packed_crowd.gdshader")
 # A corner whose planned speed is above this, in m/s, has a catch fence on its outside.
 const FAST_CORNER := 40.0
 # A corner the cars brake for by more than this, in m/s, has spectators.
@@ -32,9 +33,28 @@ var cell := SceneryBatch.CELL
 const BUCKET := 64.0
 var taken := {}
 
+# A packed crowd: groups of CLUMP_PEOPLE simple people, one piece each, between the detailed people
+# of person_mesh(). A detailed person has three times the triangles of a simple one, so past
+# DETAIL_REACH metres, 100 beyond the corner of a square, a packed crowd draws groups only.
+const CLUMP_PEOPLE := 8
+# A group's width and depth in metres.
+const CLUMP_SIZE := 4.0
+const DETAIL_REACH := 100.0+SceneryBatch.CELL*0.71
+const CROWD_REACH := SceneryBatch.SMALL_REACH+SceneryBatch.CELL*0.71
+# Groups on each 8 by 4 m of a slope, and on each cell behind a barrier or at a braking corner,
+# where more of the people are detailed.
+const PACKED := 2.25
+const LINE_PACKED := 1.75
+var clump: ArrayMesh
+# The groups' materials, one for each set of shirt colours.
+var packed_people := {}
+# Apart from the circuit's own numbers, so that a packed crowd moves nothing else.
+var packing := RandomNumberGenerator.new()
+
 func _init(owner) -> void:
 	track = owner
 	rng.seed = int(track.length_m*10.0)
+	packing.seed = 1952
 	paint = track.material(Color.WHITE)
 	people = ShaderMaterial.new()
 	people.shader = CROWD_SHADER
@@ -77,6 +97,67 @@ static func person_mesh(body: float) -> ArrayMesh:
 		surface.set_uv(Vector2(0,1.245))
 		surface.add_vertex(last[i])
 	return surface.commit()
+
+# Adds a group whose people face +Z of the pose, drawn from begin to end metres away.
+func add_clump(pose: Transform3D, begin := 0.0, end := CROWD_REACH, shirts: Array = SHIRTS) -> void:
+	if clump==null: clump = clump_mesh()
+	if not packed_people.has(shirts):
+		var dressed := ShaderMaterial.new()
+		dressed.shader = PACKED_SHADER
+		var colours := PackedVector3Array()
+		for shirt: Color in shirts: colours.append(Vector3(shirt.r,shirt.g,shirt.b))
+		dressed.set_shader_parameter("shirts",colours)
+		dressed.set_shader_parameter("shirt_count",colours.size())
+		packed_people[shirts] = dressed
+	track.scenery.add(clump,pose,packed_people[shirts],GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,Color.WHITE,begin,end,true)
+
+# Eight people in three staggered lines, each a three-sided body and head with a flat front: 14
+# triangles a person. packed_crowd.gdshader dresses them by their UV.
+static func clump_mesh() -> ArrayMesh:
+	const PLACES := [Vector2(-1.35,1.3),Vector2(0.0,1.35),Vector2(1.35,1.3),Vector2(-0.75,0.0),
+		Vector2(0.75,0.05),Vector2(-1.4,-1.3),Vector2(0.05,-1.35),Vector2(1.4,-1.3)]
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for who in PLACES.size():
+		var at := Vector3(PLACES[who].x,0,PLACES[who].y)
+		# Foot and top of the part, half its width, its depth, and whether it is the head.
+		for piece: Array in [[0.0,1.05,0.22,0.15,false],[1.05,1.30,0.105,0.11,true]]:
+			var corners := [Vector3(-piece[2],0,piece[3]),Vector3(piece[2],0,piece[3]),Vector3(0,0,-piece[3])]
+			var foot: Vector3 = Vector3.UP*piece[0]
+			var top: Vector3 = Vector3.UP*piece[1]
+			for side in 3:
+				var a: Vector3 = at+corners[side]
+				var b: Vector3 = at+corners[(side+1)%3]
+				surface.set_normal((b-a).cross(Vector3.UP).normalized())
+				for corner: Array in [[a+foot,0.0],[b+top,0.45],[b+foot,0.0],[a+foot,0.0],[a+top,0.45],[b+top,0.45]]:
+					surface.set_uv(Vector2(who,(1.0 if side==0 else 2.0) if piece[4] else corner[1]))
+					surface.add_vertex(corner[0])
+			surface.set_normal(Vector3.UP)
+			for k in [0,2,1]:
+				surface.set_uv(Vector2(who,2.0 if piece[4] else 0.45))
+				surface.add_vertex(at+corners[k]+top)
+	surface.index()
+	return surface.commit()
+
+# Groups on one cell of ground, wide metres along the road and 4 m deep, given its corner and its
+# slope for each metre along the road and away from it. packed is how many, on average; distant more
+# stand in for the detailed people far away.
+func pack_cell(corner: Vector3, along: Vector3, outward: Vector3, packed: float, wide: float, distant: int, shirts: Array = SHIRTS) -> void:
+	var sideways := along if along.cross(Vector3.UP).dot(-outward)>0.0 else -along
+	var basis := Basis(sideways,Vector3.UP,-outward)
+	var count := floori(packed)+(1 if packing.randf()<fposmod(packed,1.0) else 0)
+	for k in range(count+distant):
+		var u: float = wide*[0.25,0.75,0.5][k%3]+packing.randf_range(-0.2,0.2)
+		var pose := Transform3D(basis,corner+along*u+outward*2.0)
+		if k<count: add_clump(pose,0.0,CROWD_REACH,shirts)
+		else: add_clump(pose,DETAIL_REACH,CROWD_REACH,shirts)
+
+# Groups on rows of 4 m deep cells between two stations, the first row lane metres beside the road.
+func pack_rows(from: float, to: float, side: float, lane: float, rows: int, packed: float, distant: int) -> void:
+	for row in rows:
+		var near := side*(lane+row*4.0)
+		var corner := ground(from,near)
+		pack_cell(corner,(ground(to,near)-corner)/(to-from),(ground(from,near+side*4.0)-corner)*0.25,packed,to-from,distant)
 
 func build() -> void:
 	mark_taken()
@@ -125,6 +206,10 @@ func room_for(centre: Vector3, half: Vector2, frame: Basis) -> bool:
 	var reach := absf(frame.x.x)*half.x+absf(frame.z.x)*half.y
 	var depth := absf(frame.x.z)*half.x+absf(frame.z.z)*half.y
 	var area := Rect2(centre.x-reach,centre.z-depth,reach*2.0,depth*2.0)
+	if track.ground_cover!=null:
+		for x: float in [-1.0,0.0,1.0]:
+			for z: float in [-1.0,0.0,1.0]:
+				if track.on_water(Vector3(centre.x+reach*x,0,centre.z+depth*z)): return false
 	for z in range(floori(area.position.y/BUCKET),floori(area.end.y/BUCKET)+1):
 		for x in range(floori(area.position.x/BUCKET),floori(area.end.x/BUCKET)+1):
 			for rect: Rect2 in taken.get(Vector2i(x,z),[]):
@@ -265,8 +350,8 @@ func build_camera_tower(bend: Vector2, outside: float) -> void:
 	put(place,Vector3(0,9.6,0),Vector3(2.4,0.12,2.4),Color("#e8e4d8"))
 	put(place,Vector3(0.9,8.4,0.9),Vector3(0.08,2.4,0.08),steel)
 
-# Spectators on the ground behind the tyre wall at a braking corner, with flags on poles and a
-# tent or two behind them. Returns whether there was room on this side.
+# Spectators on the ground behind the tyre wall at a braking corner, detailed people with groups of
+# simple ones between them, with flags on poles and a tent or two behind them. Returns whether there was room on this side.
 func build_spectators(bend: Vector2, side: float) -> bool:
 	if not track.spectators_allowed(bend,side): return false
 	var from := bend.x-70.0
@@ -287,9 +372,10 @@ func build_spectators(bend: Vector2, side: float) -> bool:
 				var look := Basis(Vector3.UP,PI*0.5+rng.randf_range(-0.4,0.4))
 				var height := rng.randf_range(0.9,1.08)
 				track.scenery.add(person,Transform3D(spot.basis*look.scaled(Vector3(1,height,1)),spot.origin),people,
-					GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,shirts[rng.randi_range(0,shirts.size()-1)],0.0,420.0,true)
+					GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,shirts[rng.randi_range(0,shirts.size()-1)],0.0,DETAIL_REACH,true)
 			lane += 1.5
 		s += 0.95
+	for k in 12: pack_rows(lerpf(from,to,k/12.0),lerpf(from,to,(k+1)/12.0),side,near-0.5,3,LINE_PACKED,1)
 	# Flags on poles among the crowd.
 	for k in range(5):
 		var at := frame(rng.randf_range(from,to),side*rng.randf_range(near+1.0,far-6.0))

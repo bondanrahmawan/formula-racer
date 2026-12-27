@@ -9,6 +9,10 @@ uniform bool wet;
 uniform bool mown;
 uniform bool gravel;
 uniform bool dune_sand;
+// The surveyed ground cover (ground_cover.gd): its colour, and in alpha whether there is any.
+// cover_bounds is the picture's corner in metres and one over its size; zero where there is none.
+uniform sampler2D cover_map : source_color, filter_linear_mipmap, repeat_disable;
+uniform vec4 cover_bounds = vec4(0.0);
 // Cloud shadows drifting over the ground: how much they darken it, and their drift in m/s.
 uniform float cloud_shadow = 0.0;
 uniform vec2 cloud_drift = vec2(3.0, 1.0);
@@ -120,6 +124,13 @@ void fragment() {
 		float slope = 1.0 - smoothstep(0.75, 0.96, level);
 		tint *= mix(vec3(1.0), vec3(0.80, 0.80, 0.70), slope);
 		tint *= ground_detail(ground_metres, ground_color.rgb, slope, macro, dune_sand);
+		if (cover_bounds.z != 0.0 && !mown) {
+			vec2 at = (ground_metres - cover_bounds.xy) * cover_bounds.zw;
+			vec4 laid = texture(cover_map, at);
+			float strength = smoothstep(0.3, 0.7, laid.a) * step(abs(at.x - 0.5), 0.5) * step(abs(at.y - 0.5), 0.5);
+			tint = mix(tint, laid.rgb * mix(0.92, 1.06, macro) * mix(0.96, 1.03, cover), strength);
+			grain *= 1.0 - 0.6 * strength;
+		}
 	}
 	float shade = cloud_shadow > 0.001 ? (1.0 - cloud_shadow * cloud_cover_at(ground_metres)) : 1.0;
 	float bounce;

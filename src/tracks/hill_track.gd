@@ -85,6 +85,7 @@ func build_ground() -> void:
 	hill_heights.resize(hill_columns*hill_rows)
 	if rolling_terrain:
 		build_rolling_heights()
+		clear_runoff_heights()
 	else:
 		# Keep the coarse hillside below the road in every grid cell that it crosses.
 		for z in range(hill_rows):
@@ -102,6 +103,11 @@ func build_ground() -> void:
 					weights += weight
 				if level_ground: height = minf(height,weighted/weights)
 				hill_heights[z*hill_columns+x] = height-1.5
+	var cover := surveyed_cover()
+	if not cover.is_empty():
+		ground_cover = GroundCover.new(hill_origin,extent,plan_scale,cover,cover_tints,grass_color)
+		ground_cover.dig(self)
+		ground_cover.build_water(self)
 	var grass_mat := ground_material(grass_color)
 	# Group the same terrain triangles into larger tiles, limiting the extra geometry
 	# drawn at the edge of the camera view on fine grids.
@@ -765,8 +771,34 @@ const EMBANKMENT_SLOPE := 0.6
 var embankment_most := 60.0
 var embankment_reaches: Array[PackedFloat32Array] = []
 
-func minimum_reach(_s: float, _side: float) -> float:
-	return embankment_width
+func minimum_reach(s: float, side: float) -> float:
+	if runoff_zones.is_empty() or boundaries==null or boundaries.at(s,side).zone<0: return embankment_width
+	return maxf(embankment_width,wall_at(s,side)+RUNOFF_BANK)
+
+# Metres of bank beyond the wall of a surveyed run-off area.
+const RUNOFF_BANK := 13.5
+
+# Holds the coarse ground below the level run-off areas.
+func clear_runoff_heights() -> void:
+	var radius := grid_spacing*sqrt(2.0)+1.0
+	for zone: Array in runoff_zones:
+		var side: float = zone[2]
+		var s: float = LINE+zone[0]
+		while s<LINE+zone[1]:
+			var lane := BARRIER
+			var wall := wall_at(s,side)
+			while lane<wall+4.0:
+				var at := road(s,side*lane)
+				var cell := (Vector2(at.x,at.z)-hill_origin)/grid_spacing
+				var reach := ceili(radius/grid_spacing)
+				for z in range(maxi(0,floori(cell.y)-reach),mini(hill_rows,ceili(cell.y)+reach+1)):
+					for x in range(maxi(0,floori(cell.x)-reach),mini(hill_columns,ceili(cell.x)+reach+1)):
+						if cell.distance_to(Vector2(x,z))*grid_spacing<radius:
+							hill_heights[z*hill_columns+x] = minf(hill_heights[z*hill_columns+x],at.y-0.35)
+				lane += 8.0
+			# Outside a tight bend the far edge of deep run-off covers more ground than the road.
+			var along := road(s,side*wall).distance_to(road(s+4.0,side*wall))
+			s += 4.0*minf(1.0,8.0/maxf(along,1.0))
 
 func build_embankment_reaches() -> void:
 	embankment_reaches.clear()
@@ -779,7 +811,7 @@ func build_embankment_reaches() -> void:
 			var width := minimum
 			for attempt in range(3):
 				var drop := top-forest_floor(road(s,side*width)).y
-				width = clampf(VERGE+drop/EMBANKMENT_SLOPE,minimum,embankment_most)
+				width = clampf(VERGE+drop/EMBANKMENT_SLOPE,minimum,maxf(minimum,embankment_most))
 			reach.append(width)
 		# The widest reach nearby, then eased, so the embankment's foot runs smoothly.
 		var count := reach.size()
@@ -814,6 +846,10 @@ func build_embankment_reaches() -> void:
 			for k in range(count+24):
 				var i := posmod(k*int(direction_step),count-1)
 				reach[i] = minf(reach[i],reach[posmod(i-direction_step,count-1)]+STEP)
+		# Where the wall of a surveyed run-off opens faster than that, the bank still starts outside it.
+		if not runoff_zones.is_empty() and boundaries!=null:
+			for i in range(count):
+				if boundaries.at(i*STEP,side).zone>=0: reach[i] = maxf(reach[i],wall_at(i*STEP,side)+3.0)
 		reach[count-1] = reach[0]
 		embankment_reaches.append(reach)
 

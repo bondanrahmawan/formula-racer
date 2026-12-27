@@ -2,76 +2,66 @@ extends "res://src/tracks/mapped_city.gd"
 
 # Albert Park Circuit, Melbourne: projected longitude/latitude in metres, rotated to put the start/finish straight along -Z.
 # https://github.com/bacinger/f1-circuits/blob/fda4a2f74728fa033c81ba8d3b628966a4a095d2/circuits/au-1953.geojson
-# The map is the layout used since 2022. The trace runs clockwise. Its first point is moved 16 m back
+# The map is the layout used since 2022, with Turn 11 and the road on to Turn 12 redrawn from
+# OpenStreetMap (© OpenStreetMap contributors, ODbL): the source turns there some 25 m early. The trace runs clockwise. Its first point is moved 16 m back
 # onto the timing line, located from Formula 1 timing position data; the published race distance is
 # exactly 58 laps, so the race starts there.
 const LAP_METRES := 5278.0
 const POINTS := [
-	Vector2(0,0), Vector2(0,-141.68), Vector2(2.7,-330.54), Vector2(2.85,-341.45),
-	Vector2(8.15,-351.27), Vector2(11.84,-354.18), Vector2(16.46,-355.68), Vector2(27.35,-360.17),
-	Vector2(42,-364.18), Vector2(57.28,-372.78), Vector2(73.91,-385.54), Vector2(85.1,-395.89),
-	Vector2(102.91,-420.1), Vector2(109.57,-434.86), Vector2(114.41,-452.4), Vector2(115.94,-468.87),
-	Vector2(116.03,-502.1), Vector2(114.54,-539.93), Vector2(113.86,-594.64), Vector2(116.44,-664.7),
-	Vector2(117.51,-692.84), Vector2(127.1,-774.3), Vector2(133.32,-816.19), Vector2(144.14,-863.88),
-	Vector2(171.38,-961.97), Vector2(180.21,-988.28), Vector2(188.09,-1006.71), Vector2(196.11,-1013.31),
-	Vector2(204.35,-1015.42), Vector2(215.62,-1011.63), Vector2(245.14,-990.7), Vector2(302.4,-952.51),
-	Vector2(310.12,-949.16), Vector2(315.87,-947.93), Vector2(321.53,-948.85), Vector2(335.34,-955.62),
-	Vector2(346.92,-965.73), Vector2(437.21,-1061.66), Vector2(470.37,-1096.76), Vector2(474.09,-1098.84),
-	Vector2(496.01,-1100.42), Vector2(512.25,-1098.09), Vector2(634.25,-1077.84), Vector2(658.97,-1071.07),
-	Vector2(761.86,-1027.3), Vector2(799.39,-1009.49), Vector2(839.47,-999.39), Vector2(869.99,-991.81),
-	Vector2(879.96,-984.76), Vector2(886.77,-978.04), Vector2(889.31,-968.06), Vector2(887.73,-950.06),
-	Vector2(888.84,-931.25), Vector2(892.73,-907.91), Vector2(903.48,-883.95), Vector2(923.15,-858.57),
-	Vector2(942.48,-837.18), Vector2(957.06,-817.26), Vector2(969.51,-791.28), Vector2(978.31,-766.13),
-	Vector2(983,-733.44), Vector2(984.24,-709.45), Vector2(980.28,-680.43), Vector2(971.49,-648.23),
-	Vector2(957.18,-620.81), Vector2(945.13,-600.59), Vector2(933.65,-585), Vector2(856.65,-474.56),
-	Vector2(845.01,-462.77), Vector2(829.02,-450.63), Vector2(809.99,-440.92), Vector2(792.3,-434.13),
-	Vector2(768.97,-430.18), Vector2(749.24,-428.29), Vector2(726.27,-424.93), Vector2(711.75,-420.3),
-	Vector2(696.58,-413.8), Vector2(680.97,-404.76), Vector2(558.09,-321.65), Vector2(543.97,-310.62),
-	Vector2(528.17,-296.56), Vector2(514.42,-282.94), Vector2(490.64,-257.02), Vector2(474.14,-234.97),
-	Vector2(457.2,-207.67), Vector2(442.21,-179.83), Vector2(432.14,-153.03), Vector2(423.78,-127.19),
-	Vector2(415.31,-89.62), Vector2(410.54,-65.36), Vector2(409.15,-24.91), Vector2(415.78,97.71),
-	Vector2(418,115.9), Vector2(422.29,130.81), Vector2(425.94,141.29), Vector2(435.42,159.22),
-	Vector2(447.41,173.54), Vector2(463.99,189), Vector2(478.47,203.45), Vector2(493,216.99),
-	Vector2(504.47,229.36), Vector2(512.08,242.09), Vector2(517.24,257.25), Vector2(520.22,268.15),
-	Vector2(521.46,291.51), Vector2(531.49,424.36), Vector2(535.64,473.41), Vector2(532.91,502.08),
-	Vector2(531.26,523), Vector2(524.95,550.28), Vector2(510.62,585.74), Vector2(489.98,627.46),
-	Vector2(419.77,753.44), Vector2(374.1,832.46), Vector2(359.94,852.92), Vector2(352.97,863.42),
-	Vector2(347.78,868.93), Vector2(340.96,866.79), Vector2(322.6,858.53), Vector2(233.16,820.1),
-	Vector2(141.4,780.13), Vector2(134.91,776.43), Vector2(125.88,769.06), Vector2(116.64,758.32),
-	Vector2(110.64,743.74), Vector2(107.29,726.29), Vector2(106.85,714.48), Vector2(110.22,699.4),
-	Vector2(143.66,588.61), Vector2(158.55,526.87), Vector2(160.53,518.61), Vector2(160.26,512.33),
-	Vector2(158.25,507.77), Vector2(152.86,501.86), Vector2(146.61,500.14), Vector2(56.28,505.36),
-	Vector2(44.49,505.31), Vector2(34.47,502.63), Vector2(23.4,497.78), Vector2(14.7,492.31),
-	Vector2(8.47,485.87), Vector2(2.43,476.78), Vector2(-4.3,462.56), Vector2(-6.5,449.29),
-	Vector2(-6.53,443.26)
+	Vector2(0, 0), Vector2(0, -141.68), Vector2(2.7, -330.54), Vector2(2.85, -341.45), Vector2(8.15, -351.27), Vector2(11.84, -354.18),
+	Vector2(16.46, -355.68), Vector2(27.35, -360.17), Vector2(42, -364.18), Vector2(57.28, -372.78), Vector2(73.91, -385.54), Vector2(85.1, -395.89),
+	Vector2(102.91, -420.1), Vector2(109.57, -434.86), Vector2(114.41, -452.4), Vector2(115.94, -468.87), Vector2(116.03, -502.1), Vector2(114.54, -539.93),
+	Vector2(113.86, -594.64), Vector2(116.44, -664.7), Vector2(117.51, -692.84), Vector2(127.1, -774.3), Vector2(133.32, -816.19), Vector2(144.14, -863.88),
+	Vector2(171.38, -961.97), Vector2(180.21, -988.28), Vector2(188.09, -1006.71), Vector2(196.11, -1013.31), Vector2(204.35, -1015.42), Vector2(215.62, -1011.63),
+	Vector2(245.14, -990.7), Vector2(302.4, -952.51), Vector2(310.12, -949.16), Vector2(315.87, -947.93), Vector2(321.53, -948.85), Vector2(335.34, -955.62),
+	Vector2(346.92, -965.73), Vector2(437.21, -1061.66), Vector2(470.37, -1096.76), Vector2(474.09, -1098.84), Vector2(496.01, -1100.42), Vector2(512.25, -1098.09),
+	Vector2(634.25, -1077.84), Vector2(658.97, -1071.07), Vector2(761.86, -1027.3), Vector2(799.39, -1009.49), Vector2(839.47, -999.39), Vector2(869.99, -991.81),
+	Vector2(879.96, -984.76), Vector2(886.77, -978.04), Vector2(889.31, -968.06), Vector2(887.73, -950.06), Vector2(888.84, -931.25), Vector2(892.73, -907.91),
+	Vector2(903.48, -883.95), Vector2(923.15, -858.57), Vector2(942.48, -837.18), Vector2(957.06, -817.26), Vector2(969.51, -791.28), Vector2(978.31, -766.13),
+	Vector2(983, -733.44), Vector2(984.24, -709.45), Vector2(980.28, -680.43), Vector2(971.49, -648.23), Vector2(957.18, -620.81), Vector2(945.13, -600.59),
+	Vector2(933.65, -585), Vector2(856.65, -474.56), Vector2(845.01, -462.77), Vector2(829.02, -450.63), Vector2(809.99, -440.92), Vector2(792.3, -434.13),
+	Vector2(768.97, -430.18), Vector2(749.24, -428.29), Vector2(726.27, -424.93), Vector2(711.75, -420.3), Vector2(696.58, -413.8), Vector2(680.97, -404.76),
+	Vector2(558.09, -321.65), Vector2(543.97, -310.62), Vector2(528.17, -296.56), Vector2(514.42, -282.94), Vector2(490.64, -257.02), Vector2(474.14, -234.97),
+	Vector2(457.2, -207.67), Vector2(442.21, -179.83), Vector2(432.14, -153.03), Vector2(423.78, -127.19), Vector2(415.31, -89.62), Vector2(410.54, -65.36),
+	Vector2(409.15, -24.91), Vector2(415.78, 97.71), Vector2(418, 115.9), Vector2(422.29, 130.81), Vector2(425.94, 141.29), Vector2(435.42, 159.22),
+	Vector2(447.41, 173.54), Vector2(463.99, 189), Vector2(478.47, 203.45), Vector2(493, 216.99), Vector2(504.47, 229.36), Vector2(512.08, 242.09),
+	Vector2(517.24, 257.25), Vector2(520.22, 268.15), Vector2(521.46, 291.51), Vector2(531.49, 424.36), Vector2(535.64, 473.41), Vector2(532.91, 502.08),
+	Vector2(531.26, 523), Vector2(524.95, 550.28), Vector2(510.62, 585.74), Vector2(489.98, 627.46), Vector2(419.77, 753.44), Vector2(372.5, 834.9),
+	Vector2(359.5, 854.9), Vector2(343.2, 877.55), Vector2(339.64, 881.2), Vector2(335.15, 883.63), Vector2(330.14, 884.62), Vector2(325.07, 884.07),
+	Vector2(320.38, 882.05), Vector2(258.9, 843.6), Vector2(232.1, 826.5), Vector2(208.2, 812.3), Vector2(185.3, 799.1), Vector2(162.9, 787.5),
+	Vector2(145.5, 778), Vector2(133.8, 771.1), Vector2(124.6, 763), Vector2(116.64, 758.32), Vector2(110.64, 743.74), Vector2(107.29, 726.29),
+	Vector2(106.85, 714.48), Vector2(110.22, 699.4), Vector2(143.66, 588.61), Vector2(158.55, 526.87), Vector2(160.53, 518.61), Vector2(160.26, 512.33),
+	Vector2(158.25, 507.77), Vector2(152.86, 501.86), Vector2(146.61, 500.14), Vector2(56.28, 505.36), Vector2(44.49, 505.31), Vector2(34.47, 502.63),
+	Vector2(23.4, 497.78), Vector2(14.7, 492.31), Vector2(8.47, 485.87), Vector2(2.43, 476.78), Vector2(-4.3, 462.56), Vector2(-6.5, 449.29),
+	Vector2(-6.53, 443.26)
 ]
 # Lap distance and altitude in metres, from the timing line: NASA SRTM heights, read through the
 # Mapzen terrain tiles and sampled every 20 m along the mapped trace. SRTM measures the park's tree
 # canopy and the lake beside the road, so a running median over about 200 m comes first, then
 # smoothing over about 300 m; points are kept every 40 m. The lap spans about 6 m of height.
 const PROFILE := [
-	Vector2(0,9.3), Vector2(40,9.0), Vector2(80,8.5), Vector2(120,8.1), Vector2(160,7.4), Vector2(200,6.8),
-	Vector2(240,6.4), Vector2(280,6.1), Vector2(320,5.9), Vector2(360,5.9), Vector2(400,5.9), Vector2(440,6.0),
-	Vector2(480,6.2), Vector2(520,6.6), Vector2(560,6.9), Vector2(600,7.2), Vector2(640,7.6), Vector2(680,8.1),
-	Vector2(720,8.6), Vector2(760,9.0), Vector2(800,9.5), Vector2(840,9.8), Vector2(880,10.0), Vector2(920,10.1),
-	Vector2(960,10.0), Vector2(1000,9.7), Vector2(1040,9.1), Vector2(1080,8.3), Vector2(1120,7.6), Vector2(1160,7.0),
-	Vector2(1200,6.7), Vector2(1240,6.8), Vector2(1280,6.9), Vector2(1320,7.5), Vector2(1360,8.3), Vector2(1400,9.3),
-	Vector2(1440,10.4), Vector2(1480,11.1), Vector2(1520,11.7), Vector2(1560,12.0), Vector2(1600,12.0), Vector2(1640,12.0),
-	Vector2(1680,11.9), Vector2(1720,11.7), Vector2(1760,11.5), Vector2(1800,11.2), Vector2(1840,10.9), Vector2(1880,10.5),
-	Vector2(1920,10.0), Vector2(1960,9.3), Vector2(2000,8.6), Vector2(2040,7.9), Vector2(2080,7.2), Vector2(2120,6.3),
-	Vector2(2160,5.9), Vector2(2200,5.9), Vector2(2240,6.1), Vector2(2280,6.8), Vector2(2320,7.6), Vector2(2360,8.4),
-	Vector2(2400,9.2), Vector2(2440,9.8), Vector2(2480,9.9), Vector2(2520,9.8), Vector2(2560,9.5), Vector2(2600,9.0),
-	Vector2(2640,8.4), Vector2(2680,7.8), Vector2(2720,7.6), Vector2(2760,7.4), Vector2(2800,7.6), Vector2(2840,7.9),
-	Vector2(2880,7.9), Vector2(2920,7.8), Vector2(2960,7.7), Vector2(3000,7.7), Vector2(3040,7.7), Vector2(3080,7.9),
-	Vector2(3120,7.9), Vector2(3160,8.1), Vector2(3200,8.5), Vector2(3240,8.9), Vector2(3280,9.3), Vector2(3320,9.8),
-	Vector2(3360,10.2), Vector2(3400,10.5), Vector2(3440,10.6), Vector2(3480,10.7), Vector2(3520,10.8), Vector2(3560,10.9),
-	Vector2(3600,11.0), Vector2(3640,10.8), Vector2(3680,10.6), Vector2(3720,10.5), Vector2(3760,10.4), Vector2(3800,10.3),
-	Vector2(3840,10.0), Vector2(3880,9.6), Vector2(3920,9.1), Vector2(3960,8.7), Vector2(4000,8.4), Vector2(4040,8.5),
-	Vector2(4080,8.7), Vector2(4120,8.8), Vector2(4160,9.2), Vector2(4200,9.7), Vector2(4240,10.2), Vector2(4280,10.2),
-	Vector2(4320,9.9), Vector2(4360,9.5), Vector2(4400,9.0), Vector2(4440,8.5), Vector2(4480,8.0), Vector2(4520,7.5),
-	Vector2(4560,7.2), Vector2(4600,7.2), Vector2(4640,7.1), Vector2(4680,6.9), Vector2(4720,6.8), Vector2(4760,6.7),
-	Vector2(4800,6.5), Vector2(4840,6.6), Vector2(4880,6.9), Vector2(4920,7.1), Vector2(4960,7.5), Vector2(5000,8.0),
-	Vector2(5040,8.5), Vector2(5080,9.0), Vector2(5120,9.5), Vector2(5160,9.6), Vector2(5200,9.6), Vector2(5240,9.5),
+	Vector2(0,9.3), Vector2(40,9.0), Vector2(80,8.5), Vector2(120,8.1), Vector2(160,7.4), Vector2(199,6.8),
+	Vector2(239,6.4), Vector2(279,6.1), Vector2(319,5.9), Vector2(359,5.9), Vector2(399,5.9), Vector2(439,6.0),
+	Vector2(479,6.2), Vector2(518,6.6), Vector2(558,6.9), Vector2(598,7.2), Vector2(638,7.6), Vector2(678,8.1),
+	Vector2(718,8.6), Vector2(758,9.0), Vector2(798,9.5), Vector2(838,9.8), Vector2(877,10.0), Vector2(917,10.1),
+	Vector2(957,10.0), Vector2(997,9.7), Vector2(1037,9.1), Vector2(1077,8.3), Vector2(1117,7.6), Vector2(1157,7.0),
+	Vector2(1196,6.7), Vector2(1236,6.8), Vector2(1276,6.9), Vector2(1316,7.5), Vector2(1356,8.3), Vector2(1396,9.3),
+	Vector2(1436,10.4), Vector2(1476,11.1), Vector2(1516,11.7), Vector2(1555,12.0), Vector2(1595,12.0), Vector2(1635,12.0),
+	Vector2(1675,11.9), Vector2(1715,11.7), Vector2(1755,11.5), Vector2(1795,11.2), Vector2(1835,10.9), Vector2(1874,10.5),
+	Vector2(1914,10.0), Vector2(1954,9.3), Vector2(1994,8.6), Vector2(2034,7.9), Vector2(2074,7.2), Vector2(2114,6.3),
+	Vector2(2154,5.9), Vector2(2193,5.9), Vector2(2233,6.1), Vector2(2273,6.8), Vector2(2313,7.6), Vector2(2353,8.4),
+	Vector2(2393,9.2), Vector2(2433,9.8), Vector2(2473,9.9), Vector2(2513,9.8), Vector2(2552,9.5), Vector2(2592,9.0),
+	Vector2(2632,8.4), Vector2(2672,7.8), Vector2(2712,7.6), Vector2(2752,7.4), Vector2(2792,7.6), Vector2(2832,7.9),
+	Vector2(2871,7.9), Vector2(2911,7.8), Vector2(2951,7.7), Vector2(2991,7.7), Vector2(3031,7.7), Vector2(3071,7.9),
+	Vector2(3111,7.9), Vector2(3151,8.1), Vector2(3191,8.5), Vector2(3230,8.9), Vector2(3270,9.3), Vector2(3310,9.8),
+	Vector2(3350,10.2), Vector2(3390,10.5), Vector2(3430,10.6), Vector2(3470,10.7), Vector2(3510,10.8), Vector2(3549,10.9),
+	Vector2(3589,11.0), Vector2(3629,10.8), Vector2(3669,10.6), Vector2(3709,10.5), Vector2(3749,10.4), Vector2(3789,10.3),
+	Vector2(3829,10.0), Vector2(3869,9.6), Vector2(3908,9.1), Vector2(3948,8.7), Vector2(3988,8.4), Vector2(4028,8.5),
+	Vector2(4068,8.7), Vector2(4101,8.8), Vector2(4166,9.2), Vector2(4205,9.7), Vector2(4244,10.2), Vector2(4284,10.2),
+	Vector2(4324,9.9), Vector2(4363,9.5), Vector2(4403,9.0), Vector2(4442,8.5), Vector2(4482,8.0), Vector2(4522,7.5),
+	Vector2(4562,7.2), Vector2(4602,7.2), Vector2(4642,7.1), Vector2(4682,6.9), Vector2(4722,6.8), Vector2(4762,6.7),
+	Vector2(4801,6.5), Vector2(4841,6.6), Vector2(4881,6.9), Vector2(4921,7.1), Vector2(4961,7.5), Vector2(5001,8.0),
+	Vector2(5041,8.5), Vector2(5081,9.0), Vector2(5120,9.5), Vector2(5160,9.6), Vector2(5200,9.6), Vector2(5240,9.5),
 	Vector2(5278,9.3)
 ]
 # Entry and exit point indices on the mapped trace, in driving order. The numbering and each
@@ -79,8 +69,8 @@ const PROFILE := [
 const BENDS := [
 	[2,6,"TURN 1"], [7,16,"TURN 2"], [25,29,"TURN 3"], [30,36,"TURN 4"],
 	[37,41,"TURN 5"], [46,50,"TURN 6"], [51,55,"TURN 7"], [56,66,"TURN 8"],
-	[89,97,"TURN 9"], [98,104,"TURN 10"], [113,118,"TURN 11"], [119,127,"TURN 12"],
-	[129,134,"TURN 13"], [135,144,"TURN 14"]
+	[89,97,"TURN 9"], [98,104,"TURN 10"], [114,120,"TURN 11"], [125,133,"TURN 12"],
+	[135,140,"TURN 13"], [141,150,"TURN 14"]
 ]
 const BRAKING := [0, 2, 5, 8, 10, 12]
 # Concrete walls line the park roads this far from the centreline, with debris fences this tall.
@@ -126,12 +116,13 @@ const LAKE_BRIDGES := [[Vector2(423.6,-178.5),Vector2(276.8,-172.8)],[Vector2(42
 # Turn 5 turns 42 degrees between points 4 m apart, though OpenStreetMap draws Albert Road Drive
 # there with a radius of about 120 m. Each entry is a map point index and the spread, in metres,
 # over which the centreline is eased around it.
-const EASED := [[39,20.0], [49,10.0], [116,8.0]]
+const EASED := [[39,20.0], [49,10.0], [117,8.0]]
 
 func adjust_centreline(count: int) -> void:
 	ease_points(count,POINTS,EASED)
 
 const Map := preload("res://src/tracks/melbourne_map.gd")
+const Ground := preload("res://src/tracks/melbourne_ground.gd")
 # Wall colours of the mapped buildings: cream/sandstone Victorian & park pavilions, modern white
 # concrete pit & sports centres, dark blue-grey glass St Kilda Road towers, and Melbourne brick.
 const FACADES := [Color("#e4dccb"),Color("#cfd3d6"),Color("#4e6272"),Color("#b56c54")]
@@ -191,6 +182,27 @@ func _init() -> void:
 	upland_rise = 0.0
 	# The park's eight real overpasses are built in build_landmarks() instead.
 	shared_footbridges = false
+	# The truck rows stand behind the pit building (build_pit_building()).
+	paddock_offset = 37.0
+	# The gravel, beyond a strip of grass, measured from an aerial photograph of November 2025.
+	const GRAVEL_EDGE := Boundary.Ground.SHALLOW
+	const GRAVEL_BED := Boundary.Ground.DEEP
+	runoff_zones = [
+		[330.0,445.0,-1.0,52.0,GRAVEL_EDGE,GRAVEL_BED,2.1,16.0,70.0],
+		[1062.0,1165.0,-1.0,45.0,GRAVEL_EDGE,GRAVEL_BED,2.1,22.0,45.0],
+		[1862.0,1990.0,-1.0,54.0,GRAVEL_EDGE,GRAVEL_BED,2.1,18.0,90.0],
+		[3283.0,3400.0,1.0,46.0,GRAVEL_EDGE,GRAVEL_BED,2.1,25.0,35.0],
+		[3408.0,3525.0,-1.0,38.0,GRAVEL_EDGE,GRAVEL_BED,2.1,25.0,35.0],
+		[4138.0,4228.0,-1.0,32.0,GRAVEL_EDGE,GRAVEL_BED,2.1,18.0,45.0],
+		[4375.0,4480.0,-1.0,35.0,GRAVEL_EDGE,GRAVEL_BED,2.1,20.0,35.0],
+		[4585.0,4675.0,-1.0,15.0,GRAVEL_EDGE,GRAVEL_BED,2.1,18.0,25.0],
+		[4750.0,4812.0,-1.0,38.0,GRAVEL_EDGE,GRAVEL_BED,2.1,18.0,34.0]
+	]
+	# The running tracks of Lakeside Stadium are blue; nothing else here is laid as concrete.
+	cover_tints = {GroundCover.CONCRETE: Color("#5b82bd")}
+
+func surveyed_cover() -> Array:
+	return Ground.COVER
 
 # The park lies just below the road, following its heights. At the lake the ground slopes through
 # the water's level at the mapped shore, so the waterline follows the outline rather than the grid,
@@ -210,8 +222,8 @@ func water_level() -> float:
 
 func minimum_reach(s: float, side: float) -> float:
 	# Carry the lakeside slope beyond the T9-10 runoff to the water.
-	if side>0 and s>LINE+2990 and s<LINE+3320: return 34.0
-	return embankment_width
+	var reach := super.minimum_reach(s,side)
+	return maxf(34.0,reach) if side>0 and s>LINE+2981 and s<LINE+3310 else reach
 
 func build_rolling_heights() -> void:
 	var level := water_level()
@@ -275,35 +287,18 @@ func build_rolling_heights() -> void:
 				var k := z*hill_columns+x
 				hill_heights[k] = minf(hill_heights[k],p.y-GROUND_BELOW+maxf(0.0,distance-clearance)*0.3)
 
-# Run-off beyond Turns 1, 2, 3, 4, 6, 9, 10, 11, 12, 13 and 14.
+# The car park Turn 4 runs through is the only paved run-off: the gravel at Turns 1, 3, 6 and 9 to
+# 14 is in runoff_zones, and grass lies beyond the kerbs of the others.
 func has_outside_runoff(s: float) -> bool:
-	# FIA 2026 competition notes §28. End the trap/apron at the bend
-	# exit so the following strip is the standard grass verge in both
-	# the ribbon mesh and runoff_sides. The exact strip lengths are estimated.
-	for i in [5,9]:
-		if s>=bends[i].x-12 and s<bends[i].y: return true
-	for i in [0, 1, 2, 3, 8, 10, 11, 12, 13]:
-		if s>=bends[i].x-12 and s<bends[i].y+10: return true
-	return false
+	return runoff_paved_at(s)
 
-# Real-life Albert Park mixes gravel traps (T1, T3, T6, T11/T12, T13) with paved asphalt run-off
-# (T2, T4, T9/T10 chicane, T14).
 func runoff_paved_at(s: float) -> bool:
 	var at := fposmod(s,length_m)
-	for i in [1, 3, 8, 9, 13]:
-		if at>=bends[i].x-14 and at<=bends[i].y+12: return true
-	return false
+	return at>=bends[3].x-12 and at<bends[3].y+10
 
-const APRON_GREEN := Color("#3d6b47")
 const APRON_TARMAC := Color("#4e5359")
 func runoff_color_at(s: float) -> Color:
-	var at := fposmod(s,length_m)
-	if runoff_paved_at(at):
-		# Painted green astroturf/apron stripes through the Turn 9/10 chicane, dark tarmac elsewhere.
-		if at>=bends[8].x-14 and at<=bends[9].y+12:
-			return APRON_GREEN if posmod(floori(at/9.0),2)==0 else APRON_TARMAC
-		return APRON_TARMAC
-	return super.runoff_color_at(s)
+	return APRON_TARMAC if runoff_paved_at(s) else super.runoff_color_at(s)
 
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+230 or s>length_m-260 or in_landmark_zone(s,side)
@@ -353,13 +348,14 @@ func build_scenery() -> void:
 	build_lake_bridges()
 	build_sailboats()
 	build_buildings(Map.FOOTPRINTS,FACADES)
+	build_lakeside_stadium()
+	build_pit_building()
 	taken_ground.append_array(building_rects)
 	# Pit garages on the right of the start straight, the grandstands where the official map puts
 	# them.
 	build_pit_garages(Color("#1f4e9c"))
 	build_stands()
-	# A large screen behind Jones, beyond the outside of Turn 1, marks the end of the main straight.
-	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*52.0)
+	for site: Array in Map.SCREENS: build_screen(site)
 	# Batched Albert Park landmarks: Race Control tower, Lakeside pedestrian overpasses, and
 	# the Melbourne CBD skyline beyond the north end of the lake.
 	build_landmarks()
@@ -407,7 +403,7 @@ func build_landmarks() -> void:
 		var basis := Basis(right,Vector3.UP,-along)
 		var deck_y := mid.y+6.6
 		# Each pier stands beyond the wall, and on the right beyond the pit lane where it runs.
-		var reach := {-1.0:WALL+2.8,1.0:maxf(WALL+2.8,paved_pit_side(bs)+2.8)}
+		var reach := {-1.0:maxf(WALL,wall_at(bs,-1.0))+2.8,1.0:maxf(maxf(WALL,wall_at(bs,1.0)),paved_pit_side(bs))+2.8}
 		for side: float in [-1.0,1.0]:
 			var foot: Vector3 = forest_floor(mid+right*side*reach[side])
 			var ph := maxf(2.0,deck_y+1.4-foot.y)
@@ -425,6 +421,101 @@ func build_landmarks() -> void:
 		scenery.add_box(Vector3(span_len,2.1,2.6),Transform3D(basis,centre),paint,shade,false,span_c)
 		for face: float in [-1.34,1.34]:
 			scenery.add_box(Vector3(span_len-2.0,0.6,0.08),Transform3D(basis,centre+along*face),paint,flat_shade,false,stripe_c)
+
+# A big screen (Map.SCREENS) facing the road: behind the wall and clear of the stands, up to 40 m
+# farther back than the map has it.
+func build_screen(site: Array) -> void:
+	var s: float = LINE+site[0]
+	var side := signf(site[1])
+	var lane := maxf(absf(site[1]),maxf(wall_at(s,side),paved_pit_side(s) if side>0 else 0.0)+5.0)
+	for step in 20:
+		var at := road(s,side*(lane+step*2.0))
+		if not clear_of_road(at,minf(lane-1.0,BARRIER)) or not park_open(at) or on_seats(flat(at)): continue
+		add_screen(s,side*(lane+step*2.0))
+		keep_clear(site[0]-7.0,site[0]+7.0,side,wall_at(s,side)+1.0,lane+step*2.0+3.0)
+		return
+
+# Lakeside Stadium inside Turns 4 and 5 (OpenStreetMap): two red-roofed buildings, the main stand
+# in front of them and the long stand opposite, both under white roofs, round the blue running
+# track that melbourne_ground.gd draws. Heights are estimates.
+const STADIUM_HALLS := [
+	[Vector2(466.6,-1064.1),Vector2(447.7,-1043.9),Vector2(436.2,-1032.2),Vector2(431.8,-1022.7),Vector2(425,-982.8),Vector2(453.3,-975.1),Vector2(460.4,-1017.9),Vector2(491.4,-1046.2)],
+	[Vector2(427.9,-970),Vector2(429.7,-946.6),Vector2(439.6,-922.9),Vector2(468.4,-923.8),Vector2(450,-967.9)]
+]
+# [front corners, rear corners] along the pitch, in plan metres.
+const STADIUM_STANDS := [
+	[Vector2(468.5,-975.6),Vector2(505.5,-887.1),Vector2(450,-967.9),Vector2(485.5,-879.5)],
+	[Vector2(576.5,-1031.3),Vector2(617.4,-934),Vector2(587.2,-1035.8),Vector2(628.1,-938.5)]
+]
+func build_lakeside_stadium() -> void:
+	var surfaces := {}
+	var register := func(outline: PackedVector2Array) -> void:
+		var bounds := Rect2(outline[0],Vector2.ZERO)
+		for point in outline: bounds = bounds.expand(point)
+		building_rects.append(bounds)
+		building_outlines.append(outline)
+	for hall: Array in STADIUM_HALLS:
+		var outline := world_outline(hall)
+		add_canopy(surfaces,outline.duplicate(),-1.5,9.5,Color("#d9d3c6"))
+		add_canopy(surfaces,outline.duplicate(),8.0,1.2,Color("#b5483f"))
+		register.call(outline)
+	var steel := material(Color.WHITE)
+	for stand: Array in STADIUM_STANDS:
+		var corners := world_outline(stand)
+		var roof := PackedVector2Array([corners[0],corners[1],corners[3],corners[2]])
+		add_canopy(surfaces,roof.duplicate(),10.0,0.7,Color("#eceeec"))
+		register.call(roof)
+		var along := corners[1]-corners[0]
+		var back := corners[2]-corners[0]
+		var frame := Basis(Vector3(back.x,0,back.y).normalized(),Vector3.UP,Vector3(along.x,0,along.y).normalized())
+		var middle := (corners[0]+corners[3])*0.5
+		var foot := forest_floor(Vector3(middle.x,0,middle.y))
+		var deep := back.length()
+		# Three broad steps of seats and the back wall.
+		for step in 3:
+			var high := 1.4+step*1.6
+			scenery.add_box(Vector3(deep*0.3,high+1.0,along.length()),Transform3D(frame,foot+frame.x*deep*(step*0.3-0.35)+Vector3.UP*(high-1.0)*0.5),steel,
+				GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,[Color("#8f9aa8"),Color("#7d8999"),Color("#8f9aa8")][step])
+		scenery.add_box(Vector3(0.4,11.0,along.length()),Transform3D(frame,foot+frame.x*(deep*0.5-0.2)+Vector3.UP*4.5),steel,
+			GeometryInstance3D.SHADOW_CASTING_SETTING_ON,false,Color("#cfd2d0"))
+	for key: Vector2i in surfaces:
+		var mesh := MeshInstance3D.new()
+		mesh.name = "LakesideStadium"
+		mesh.mesh = surfaces[key].commit()
+		mesh.material_override = facade_material
+		add_child(mesh)
+
+# The pit building: one long pale block behind the garages and past both ends of them, as aerial
+# photographs show it, 243 m before the line to 5 m after it. Its height is an estimate.
+const PIT_BUILDING := Vector2(-243.0,5.0)
+const PIT_BUILDING_BACK := 60.0
+func build_pit_building() -> void:
+	var paint := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var flat_shade := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var glass := night_material(Color("#3f5463"),Color("#ffd996"))
+	var boxes := Vector2(pit_box_from-6.0,pit_box_from+pit_box_at(10)-pit_box_at(0)+6.0)
+	var front := PIT_EDGE+PIT_GARAGE_DEPTH+0.5
+	var pieces := 10
+	var piece := (PIT_BUILDING.y-PIT_BUILDING.x)/pieces
+	for k in pieces:
+		var lap := PIT_BUILDING.x+(k+0.5)*piece
+		var s := LINE+lap
+		var frame := Basis(across(s),Vector3.UP,-direction(s).slide(Vector3.UP).normalized())
+		if lap<boxes.x or lap>boxes.y:
+			var door := road(s,PIT_EDGE+4.2)
+			scenery.add_box(Vector3(7.8,6.6,piece),Transform3D(frame,door+Vector3.UP*2.8),paint,shade,false,Color("#d8dad7"))
+		var block := road(s,(front+PIT_BUILDING_BACK)*0.5)
+		var deep := PIT_BUILDING_BACK-front
+		scenery.add_box(Vector3(deep,14.5,piece),Transform3D(frame,block+Vector3.UP*2.75),paint,shade,false,Color("#dcdeda"))
+		scenery.add_box(Vector3(0.3,2.2,piece-0.6),Transform3D(frame,road(s,front-0.1)+Vector3.UP*8.4),glass,flat_shade,false,Color.WHITE)
+		scenery.add_box(Vector3(deep+5.0,0.6,piece+0.05),Transform3D(frame,road(s,(front+PIT_BUILDING_BACK)*0.5-1.5)+Vector3.UP*10.3),paint,shade,false,Color("#eceeeb"))
+	var outline := PackedVector2Array([flat(road(LINE+PIT_BUILDING.x,front)),flat(road(LINE+PIT_BUILDING.y,front)),
+		flat(road(LINE+PIT_BUILDING.y,PIT_BUILDING_BACK)),flat(road(LINE+PIT_BUILDING.x,PIT_BUILDING_BACK))])
+	var bounds := Rect2(outline[0],Vector2.ZERO)
+	for point in outline: bounds = bounds.expand(point)
+	building_rects.append(bounds)
+	building_outlines.append(outline)
 
 # Batched Melbourne CBD skyline towers beyond the north end of Albert Park Lake (Eureka Tower,
 # Australia 108, Rialto Towers and surrounding Docklands/CBD glass towers), all in SceneryBatch.
@@ -497,7 +588,7 @@ func build_stands() -> void:
 		var roof: float = stand[6]
 		var batch: Terraces = covered if roof>=1.0 else open
 		batch.roof_reach = roof
-		for run: Array in stand_runs(from,to,side,front,stand[5]*ROW_DEPTH):
+		for run: Array in stand_runs(from,to,side,front,stand[5]*ROW_DEPTH,stand.size()>7):
 			batch.bank(run,roof>0.0)
 		crowd_spots.append(forest_floor(road(LINE+(from+to)*0.5,side*(front+8.0)))+Vector3.UP*4.0)
 	if not open.bays.is_empty(): open.finish("Stands")
@@ -535,22 +626,41 @@ func keep_clear(from: float, to: float, side: float, near: float, far: float) ->
 		s += 8.0
 
 # Cross sections in plan metres about every 12 m from lap distance from to to, front metres out on
-# one side and depth metres deep, as runs of neighbouring sections.
-func stand_runs(from: float, to: float, side: float, front: float, depth: float) -> Array:
+# one side and depth metres deep, as runs of neighbouring sections. A straight stand lies along the
+# line between its two ends instead of following the road.
+func stand_runs(from: float, to: float, side: float, front: float, depth: float, straight := false) -> Array:
 	var runs := []
 	var run := []
 	var count := maxi(1,ceili((to-from)/12.0))
+	var ends: Array[Vector3] = [road(LINE+from,side*front),road(LINE+to,side*front)]
+	var chord := (ends[1]-ends[0]).slide(Vector3.UP)
+	var out := Vector3(-chord.z,0,chord.x).normalized()*side
+	if straight:
+		count = maxi(1,ceili(chord.length()/12.0))
+		# Out from the road until the whole front row is clear of the walls.
+		for metres in range(60):
+			var open := true
+			for i in count+1:
+				var at := ends[0].lerp(ends[1],float(i)/count)+out*metres
+				open = open and clear_of_road(at,front) and park_open(at)
+			if open:
+				for k in 2: ends[k] += out*metres
+				break
+	else:
+		# Behind the wall all along, where it stands back round the gravel.
+		for i in count+1: front = maxf(front,wall_at(LINE+lerpf(from,to,float(i)/count),side)+5.0)
 	for i in count+1:
 		var s := LINE+lerpf(from,to,float(i)/count)
-		var near := road(s,side*front)
+		var near := ends[0].lerp(ends[1],float(i)/count) if straight else road(s,side*front)
+		var away := out if straight else (road(s,side*(front+1.0))-near).normalized()
 		var reach := depth
-		while reach>6.0 and not (clear_of_road(road(s,side*(front+reach)),BARRIER+4.0) and park_open(road(s,side*(front+reach)))):
+		while reach>6.0 and not (clear_of_road(near+away*reach,BARRIER+4.0) and park_open(near+away*reach)):
 			reach -= 2.0
 		if not clear_of_road(near,BARRIER+2.0) or not park_open(near):
 			if run.size()>1: runs.append(run)
 			run = []
 			continue
-		var rear := road(s,side*(front+reach))
+		var rear := near+away*reach
 		run.append([near.x/plan_scale,near.z/plan_scale,rear.x/plan_scale,rear.z/plan_scale])
 	if run.size()>1: runs.append(run)
 	return runs
@@ -578,7 +688,9 @@ func build_dressing() -> void:
 		var s: float = area[0]
 		while s<area[1]:
 			var to := minf(s+160.0,area[1])
-			var slope := dressing.hillside_crowd(LINE+s,LINE+to,area[2],rng,crowd_open,area[4]-BARRIER,2,Dressing.SHIRTS,area[3]-BARRIER)
+			var near: float = area[3]
+			for i in 9: near = maxf(near,wall_at(LINE+lerpf(s,to,i*0.125),area[2])+3.0)
+			var slope := [] if near>area[4]-3.0 else dressing.hillside_crowd(LINE+s,LINE+to,area[2],rng,crowd_open,area[4]-BARRIER,2,Dressing.SHIRTS,near-BARRIER)
 			if not slope.is_empty():
 				crowd_ground.append(slope)
 				# Trackside boards, posts and service roads (trackside.gd) keep off the crowd.
@@ -586,7 +698,7 @@ func build_dressing() -> void:
 			s = to
 		keep_clear(area[0],area[1],area[2],area[3]-2.0,area[4]+2.0)
 	# The left of the main straight, from Schumacher to Piastri, gangways between the stands too.
-	keep_clear(4662.0,5303.0,-1.0,WALL+2.0,48.0)
+	keep_clear(4664.0,5303.0,-1.0,WALL+2.0,48.0)
 	for platform: Array in Map.PLATFORMS: build_platform(dressing,platform,rng)
 
 # A wheelchair viewing platform (Map.PLATFORMS): a deck a metre above the ground, railed at the
@@ -598,6 +710,7 @@ func build_platform(dressing: Dressing, platform: Array, rng: RandomNumberGenera
 	var to: float = platform[1]
 	var side: float = platform[2]
 	var front: float = platform[3]
+	for i in 5: front = maxf(front,wall_at(LINE+lerpf(from,to,i*0.25),side)+3.0)
 	var depth: float = platform[4]
 	var roofed: bool = platform[5]
 	var count := maxi(1,ceili((to-from)/PLATFORM_PIECE))

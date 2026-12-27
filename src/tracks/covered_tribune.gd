@@ -8,8 +8,10 @@ const LIGHT := Color("#d6dce0")
 const UP := Vector3.UP
 var mat := StandardMaterial3D.new()
 
-# least_turnout is the smallest share of seats taken in any block: 0 leaves the usual 0.72 to 0.96.
-func _init(accent: Color, least_turnout := 0.0) -> void:
+# Race day sells out: the share of seats taken.
+const TURNOUT := 0.97
+
+func _init(accent: Color) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = accent.to_rgba32()
 	var colours := [accent,accent,Color("#262833"),Color("#284975"),Color("#d9dce2"),
@@ -26,8 +28,7 @@ func _init(accent: Color, least_turnout := 0.0) -> void:
 			if col%32<2:
 				image.fill_rect(Rect2i(x,y,12,22),CONCRETE)
 				continue
-			var turnout := maxf(least_turnout,0.84+0.12*sin(floorf(col/8.0)*2.4+accent.h*TAU+row*0.15))
-			draw_fan(image,rng,x,y,accent,colours,turnout)
+			draw_fan(image,rng,x,y,accent,colours,TURNOUT)
 	image.generate_mipmaps()
 	mat.albedo_texture = ImageTexture.create_from_image(image)
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -54,10 +55,15 @@ static func draw_fan(image: Image,rng: RandomNumberGenerator,x: int,y: int,seat:
 
 static func panel(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, tint: Color, u := 0.0, v := 0.0) -> void:
 	var normal := (b-a).cross(d-a).normalized()
-	if normal.y<0: normal = -normal
+	# The vertex order must turn with the normal: the panels are drawn on both sides, and the light
+	# falls on the back of one whose order runs the other way.
+	var order := [0,2,1,0,3,2]
+	if normal.y<0:
+		normal = -normal
+		order = [0,1,2,0,2,3]
 	var points := [a,b,c,d]
 	var uv := [Vector2(u,1),Vector2(v,1),Vector2(v,0.201),Vector2(u,0.201)]
-	for i in [0,2,1,0,3,2]:
+	for i: int in order:
 		st.set_color(tint)
 		st.set_normal(normal)
 		st.set_uv(uv[i] if v>u else Vector2(0.5,0.1))

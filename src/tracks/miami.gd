@@ -81,16 +81,17 @@ const BRAKING := [0, 10, 13, 16]
 const WALL := 12.0
 const FENCE_HEIGHT := 3.5
 const Map := preload("res://src/tracks/miami_map.gd")
+const Ground := preload("res://src/tracks/miami_ground.gd")
 # Wall colours of the buildings, which Map.FOOTPRINTS index: white, cream, peach and pale grey
 # stucco.
 const FACADES := [Color("#f1ede4"),Color("#e6d9bf"),Color("#e9c9b0"),Color("#cfd2cf")]
 # Hard Rock Stadium: OpenStreetMap gives only its outline. The bowl is given 30 m and the white
-# canopy over the seats 3.5 m more, reaching 5 m out over the outer wall and 40 m in over the
-# seats; none of these are surveyed.
+# canopy over the seats 3.5 m more, reaching 5 m out over the outer wall; none of these are
+# surveyed. The canopy's opening over the pitch is measured from an aerial photograph.
 const STADIUM_BOWL := 30.0
 const STADIUM_CANOPY := 3.5
 const CANOPY_OUT := 5.0
-const CANOPY_IN := 40.0
+const STADIUM_OPENING := Rect2(149.0,20.0,84.0,138.0)
 const STADIUM_CONCRETE := Color("#d2cec4")
 const STADIUM_ROOF := Color("#f4f4f0")
 # The Turnpike ramps: deck depth, width per lane plus shoulders, and pier spacing.
@@ -119,12 +120,13 @@ func build_layout() -> void:
 	pit_box_from = -130.0
 	pit_side = 1.0
 	# The smoothed DEM misses the short rise described in F1's Miami
-	# circuit guide. Estimate the crest between 14 and 15, beneath the decks.
+	# circuit guide. Its designers give a rise of 11 feet, 3.35 m, to the crest between 14 and 15.
+	# https://www.motorsport.com/f1/news/miami-f1-key-corners-track-design/10247902/
 	var profile := PROFILE.duplicate()
 	var crest := (bends[13].y+bends[14].x)*0.5-LINE
 	for i in range(profile.size()):
 		var p: Vector2 = profile[i]
-		p.y += 1.65*smoothstep(crest-110,crest,p.x)*(1.0-smoothstep(crest,crest+90,p.x))
+		p.y += 3.35*smoothstep(crest-110,crest,p.x)*(1.0-smoothstep(crest,crest+90,p.x))
 		profile[i] = p
 	apply_profile(profile,LAP_METRES)
 	# Subtle localized corner camber on the sweeping stadium esses/Marina section, Turn 17 hairpin,
@@ -153,6 +155,26 @@ func _init() -> void:
 	embankment_most = 34.0
 	# The escape roads and run-off aprons are paved street-circuit asphalt.
 	runoff_paved = true
+	# The bridges stand where the aerial photographs have them (BRIDGES).
+	shared_footbridges = false
+	# Run-off deeper than the walls' usual line, measured from aerial photographs of January 2025.
+	const ASPHALT := Boundary.Ground.ASPHALT
+	const PAINT := Boundary.Ground.PAINT
+	runoff_zones = [
+		[205.0,318.0,-1.0,66.0,ASPHALT,ASPHALT,2.0,34.0,66.0],
+		[190.0,290.0,1.0,28.0,ASPHALT,ASPHALT,2.0,20.0,24.0],
+		[452.0,562.0,-1.0,29.0,ASPHALT,ASPHALT,2.0,16.0,80.0],
+		[345.0,402.0,1.0,26.0,ASPHALT,ASPHALT,2.0,22.0,24.0],
+		[1310.0,1555.0,-1.0,13.0,PAINT,PAINT,2.0,12.0,12.0],
+		[1272.0,1555.0,1.0,60.0,ASPHALT,ASPHALT,2.0,90.0,120.0],
+		[2926.0,3012.0,1.0,20.0,ASPHALT,ASPHALT,2.0,20.0,24.0],
+		[4728.0,4782.0,1.0,45.0,ASPHALT,ASPHALT,2.0,22.0,28.0],
+		[4890.0,4980.0,1.0,25.0,ASPHALT,ASPHALT,2.0,20.0,10.0],
+		[4980.0,5130.0,1.0,36.0,PAINT,ASPHALT,14.0,20.0,40.0]
+	]
+
+func surveyed_cover() -> Array:
+	return Ground.COVER
 
 # The ground lies just below the road, following its heights, which are eased across the ground
 # by inverse-distance weights.
@@ -231,7 +253,7 @@ func apply_dem_hills() -> void:
 
 # Paved street-circuit escape roads and run-off aprons at the heavy braking zones (Turn 1,
 # Turn 11, Turn 14 chicane, Turn 17 hairpin), the Marina sweeper (Turn 7), and Turn 19.
-const RUNOFF_BENDS := [0, 6, 10, 13, 16, 18]
+const RUNOFF_BENDS := [10, 13, 16, 18]
 func has_outside_runoff(s: float) -> bool:
 	for i in RUNOFF_BENDS:
 		if s>=bends[i].x-12 and s<bends[i].y+10: return true
@@ -316,15 +338,14 @@ func build_scenery() -> void:
 	build_forest(rng,260)
 
 # Hard Rock Stadium: the bowl on its mapped outline and the canopy round the top of it, in pieces
-# between the outline drawn CANOPY_OUT metres out and CANOPY_IN metres in toward its middle.
+# from CANOPY_OUT metres outside the outline in to the opening over the pitch, all in one mesh.
 func build_stadium() -> void:
 	var outline := PackedVector2Array()
 	for k in range(0,Map.STADIUM.size(),2): outline.append(Vector2(Map.STADIUM[k],Map.STADIUM[k+1])*plan_scale)
 	if Geometry2D.is_polygon_clockwise(outline): outline.reverse()
-	var surfaces := {}
-	# The bowl's walls are plain concrete, without the window pattern of the buildings, and
-	# stand a metre into the ground.
-	add_canopy(surfaces,outline,-1.0,STADIUM_BOWL+1.0,STADIUM_CONCRETE)
+	var opening := PackedVector2Array()
+	for corner: Vector2 in [Vector2(0,0),Vector2(1,0),Vector2(1,1),Vector2(0,1)]:
+		opening.append((STADIUM_OPENING.position+STADIUM_OPENING.size*corner)*plan_scale)
 	building_outlines.append(outline)
 	var bounds := Rect2(outline[0],Vector2.ZERO)
 	for point in outline: bounds = bounds.expand(point)
@@ -332,27 +353,59 @@ func build_stadium() -> void:
 	var centre := Vector2.ZERO
 	for point in outline: centre += point
 	centre /= outline.size()
-	var outer := PackedVector2Array()
-	var inner := PackedVector2Array()
+	var floor_y := INF
+	for point in outline: floor_y = minf(floor_y,forest_floor(Vector3(point.x,0,point.y)).y)
+	var pitch_y := floor_y
+	for x in range(-4,5):
+		for z in range(-6,7): pitch_y = maxf(pitch_y,forest_floor(Vector3(centre.x+x*12.0,0,centre.y+z*12.0)).y)
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var ring := func(from: PackedVector2Array, low: float, to: PackedVector2Array, high: float, colour: Color) -> void:
+		for k in range(outline.size()):
+			var j := (k+1)%outline.size()
+			Tribune.panel(surface,Vector3(from[k].x,floor_y+low,from[k].y),Vector3(from[j].x,floor_y+low,from[j].y),
+				Vector3(to[j].x,floor_y+high,to[j].y),Vector3(to[k].x,floor_y+high,to[k].y),colour)
+	# The outline drawn share of the way from the opening's edge (0) to the outer wall (1).
+	var edge: Array[Vector2] = []
 	for point in outline:
-		var reach := point.distance_to(centre)
-		outer.append(centre+(point-centre)*(reach+CANOPY_OUT)/reach)
-		inner.append(centre+(point-centre)*maxf(reach-CANOPY_IN,reach*0.4)/reach)
-	for k in range(outline.size()):
-		var j := (k+1)%outline.size()
-		add_canopy(surfaces,PackedVector2Array([outer[k],outer[j],inner[j],inner[k]]),STADIUM_BOWL,STADIUM_CANOPY,STADIUM_ROOF)
-	# Recessed shadow line and white fascia under the canopy overhang.
-	for band in [[20.0,6.5,Color("#445159")],[26.5,1.4,STADIUM_ROOF]]:
-		var rim := PackedVector2Array()
-		for point in outline:
-			rim.append(centre+(point-centre)*1.015)
-		add_canopy(surfaces,rim,band[0],band[1],band[2])
-	for key: Vector2i in surfaces:
-		var mesh := MeshInstance3D.new()
-		mesh.name = "HardRockStadium"
-		mesh.mesh = surfaces[key].commit()
-		mesh.material_override = facade_material
-		add_child(mesh)
+		edge.append(Vector2(clampf(point.x,opening[0].x,opening[2].x),clampf(point.y,opening[0].y,opening[2].y)))
+	# Outline points facing the opening's straight edges leave its corners out; pull the nearest
+	# point of the outline on to each corner.
+	for corner in opening:
+		var nearest := 0
+		for k in range(outline.size()):
+			if outline[k].distance_squared_to(corner)<outline[nearest].distance_squared_to(corner): nearest = k
+		edge[nearest] = corner
+	var at_share := func(share: float) -> PackedVector2Array:
+		var points := PackedVector2Array()
+		for k in range(outline.size()): points.append(edge[k].lerp(outline[k],share))
+		return points
+	var wall: PackedVector2Array = at_share.call(1.0)
+	var eaves: PackedVector2Array = at_share.call(1.0+CANOPY_OUT/80.0)
+	var lip: PackedVector2Array = at_share.call(0.0)
+	var pitch := PackedVector2Array()
+	for point in edge: pitch.append(centre+(point-centre)*0.86)
+	# The outer wall with the shadow gap under the canopy, the canopy, and inside it the seats down
+	# to the pitch.
+	ring.call(wall,-1.0,wall,20.0,STADIUM_CONCRETE)
+	ring.call(wall,20.0,wall,26.5,Color("#445159"))
+	ring.call(wall,26.5,wall,STADIUM_BOWL,STADIUM_ROOF)
+	ring.call(wall,STADIUM_BOWL,eaves,STADIUM_BOWL,STADIUM_ROOF.darkened(0.3))
+	ring.call(eaves,STADIUM_BOWL,eaves,STADIUM_BOWL+STADIUM_CANOPY,STADIUM_ROOF)
+	ring.call(eaves,STADIUM_BOWL+STADIUM_CANOPY,lip,STADIUM_BOWL+STADIUM_CANOPY,STADIUM_ROOF)
+	ring.call(lip,STADIUM_BOWL+STADIUM_CANOPY,lip,STADIUM_BOWL,STADIUM_ROOF.darkened(0.2))
+	ring.call(pitch,pitch_y-floor_y+1.2,at_share.call(0.75),26.0,STAND_TEAL.darkened(0.25))
+	ring.call(pitch,-1.0,pitch,pitch_y-floor_y+1.2,STADIUM_CONCRETE)
+	for index in Geometry2D.triangulate_polygon(pitch):
+		surface.set_normal(Vector3.UP)
+		surface.set_color(Color("#4f8a3c"))
+		surface.set_uv(Vector2.ZERO)
+		surface.add_vertex(Vector3(pitch[index].x,pitch_y+0.2,pitch[index].y))
+	var mesh := MeshInstance3D.new()
+	mesh.name = "HardRockStadium"
+	mesh.mesh = surface.commit()
+	mesh.material_override = material(Color.WHITE)
+	add_child(mesh)
 
 # The Florida's Turnpike ramps over the track (Map.RAMPS): concrete decks with low parapets that
 # follow their mapped paths and heights, on piers kept clear of the walls and the run-off. The
@@ -505,16 +558,12 @@ func build_landmarks() -> void:
 		scenery.add_box(Vector3(10.4,0.75,10.4),Transform3D(tb,tf+Vector3.UP*19.8),paint,shade,false,STAND_PINK)
 		scenery.add_box(Vector3(7.8,0.85,7.8),Transform3D(tb,tf+Vector3.UP*11.8),paint,flat_sh,false,STAND_TEAL)
 		scenery.add_box(Vector3(7.8,0.65,7.8),Transform3D(tb,tf+Vector3.UP*6.2),paint,flat_sh,false,STAND_PINK)
-	# 4. Overhead pedestrian/sponsor track bridges with Miami turquoise & flamingo-pink stripes.
-	for site: Array in [
-		[bends[2].y+120.0,Color("#eceae4"),STAND_TEAL,STAND_PINK],
-		[bends[7].y+260.0,Color("#2c3a47"),STAND_TEAL,STAND_TEAL],
-		[bends[15].y+340.0,Color("#eceae4"),STAND_PINK,STAND_TEAL]
-	]:
-		var bs: float = site[0]
-		var span_c: Color = site[1]
-		var top_stripe: Color = site[2]
-		var bot_stripe: Color = site[3]
+	# 4. The bridges over the track, with Miami turquoise and flamingo-pink stripes.
+	for k in range(BRIDGES.size()):
+		var bs: float = LINE+BRIDGES[k]
+		var span_c := Color("#eceae4")
+		var top_stripe := STAND_TEAL if k%2==0 else STAND_PINK
+		var bot_stripe := STAND_PINK if k%2==0 else STAND_TEAL
 		pavement_profile.spans.append(Vector2(bs,1.3))
 		var mid := road(bs)
 		var right := across(bs)
@@ -523,17 +572,22 @@ func build_landmarks() -> void:
 		along = along.normalized()
 		var basis := Basis(right,Vector3.UP,-along)
 		var deck_y := mid.y+7.0
-		var half_span := WALL+3.2
+		var reaches: Array[float] = []
 		for side: float in [-1.0,1.0]:
-			var foot := forest_floor(mid+right*side*half_span)
+			var reach := wall_at(bs,side)+3.2
+			reaches.append(reach)
+			var foot := forest_floor(mid+right*side*reach)
 			var ph := maxf(2.0,deck_y+1.4-foot.y)
 			scenery.add_box(Vector3(1.6,ph,2.4),Transform3D(basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#d4d1ca"))
-		var span_len := half_span*2.0+1.6
-		scenery.add_box(Vector3(span_len,2.3,2.6),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
+		var span_len := reaches[0]+reaches[1]+1.6
+		var middle := Vector3(mid.x,deck_y,mid.z)+right*(reaches[1]-reaches[0])*0.5
+		scenery.add_box(Vector3(span_len,2.3,2.6),Transform3D(basis,middle),paint,shade,false,span_c)
 		for face: float in [-1.34,1.34]:
-			scenery.add_box(Vector3(span_len-2.0,0.48,0.08),Transform3D(basis,Vector3(mid.x,deck_y+0.42,mid.z)+along*face),paint,flat_sh,false,top_stripe)
-			scenery.add_box(Vector3(span_len-2.0,0.48,0.08),Transform3D(basis,Vector3(mid.x,deck_y-0.42,mid.z)+along*face),paint,flat_sh,false,bot_stripe)
+			scenery.add_box(Vector3(span_len-2.0,0.48,0.08),Transform3D(basis,middle+Vector3.UP*0.42+along*face),paint,flat_sh,false,top_stripe)
+			scenery.add_box(Vector3(span_len-2.0,0.48,0.08),Transform3D(basis,middle-Vector3.UP*0.42+along*face),paint,flat_sh,false,bot_stripe)
 
+# Where aerial photographs of January 2025 show a bridge over the road, in lap metres.
+const BRIDGES := [97.0,430.0,1277.0,1568.0,2415.0,2838.0,3205.0,4416.0,5118.0]
 const STAND_TEAL := Color("#1fb5ad")
 const STAND_PINK := Color("#ff5a8a")
 # Seating from the official Miami Grand Prix campus map (f1miamigp.com, on the grandstand page for
@@ -545,23 +599,27 @@ const STAND_PINK := Color("#ff5a8a")
 # build_scenery(). The map has no seats at Turns 4 and 5, on the run from the Marina to the Beach,
 # under the Turnpike ramps, beside the back straight, or between Turn 19 and the back straight.
 # https://s40320.pcdn.co/wp-content/uploads/2025/10/F1_-Interactive-Map_Updated_Discovery_2-scaled-e1779901726996.jpg
-# [name, from, to, side, front, rows, trim]
+# Two seat guides give the rows: Turn 1 North about 32, the back 12 of them under a roof, the
+# Marina about 30 and North Beach about 33. The others' rows are estimates. A stand's front moves
+# back with the wall where the run-off is deeper.
+# https://oversteer48.com/miami-f1-turn-1/
+# [name, from, to, side, front, rows, trim, share of the rows under a roof]
 const STANDS := [
-	# On the outside of Turn 1, from the footbridge after the Start/Finish Grandstand through the
-	# apex. The official page gives it Turns 1, 2 and 3.
-	["Turn 1 North",90.0,300.0,-1.0,22.0,16,STAND_TEAL],
+	# Beside the end of the start straight, from the footbridge after the Start/Finish Grandstand to
+	# where Turn 1's run-off opens. The official page gives it Turns 1, 2 and 3.
+	["Turn 1 North",102.0,190.0,-1.0,22.0,32,STAND_TEAL,0.38],
 	# Three blocks round the outside of the Marina loop, from Turn 6's exit to Turn 8's entry,
 	# facing the marina and the MSC Yacht Club inside it.
-	["Marina",1290.0,1500.0,1.0,22.0,16,STAND_TEAL],
+	["Marina",1290.0,1500.0,1.0,22.0,30,STAND_TEAL,0.0],
 	# The two Beach stands face each other at Turns 11 and 12: a straight one on the outside of
 	# Turn 11 on its approach, and a curved one from Turn 11's apex round the outside of Turn 12,
 	# across the road from the Beach Club. The official page names them North Beach and Verizon
 	# South Beach without saying which is which; a 2024 seating guide puts Beach South outside
 	# Turn 11.
-	["Verizon South Beach",2840.0,2975.0,1.0,22.0,16,STAND_PINK],
-	["North Beach",2985.0,3185.0,-1.0,22.0,18,STAND_PINK],
+	["Verizon South Beach",2845.0,2975.0,1.0,22.0,24,STAND_PINK,0.0],
+	["North Beach",2985.0,3185.0,-1.0,22.0,33,STAND_PINK,0.0],
 	# From just after the Turn 17 hairpin round the outside of Turn 18.
-	["Turn 18",4775.0,4930.0,1.0,22.0,18,STAND_TEAL]
+	["Turn 18",4786.0,4930.0,1.0,22.0,24,STAND_TEAL,0.0]
 ]
 const Tribune := preload("res://src/tracks/covered_tribune.gd")
 const Terraces := preload("res://src/tracks/terrace_batch.gd")
@@ -579,8 +637,10 @@ func build_stands() -> void:
 		var side: float = stand[3]
 		var front: float = stand[4]
 		var seats := Terraces.new(self,atlas.mat,stand[6])
+		var covered: float = stand[7]
+		if covered>0.0: seats.roof_reach = covered
 		for run: Array in stand_runs(from,to,side,front,stand[5]*ROW_DEPTH):
-			seats.bank(run)
+			seats.bank(run,covered>0.0)
 		if seats.bays.is_empty(): continue
 		seats.finish(stand[0])
 		for bay in seats.bays: reserve(bay)
@@ -618,20 +678,21 @@ func stand_runs(from: float, to: float, side: float, front: float, depth: float)
 	var count := maxi(1,ceili((to-from)/12.0))
 	for i in count+1:
 		var s := LINE+lerpf(from,to,float(i)/count)
-		var near := road(s,side*front)
+		var lead := maxf(front,wall_at(s,side)+5.0)
+		var near := road(s,side*lead)
 		var reach := depth
-		while reach>6.0 and not stand_ground(road(s,side*(front+reach)),BARRIER+4.0): reach -= 2.0
-		if not stand_ground(near,BARRIER+2.0) or not stand_ground(road(s,side*(front+reach)),BARRIER+4.0):
+		while reach>6.0 and not stand_ground(road(s,side*(lead+reach)),BARRIER+4.0): reach -= 2.0
+		if not stand_ground(near,BARRIER+2.0) or not stand_ground(road(s,side*(lead+reach)),BARRIER+4.0):
 			if run.size()>1: runs.append(run)
 			run = []
 			continue
-		var rear := road(s,side*(front+reach))
+		var rear := road(s,side*(lead+reach))
 		run.append([near.x/plan_scale,near.z/plan_scale,rear.x/plan_scale,rear.z/plan_scale])
 	if run.size()>1: runs.append(run)
 	return runs
 
 # The Beach Club inside Turn 12, across the road from the North Beach stand, as the official map
-# draws it: a sand deck under beach umbrellas from BEACH_CLUB.x to BEACH_CLUB.y lap metres on the
+# draws it: a sand deck of guests under beach umbrellas from BEACH_CLUB.x to BEACH_CLUB.y lap metres on the
 # right, BEACH_FRONT metres out and up to BEACH_DEPTH deep, a stage at its back and the low
 # pavilion behind the stage.
 const BEACH_CLUB := Vector2(3035.0,3145.0)
@@ -644,6 +705,7 @@ func build_beach_club() -> void:
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var flat_sh := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var guests := Dressing.new(self)
 	var canopies := [STAND_PINK,STAND_TEAL,Color("#f4f3ef")]
 	var stage_s := 0.0
 	var stage_reach := 0.0
@@ -658,6 +720,10 @@ func build_beach_club() -> void:
 			var basis := Basis(out,Vector3.UP,out.cross(Vector3.UP))
 			var middle := forest_floor(road(station,BEACH_FRONT+reach*0.5))
 			scenery.add_box(Vector3(reach,0.3,BEACH_STEP+0.4),Transform3D(basis,middle+Vector3.UP*0.15),paint,flat_sh,false,SAND)
+			# Guests facing the road, either side of the umbrella poles and clear of the stage.
+			var deck := middle+Vector3.UP*0.3
+			for row in range(floori((reach-9.0)/4.0)):
+				guests.pack_cell(deck+out*(1.0+row*4.0-reach*0.5)-basis.z*BEACH_STEP*0.5,basis.z,out,2.0,BEACH_STEP,0)
 			# Umbrellas in rows across the deck, clear of the stage at its back.
 			var lane := BEACH_FRONT+4.0
 			while lane<BEACH_FRONT+reach-8.0:

@@ -158,10 +158,11 @@ func run() -> void:
 			race.wetness = 1
 			race.sky_wetness = 0
 			race.update_lens(car)
-			check(race.hud.lens_values.y>0.5,"wet wake")
+			check(race.hud.lens.visible and race.hud.lens_values.y>0.5,"wet wake")
 			other.wheel_water.fill(0)
 			race.update_lens(car)
-			check(race.hud.lens_values.y==0,"dry wake")
+			# With nothing to draw the lens is hidden and keeps the values it last drew.
+			check(not race.hud.lens.visible or race.hud.lens_values.y==0,"dry wake")
 			other.global_transform = saved
 			other.s = saved_s
 			other.speed = saved_speed

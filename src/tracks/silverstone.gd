@@ -337,8 +337,7 @@ func build_scenery() -> void:
 	taken_ground.append_array(building_rects)
 	# Pit garages on the right of the Hamilton Straight and grandstands opposite on the left.
 	build_pit_garages(Color("#3d4f86"))
-	# Race day sells out: 97 of every 100 seats are taken.
-	var stand := Tribune.new(STAND_BLUE,0.97)
+	var stand := Tribune.new(STAND_BLUE)
 	# Hamilton Straight B fills the ground between the Hilton and Abbey A.
 	stand.build(self,"HamiltonStraight",LINE+80.0,LINE+161.0,-20.0,17.0,0.0,STAND_BLUE)
 	build_stands(stand.mat)

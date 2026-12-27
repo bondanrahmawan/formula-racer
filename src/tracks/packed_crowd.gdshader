@@ -1,11 +1,12 @@
 shader_type spatial;
 
-// The middle of a packed crowd: eight simple people in one mesh (dressing.gd clump_mesh()). UV.x is
+// The middle of a packed crowd: eight simple people in one mesh (trackside.gd clump_mesh()). UV.x is
 // the person, UV.y the part: 0 to 0.45 up the body, 1 the face, 2 the hair or cap. Each person's
 // place, height, clothes and skin are picked here, so that no two groups look the same.
 uniform float bob = 0.05;
-const vec3 SHIRTS[8] = vec3[](vec3(0.91, 0.87, 0.82), vec3(0.28, 0.31, 0.38), vec3(0.73, 0.30, 0.25), vec3(0.27, 0.49, 0.61),
-	vec3(0.85, 0.65, 0.31), vec3(0.25, 0.49, 0.32), vec3(0.88, 0.48, 0.22), vec3(0.95, 0.94, 0.90));
+// The circuit's shirt colours (SHIRTS in trackside.gd unless it has its own), and how many there are.
+uniform vec3 shirts[16];
+uniform int shirt_count = 8;
 const vec3 SKIN[4] = vec3[](vec3(0.87, 0.66, 0.52), vec3(0.68, 0.46, 0.34), vec3(0.53, 0.36, 0.27), vec3(0.93, 0.77, 0.64));
 varying flat vec3 paint;
 varying float part;
@@ -22,7 +23,7 @@ void vertex() {
 	vec4 looks = pick(who, 0.5);
 	vec4 stance = pick(who, 97.5);
 	part = UV.y;
-	vec3 shirt = SHIRTS[int(looks.x * 7.99)];
+	vec3 shirt = shirts[int(looks.x * (float(shirt_count) - 0.01))];
 	if (UV.y < 0.5) {
 		paint = shirt;
 	} else if (UV.y < 1.5) {

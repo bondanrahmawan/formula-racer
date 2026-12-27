@@ -59,12 +59,17 @@ const BENDS := [
 ]
 const BRAKING := [0, 5, 10, 13]
 const Map := preload("res://src/tracks/shanghai_map.gd")
-# Wall colours of the buildings, which Map.FOOTPRINTS index: white, pale grey, cream and grey
-# render; blue and dark glass; the red of the stair towers at Grandstand A's ends; and the steel
-# grey of Grandstand A's roof and bridges.
+const Ground := preload("res://src/tracks/shanghai_ground.gd")
+# Wall colours of the buildings, which Map.FOOTPRINTS index: white (also Grandstand A's roof and
+# bridges), pale grey, cream and grey render; blue and dark glass; and the red of the stair towers
+# at Grandstand A's ends.
 const FACADES := [Color("#eceae4"),Color("#cfd1cf"),Color("#e2d9c4"),Color("#a7a9a8"),Color("#7d9cb4"),
-	Color("#4a5660"),Color("#b8312b"),Color("#959299")]
-const STEEL := 7
+	Color("#4a5660"),Color("#b8312b")]
+const PAVILION := 4
+# The middle of the pit lane's way in, in plan metres, as OpenStreetMap maps it: straight on at
+# Turn 16 along the road of the older layouts, tightly left, and slanting back to the garages.
+const PIT_LANE := [Vector2(-6.4,468.9),Vector2(23.6,448.2),Vector2(51.1,436.7),Vector2(63,433.5),Vector2(69.5,428.5),
+	Vector2(71,421),Vector2(66.9,390.5),Vector2(55.6,345.3),Vector2(44.3,308.9),Vector2(22.6,233.1),Vector2(13.8,172)]
 
 func build_layout() -> void:
 	# True north on the game plane, from the map's own longitude and latitude.
@@ -78,12 +83,19 @@ func build_layout() -> void:
 	# Sector 2 ends exiting Turn 13 onto the long back straight.
 	sector_splits = Vector2(bends[5].y+120.0-LINE,bends[12].y+40.0-LINE)/length_m
 	# The pit lane runs on the right of the start straight, between the track and the pit
-	# building. As OpenStreetMap shows it, it leaves the road after Turn 16 and rejoins before
-	# Turn 1.
-	pit_from = -330.0
+	# building. Cars go straight on into it at Turn 16, along PIT_LANE, and rejoin before Turn 1.
+	shared_footbridges = false
+	pit_from = -470.0
 	pit_to = 240.0
+	pit_taper = 20.0
 	pit_box_from = -150.0
 	pit_side = 1.0
+	for point: Vector2 in PIT_LANE: pit_survey.append(point*plan_scale)
+	pit_stretches = [Vector2(20,290)]
+	pit_path_join = 8.0
+	# The limit starts after the lane's tight left bend.
+	pit_limit_from = 150.0
+	pit_entry_speed = 16.0
 	apply_profile([Vector2(0,HEIGHT),Vector2(120,4.15),Vector2(230,4.55),Vector2(365,6.7),
 		Vector2(550,11.0),Vector2(640,10.1),Vector2(780,6.9),Vector2(975,4.6),
 		Vector2(1450,4.4),Vector2(1960,5.4),Vector2(2480,4.7),Vector2(2930,4.3),
@@ -119,6 +131,33 @@ func _init() -> void:
 	grid_spacing = 12.0
 	embankment_width = 31.0
 	embankment_most = 34.0
+	cover_tints = {
+		GroundCover.ASPHALT:Color("#5b5c5e"),
+		GroundCover.CONCRETE:Color("#a9a59b"),
+		GroundCover.GRAVEL:Color("#b3a282"),
+		GroundCover.EARTH:Color("#97815f"),
+		GroundCover.GRASS:Color("#64814c"),
+	}
+	# Run-off measured from an aerial photograph (the entries are described at track.gd
+	# runoff_zones): asphalt at the kerbs, mostly with a teal band, and gravel beyond it.
+	runoff_zones = [
+		[335.0,680.0,-1.0,85.0,ASPHALT,DEEP,38.0,93.0,200.0,7.0],
+		[690.0,1100.0,1.0,32.0,SHALLOW,DEEP,2.1,25.0,60.0],
+		[1370.0,1610.0,-1.0,45.0,ASPHALT,ASPHALT,2.0,20.0,90.0,5.0],
+		[1750.0,2175.0,1.0,50.0,ASPHALT,DEEP,30.0,40.0,40.0],
+		[2010.0,2400.0,-1.0,60.0,ASPHALT,DEEP,20.0,140.0,60.0,4.0],
+		[2480.0,2650.0,1.0,44.0,ASPHALT,DEEP,16.0,30.0,60.0,4.0],
+		[2945.0,3012.0,1.0,55.0,ASPHALT,ASPHALT,2.0,20.0,20.0],
+		[3015.0,3280.0,-1.0,58.0,SHALLOW,DEEP,2.1,60.0,10.0],
+		[3275.0,3630.0,-1.0,58.0,ASPHALT,DEEP,22.0,10.0,150.0,5.0],
+		[4604.0,4660.0,-1.0,90.0,ASPHALT,DEEP,60.0,12.0,35.0,5.0],
+		# Along the front of Grandstand K.
+		[4645.0,4716.0,-1.0,46.0,ASPHALT,ASPHALT,2.0,2.0,71.0,5.0],
+		[5000.0,5090.0,1.0,30.0,SHALLOW,DEEP,2.1,15.0,30.0],
+	]
+
+func surveyed_cover() -> Array:
+	return Ground.COVER
 
 var water_rings: Array[PackedVector2Array] = []
 # The water's edges, each as [a, b], filed by the SHORE_CELL square of ground each crosses, for
@@ -198,38 +237,45 @@ func build_rolling_heights() -> void:
 				elif not in_water(at):
 					hill_heights[k] = minf(land+maxf(0.0,p.y)*taper,level+shore_distance(at)*(SHORE_GRADE+maxf(0.0,p.y)/QUAY))
 
-# Outside run-off at Shanghai's major braking zones and sweeping corners: paved tarmac aprons
-# at T1/T2, T6, T11/T12, T14 and T16, mixed with gravel traps at outer T3/T4, T7/T8 and T13.
-func has_outside_runoff(s: float) -> bool:
-	for i in [0,1,2,3,5,6,7,10,11,12,13,15]:
-		if s>=bends[i].x-14 and s<=bends[i].y+10: return true
-	return false
+const ASPHALT := Boundary.Ground.ASPHALT
+const SHALLOW := Boundary.Ground.SHALLOW
+const DEEP := Boundary.Ground.DEEP
 
-func runoff_paved_at(s: float) -> bool:
-	var at := fposmod(s,length_m)
-	for i in [0,1,5,10,11,13,15]:
-		if at>=bends[i].x-14 and at<=bends[i].y+10: return true
-	return false
-
-const APRON_RED := Color("#b52e2a")
-const APRON_BLUE := Color("#3a526e")
-const APRON_SLATE := Color("#545b64")
-func runoff_color_at(s: float) -> Color:
-	var at := fposmod(s,length_m)
-	if at>=bends[0].x-14 and at<=bends[1].y+10:
-		return APRON_RED if posmod(floori(at/10.0),2)==0 else APRON_SLATE
-	if (at>=bends[5].x-14 and at<=bends[5].y+10) or (at>=bends[13].x-14 and at<=bends[13].y+10):
-		return APRON_BLUE if posmod(floori(at/10.0),2)==0 else APRON_RED
-	if (at>=bends[10].x-14 and at<=bends[11].y+10) or (at>=bends[15].x-14 and at<=bends[15].y+10):
-		return APRON_SLATE
-	return super.runoff_color_at(s)
+# The teal painted along the kerbs of the asphalt run-off.
+func runoff_color_at(_s: float) -> Color:
+	return Color("#2f7f6c")
 
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+270 or s>length_m-490 or in_landmark_zone(s,side)
 
 func tree_allowed(location: Vector3) -> bool:
 	var at := flat(location)
-	return not in_water(at) and shore_distance(at)>3.0 and not in_building(at,4.0) and not on_spectator_ground(at)
+	return (not in_water(at) and shore_distance(at)>3.0 and not in_building(at,4.0) and not on_spectator_ground(at)
+		and (PADDOCK_GARDEN.has_point(at/plan_scale) or not inside_lap(at))
+		and not before_fans(at))
+
+# Inside the lap trees grow only round the paddock's pavilions (plan metres); the rest is grass,
+# earth, gravel and paving.
+const PADDOCK_GARDEN := Rect2(80,-155,130,335)
+# The open grass between the Turn 14 hairpin and the far edge of Lawn J round it, in plan metres.
+const HAIRPIN_VIEW := [Vector2(-300,600),Vector2(-385,592),Vector2(-415,614),Vector2(-445,645),Vector2(-468,682),
+	Vector2(-466,709),Vector2(-456,732),Vector2(-440,745),Vector2(-415,740),Vector2(-363,718),Vector2(-300,660)]
+# The open grass in front of Grandstand B's curve.
+var stand_view := PackedVector2Array()
+func before_fans(at: Vector2) -> bool:
+	if stand_view.is_empty():
+		for section: Array in STAND_B2: stand_view.append(Vector2(section[0],section[1]))
+		stand_view.append(Vector2(185,-300))
+		stand_view.append(Vector2(-19,-300))
+		stand_view.append(Vector2(-19,-415))
+	return (Geometry2D.is_point_in_polygon(at/plan_scale,stand_view)
+		or Geometry2D.is_point_in_polygon(at/plan_scale,PackedVector2Array(HAIRPIN_VIEW)))
+
+var lap_outline := PackedVector2Array()
+func inside_lap(at: Vector2) -> bool:
+	if lap_outline.is_empty():
+		for point: Vector2 in POINTS: lap_outline.append(point*plan_scale)
+	return Geometry2D.is_point_in_polygon(at,lap_outline)
 
 func on_dry_ground(location: Vector3) -> bool:
 	return not in_water(flat(location))
@@ -239,21 +285,19 @@ func mast_allowed(base: Vector3) -> bool:
 
 func town_allowed(location: Vector3) -> bool:
 	var at := flat(location)
-	return not in_water(at) and shore_distance(at)>20.0 and not in_building(at,8.0) and not on_spectator_ground(at)
+	return (not in_water(at) and shore_distance(at)>20.0 and not in_building(at,8.0) and not on_spectator_ground(at)
+		and not inside_lap(at))
 
 func build_scenery() -> void:
 	build_start_bridge("S H A N G H A I")
 	build_corner_boards(BENDS,BRAKING)
 	build_water()
 	build_buildings(Map.FOOTPRINTS,FACADES)
-	# Pit garages on the right of the start straight, in front of the pit building, and the seats
-	# of Grandstand A on the left, under its roof and between its bridges.
+	# Pit garages on the right of the start straight, in front of the pit building.
 	build_pit_garages(Color("#3c5f8c"))
-	stands(LINE-175,LINE+125,-1.0,22.0,24,Color("#d8dde3"),false)
-	crowd_spots.append(road(LINE-20,-30)+Vector3.UP*6.0)
 	build_grandstand_a()
 	taken_ground.append_array(building_rects)
-	build_mapped_stands()
+	build_stands()
 	# A big screen behind Grandstand H, facing the way into the hairpin.
 	build_big_screen(bends[13].x-40.0,outside_of(bends[13])*62.0)
 	build_landmarks()
@@ -276,54 +320,101 @@ func build_scenery() -> void:
 	tree_mix = {"broadleaf":0.65,"conifer":0.22,"poplar":0.13}
 	build_forest(rng,900)
 
+# White pyramid roofs over the paddock's pavilions, white tents along the back straight and on the
+# bank between Turns 5 and 6, and the round canopies of Grandstands H and K, all in one mesh.
+const ROOF_WHITE := Color("#f1f0ea")
+var roofs: SurfaceTool
 func build_landmarks() -> void:
+	for item: Array in Map.FOOTPRINTS:
+		if item[2]!=PAVILION or item[0]>6.0: continue
+		var outline := world_outline(item[3])
+		var eaves: Array = Geometry2D.offset_polygon(outline,2.5,Geometry2D.JOIN_MITER)
+		if eaves.is_empty(): continue
+		var floor := centres[0].y-GROUND_BELOW
+		pyramid(eaves[0],floor+item[0]+0.1,floor+item[0]+4.6)
+	# [first metre, last, metres between them, lane, width]: aerial photograph.
+	for row: Array in [[3850.0,4240.0,97.0,-52.0,17.0],[1165.0,1640.0,95.0,-80.0,17.0]]:
+		var d: float = row[0]
+		while d<=row[1]:
+			tent(LINE+d,row[3],row[4])
+			d += row[2]
+	var node := MeshInstance3D.new()
+	node.name = "WhiteRoofs"
+	node.mesh = roofs.commit()
+	node.material_override = material(Color.WHITE)
+	add_child(node)
+	for d: float in [970.0,1220.0,1590.0,1940.0,2715.0,3860.0,4295.0,4925.0]: build_gantry(LINE+d)
+
+func roof_face(a: Vector3, b: Vector3, c: Vector3, tint: Color) -> void:
+	var normal := (b-a).cross(c-a).normalized()
+	if normal.y<0: normal = -normal
+	for point: Vector3 in [a,b,c]:
+		roofs.set_normal(normal)
+		roofs.set_color(tint)
+		roofs.add_vertex(point)
+
+# A roof from its eaves, an outline on the ground plane, up to one peak over their middle.
+func pyramid(eaves: PackedVector2Array, low: float, high: float) -> void:
+	var middle := Vector2.ZERO
+	for point in eaves: middle += point/eaves.size()
+	for k in range(eaves.size()):
+		var a := eaves[k]
+		var b := eaves[(k+1)%eaves.size()]
+		roof_face(Vector3(a.x,low,a.y),Vector3(b.x,low,b.y),Vector3(middle.x,high,middle.y),ROOF_WHITE)
+
+func tent(s: float, lane: float, wide: float) -> void:
+	var middle := road(s,lane)
+	var right := flat(across(s)).normalized()
+	var along := right.orthogonal()
+	var at := flat(middle)
+	if in_water(at) or shore_distance(at)<wide*0.75 or in_building(at,wide*0.75) or not clear_of_road(middle,BARRIER+wide*0.5): return
+	var floor := forest_floor(middle).y
+	var corners := PackedVector2Array()
+	for sides: Vector2 in [Vector2(-1,-1),Vector2(1,-1),Vector2(1,1),Vector2(-1,1)]:
+		corners.append(at+(right*sides.x+along*sides.y)*wide*0.5)
+	pyramid(corners,floor+3.0,floor+6.5)
+	var ground := Rect2(at,Vector2.ZERO)
+	for k in range(4):
+		var a := corners[k]
+		var b := corners[(k+1)%4]
+		var low := [Vector3(a.x,floor-1.5,a.y),Vector3(b.x,floor-1.5,b.y),Vector3(b.x,floor+3.0,b.y),Vector3(a.x,floor+3.0,a.y)]
+		roof_face(low[0],low[1],low[2],Color("#dddbd3"))
+		roof_face(low[0],low[2],low[3],Color("#dddbd3"))
+		ground = ground.expand(a)
+	taken_ground.append(ground.grow(1.0))
+
+# A round canopy held up by the mast through its middle, its cloth rising to the mast's head.
+func round_canopy(at: Vector2, radius: float) -> void:
+	const SIDES := 16
+	var floor := forest_floor(Vector3(at.x,0,at.y)).y
+	for k in range(SIDES):
+		var a := at+Vector2.from_angle(TAU*k/SIDES)*radius
+		var b := at+Vector2.from_angle(TAU*(k+1)/SIDES)*radius
+		roof_face(Vector3(a.x,floor+19.0,a.y),Vector3(b.x,floor+19.0,b.y),Vector3(at.x,floor+24.0,at.y),ROOF_WHITE)
+	scenery.add_box(Vector3(0.9,27.0,0.9),Transform3D(Basis.IDENTITY,Vector3(at.x,floor+13.5,at.y)),material(Color.WHITE),
+		GeometryInstance3D.SHADOW_CASTING_SETTING_ON,false,ROOF_WHITE)
+
+# One of the light steel gantries over the road: a leg behind each wall and an open truss.
+func build_gantry(s: float) -> void:
 	var paint := material(Color.WHITE)
-	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	var flat := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# Race Control / Pit Timing Tower on the inside right beyond the pit exit.
-	var ts := LINE+252.0
-	var tf := forest_floor(road(ts,23.5))
-	if clear_of_road(tf,18.0) and not in_water(flat(tf)):
-		var tb := Basis(Vector3.UP,atan2(-direction(ts).x,-direction(ts).z))
-		scenery.add_box(Vector3(6.8,16.5,6.8),Transform3D(tb,tf+Vector3.UP*8.25),paint,shade,true,Color("#e6e4de"))
-		scenery.add_box(Vector3(9.6,3.8,9.6),Transform3D(tb,tf+Vector3.UP*17.8),paint,shade,false,Color("#3c4d5c"))
-		scenery.add_box(Vector3(10.6,0.7,10.6),Transform3D(tb,tf+Vector3.UP*20.1),paint,shade,false,Color("#cc2929"))
-		scenery.add_box(Vector3(7.2,0.8,7.2),Transform3D(tb,tf+Vector3.UP*11.4),paint,flat,false,Color("#cc2929"))
-	# Lotus-style overhanging pavilion canopies across the central paddock islands (plan metres).
-	for pad: Vector2 in [Vector2(105,29),Vector2(105,67),Vector2(146,12),Vector2(146,69),
-			Vector2(143,-57),Vector2(166,-31),Vector2(168,43),Vector2(154,100)]:
-		var wp := Vector3(pad.x*plan_scale,0.0,pad.y*plan_scale)
-		var pf := forest_floor(wp)
-		if in_water(flat(pf)): continue
-		scenery.add_box(Vector3(21.0,0.45,18.0),Transform3D(Basis.IDENTITY,pf+Vector3.UP*6.15),paint,shade,false,Color("#f0eee8"))
-		scenery.add_box(Vector3(16.0,0.35,13.0),Transform3D(Basis.IDENTITY,pf+Vector3.UP*6.55),paint,flat,false,Color("#d5d8dc"))
-		scenery.add_box(Vector3(21.4,0.22,0.4),Transform3D(Basis.IDENTITY,pf+Vector3.UP*6.05+Vector3(0,0,8.8)),paint,flat,false,Color("#cc2929"))
-		scenery.add_box(Vector3(21.4,0.22,0.4),Transform3D(Basis.IDENTITY,pf+Vector3.UP*6.05+Vector3(0,0,-8.8)),paint,flat,false,Color("#cc2929"))
-	# Overhead sponsor bridges: approaching Turn 6 and two spanning the long back straight (T13-T14).
-	for site: Array in [
-			[bends[5].x-210.0,Color("#eceae4"),Color("#cc2929")],
-			[bends[12].y+320.0,Color("#3c5f8c"),Color("#f2f0e6")],
-			[bends[13].x-280.0,Color("#eceae4"),Color("#cc2929")]]:
-		var bs: float = site[0]
-		var span_c: Color = site[1]
-		var stripe_c: Color = site[2]
-		var mid := road(bs)
-		var right := across(bs)
-		var along := direction(bs)
-		along.y = 0.0
-		along = along.normalized()
-		var basis := Basis(right,Vector3.UP,-along)
-		var deck_y := mid.y+6.8
-		var half_span := BARRIER+2.5
-		for side: float in [-1.0,1.0]:
-			var foot := forest_floor(mid+right*side*half_span)
-			var ph := maxf(2.0,deck_y+1.4-foot.y)
-			scenery.add_box(Vector3(1.6,ph,2.4),Transform3D(basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#c9c7c0"))
-		pavement_profile.spans.append(Vector2(bs,1.3))
-		var span_len := half_span*2.0+1.6
-		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
-		for face: float in [-1.34,1.34]:
-			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat,false,stripe_c)
+	var steel := Color("#8fa9ba")
+	var off := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var right := flat(across(s)).normalized()
+	var basis := Basis(Vector3(right.x,0,right.y),Vector3.UP,Vector3(right.x,0,right.y).cross(Vector3.UP))
+	var reach := [-(wall_at(s,-1.0)+1.2),wall_at(s,1.0)+1.2]
+	var deck := road(s).y+7.2
+	for lane: float in reach:
+		var foot := forest_floor(road(s,lane))
+		scenery.add_box(Vector3(0.5,deck+1.6-foot.y+1.0,0.9),Transform3D(basis,Vector3(foot.x,(deck+1.6+foot.y-1.0)*0.5,foot.z)),paint,off,true,steel)
+	var middle := road(s,(reach[0]+reach[1])*0.5)
+	var width: float = reach[1]-reach[0]
+	for height: float in [0.0,1.5]:
+		scenery.add_box(Vector3(width,0.2,0.9),Transform3D(basis,Vector3(middle.x,deck+height,middle.z)),paint,off,false,steel)
+	var bays := roundi(width/3.0)
+	for k in range(bays):
+		var lean := Basis(basis.z,(PI*0.25 if k%2==0 else -PI*0.25))*basis
+		var at := middle+basis.x*((k+0.5)/bays-0.5)*width
+		scenery.add_box(Vector3(0.14,2.1,0.14),Transform3D(lean,Vector3(at.x,deck+0.75,at.z)),paint,off,false,steel)
 
 # Race-weekend dressing (dressing.gd): walls with boards down the straights, and fans on the four
 # lawns the organiser sells as general admission. Spectators stand nowhere else: outside the
@@ -331,10 +422,9 @@ func build_landmarks() -> void:
 # All of it keeps off the water, the lake shores and the mapped buildings.
 const Dressing := preload("res://src/tracks/dressing.gd")
 # Lawn C, on the short straight from Turn 5 to Turn 6, is the one OpenStreetMap does not map. The
-# seating guides put it along that straight with a view of Turns 3 to 8, which lie on its right,
-# so it is placed there: [from, to] in metres from the start line, beside the right of the road.
-# Its place is an estimate.
-const LAWN_C := Vector2(1200.0,1340.0)
+# seating guides put it along that straight, and an aerial photograph shows its bank with stairs
+# and a row of white tents on the left of the road: [from, to] in metres from the start line.
+const LAWN_C := Vector2(1160.0,1330.0)
 var crowd_ground: Array = []
 func build_dressing() -> void:
 	gather_boxes(self)
@@ -349,11 +439,31 @@ func build_dressing() -> void:
 		var outline := world_outline(lawn[1])
 		spectator_outlines.append(outline)
 		lawn_crowd(dressing,outline,rng)
-	var slope := dressing.hillside_crowd(LINE+LAWN_C.x,LINE+LAWN_C.y,1.0,rng,crowd_open)
+	var slope := dressing.hillside_crowd(LINE+LAWN_C.x,LINE+LAWN_C.y,-1.0,rng,crowd_open)
 	if not slope.is_empty(): crowd_ground.append(slope)
 
+# Groups on the two halves of a lawn square, turned to face the lap, where their ground is all lawn.
+func pack_lawn(dressing: Dressing, outline: PackedVector2Array, middle: Vector2, outward: Vector2) -> void:
+	const DEPTH := 4.0
+	var along := outward.orthogonal()
+	for near: float in [-DEPTH,0.0]:
+		var corner := middle-along*LAWN_CELL*0.5+outward*near
+		var clear := true
+		for u: float in [0.5,LAWN_CELL*0.5,LAWN_CELL-0.5]:
+			for v: float in [0.5,DEPTH-0.5]:
+				var at := corner+along*u+outward*v
+				if not Geometry2D.is_point_in_polygon(at,outline) or not crowd_open(Vector3(at.x,0,at.y)): clear = false
+		if not clear: continue
+		var foot := lawn_floor(corner)
+		dressing.pack_cell(foot,(lawn_floor(corner+along*LAWN_CELL)-foot)/LAWN_CELL,(lawn_floor(corner+outward*DEPTH)-foot)/DEPTH,
+			Dressing.PACKED,LAWN_CELL,1)
+
+func lawn_floor(at: Vector2) -> Vector3:
+	return forest_floor(Vector3(at.x,0,at.y))
+
 # Fans standing over a mapped lawn, in LAWN_CELL squares each facing the nearest part of the lap,
-# with a chance LAWN_FILL of a fan on each LAWN_SPACING square of open ground. Lawn J wraps round
+# with a chance LAWN_FILL of a fan on each LAWN_SPACING square of open ground, and groups of simple
+# people between them as on the slopes (trackside.gd pack_cell()). Lawn J wraps round
 # the hairpin far from the road, where fans set out along the road would land in the lake behind it.
 const LAWN_CELL := 8.0
 const LAWN_SPACING := 1.8
@@ -382,9 +492,10 @@ func lawn_crowd(dressing: Dressing, outline: PackedVector2Array, rng: RandomNumb
 				if not dressing.room_for(floor,Vector2(0.4,0.4),facing): continue
 				var look := Basis(Vector3.UP,PI*0.5+rng.randf_range(-0.5,0.5))
 				scenery.add(dressing.person,Transform3D(facing*look.scaled(Vector3(1,rng.randf_range(0.9,1.1),1)),floor),dressing.people,
-					GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,Dressing.SHIRTS[rng.randi_range(0,Dressing.SHIRTS.size()-1)],0.0,-1.0,true)
+					GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,Dressing.SHIRTS[rng.randi_range(0,Dressing.SHIRTS.size()-1)],0.0,Dressing.DETAIL_REACH,true)
 				used = true
 				fans += 1
+			pack_lawn(dressing,outline,middle,outward)
 			if used:
 				dressing.mark(cell)
 				taken_ground.append(cell)
@@ -404,22 +515,6 @@ func world_outline(flat_points: Array) -> PackedVector2Array:
 	var outline := PackedVector2Array()
 	for k in range(0,flat_points.size(),2): outline.append(Vector2(flat_points[k],flat_points[k+1])*plan_scale)
 	return outline
-
-# Where an outline lies beside the lap: Vector4(first station, last station, side, the farthest
-# metres from the centreline), the stations counted from the corner nearest the first point, since
-# an outline may lie across the start of the lap.
-func outline_span(outline: PackedVector2Array) -> Vector4:
-	var first := station_near(outline[0])
-	var span := Vector4(first.x,first.x,0.0,0.0)
-	for point in outline:
-		var at := station_near(point)
-		var s := first.x+wrapf(at.x-first.x,-length_m*0.5,length_m*0.5)
-		span.x = minf(span.x,s)
-		span.y = maxf(span.y,s)
-		span.z += signf(at.y)
-		span.w = maxf(span.w,absf(at.y))
-	span.z = signf(span.z)
-	return span
 
 # The station nearest a ground point and the point's lane there, as Stands.station_of() gives
 # them, looking only at the centreline within NEAR_REACH metres: searching the whole lap for every
@@ -448,50 +543,84 @@ func station_near(at: Vector2) -> Vector2:
 				found = Vector2((i+share)*STEP,offset.length()*signf(along.cross(offset)))
 	return found if best<INF else Stands.station_of(self,at)
 
-# The grandstands OpenStreetMap maps (Map.STANDS), each on its own outline: sections of seats
-# about STAND_SECTION metres long down the road beside it, each as near and as deep as the outline
-# is straight out from the road at its middle, never nearer the centreline than LEAST_LANE.
+# The grandstands, each a bank of cross sections [front x, front z, rear x, rear z] in plan metres,
+# measured from an aerial photograph and OpenStreetMap's outlines (Map.STANDS).
 const Stands := preload("res://src/tracks/imola_stands.gd")
-const STAND_SECTION := 30.0
-const ROW := 1.45
-const LEAST_LANE := 20.0
-const MOST_ROWS := 24
-# Grandstand B stands beyond the Turn 1 run-off, so the outlines are looked for this far out.
-const STAND_REACH := 160.0
+const Tribune := preload("res://src/tracks/covered_tribune.gd")
+const Terraces := preload("res://src/tracks/terrace_batch.gd")
+const STAND_B1 := [[-17,-256,-49,-256],[-18,-310,-50,-310],[-18.5,-363,-50.5,-363],[-19,-415,-51,-415]]
+const STAND_B2 := [[-36,-424,-51,-424],[-37,-452,-53,-453],[-36,-466,-52,-468],[-32,-476,-47,-484],[-25,-486,-39,-496],
+	[-17,-493,-28,-505],[0,-501,-5,-517],[10,-500,3,-521],[28,-503,22,-526],[47,-506,41,-530],[80,-509,82,-534],
+	[119,-506,123,-530],[149,-497,157,-522],[185,-482,196,-505]]
+const STAND_E := [
+	[[734,19,723,7],[759,-7,748,-18]],
+	[[762,-9,755,-23],[793,-25,786,-39],[796,-26,794,-42],[831,-30,829,-46]],
+	[[834,-31,837,-46],[870,-24,872,-40],[905,-9,911,-24],[935,14,945,1],[959,44,972,33]]]
+# Grandstands H and K, on the way into the Turn 14 hairpin and out of it, sit in two decks under
+# rows of round canopies. These are the notches between neighbouring canopies: at H's front and at
+# K's back.
+const NOTCHES_H := [[-19,559],[-41,568],[-64,578],[-87,585],[-109,595],[-132,601],[-154,611],[-178,618],[-200,628],[-222,635],
+	[-244,644],[-267,651],[-289,660],[-311,669]]
+const NOTCHES_K := [[-357,560],[-333,550],[-312,541],[-289,532],[-268,523],[-244,513],[-223,504],[-201,495],[-179,486],[-157,477],
+	[-135,467],[-112,459],[-91,448],[-75,437]]
+const CANOPY := 14.5
 # The ground of every mapped stand and lawn, kept clear of trees and town.
 var spectator_outlines: Array[PackedVector2Array] = []
-func build_mapped_stands() -> void:
+func build_stands() -> void:
+	var atlas := Tribune.new(Color("#d8dde3"))
+	# Grandstand A's two tiers, under its own roof.
+	var lower := []
+	var upper := []
+	for k in range(12):
+		var z := 186.0-k*29.4
+		lower.append([-19,z,-39,z])
+		upper.append([-42,z,-64,z])
+	var tier := Terraces.new(self,atlas.mat,Color("#eceae4"))
+	tier.bank(lower,false,0.42)
+	tier.finish("GrandstandALower")
+	taken_ground.append_array(tier.bays)
+	tier = Terraces.new(self,atlas.mat,Color("#eceae4"))
+	tier.front_height = 13.5
+	tier.bank(upper,false,0.5)
+	tier.finish("GrandstandAUpper")
+	taken_ground.append_array(tier.bays)
+	crowd_spots.append(road(LINE-20,-30)+Vector3.UP*6.0)
+	# B is open; E's roof is an estimate, as no source says whether it has one.
+	var open := Terraces.new(self,atlas.mat,Color("#d9a3b4"))
+	open.bank(STAND_B1)
+	open.bank(STAND_B2)
+	open.finish("GrandstandB")
+	taken_ground.append_array(open.bays)
+	var covered := Terraces.new(self,atlas.mat,Color("#eceae4"))
+	covered.roof_tint = ROOF_WHITE
+	for run: Array in STAND_E: covered.bank(run,true)
+	covered.finish("GrandstandE")
+	taken_ground.append_array(covered.bays)
+	var petals := Terraces.new(self,atlas.mat,Color("#eceae4"))
+	canopy_stand(petals,NOTCHES_H,Vector2(0.348,0.9376),Vector2(1,25),9.0)
+	canopy_stand(petals,NOTCHES_K,Vector2(0.4,0.917),Vector2(26,4),11.5)
+	petals.finish("GrandstandsHK")
+	taken_ground.append_array(petals.bays)
 	var heard := {}
 	for stand: Array in Map.STANDS:
 		var outline := world_outline(stand[2])
 		spectator_outlines.append(outline)
-		var name: String = stand[0]
-		var span := outline_span(outline)
-		var count := maxi(1,roundi((span.y-span.x)/STAND_SECTION))
-		var length := (span.y-span.x)/count
-		for k in range(count):
-			var s := span.x+(k+0.5)*length
-			var reach := crossing(outline,s,span.z)
-			if reach.is_empty(): continue
-			var front := maxf(reach[0],LEAST_LANE)
-			var rows := clampi(floori((reach[1]-front)/ROW),3,MOST_ROWS)
-			grandstand(s,span.z*front,length-0.6,rows,Color("#eef0f2") if name in ["H","K"] else Color("#d8dde3"),stand[1])
 		# One crowd sound for each stand, from the middle of its first part.
-		if not heard.has(name): heard[name] = Stands.middle(outline)
+		if not heard.has(stand[0]): heard[stand[0]] = Stands.middle(outline)
 	for at: Vector2 in heard.values():
 		crowd_spots.append(Vector3(at.x,road(LINE).y+3.0,at.y))
 
-# The nearest stretch of an outline straight out from station s, as [near, far] metres from the
-# centreline, or [] where it is not beside that station or another part of the lap is nearer.
-func crossing(outline: PackedVector2Array, s: float, side: float) -> Array:
-	var origin := flat(road(s))
-	var found := []
-	for part in Geometry2D.intersect_polyline_with_polygon(PackedVector2Array([origin,flat(road(s,side*STAND_REACH))]),outline):
-		var a := origin.distance_to(part[0])
-		var b := origin.distance_to(part[-1])
-		if found.is_empty() or minf(a,b)<found[0]: found = [minf(a,b),maxf(a,b)]
-	if found.is_empty() or absf(station_near(flat(road(s,side*found[0]))).y)<found[0]-1.0: return []
-	return found
+# Seats whose front and rear lie seats.x and seats.y metres from the notches along normal, and a
+# round canopy between each two notches, its middle that many metres from them.
+func canopy_stand(batch: Terraces, notches: Array, normal: Vector2, seats: Vector2, canopy: float) -> void:
+	var sections := []
+	for k in range(notches.size()):
+		var at := Vector2(notches[k][0],notches[k][1])
+		var front := at+normal*seats.x
+		var rear := at+normal*seats.y
+		sections.append([front.x,front.y,rear.x,rear.y])
+		if k>0: round_canopy(((at+Vector2(notches[k-1][0],notches[k-1][1]))*0.5+normal*canopy)*plan_scale,CANOPY)
+	batch.bank(sections,false,0.5,true)
 
 func on_spectator_ground(at: Vector2) -> bool:
 	if Dressing.in_crowd(crowd_ground,at): return true
@@ -506,21 +635,12 @@ func on_spectator_ground(at: Vector2) -> bool:
 	return false
 var spectator_boxes: Array[Rect2] = []
 
-# Covered grandstands every 30 m from station from to station to, on a side (-1 left, 1 right),
-# lane metres from the centreline, where the road, the pits, the buildings and the water leave
-# room.
-func stands(from: float, to: float, side: float, lane: float, rows: int, accent: Color, covered := true) -> void:
-	var s := from
-	while s<=to:
-		var spot := road(s,side*(lane+6.0))
-		if not (in_building(flat(spot),6.0) or in_water(flat(spot)) or shore_distance(flat(spot))<8.0 or in_pits(spot,12.0)):
-			grandstand(s,side*lane,27.5,rows,accent,covered)
-		s += 30.0
-
 # Grandstand A: its roof over the seats, and the two bridges across the start straight at its
 # ends, from its red stair towers to the glass towers beside the pit building. Both stand clear
 # over the road and the seats, so their outlines are kept out of the ground other pieces avoid.
 func build_grandstand_a() -> void:
+	roofs = SurfaceTool.new()
+	roofs.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var surfaces := {}
 	var pieces: Array = [Map.GRANDSTAND_A_ROOF]
 	pieces.append_array(Map.GRANDSTAND_A_BRIDGES)
@@ -537,7 +657,14 @@ func build_grandstand_a() -> void:
 			var span := wrapf(last-first,-length_m*0.5,length_m*0.5)
 			pavement_profile.spans.append(Vector2(first+span*0.5,absf(span)*0.5))
 		var before := building_outlines.size()
-		add_building(surfaces,outline,item[0],item[1],FACADES[STEEL],number)
+		add_building(surfaces,outline,item[0],item[1],FACADES[0],number)
+		# A mapped building has no underside, and these three are seen from below.
+		var under := -INF
+		for point in outline: under = maxf(under,forest_floor(Vector3(point.x,0,point.y)).y+item[1])
+		var corners: Array[Vector3] = []
+		for point in outline: corners.append(Vector3(point.x,under,point.y))
+		roof_face(corners[0],corners[1],corners[2],Color("#b9bbb9"))
+		roof_face(corners[0],corners[2],corners[3],Color("#b9bbb9"))
 		while building_outlines.size()>before:
 			building_outlines.pop_back()
 			building_rects.pop_back()
