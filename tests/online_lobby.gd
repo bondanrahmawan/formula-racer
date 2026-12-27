@@ -86,6 +86,7 @@ func make_race(grid: int, laps: int, weather: int) -> void:
 	race = preload("res://src/race/race.tscn").instantiate()
 	root.add_child(race)
 	race.rival_mistakes = false
+	race.random_faults = false
 	race.profile.persist = false
 	race.profile.options = Profile.DEFAULTS.duplicate()
 	race.profile.options.engine = 0.0

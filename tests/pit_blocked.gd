@@ -61,6 +61,7 @@ func begin() -> void:
 	for key in ["engine","effects","music"]: race.profile.options[key] = 0.0
 	root.add_child(race)
 	race.rival_mistakes = false
+	race.random_faults = false
 	race.set_weather(false)
 	race.select_circuit(circuit,false)
 	race.profile.options.laps = 12

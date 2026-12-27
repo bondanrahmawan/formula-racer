@@ -146,12 +146,19 @@ const OVERRIDE_AFTER_RESTART := 2
 const Tyres := preload("res://src/car/tyres.gd")
 const CarSetup := preload("res://src/car/car_setup.gd")
 const WEAR_PER_LAP := 0.26
-# Seconds stationary in the box while four new tyres go on, give or take PIT_SPREAD.
+# Seconds stationary in the box while four new tyres go on, give or take PIT_SPREAD at each stop.
+# For each race every crew also draws how good its day is (CREW_DAY) and every driver how well
+# they stop on their marks (DRIVER_MARKS), both in seconds added to every stop.
 const PIT_SERVICE := 2.6
-const PIT_SPREAD := Vector2(-0.2,0.3)
-# About one stop in ten is slow: one wheel takes this many extra seconds.
-const SLOW_STOP_CHANCE := 0.1
+const PIT_SPREAD := Vector2(-0.25,0.25)
+const CREW_DAY := Vector2(-0.15,0.5)
+const DRIVER_MARKS := Vector2(-0.05,0.1)
+# Some stops are slow: one wheel takes SLOW_STOP extra seconds. How often depends on the crew's
+# day. About one stop in 70 has a wheel nut stuck for STUCK_NUT seconds, whichever the crew.
+const SLOW_STOP_CHANCE := Vector2(0.05,0.2)
 const SLOW_STOP := Vector2(1.0,3.5)
+const STUCK_NUT_CHANCE := 1.0/70.0
+const STUCK_NUT := Vector2(8.0,20.0)
 # A car stays in its box until no car coming down the pit lane would reach it within this many
 # seconds.
 const RELEASE_GAP := 2.0
@@ -190,6 +197,18 @@ const WING_CHANGE := 7.0
 const WING_CHANGE_FROM := 0.1
 # What a retired car's damage is called in the results.
 const RETIRE_REASONS := Timing.RETIRE_REASONS
+# Cars also break down at random in a race, the player's at the same odds as any other. At the
+# start of every lap each car has FAULT_CHANCE of a fault somewhere on that lap, times its
+# reliability for the race: its team and the car itself each draw a factor for the race, from 1
+# over FAULT_SPREAD up to FAULT_SPREAD, so together they run from half to double.
+enum Fault {ENGINE,COOLING,ERS,BRAKES}
+const FAULT_CHANCE := 0.004
+const FAULT_SPREAD := sqrt(2.0)
+# How often each fault comes up. Only the engine ends the race at once; the others leave the car
+# with a leaking cooling system, no electric power, or worn brakes.
+const FAULT_SHARES := [0.3,0.25,0.25,0.2]
+const FAULT_LEAK := Vector2(0.5,0.9)
+const FAULT_BRAKES := Vector2(0.45,0.7)
 # A car stopped this many seconds with two wheels in a gravel trap is stuck there.
 const BEACHED_AFTER := 3.0
 # A rival plans a stop when its tyres would pass this wear before the flag, plus its own margin.
@@ -212,6 +231,18 @@ var pit_extra := PackedFloat32Array()
 var pit_delay := PackedFloat32Array()
 var pit_slow_wheel := PackedInt32Array()
 var pit_wing := PackedByteArray()
+# Drawn for each race: the seconds each car's crew and driver add to its stops, and its chance
+# of a slow one.
+var pit_day := PackedFloat32Array()
+var pit_slow_chance := PackedFloat32Array()
+# Each car's chance of a fault on a lap, drawn for each race, and where on this lap one comes:
+# metres on the car's own count (Car.s), or INF.
+var fault_chance := PackedFloat32Array()
+var fault_at := PackedFloat32Array()
+var fault_rng := RandomNumberGenerator.new()
+# Tests can switch the random faults off, or force one kind.
+var random_faults := true
+var forced_fault := -1
 # Which cars are called in to retire, and each car's engine heat at the last lap's decision.
 var pit_retire := PackedByteArray()
 var called_heat := PackedFloat32Array()
@@ -793,7 +824,7 @@ func configure_grid() -> void:
 	pit_timer.resize(cars.size())
 	pit_total.resize(cars.size())
 	pit_called.resize(cars.size())
-	for list in [pit_extra,pit_delay,pit_slow_wheel,pit_wing,pit_retire,called_heat]: list.resize(cars.size())
+	for list in [pit_extra,pit_delay,pit_slow_wheel,pit_wing,pit_retire,called_heat,pit_day,pit_slow_chance,fault_chance,fault_at]: list.resize(cars.size())
 	events.prepare(team_ids)
 	assign_boxes()
 	tyre_metres.resize(cars.size())
@@ -1926,7 +1957,12 @@ func reset_grid() -> void:
 	pit_wing.fill(0)
 	pit_retire.fill(0)
 	called_heat.fill(0.0)
-	pit_rng.seed = 2611
+	# Each computer in a shared race times the stops and breaks down only the cars it drives, so
+	# this luck need not agree between them.
+	var luck := variation if online_setup.is_empty() else randi()
+	pit_rng.seed = 2611 ^ luck
+	fault_rng.seed = 733 ^ luck
+	draw_luck()
 	tyre_metres.fill(0.0)
 	pace_rng.seed = 2026 ^ variation
 	clear_banner()
@@ -2124,6 +2160,8 @@ func red_flag_restart() -> void:
 		effects.clear()
 		return
 	restart_stations.clear()
+	# The crews repair the cars before the restart, and find what was about to break.
+	fault_at.fill(INF)
 	for place in range(order.size()):
 		var i: int = order[place]
 		var car := cars[i]
@@ -4002,10 +4040,12 @@ func update_pit(i: int, dt: float) -> void:
 				pit_wing[i] = 1 if car.front_wing>=WING_CHANGE_FROM else 0
 				pit_delay[i] = 0.0
 				pit_slow_wheel[i] = -1
-				if pit_rng.randf()<SLOW_STOP_CHANCE:
-					pit_delay[i] = pit_rng.randf_range(SLOW_STOP.x,SLOW_STOP.y)
+				var luck := pit_rng.randf()
+				if luck<STUCK_NUT_CHANCE+pit_slow_chance[i]:
+					var late := STUCK_NUT if luck<STUCK_NUT_CHANCE else SLOW_STOP
+					pit_delay[i] = pit_rng.randf_range(late.x,late.y)
 					pit_slow_wheel[i] = pit_rng.randi_range(0,3)
-				pit_extra[i] = pit_rng.randf_range(PIT_SPREAD.x,PIT_SPREAD.y)+pit_delay[i]
+				pit_extra[i] = pit_day[i]+pit_rng.randf_range(PIT_SPREAD.x,PIT_SPREAD.y)+pit_delay[i]
 				pit_total[i] = PIT_SERVICE+pit_extra[i]+(WING_CHANGE if pit_wing[i] else 0.0)
 				pit_timer[i] = pit_total[i]
 			elif d>track.pit_length():
@@ -4013,6 +4053,10 @@ func update_pit(i: int, dt: float) -> void:
 		2:
 			var working := pit_timer[i]>0.0
 			pit_timer[i] -= dt
+			# Once the other three wheels are on, the player hears why the car is still held.
+			var worked := pit_total[i]-pit_timer[i]
+			if i==0 and pit_delay[i]>=STUCK_NUT.x and worked>=PIT_SERVICE and worked-dt<PIT_SERVICE:
+				notify_driver("Wheel nut stuck · stay on the brakes")
 			if working and pit_timer[i]<=0.0:
 				car.fit_new_tyres(next_compound[i])
 				var wing := pit_wing[i]==1
@@ -4023,7 +4067,7 @@ func update_pit(i: int, dt: float) -> void:
 				if i==0:
 					mark_running_round()
 					refresh_guide()
-					notify_driver("New %s tyres%s · %.1f s%s" % [Tyres.NAMES[car.compound].to_lower()," and front wing" if wing else "",pit_total[i]," · slow stop" if pit_delay[i]>0.0 else " stop"])
+					notify_driver("New %s tyres%s · %.1f s%s" % [Tyres.NAMES[car.compound].to_lower()," and front wing" if wing else "",pit_total[i]," · stuck wheel nut" if pit_delay[i]>=STUCK_NUT.x else (" · slow stop" if pit_delay[i]>0.0 else " stop")])
 			# The crew holds the car while another comes down the lane.
 			if pit_timer[i]<=0.0 and release_clear(i):
 				pit_phase[i] = 3
@@ -4362,6 +4406,40 @@ func heat_call(i: int) -> void:
 	if heat>=RETIRE_HEAT.x and rise>0.0 and heat+rise>=RETIRE_HEAT.y:
 		pit_retire[i] = 1
 		pit_called[i] = true
+
+# Each race's luck: how good a day every crew and driver have at their stops, and how reliable
+# every car is. Nobody is told, and no team is always good or bad.
+func draw_luck() -> void:
+	fault_at.fill(INF)
+	var crews := {}
+	for i in range(cars.size()):
+		var box := pit_slot[i]
+		if not crews.has(box):
+			crews[box] = [pit_rng.randf_range(CREW_DAY.x,CREW_DAY.y),pit_rng.randf_range(SLOW_STOP_CHANCE.x,SLOW_STOP_CHANCE.y),fault_rng.randf_range(-1.0,1.0)]
+		var crew: Array = crews[box]
+		pit_day[i] = crew[0]+pit_rng.randf_range(DRIVER_MARKS.x,DRIVER_MARKS.y)
+		pit_slow_chance[i] = crew[1]
+		fault_chance[i] = FAULT_CHANCE*pow(FAULT_SPREAD,crew[2]+fault_rng.randf_range(-1.0,1.0))
+
+# At the start of a lap: whether car i breaks down on it, and where. A car driven at another
+# computer breaks down there.
+func roll_fault(i: int) -> void:
+	fault_at[i] = INF
+	if not random_faults or is_remote(i) or clocks[i].out_of_race(): return
+	if fault_rng.randf()<fault_chance[i]: fault_at[i] = cars[i].s+fault_rng.randf()*track.length_m
+
+func break_down(i: int) -> void:
+	fault_at[i] = INF
+	var car := cars[i]
+	var shares := PackedFloat32Array(FAULT_SHARES)
+	if not car.ers_working(): shares[Fault.ERS] = 0.0
+	var kind := forced_fault if forced_fault>=0 else int(fault_rng.rand_weighted(shares))
+	match kind:
+		Fault.ENGINE: car.retire("engine")
+		Fault.COOLING: car.cooling = maxf(car.cooling,fault_rng.randf_range(FAULT_LEAK.x,FAULT_LEAK.y))
+		Fault.ERS: car.ers_fault = maxf(car.ers_fault,Car.ERS_LIMP)
+		Fault.BRAKES: car.brake_wear = maxf(car.brake_wear,fault_rng.randf_range(FAULT_BRAKES.x,FAULT_BRAKES.y))
+	if i==0 and has_player_radio(): radio.fault_call(kind)
 
 # Decide once on the approach, while there is still room to take the pit entry.
 func plan_stop(i: int) -> void:
@@ -5076,6 +5154,7 @@ func update_progress(i: int,dt: float) -> void:
 	clock.top_speed = maxf(clock.top_speed,car.linear_velocity.dot(car.global_transform.basis.z))
 	if mode=="race":
 		tyre_metres[i] += car.speed*dt
+		if car.s>=fault_at[i] and pit_phase[i]==0 and not is_remote(i): break_down(i)
 		# A rival with a broken front wing or a flat tyre stops at the end of the lap, unless
 		# it is the last lap.
 		if is_ai(i) and car.needs_repair() and not pit_called[i] and pit_phase[i]==0 and race_laps-clocks[i].lap>=1:
@@ -5171,6 +5250,7 @@ func update_progress(i: int,dt: float) -> void:
 		# The computer driving a car decides when it finishes; this one hears it (apply_timing()).
 		if mode=="race" and clock.lap>race_laps and not is_remote(i):
 			clock.finished_at = clock.lap_start
+		if mode=="race": roll_fault(i)
 		if mode=="race" and own: mark_running_round()
 		if mode=="qualify" and i==0 and clock.lap>1:
 			if clock.last_was_valid:

@@ -105,6 +105,7 @@ func run() -> void:
 	race.profile.options.time_of_day = 2 if night else 1
 	race.profile.options.frame_limit = 0 if use_vsync else 3
 	race.rival_mistakes = false
+	race.random_faults = false
 	root.add_child(race)
 	race.start_rng.seed = 1
 	race.qualifying_rng.seed = 1

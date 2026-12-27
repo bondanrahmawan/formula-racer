@@ -144,6 +144,7 @@ func run() -> void:
 	race.profile.options.grid_size = 2
 	race.start_rng.seed = 42
 	root.add_child(race)
+	race.random_faults = false
 	race.start_session("race")
 	for size in [2,6,11,6]: classifications(size)
 	spectator_hud()

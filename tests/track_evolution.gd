@@ -30,6 +30,7 @@ func check_race() -> void:
 	race.profile.options.grid_size = 22
 	race.set_spectate(true)
 	race.rival_mistakes = false
+	race.random_faults = false
 	race.session_wind = Vector3(3,0,0)
 	race.set_weather(false)
 	race.start_session("race")

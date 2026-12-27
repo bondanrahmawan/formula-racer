@@ -25,6 +25,7 @@ func run() -> void:
 	race.profile.persist = false
 	race.profile.file = "user://safety_train_test.cfg"
 	root.add_child(race)
+	race.random_faults = false
 	race.profile.options.grid_size = 22
 	var full := args.size()>4 and args[4]=="eight"
 	var unlap := args.size()>4 and args[4]=="unlap"

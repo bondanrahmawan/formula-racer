@@ -32,6 +32,7 @@ func run() -> void:
 	race.profile.options.effects = 0.0
 	race.profile.options.music = 0.0
 	root.add_child(race)
+	race.random_faults = false
 	race.profile.season_order = Profile.SEASON.duplicate()
 	race.start_rng.seed = 1
 	check_menu()

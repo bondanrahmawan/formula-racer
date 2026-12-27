@@ -49,6 +49,7 @@ func begin() -> void:
 	race.profile.options.music = 0.0
 	root.add_child(race)
 	race.rival_mistakes = false
+	race.random_faults = false
 	race.set_weather(false)
 	race.start_rng.seed = 1
 	physics_frame.connect(step)

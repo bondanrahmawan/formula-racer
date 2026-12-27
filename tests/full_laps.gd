@@ -53,6 +53,7 @@ func begin() -> void:
 	# This suite checks the rivals' own lines, so their deliberate mistakes are off here;
 	# tests/rival_mistakes.gd covers those.
 	race.rival_mistakes = false
+	race.random_faults = false
 	race.profile.persist = false
 	race.profile.options = Profile.DEFAULTS.duplicate()
 	race.profile.options.rival_skill = skill

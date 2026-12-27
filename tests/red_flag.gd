@@ -37,6 +37,7 @@ func run() -> void:
 	race.profile.options.laps = 5
 	for sound in ["engine","effects","music"]: race.profile.options[sound] = 0.0
 	root.add_child(race)
+	race.random_faults = false
 	race.start_rng.seed = 1
 	race.set_weather(false)
 	race.select_circuit("monza",false)

@@ -37,6 +37,7 @@ func run() -> void:
 	race.hybrid_forced = args.has("--hybrid")
 	root.add_child(race)
 	race.rival_mistakes = false
+	race.random_faults = false
 	for size in ([22] if full else [2,6,11]):
 		prepare(race,size)
 		if args.has("--script-wheels"):

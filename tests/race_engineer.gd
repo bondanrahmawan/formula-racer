@@ -32,6 +32,7 @@ func begin() -> void:
 	race.profile.options.grid_size = 2
 	race.profile.options.radio_volume = 0.0
 	race.rival_mistakes = false
+	race.random_faults = false
 	race.select_circuit("monza",false)
 	race.start_session("race")
 	var radio := race.radio

@@ -75,6 +75,7 @@ func begin() -> void:
 	race.profile.file = "user://finish_polish_disposable_%d.cfg" % Time.get_ticks_usec()
 	race.profile.persist = false
 	root.add_child(race)
+	race.random_faults = false
 	race.profile.season_order = Profile.SEASON.duplicate()
 	fresh_profile()
 	race.select_circuit("monza",false)

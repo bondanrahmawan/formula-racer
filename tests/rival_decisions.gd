@@ -33,6 +33,7 @@ func run() -> void:
 	race.start_session("race")
 	check(race.cars.size()==22,"22 cars on grid")
 	race.rival_mistakes = false
+	race.random_faults = false
 	for car in race.cars: car.visible = false
 	var driver := race.cars[0]
 	place(0,100,0,50)

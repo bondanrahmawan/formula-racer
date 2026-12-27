@@ -20,6 +20,7 @@ func run() -> void:
 	race.profile.file = "user://atmosphere_test.cfg"
 	race.profile.circuit = "monza"
 	root.add_child(race)
+	race.random_faults = false
 	race.profile.options.grid_size = 22
 	race.profile.options.formation = true
 	race.profile.options.manual_launch = true

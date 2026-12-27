@@ -32,6 +32,7 @@ func run() -> void:
 	options.frame_limit = 2 if OS.get_cmdline_user_args().has("--cap60") else 3
 	race.hybrid_forced = false
 	root.add_child(race)
+	race.random_faults = false
 	AudioServer.set_bus_mute(0,true)
 	race.set_spectate(true)
 	race.set_weather(rain)

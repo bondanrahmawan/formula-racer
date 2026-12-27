@@ -20,6 +20,7 @@ func check(ok: bool, label: String) -> void:
 func run() -> void:
 	race = preload("res://src/race/race.tscn").instantiate()
 	root.add_child(race)
+	race.random_faults = false
 	race.profile.persist = false
 	race.profile.options = race.profile.DEFAULTS.duplicate()
 	race.profile.pads = race.profile.PADS.duplicate()

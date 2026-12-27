@@ -44,6 +44,7 @@ func begin() -> void:
 	race = preload("res://src/race/race.tscn").instantiate()
 	root.add_child(race)
 	race.rival_mistakes = false
+	race.random_faults = false
 	race.profile.persist = false
 	race.profile.options = Profile.DEFAULTS.duplicate()
 	check(race.profile.options.hybrid==false and race.profile.options.aero_aid==true,"the hybrid is off and the active aero assist on by default")

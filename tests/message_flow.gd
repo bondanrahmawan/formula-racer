@@ -26,6 +26,7 @@ func run() -> void:
 	race.profile.options.laps = 5
 	race.profile.options.radio_volume = 0.0
 	race.rival_mistakes = false
+	race.random_faults = false
 	race.select_circuit("monza",false)
 	race.start_session("race")
 	check(race.cars.size()==22,"the full grid is on track (%d cars)" % race.cars.size())

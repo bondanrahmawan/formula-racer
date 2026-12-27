@@ -40,6 +40,7 @@ func begin() -> void:
 	# This suite checks that whole races run without recoveries, so the rivals' deliberate
 	# mistakes are off here; tests/rival_mistakes.gd covers those.
 	race.rival_mistakes = false
+	race.random_faults = false
 	race.profile.persist = false
 	race.profile.options = Profile.DEFAULTS.duplicate()
 	race.profile.options.grid_size = 22

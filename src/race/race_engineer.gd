@@ -191,6 +191,16 @@ func mechanical_warning(car) -> void:
 		car.brake_warning = stage
 		queue_call("disc_wear","Brakes critical. Coast before braking." if stage==2 else "Brake wear rising. Lift earlier to cool the discs.",PRIORITY_WARNING,18.0)
 
+# A part that failed by itself. A failed engine ends the race, which race.gd announces.
+func fault_call(kind: int) -> void:
+	match kind:
+		race.Fault.COOLING: queue_call("fault","Cooling leak. Lift early to keep the engine alive.",PRIORITY_WARNING,18.0)
+		race.Fault.ERS: queue_call("fault","Electric power has failed. You have the engine alone.",PRIORITY_WARNING,18.0)
+		race.Fault.BRAKES:
+			# This call takes the place of the first one about worn brakes.
+			race.cars[0].brake_warning = maxi(race.cars[0].brake_warning,1)
+			queue_call("fault","Brakes are failing. Brake earlier and let them cool.",PRIORITY_WARNING,18.0)
+
 func read_road(ahead: int) -> void:
 	var car = race.cars[0]
 	var pooling: bool = car.wheel_water[0]>0.6 or car.wheel_water[1]>0.6
@@ -821,6 +831,8 @@ func damage_report() -> String:
 	if car.floor_damage>0: faults.append("Floor damaged.")
 	if Array(car.suspension).max()>0: faults.append(WHEELS[car.suspension.find(Array(car.suspension).max())]+" suspension damaged.")
 	if car.cooling>0: faults.append("Cooling damaged.")
+	if car.power_unit!=null and not car.ers_working(): faults.append("No electric power.")
+	if car.brake_wear>=0.35: faults.append("Brakes worn.")
 	return "No damage detected." if faults.is_empty() else " ".join(faults)
 
 func remaining() -> float:

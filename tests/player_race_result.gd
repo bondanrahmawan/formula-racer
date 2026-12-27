@@ -22,6 +22,7 @@ func run() -> void:
 	race.profile.file = profile_file
 	race.profile.persist = false
 	root.add_child(race)
+	race.random_faults = false
 	race.profile.season_order = Profile.SEASON.duplicate()
 	race.profile.options = Profile.DEFAULTS.duplicate()
 	race.profile.options.qualifying = false

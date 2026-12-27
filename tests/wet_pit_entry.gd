@@ -32,6 +32,7 @@ func begin() -> void:
 	race.profile.options.music = 0.0
 	root.add_child(race)
 	race.rival_mistakes = false
+	race.random_faults = false
 	physics_frame.connect(step)
 	next_circuit()
 
