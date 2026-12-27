@@ -82,10 +82,21 @@ const BENDS := [
 const BRAKING := [0, 3, 8, 13, 14]
 const Map := preload("res://src/tracks/sepang_map.gd")
 # Wall colours of the buildings, which Map.FOOTPRINTS index: white, cream and pale grey; and the
-# concrete of the main grandstand and the white of its roof.
+# white of the control tower's roof.
 const FACADES := [Color("#f1efe9"),Color("#e8dcc4"),Color("#cfd0cc")]
-const GRANDSTAND_CONCRETE := Color("#c9c6bd")
 const GRANDSTAND_ROOF := Color("#f4f4f0")
+
+# The middle of the pit lane from the back straight round the outside of Turn 15 to the start
+# straight, in plan metres, from OpenStreetMap. Its last four points bring it over to the
+# straight's own pit lane.
+const PIT_LANE: Array[Vector2] = [
+	Vector2(-42.3,356.7), Vector2(-28.0,361.7), Vector2(-19.9,362.7), Vector2(-8.7,360.7), Vector2(-0.6,357.7),
+	Vector2(14.8,352.8), Vector2(28.3,346.7), Vector2(35.5,342.7), Vector2(43.2,337.2), Vector2(49.5,331.5),
+	Vector2(54.4,323.7), Vector2(59.3,315.3), Vector2(61.5,309.4), Vector2(63.2,303.0), Vector2(63.9,296.4),
+	Vector2(63.4,288.8), Vector2(60.0,276.1), Vector2(56.5,262.7), Vector2(27.2,144.4), Vector2(23.9,131.1),
+	Vector2(22.5,122.0), Vector2(21.5,112.1), Vector2(20.7,96.3), Vector2(19.9,78.8), Vector2(19.3,58.0),
+	Vector2(16.4,42.0), Vector2(13.4,28.0), Vector2(12.0,15.0), Vector2(11.8,-10.0)
+]
 
 func build_layout() -> void:
 	# True north on the game plane, from the map's own longitude and latitude.
@@ -97,13 +108,20 @@ func build_layout() -> void:
 	# Real Formula 1 sectors: Sector 1 ends exiting Turn 4 onto the fast Turn 5/6 sweepers,
 	# Sector 2 ends exiting Turn 11 approaching Turn 12.
 	sector_splits = Vector2(bends[3].y+80.0-LINE,bends[10].y+90.0-LINE)/length_m
-	# The pit lane runs on the right of the start straight, in front of the pit building. On the
-	# map it leaves the road inside the Turn 15 hairpin and rejoins just before Turn 1; here it runs
-	# beside the straight between them.
-	pit_from = -290.0
-	pit_to = 420.0
+	# The pit lane runs on the right of the start straight, in front of the pit building. It leaves
+	# the road at the end of the back straight, goes round the outside of Turn 15 on its own path
+	# (PIT_LANE is its middle) and joins the road again just before Turn 1.
+	pit_from = -410.0
+	pit_to = 540.0
+	pit_taper = 40.0
 	pit_box_from = 60.0
 	pit_side = 1.0
+	for point: Vector2 in PIT_LANE: pit_survey.append(point*plan_scale)
+	pit_stretches = [Vector2(40,395)]
+	pit_path_join = 8.0
+	pit_entry_speed = 18.0
+	pit_limit_from = 250.0
+	pit_limit_to = 820.0
 	apply_profile(PROFILE,LAP_METRES)
 	# Subtle real-life corner camber: positive camber through Turn 1, the fast Turn 5/6 sweepers,
 	# the Turn 9 hairpin, and the heavy-braking Turns 14 and 15. Localized banking only subdivides
@@ -140,65 +158,107 @@ func _init() -> void:
 	verge_color = Color("#648844")
 	curb_light = Color("#f2f0e6")
 	curb_dark = Color("#c82b2b")
-	# Mixed gravel traps and paved asphalt run-off via runoff_paved_at(s).
+	# The run-off areas, measured from the satellite imagery of July 2025 (track.gd runoff_zones):
+	# gravel nearly everywhere, behind teal bands at Turns 1 and 14, behind a strip of asphalt at
+	# Turns 4, 5, 13 and 14, and behind a wide paved area at Turn 12.
 	runoff_paved = false
+	shared_footbridges = false
+	cover_tints = {GroundCover.ASPHALT:Color("#5b5c5e"),GroundCover.CONCRETE:Color("#b5b0a4"),GroundCover.GRAVEL:Color("#b8a888"),
+		GroundCover.EARTH:Color("#a08560"),GroundCover.GRASS:Color("#648844"),GroundCover.PITCH:Color("#8f4a3c")}
+	const ASPHALT := Boundary.Ground.ASPHALT
+	const SHALLOW := Boundary.Ground.SHALLOW
+	const DEEP := Boundary.Ground.DEEP
+	runoff_zones = [
+		# Turn 1.
+		[612.0,738.0,-1.0,[Vector2(612,17),Vector2(614,22),Vector2(626,32),Vector2(634,46),Vector2(638,62),Vector2(642,74),Vector2(656,66),
+			Vector2(666,63),Vector2(676,59),Vector2(684,53),Vector2(694,49),Vector2(702,44),Vector2(712,39),Vector2(720,35),
+			Vector2(728,32),Vector2(738,17)],
+			ASPHALT,DEEP,8.0,0.0,0.0,7.0],
+		# Turn 3.
+		[894.0,1348.0,-1.0,[Vector2(894,17),Vector2(902,20),Vector2(926,24),Vector2(952,29),Vector2(984,34),Vector2(1016,37),Vector2(1046,41),
+			Vector2(1056,46),Vector2(1080,51),Vector2(1106,59),Vector2(1132,69),Vector2(1154,73),Vector2(1178,79),Vector2(1198,83),
+			Vector2(1222,84),Vector2(1246,80),Vector2(1270,74),Vector2(1294,61),Vector2(1316,47),Vector2(1336,31),Vector2(1348,17)],
+			SHALLOW,DEEP,2.1,0.0,0.0],
+		# Turn 4.
+		[1590.0,1694.0,-1.0,[Vector2(1590,17),Vector2(1594,21),Vector2(1598,35),Vector2(1604,63),Vector2(1608,93),Vector2(1611,103),Vector2(1618,95),
+			Vector2(1626,83),Vector2(1640,71),Vector2(1660,58),Vector2(1678,49),Vector2(1688,28),Vector2(1694,17)],
+			ASPHALT,DEEP,10.0,0.0,0.0],
+		# Turn 5.
+		[1792.0,2100.0,1.0,[Vector2(1792,17),Vector2(1798,19),Vector2(1828,21),Vector2(1860,27),Vector2(1894,36),Vector2(1926,43),Vector2(1954,55),
+			Vector2(1974,62),Vector2(1994,68),Vector2(2014,70),Vector2(2036,73),Vector2(2054,79),Vector2(2070,62),Vector2(2084,40),
+			Vector2(2100,17)],
+			ASPHALT,DEEP,6.0,0.0,0.0],
+		# Turn 6.
+		[2128.0,2402.0,-1.0,[Vector2(2128,17),Vector2(2134,19),Vector2(2160,29),Vector2(2178,50),Vector2(2196,67),Vector2(2220,75),Vector2(2242,85),
+			Vector2(2256,88),Vector2(2274,84),Vector2(2308,68),Vector2(2356,48),Vector2(2394,28),Vector2(2402,17)],
+			SHALLOW,DEEP,2.1,0.0,0.0],
+		# Turns 7 and 8.
+		[2582.0,2834.0,-1.0,[Vector2(2582,17),Vector2(2588,28),Vector2(2598,49),Vector2(2606,71),Vector2(2612,81),Vector2(2626,81),Vector2(2656,70),
+			Vector2(2682,62),Vector2(2696,56),Vector2(2710,55),Vector2(2724,57),Vector2(2744,59),Vector2(2764,58),Vector2(2782,53),
+			Vector2(2804,42),Vector2(2824,33),Vector2(2834,17)],
+			SHALLOW,DEEP,2.1,0.0,0.0],
+		# Turn 9.
+		[3160.0,3318.0,1.0,[Vector2(3160,17),Vector2(3166,30),Vector2(3178,49),Vector2(3182,63),Vector2(3187,70),Vector2(3192,67),Vector2(3198,65),
+			Vector2(3206,62),Vector2(3212,52),Vector2(3228,47),Vector2(3264,38),Vector2(3304,29),Vector2(3318,17)],
+			SHALLOW,DEEP,2.1,0.0,0.0],
+		# Turns 10 and 11.
+		[3278.0,3680.0,-1.0,[Vector2(3278,17),Vector2(3312,29),Vector2(3340,38),Vector2(3362,44),Vector2(3388,48),Vector2(3414,49),Vector2(3442,49),
+			Vector2(3474,44),Vector2(3510,39),Vector2(3536,45),Vector2(3556,57),Vector2(3570,68),Vector2(3584,72),Vector2(3608,66),
+			Vector2(3634,56),Vector2(3658,42),Vector2(3674,26),Vector2(3680,17)],
+			SHALLOW,DEEP,2.1,0.0,0.0],
+		# Turn 12.
+		[3848.0,4038.0,1.0,[Vector2(3848,17),Vector2(3854,20),Vector2(3864,28),Vector2(3880,44),Vector2(3900,77),Vector2(3904,82),Vector2(3918,86),
+			Vector2(3938,87),Vector2(3966,82),Vector2(4002,69),Vector2(4026,46),Vector2(4034,23),Vector2(4038,17)],
+			ASPHALT,DEEP,38.0,0.0,0.0],
+		# Turns 13 and 14.
+		[3974.0,4340.0,-1.0,[Vector2(3974,17),Vector2(4012,32),Vector2(4034,43),Vector2(4060,53),Vector2(4082,62),Vector2(4108,73),Vector2(4128,80),
+			Vector2(4154,82),Vector2(4182,85),Vector2(4206,83),Vector2(4226,82),Vector2(4238,79),Vector2(4252,68),Vector2(4264,57),
+			Vector2(4284,45),Vector2(4312,36),Vector2(4332,24),Vector2(4340,17)],
+			ASPHALT,DEEP,17.0,0.0,0.0,7.0],
+		# Turn 15, up to the pit entry.
+		[5106.0,5166.0,1.0,[Vector2(5106,17),Vector2(5112,21),Vector2(5140,50),Vector2(5152,94),Vector2(5158,88),Vector2(5166,82)],
+			SHALLOW,DEEP,2.1,0.0,0.0],
+	]
 
-# Outside run-off at the braking zones and fast sweepers: gravel traps at T1, T4, T7/T8, T9,
-# T14 and T15, and paved asphalt run-off at T2, T5/T6 and T11/T12.
-const RUNOFF_BENDS := [0, 1, 3, 4, 5, 6, 7, 8, 10, 11, 13, 14]
-const PAVED_RUNOFF_BENDS := [1, 4, 5, 10, 11]
-func has_outside_runoff(s: float) -> bool:
-	for i in RUNOFF_BENDS:
-		if s>=bends[i].x-14 and s<=bends[i].y+12: return true
-	return false
-
-func runoff_paved_at(s: float) -> bool:
-	var at := fposmod(s,length_m)
-	for i in PAVED_RUNOFF_BENDS:
-		if at>=bends[i].x-16 and at<=bends[i].y+14: return true
-	return false
-
-# Dark asphalt aprons at paved run-off bends, with crimson-and-white painted stripes along the
-# fast Turn 5/6 sweepers.
+# The painted bands behind the kerbs of Turns 1 and 14 carry the title sponsor's teal.
+const PETRONAS_TEAL := Color("#00a19c")
 const APRON_RED := Color("#b82c2c")
-const APRON_WHITE := Color("#e8e6dc")
-const APRON_ASPHALT := Color("#4c5056")
 func runoff_color_at(s: float) -> Color:
-	var at := fposmod(s,length_m)
-	if at>=bends[4].x-16 and at<=bends[5].y+14:
-		return APRON_RED if posmod(floori(at/10.0),2)==0 else APRON_WHITE
-	if runoff_paved_at(at):
-		return APRON_ASPHALT
-	return super.runoff_color_at(s)
+	var d := fposmod(s-LINE,length_m)
+	return PETRONAS_TEAL if d<800.0 or d>3900.0 and d<4400.0 else Color("#4c5056")
 
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+220 or s>length_m-300 or in_landmark_zone(s,side)
 
+# The surveyed ground round the lap.
+const Ground := preload("res://src/tracks/sepang_ground.gd")
+func surveyed_cover() -> Array:
+	return Ground.COVER
+
+var lap_outline := PackedVector2Array()
+func inside_lap(at: Vector2) -> bool:
+	if lap_outline.is_empty():
+		for point: Vector2 in POINTS: lap_outline.append(point*plan_scale)
+	return Geometry2D.is_point_in_polygon(at,lap_outline)
+
+# Inside the lap the ground is mown grass: trees stand in the mapped woods, and one in eight of the
+# rest is kept. Outside it they keep off the mown and the bare ground.
 func tree_allowed(location: Vector3) -> bool:
-	return not in_building(flat(location),4.0) and not Dressing.in_crowd(crowd_ground,flat(location)) and not in_view(flat(location))
+	if not town_allowed(location): return false
+	var kind := ground_cover.kind_at(flat(location))
+	if kind==GroundCover.WOOD: return true
+	if inside_lap(flat(location)): return posmod(hash(Vector2i(flat(location))),8)==0
+	return kind==GroundCover.OPEN
+
+func minimum_reach(s: float, side: float) -> float:
+	# The ground falls about 6 m behind the gravel of Turn 5: a longer bank keeps it gentle.
+	var reach := super.minimum_reach(s,side)
+	return reach+12.0 if side>0 and s>LINE+1960 and s<LINE+2100 else reach
 
 func town_allowed(location: Vector3) -> bool:
-	return not in_building(flat(location),8.0) and not Dressing.in_crowd(crowd_ground,flat(location)) and not in_view(flat(location))
-
-# The ground between the barrier and the front of a stand set back from the road, which trees
-# keep off so the seats see the track.
-var view_ground: Array[PackedVector2Array] = []
-func keep_view(from: float, to: float, side: float, lane: float) -> void:
-	var near := PackedVector2Array()
-	var far := PackedVector2Array()
-	var s := from
-	while s<=to:
-		near.append(flat(road(s,side*BARRIER)))
-		far.append(flat(road(s,side*lane)))
-		s += 10.0
-	far.reverse()
-	near.append_array(far)
-	view_ground.append(near)
-
-func in_view(at: Vector2) -> bool:
-	for ground in view_ground:
-		if Geometry2D.is_point_in_polygon(at,ground): return true
-	return false
+	for rect in taken_ground:
+		if rect.has_point(flat(location)): return false
+	return not in_building(flat(location),4.0) and not bare_ground(location) and not on_hillstand(flat(location))
 
 # outside_of() compares the road's heading at a bend's two ends, which reads a hairpin of more than
 # 180 degrees the wrong way round: Turn 1 turns right through more than that. Here the turn is
@@ -223,27 +283,12 @@ func build_scenery() -> void:
 	build_start_bridge("S E P A N G")
 	build_corner_boards(BENDS,BRAKING)
 	build_buildings(Map.FOOTPRINTS,FACADES)
-	build_main_grandstand()
 	taken_ground.append_array(building_rects)
-	# Pit garages on the right of the start straight, in front of the pit building, and the seats of
-	# the main grandstand on the left of both straights, under its roof.
 	build_pit_garages(Color("#f2c12e"))
-	stands(LINE-250,LINE+310,-1.0,18.0,8,STAND_YELLOW,false)
-	stands(LINE-1050,LINE-520,-1.0,18.0,8,STAND_BLUE,false)
-	crowd_spots.append(road(LINE+40,-26)+Vector3.UP*5.0)
-	crowd_spots.append(road(LINE-800,-26)+Vector3.UP*5.0)
-	# The seats down the back straight run on to the hairpin, and the four seating sections of the
-	# tower stand round its apex, inside it under the round roof: short, so that they do not meet on
-	# the tight inside of the curve.
-	for k in range(2): grandstand(bends[14].x-90.0+k*28.0,-18.0,27.5,8,STAND_BLUE,false,true)
-	for k in range(4): grandstand(bends[14].x+24.0+k*24.0,-18.0,14.0,8,STAND_YELLOW,false,true)
-	# The covered K1 grandstand outside Turns 1 and 2, and F outside Turns 7 and 8 across from the
-	# tower, where the circuit's spectator map puts them. Trees keep off the ground in front of both.
-	stands(bends[0].x+40.0,bends[1].y,-1.0,45.0,10,STAND_YELLOW)
-	keep_view(bends[0].x+26.0,bends[1].y+14.0,-1.0,45.0)
-	stands(bends[6].x-10.0,bends[7].x+10.0,-1.0,42.0,10,STAND_BLUE)
-	keep_view(bends[6].x-24.0,bends[7].x+24.0,-1.0,42.0)
-	build_big_screen(bends[0].x+20.0,outside_of(bends[0])*44.0)
+	Stands.build(self)
+	add_screen(bends[0].x-60.0,-34.0)
+	# The light gantries over the road, from the aerial photograph.
+	for at: float in [1275.0,1740.0,4405.0,4765.0]: build_gantry(LINE+at)
 	build_landmarks()
 	build_dressing()
 	# Belts of rainforest trees and oil palms behind the tyre walls and farther out, and the edge
@@ -255,8 +300,7 @@ func build_scenery() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1999
 	# Tropical Malaysian rainforest trees and Selangor oil palms.
-	# Short plantation rows behind the sweeping section, clear of the
-	# sightlines reserved for K1 and F.
+	# Short plantation rows behind the sweeping section.
 	for j in [2,4,5,9,11]:
 		for side: float in [-1,1]:
 			var s := bends[j].x+8
@@ -268,7 +312,6 @@ func build_scenery() -> void:
 	tree_mix = {"broadleaf":0.52,"palm":0.48}
 	build_forest(rng,750)
 
-const PETRONAS_TEAL := Color("#00a19c")
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -283,144 +326,56 @@ func build_landmarks() -> void:
 		scenery.add_box(Vector3(11.6,0.75,11.6),Transform3D(tb,tf+Vector3.UP*18.4),paint,shade,false,GRANDSTAND_ROOF)
 		scenery.add_box(Vector3(7.8,0.85,7.8),Transform3D(tb,tf+Vector3.UP*11.0),paint,flat,false,APRON_RED)
 		scenery.add_box(Vector3(7.8,0.55,7.8),Transform3D(tb,tf+Vector3.UP*12.0),paint,flat,false,STAND_YELLOW)
-	for site: Array in [[bends[13].y+380.0,Color("#e8ecee"),PETRONAS_TEAL],[bends[3].x-210.0,Color("#2d3944"),APRON_RED]]:
-		var bs: float = site[0]
-		var span_c: Color = site[1]
-		var stripe_c: Color = site[2]
-		var mid := road(bs)
-		var right := across(bs)
-		var along := direction(bs)
-		along.y = 0.0
-		along = along.normalized()
-		var basis := Basis(right,Vector3.UP,-along)
-		var deck_y := mid.y+6.8
-		var half_span := BARRIER+2.5
-		for side: float in [-1.0,1.0]:
-			var foot := forest_floor(mid+right*side*half_span)
-			var ph := maxf(2.0,deck_y+1.4-foot.y)
-			scenery.add_box(Vector3(1.6,ph,2.4),Transform3D(basis,foot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#c9c6bd"))
-		pavement_profile.spans.append(Vector2(bs,1.3))
-		var span_len := half_span*2.0+1.6
-		scenery.add_box(Vector3(span_len,2.2,2.6),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
-		for face: float in [-1.34,1.34]:
-			scenery.add_box(Vector3(span_len-2.0,0.68,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat,false,stripe_c)
 
-# Covered grandstands every 30 m from station from to station to, on a side (-1 left, 1 right),
-# lane metres from the centreline, where the road, the pits and the buildings leave room.
-func stands(from: float, to: float, side: float, lane: float, rows: int, accent: Color, covered := true) -> void:
-	var s := from
-	while s<=to:
-		var spot := road(s,side*(lane+6.0))
-		if not (in_building(flat(spot),6.0) or in_pits(spot,12.0)):
-			grandstand(s,side*lane,27.5,rows,accent,covered,true)
-		s += 30.0
+# The named grass banks for spectators, all outside the lap, as OpenStreetMap outlines them: flat x, z
+# points in plan metres.
+const HILLSTANDS := {
+	"K2": [164,-612,181,-610,230,-616,272,-614,338,-595,359,-586,400,-562,416,-573,426,-586,435,-619,432,-636,422,-645,352,-663,324,-673,317,-672,316,-666,342,-651,339,-646,407,-611,405,-607,301,-663,248,-676,221,-677,187,-669,182,-640],
+	"G1": [569,30,534,47,504,48,443,28,413,22,304,10,304,53,357,57,470,81,510,84,526,80,550,70,552,74,584,67],
+	"G2": [304,10,283,9,241,16,211,34,202,44,187,82,186,101,198,145,241,127,235,103,235,91,245,67,267,55,304,53],
+	"G3": [198,145,207,159,304,245,306,225,318,211,300,194,296,198,241,127],
+	"E": [-161,558,-203,505,-223,461,-265,470,-264,507,-246,500,-203,564,-141,622,-130,603,-123,597,-124,592],
+	"D": [-265,470,-272,423,-282,419,-282,404,-276,386,-265,388,-249,340,-261,335,-251,298,-248,296,-249,288,-193,296,-224,416,-223,461],
+	"C3": [-249,288,-241,250,-245,210,-181,208,-193,296],
+	"C1": [-576,-28,-570,-62,-558,-89,-537,-116,-541,-120,-510,-150,-488,-105,-507,-87,-520,-64,-528,-42,-528,-26],
+	"C2": [-576,-28,-528,-26,-528,-6,-519,21,-504,46,-470,85,-457,95,-408,122,-375,132,-327,138,-284,134,-252,124,-224,123,-213,127,-195,142,-180,165,-181,208,-237,210,-240,186,-247,177,-308,184,-357,184,-408,172,-465,144,-507,114,-545,70,-567,25,-576,-12],
+	"B": [-148,-660,-203,-657,-202,-649,-219,-646,-221,-654,-234,-653,-277,-634,-321,-601,-348,-571,-367,-545,-381,-509,-385,-449,-382,-426,-362,-369,-336,-310,-338,-274,-354,-257,-339,-236,-312,-222,-295,-241,-284,-279,-297,-307,-325,-344,-349,-399,-362,-451,-361,-487,-352,-520,-329,-561,-303,-586,-248,-621,-205,-634,-183,-633,-149,-623],
+}
+# How far up a bank fans stand, in metres behind the wall.
+const HILL_DEPTH := 48.0
+var hill_outlines: Array[PackedVector2Array] = []
+func on_hillstand(at: Vector2) -> bool:
+	if hill_outlines.is_empty():
+		for points: Array in HILLSTANDS.values():
+			var outline := PackedVector2Array()
+			for k in range(0,points.size(),2): outline.append(Vector2(points[k],points[k+1])*plan_scale)
+			hill_outlines.append(outline)
+	for outline in hill_outlines:
+		if Geometry2D.is_point_in_polygon(at,outline): return true
+	return false
 
-# The main grandstand between the two straights: a concrete block behind the seats, 18 m in from
-# the mapped outline so the seats of both sides fit in front of it, and the roof over all of it.
-# The roof stands clear over the seats, so its outline is kept out of the ground other pieces
-# avoid.
-# Fold the canopy in 52 m bays above the mapped two-sided grandstand.
-# The low edge meets the fascia and each ridge follows the taper of the stand.
-func canopy_point(edge: Vector2, inner: Vector2, t: float, u: float, height: float) -> Vector3:
-	var at := edge.lerp(inner,u)
-	var fold := pow(absf(cos(t*PI)),1.5)
-	var y := height+u*3.4+(1.0-u)*fold*2.8+sin(PI*u)*0.65
-	return Vector3(at.x,y,at.y)
+func crowd_open(location: Vector3) -> bool:
+	return not in_building(flat(location),4.0) and not bare_ground(location)
 
-func build_main_grandstand() -> void:
-	var surfaces := {}
-	var outline := PackedVector2Array()
-	for k in range(0,Map.GRANDSTAND.size(),2): outline.append(Vector2(Map.GRANDSTAND[k],Map.GRANDSTAND[k+1])*plan_scale)
-	var number := 9000
-	for core in Geometry2D.offset_polygon(outline,-18.0):
-		if Geometry2D.is_polygon_clockwise(core): continue
-		number += 1
-		add_building(surfaces,core,16.0,0.0,GRANDSTAND_CONCRETE,number)
-	var fabric := SurfaceTool.new()
-	fabric.begin(Mesh.PRIMITIVE_TRIANGLES)
-	fabric.set_material(material(GRANDSTAND_ROOF))
-	for flat_points: Array in Map.GRANDSTAND_ROOF:
-		var roof := PackedVector2Array()
-		for k in range(0,flat_points.size(),2): roof.append(Vector2(flat_points[k],flat_points[k+1])*plan_scale)
-		var high := -INF
-		for p in roof: high = maxf(high,forest_floor(Vector3(p.x,0,p.y)).y)
-		var top := high+16.0
-		if flat_points==Map.GRANDSTAND_ROOF[0]:
-			for k in range(88):
-				var rows := PackedVector3Array()
-				for j in range(2):
-					var t := (k+j)/88.0
-					var spine := Vector2(lerpf(-66,-37,t),lerpf(-320,266,t))*plan_scale
-					for side in range(2):
-						var x := lerpf(-126,-63,t) if side==0 else lerpf(-9,-10,t)
-						var edge := Vector2(x*plan_scale,spine.y)
-						for u: float in [0.0,0.5,1.0]:
-							rows.append(canopy_point(edge,spine,t*11,u,top))
-				if k%8==0:
-					var post := rows[2]
-					post.y -= 3.25
-					scenery.add_box(Vector3(0.9,6.5,0.9),Transform3D(Basis.IDENTITY,post),material(Color.WHITE),GeometryInstance3D.SHADOW_CASTING_SETTING_ON,false,GRANDSTAND_ROOF)
-				for i in [0,3]:
-					add_quad(fabric,rows[i],rows[i]+Vector3.DOWN*0.35,rows[i+6],rows[i+6]+Vector3.DOWN*0.35)
-				for i in [0,1,3,4]:
-					add_quad(fabric,rows[i],rows[i+1],rows[i+6],rows[i+7])
-					if k%4==0:
-						add_quad(fabric,rows[i],rows[i+1],rows[i]+Vector3.DOWN*0.48,rows[i+1]+Vector3.DOWN*0.48)
-		else:
-			var centre := Vector3(-36*plan_scale,top+5.6,298*plan_scale)
-			scenery.add_box(Vector3(1.2,10,1.2),Transform3D(Basis.IDENTITY,centre+Vector3.DOWN*3),material(Color.WHITE),GeometryInstance3D.SHADOW_CASTING_SETTING_ON,false,GRANDSTAND_ROOF)
-			for k in range(72):
-				var row := PackedVector3Array()
-				for j in range(2):
-					var angle := (k+j)*TAU/72
-					var rim := Vector3(cos(angle),0,sin(angle))
-					var lift := 2.4*pow(cos(3*angle),2)
-					row.append(centre+rim*32*plan_scale+Vector3.UP*(lift-5.6))
-					row.append(centre+rim*0.5)
-				add_quad(fabric,row[0],row[1],row[2],row[3])
-				if k%6==0:
-					add_quad(fabric,row[0],row[1],row[0]+Vector3.DOWN*0.48,row[1]+Vector3.DOWN*0.48)
-				add_quad(fabric,row[0],row[0]+Vector3.DOWN*0.35,row[2],row[2]+Vector3.DOWN*0.35)
-	var membrane := MeshInstance3D.new()
-	membrane.name = "PetalRoof"
-	membrane.mesh = fabric.commit()
-	add_child(membrane)
-	for key: Vector2i in surfaces:
-		var mesh := MeshInstance3D.new()
-		mesh.name = "MainGrandstand"
-		mesh.mesh = surfaces[key].commit()
-		mesh.material_override = facade_material
-		add_child(mesh)
-
-# Race-weekend dressing (dressing.gd), not from the map: fans on the grass hillstands where
-# OpenStreetMap puts them, walls with boards down the straights, and crowds on the way into the
-# braking corners that have spectator ground beside them. The infield stays wooded with tropical broadleaf trees and oil palms rather
-# than filled with generic lots.
+# Race-weekend dressing (dressing.gd): fans on the hillstands, walls with boards down the long
+# straights, and the mall between the wings of the main grandstand.
+const Stands := preload("res://src/tracks/sepang_stands.gd")
+const LawnCrowd := preload("res://src/tracks/lawn_crowd.gd")
 const Dressing := preload("res://src/tracks/dressing.gd")
 const STAND_YELLOW := Color("#f2c12e")
 const STAND_BLUE := Color("#1f4fa0")
-var crowd_ground: Array = []
 func build_dressing() -> void:
 	gather_boxes(self)
 	var dressing := Dressing.new(self)
 	dressing.mark_taken()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2000
-	# The hillstands, all outside the lap: K2 at Turns 2 and 3, G at Turns 4 to 6, E, D and C3 from
-	# Turn 8 down to Turn 9, C at Turns 9 to 11 and B at Turns 12 and 13. F stands outside Turns 7
-	# and 8 before them.
-	for span: Vector2 in [Vector2(921,1108),Vector2(1609,2186),Vector2(2720,2956),Vector2(2955,3617),Vector2(3798,4233)]:
-		var slope := dressing.hillside_crowd(LINE+span.x,LINE+span.y,-1.0,rng)
-		if not slope.is_empty(): crowd_ground.append(slope)
+	on_hillstand(Vector2.ZERO)
+	var lawns := LawnCrowd.new(self,dressing,crowd_open)
+	for outline in hill_outlines: lawns.fill(outline,rng,HILL_DEPTH)
+	Stands.fill_mall(self,dressing,rng)
 	for straight: Array in dressing.wall_straights():
 		if straight[1]-straight[0]>450.0: dressing.wall_run(straight[0],straight[1],-straight[2])
-	# Fans behind the barrier only where the circuit has spectator ground beside a braking zone: on
-	# the left into Turn 1, below the grandstand end and K1, and on the left into Turn 9, below the
-	# C hillside. The right of those runs is pit exit, paddock and run-off.
-	for i: int in [0,8]:
-		var from := bends[i].x-150.0
-		if i>0: from = maxf(bends[i-1].y+20.0,from)
-		if bends[i].x-from>50.0: dressing.crowd_line(from,bends[i].x-10.0,-1.0,rng,tree_allowed)
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:

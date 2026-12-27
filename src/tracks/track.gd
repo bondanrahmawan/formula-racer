@@ -1826,7 +1826,8 @@ var taken_ground: Array[Rect2] = []
 # road and the wall. Each is [from, to (metres past the line), side (-1 left, 1 right), the wall's
 # lane at its deepest, the ground next to the kerb, the ground beyond it (Boundary.Ground), the
 # width of the first, metres over which the wall opens, metres over which it closes, and optionally
-# the width of a painted band at the kerb].
+# the width of a painted band at the kerb]. In place of one lane, the wall may be a list of
+# Vector2(metres past the line, lane) that it follows point by point.
 var runoff_zones: Array[Array] = []
 # The ground those areas cover, in cells of RUNOFF_CELL metres, where nothing may stand.
 const RUNOFF_CELL := 6.0

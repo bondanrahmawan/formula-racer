@@ -26,7 +26,7 @@ const VENUES := {
 	"zandvoort": [Kerb.RIBBED,{1:Kerb.RAISED,3:Kerb.FLAT,10:Kerb.STEPPED},[10],[6],16.0,18.1,8],
 	"mexico": [Kerb.BEVEL,{2:Kerb.SAUSAGE,5:Kerb.STEPPED,13:Kerb.FLAT},[1,4,12],[7,10],16.7,19.0,4],
 	"bahrain": [Kerb.RIBBED,{1:Kerb.RAISED,8:Kerb.BEVEL,10:Kerb.STEPPED},[1,4,10],[12],17.2,20.0,4],
-	"jeddah": [Kerb.FLAT,{1:Kerb.STEPPED,13:Kerb.BEVEL,22:Kerb.RIBBED},[1,13,27],[],11.4,16.9,13],
+	"jeddah": [Kerb.FLAT,{1:Kerb.STEPPED,13:Kerb.BEVEL,22:Kerb.RIBBED},[],[],11.4,16.9,13],
 	"spielberg": [Kerb.RIBBED,{1:Kerb.STEPPED,3:Kerb.RAISED,9:Kerb.BEVEL,10:Kerb.BEVEL},[1,3],[],16.8,19.8,4],
 	"austin": [Kerb.BEVEL,{1:Kerb.FLAT,5:Kerb.RIBBED,15:Kerb.RAISED,19:Kerb.STEPPED},[1,11,12],[8,19],17.2,20.2,11],
 	"hungaroring": [Kerb.RIBBED,{1:Kerb.BEVEL,6:Kerb.SAUSAGE,7:Kerb.STEPPED},[1,6],[4,11],16.0,18.2,2],
@@ -39,7 +39,7 @@ const VENUES := {
 	"abu_dhabi": [Kerb.BEVEL,{5:Kerb.RAISED,6:Kerb.STEPPED,9:Kerb.FLAT},[5,6,9],[11,14],17.0,19.6,5],
 	"shanghai": [Kerb.BEVEL,{3:Kerb.RECESSED,6:Kerb.RAISED,14:Kerb.STEPPED},[],[],17.1,19.8,6],
 	"portimao": [Kerb.RIBBED,{1:Kerb.BEVEL,5:Kerb.RAISED,11:Kerb.STEPPED},[1,5],[8,14],16.6,19.4,5],
-	"sepang": [Kerb.BEVEL,{1:Kerb.RIBBED,9:Kerb.RAISED,15:Kerb.STEPPED},[1,4,15],[6,13],17.0,20.1,4],
+	"sepang": [Kerb.BEVEL,{1:Kerb.RIBBED,9:Kerb.RAISED,15:Kerb.STEPPED},[],[6,13],17.0,20.1,4],
 	"miami": [Kerb.FLAT,{1:Kerb.BEVEL,14:Kerb.STEPPED,15:Kerb.RAISED},[1,11,17],[],12.0,16.6,11],
 }
 
@@ -316,7 +316,17 @@ func _survey_zones(course) -> void:
 			var cell := at(s,side)
 			var base := maxf(cell.wall,VENUES[course.circuit_id][4])
 			var share := minf(clampf(k*step/opening,0.0,1.0),clampf((span-k*step)/closing,0.0,1.0))
-			var wall := maxf(base,lerpf(base,zone[3],share))
+			var deepest := 0.0
+			if zone[3] is Array:
+				var along: float = zone[0]+k*step
+				deepest = zone[3][0].y
+				share = 1.0
+				for j in range(1,zone[3].size()):
+					var a: Vector2 = zone[3][j-1]
+					var b: Vector2 = zone[3][j]
+					if along>a.x: deepest = lerpf(a.y,b.y,clampf((along-a.x)/(b.x-a.x),0.0,1.0))
+			else: deepest = zone[3]
+			var wall := maxf(base,lerpf(base,deepest,share))
 			while wall>base and not course.clear_of_road(course.road(s,side*wall),minf(wall-2.0,CLEAR_OF_LEG)): wall -= 1.0
 			cell.wall = maxf(base,wall)
 			cell.zone = index
@@ -324,7 +334,7 @@ func _survey_zones(course) -> void:
 			cell.escape = false
 			if not cells.is_empty(): steepest = maxf(steepest,absf(cell.wall-cells[-1].wall))
 			cells.append(cell)
-		for cell in cells: cell.flare = minf(maxf(WALL_FLARE,steepest),step*1.5)
+		for cell in cells: cell.flare = maxf(WALL_FLARE,steepest) if zone[3] is Array else minf(maxf(WALL_FLARE,steepest),step*1.5)
 
 func _layers(course, s: float, side: float, cell: Section, spec: Array) -> void:
 	var inner: float = course.edge_at(s,side)+cell.width

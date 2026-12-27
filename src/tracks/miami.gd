@@ -575,6 +575,8 @@ func build_landmarks() -> void:
 		var reaches: Array[float] = []
 		for side: float in [-1.0,1.0]:
 			var reach := wall_at(bs,side)+3.2
+			# Over the pit lane the pier stands beyond the verge outside it.
+			if side==pit_side and paved_pit_side(bs)!=0.0: reach = maxf(reach,PIT_EDGE+3.0)
 			reaches.append(reach)
 			var foot := forest_floor(mid+right*side*reach)
 			var ph := maxf(2.0,deck_y+1.4-foot.y)

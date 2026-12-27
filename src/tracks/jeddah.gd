@@ -46,6 +46,16 @@ const POINTS := [
 	Vector2(-64.77,838.06), Vector2(-51.06,826.06), Vector2(-46.44,810.01), Vector2(-34.82,703.87),
 	Vector2(-7.48,485.7), Vector2(-2.78,400.11), Vector2(-1.15,328.62)
 ]
+# The pit lane's middle from OpenStreetMap, © OpenStreetMap contributors, ODbL, in the same metres.
+const PIT_LANE := [
+	Vector2(-18.7,564.5), Vector2(-18.2,488.4), Vector2(-18.0,441.9), Vector2(-22.5,393.1), Vector2(-24.6,369.1), Vector2(-24.9,344.6),
+	Vector2(-24.4,338.2), Vector2(-22.6,334.3), Vector2(-20.5,329.8), Vector2(-17.0,323.6), Vector2(-15.1,318.8),
+	Vector2(-13.5,312.7), Vector2(-12.4,304.9), Vector2(-12.3,296.8), Vector2(-12.9,-15.9), Vector2(-13.4,-43.1),
+	Vector2(-13.4,-70.5), Vector2(-14.2,-105.8), Vector2(-14.0,-127.4), Vector2(-14.0,-186.8), Vector2(-14.3,-192.6),
+	Vector2(-15.3,-198.7), Vector2(-17.5,-204.5), Vector2(-20.6,-210.4), Vector2(-25.5,-215.6), Vector2(-33.6,-222.8),
+	Vector2(-48.1,-234.3), Vector2(-57.9,-242.9), Vector2(-63.4,-249.1), Vector2(-65.7,-256.7), Vector2(-65.7,-264.1),
+	Vector2(-60.4,-275.0)
+]
 # Entry and exit point indices on the mapped trace, in driving order. The numbering and each
 # corner's apex come from Formula 1 timing data; several are flat-out kinks.
 const BENDS := [
@@ -68,6 +78,10 @@ const FENCE_HEIGHT := 3.5
 # Concrete walls line the street circuit this far from the centreline.
 const WALL := 11.4
 const Map := preload("res://src/tracks/jeddah_map.gd")
+# The surveyed ground (ground_cover.gd) and the pictures painted on the run-off (runoff_paint.gd).
+const Ground := preload("res://src/tracks/jeddah_ground.gd")
+const Paint := preload("res://src/tracks/jeddah_paint.gd")
+const RunoffPaint := preload("res://src/tracks/runoff_paint.gd")
 # Wall colours of the mapped buildings: coastal ivory stucco, modern pit/paddock concrete,
 # reflective Red Sea glass hotels/towers, and warm Arabian sandstone of the Ash Shati district.
 const FACADES := [Color("#e8e2d5"),Color("#cfd6dc"),Color("#425c6e"),Color("#d4c3a3")]
@@ -83,11 +97,19 @@ func build_layout() -> void:
 	# Real Formula 1 sectors: Sector 1 ends exiting the banked Turn 13 hairpin onto the return
 	# sweeps, Sector 2 ends approaching the high-speed Turn 22/23 chicane.
 	sector_splits = Vector2(bends[12].y+60.0-LINE,bends[21].x-60.0-LINE)/length_m
-	pit_from = -300.0
-	pit_to = 165.0
+	# The pit lane runs on the left of the start straight, inside the lap: it leaves the road after
+	# the painted wedge on the way in, cuts inside Turn 1 and joins the road again at the outside of
+	# Turn 2. PIT_LANE is its middle; the part along the garages runs beside the road.
+	pit_from = -520.0
+	pit_to = 346.0
+	pit_taper = 60.0
 	pit_box_from = -150.0
-	# The pit lane runs on the left of the start straight, inside the lap.
 	pit_side = -1.0
+	for point: Vector2 in PIT_LANE: pit_survey.append(point*plan_scale)
+	pit_stretches = [Vector2(60,218),Vector2(704,806)]
+	pit_path_join = 8.0
+	pit_limit_from = 230.0
+	pit_limit_to = 700.0
 	apply_profile([Vector2(0,HEIGHT),Vector2(LAP_METRES*0.5,HEIGHT),Vector2(LAP_METRES,HEIGHT)],LAP_METRES)
 	# Turn 13's 12-degree banking, plus subtle 2-degree camber on key sweeping bends.
 	apply_banking([
@@ -114,8 +136,37 @@ func _init() -> void:
 	grid_spacing = 10.0
 	embankment_width = 28.0
 	embankment_most = 34.0
-	# The escape roads are asphalt.
+	# The run-off areas are painted asphalt, measured from the satellite imagery of January 2026
+	# (track.gd runoff_zones). jeddah_paint.gd holds the pictures painted on them.
 	runoff_paved = true
+	shared_footbridges = false
+	# The lawns are thin and brownish.
+	cover_tints = {GroundCover.ASPHALT:Color("#5b5c5e"),GroundCover.CONCRETE:Color("#b3ada1"),GroundCover.EARTH:Color("#97815f"),
+		GroundCover.GRASS:Color("#74764a"),GroundCover.PITCH:Color("#3f6f8f")}
+	const PAINT := Boundary.Ground.PAINT
+	runoff_zones = [
+		# Turn 1 straight on, and the outside of Turn 2 beyond the pit exit.
+		[230.0,302.0,1.0,[Vector2(230,11.4),Vector2(236,16),Vector2(240,24),Vector2(244,40),Vector2(248,70),Vector2(251,104),Vector2(256,80),
+			Vector2(260,52),Vector2(264,32),Vector2(268,26),Vector2(276,19),Vector2(290,15),Vector2(302,11.4)],PAINT,PAINT,2.0,0.0,0.0],
+		[302.0,396.0,-1.0,18.0,PAINT,PAINT,2.0,15.0,25.0],
+		# Turn 4, Turn 7, Turns 8 and 9, Turns 10 and 11.
+		[742.0,862.0,1.0,52.0,PAINT,PAINT,2.0,40.0,70.0],
+		[1046.0,1285.0,1.0,45.0,PAINT,PAINT,2.0,80.0,150.0],
+		[1205.0,1505.0,-1.0,32.0,PAINT,PAINT,2.0,25.0,50.0],
+		[1452.0,1590.0,1.0,31.0,PAINT,PAINT,2.0,20.0,75.0],
+		# Turn 13, Turn 14, Turns 16 and 17.
+		[2098.0,2245.0,1.0,[Vector2(2098,11.4),Vector2(2122,28),Vector2(2138,38),Vector2(2146,49),Vector2(2154,62),Vector2(2162,57),Vector2(2178,45),
+			Vector2(2194,29),Vector2(2210,20),Vector2(2230,15),Vector2(2245,11.4)],PAINT,PAINT,2.0,0.0,0.0],
+		[2440.0,2700.0,1.0,18.9,PAINT,PAINT,2.0,60.0,60.0],
+		[2838.0,2992.0,-1.0,50.0,PAINT,PAINT,2.0,24.0,120.0],
+		[2903.0,2964.0,1.0,28.0,PAINT,PAINT,2.0,22.0,38.0],
+		# Turn 22, and both sides of Turn 27.
+		[4033.0,4166.0,1.0,[Vector2(4033,11.4),Vector2(4046,18),Vector2(4054,25),Vector2(4062,33),Vector2(4070,45),Vector2(4078,51),Vector2(4086,45),
+			Vector2(4102,36),Vector2(4126,27),Vector2(4142,20),Vector2(4166,11.4)],PAINT,PAINT,2.0,0.0,0.0],
+		[5255.0,5392.0,-1.0,26.0,PAINT,PAINT,2.0,20.0,20.0],
+		[5281.0,5352.0,1.0,[Vector2(5281,11.4),Vector2(5285,22),Vector2(5295,34),Vector2(5305,49),Vector2(5310,64),Vector2(5320,73),Vector2(5325,70),
+			Vector2(5330,43),Vector2(5340,21),Vector2(5352,11.4)],PAINT,PAINT,2.0,0.0,0.0],
+	]
 
 # The reclaimed shore is level and lies just below the road. Outside the banked Turn 13 a mound
 # of fill rises to the raised edge and eases back to the level within about 80 m; under the sea,
@@ -250,24 +301,25 @@ func mast_allowed(base: Vector3) -> bool:
 func spectators_allowed(bend: Vector2, _side: float) -> bool:
 	return bend!=bends[26]
 
-# Paved escape roads beyond the heavy braking zones of Turn 1/2, Turn 4, Turn 13, Turn 22 and Turn 27.
-func has_outside_runoff(s: float) -> bool:
-	for i in [0, 1, 3, 21, 26]:
-		if s>=bends[i].x-12 and s<bends[i].y+10: return true
+func surveyed_cover() -> Array:
+	return Ground.COVER
+
+# All run-off is in runoff_zones.
+func has_outside_runoff(_s: float) -> bool:
 	return false
 
 func runoff_paved_at(_s: float) -> bool:
 	return true
 
-# Saudi emerald-green and dark asphalt painted tarmac run-off aprons at key braking zones.
-const APRON_GREEN := Color("#1a7a4c")
-const APRON_DARK := Color("#2c353d")
+# The main colour of the painted run-off from each lap distance on.
+const APRONS := [[0.0,"#1f5459"],[295.0,"#e5527a"],[340.0,"#2a6fae"],[700.0,"#75599c"],[1000.0,"#e6dcb4"],[1290.0,"#75599c"],[1335.0,"#e5587c"],
+	[2000.0,"#8571b3"],[2400.0,"#2f9d98"],[2800.0,"#e76a8c"],[4000.0,"#2b5bc4"],[5200.0,"#1f4f54"]]
 func runoff_color_at(s: float) -> Color:
-	var at := fposmod(s,length_m)
-	for i in [0, 1, 3, 12, 21, 26]:
-		if at>=bends[i].x-14 and at<=bends[i].y+12:
-			return APRON_GREEN if at < bends[i].y else APRON_DARK
-	return APRON_DARK
+	var at := fposmod(s-LINE,length_m)
+	var tint: String = APRONS[0][1]
+	for item: Array in APRONS:
+		if at>=item[0]: tint = item[1]
+	return Color(tint)
 
 func tree_excluded(_s: float,_side: float) -> bool:
 	return true
@@ -283,6 +335,7 @@ func build_road() -> void:
 			if i%2==0 and wall_at(s,side)>inner+1.5:
 				ribbon(s,s+1,side*inner,side*(inner+1.1),0.024,Color("#dcdcd0"),Pavement.MARKING)
 	super.build_road()
+	for picture: Array in Paint.PICTURES: RunoffPaint.build(self,picture[0],picture[1],picture[2])
 
 func build_barriers() -> void:
 	pass
@@ -291,8 +344,13 @@ func build_scenery() -> void:
 	build_start_bridge("J E D D A H")
 	build_corner_boards(BENDS,BRAKING)
 	build_concrete_walls(WALL,FENCE_HEIGHT)
-	build_buildings(Map.FOOTPRINTS,FACADES)
+	var buildings := Map.FOOTPRINTS.duplicate()
+	buildings[UNFINISHED_TOWER-1] = [7.0,0.0,1,buildings[UNFINISHED_TOWER-1][3]]
+	buildings.append_array(MORE_BUILDINGS)
+	build_buildings(buildings,FACADES)
 	build_bridged_buildings()
+	build_tower_and_plaza_roof()
+	build_terraces()
 	taken_ground.append_array(building_rects)
 	build_pit_garages(Color("#1f7a52"))
 	# Main A faces the garages, from 250 m before the line to just past it, and B runs from beyond
@@ -305,8 +363,10 @@ func build_scenery() -> void:
 	build_corniche()
 	build_landmarks()
 	build_mapped_footbridges()
+	build_road_bridges()
+	build_turn_13_plaza()
 	build_palm_avenues()
-	build_infield_groves()
+	build_infield_palms()
 	build_city()
 	gather_boxes(self)
 	var belts := Dressing.new(self)
@@ -325,15 +385,15 @@ func build_scenery() -> void:
 
 # Central A to D stand in the car parks inland of the esses, which the event fills with seating.
 # They are temporary, so their places come from the official seating map, which is drawn to a loose
-# scale: each may lie up to about 40 m from the real one. Each is [name, roofed, the front corner
+# scale, and are kept behind the run-off: each may lie up to about 40 m from the real one. Each is [name, roofed, the front corner
 # nearer the start and the other, as (lap metres, lane), depth in metres]. The seats face the
 # nearest part of the road.
 const Banks := preload("res://src/tracks/terrace_batch.gd")
 const CENTRAL := [
-	["CentralA",true,Vector2(790.0,70.0),Vector2(845.0,24.0),24.0],
+	["CentralA",true,Vector2(782.0,57.0),Vector2(848.0,57.0),24.0],
 	["CentralB",true,Vector2(885.0,22.0),Vector2(960.0,22.0),18.0],
-	["CentralC",true,Vector2(1140.0,80.0),Vector2(1215.0,28.0),26.0],
-	["CentralD",false,Vector2(1335.0,30.0),Vector2(1455.0,60.0),22.0],
+	["CentralC",true,Vector2(1130.0,50.0),Vector2(1205.0,50.0),26.0],
+	["CentralD",false,Vector2(1335.0,30.0),Vector2(1440.0,45.0),22.0],
 ]
 func build_central_stands(atlas: Material) -> void:
 	for item: Array in CENTRAL:
@@ -468,7 +528,7 @@ func build_mapped_footbridges() -> void:
 					scenery.add_box(Vector3(0.08,1.0,size+0.3),Transform3D(turn,middle+turn.x*edge+Vector3.UP*1.0),paint,flat_shade,false,Color("#b8bdc0"))
 				since_pillar += size
 				var foot := forest_floor(Vector3(p.x,0,p.y))
-				if since_pillar>=18.0 and clear_of_road(foot,WALL+2.0):
+				if since_pillar>=18.0 and clear_of_road(foot,WALL+2.0) and not on_runoff(foot):
 					var height := top-0.5-foot.y
 					scenery.add_box(Vector3(1.2,height,1.2),Transform3D(turn,foot+Vector3.UP*height*0.5),paint,shade,true,Color("#b8bdc0"))
 					since_pillar = 0.0
@@ -486,7 +546,14 @@ func build_mapped_footbridges() -> void:
 const GARDENS := Vector2(2400.0,3900.0)
 const SEA_WALL := Vector2(4340.0,5045.0)
 const CORNICHE_FROM := 16.0
-const PROMENADE := 6.0
+# Whether the gardens give way at station s to one of the paved squares that lie between the lawns,
+# 70 m of every 190.
+func in_plaza(s: float) -> bool:
+	return fposmod(s-LINE-GARDENS.x,190.0)>120.0
+# The corniche's inner edge at station s: behind the wall, where a run-off moves the wall out.
+func corniche_from(s: float) -> float:
+	return maxf(CORNICHE_FROM,wall_at(s,1.0)+1.5)
+const PROMENADE := 12.0
 var corniche_cells := {}
 
 # How far right of the road the water begins at station s, or INF when it lies beyond reach metres.
@@ -517,9 +584,9 @@ func build_corniche() -> void:
 		while s<LINE+span.y:
 			var end := minf(s+10.0,LINE+span.y)
 			var shore_end := shore_lane(end)
-			if not is_inf(shore) and not is_inf(shore_end) and minf(shore,shore_end)>CORNICHE_FROM+PROMENADE+2.0:
-				var inner := level_strip(s,end,CORNICHE_FROM,CORNICHE_FROM,shore-PROMENADE,shore_end-PROMENADE,deck)
-				add_quad(lawn if span==GARDENS else asphalt,inner[0],inner[1],inner[2],inner[3])
+			if not is_inf(shore) and not is_inf(shore_end) and minf(shore,shore_end)>maxf(corniche_from(s),corniche_from(end))+PROMENADE+2.0:
+				var inner := level_strip(s,end,corniche_from(s),corniche_from(end),shore-PROMENADE,shore_end-PROMENADE,deck)
+				add_quad(asphalt if span!=GARDENS else paving if in_plaza(s) else lawn,inner[0],inner[1],inner[2],inner[3])
 				var walk := level_strip(s,end,shore-PROMENADE,shore_end-PROMENADE,shore,shore_end,deck)
 				add_quad(paving,walk[0],walk[1],walk[2],walk[3])
 				add_quad(quay,walk[2],walk[3],walk[2]+drop,walk[3]+drop)
@@ -533,10 +600,10 @@ func build_corniche() -> void:
 				var bounds := Rect2(flat(inner[0]),Vector2.ZERO)
 				for point: Vector3 in [inner[1],walk[2],walk[3]]: bounds = bounds.expand(flat(point))
 				taken_ground.append(bounds)
-				for k in range(3): mark_cells(corniche_cells,s+k*3.4,CORNICHE_FROM,shore)
+				for k in range(3): mark_cells(corniche_cells,s+k*3.4,corniche_from(s+k*3.4),shore)
 			s = end
 			shore = shore_end
-	for part: Array in [[lawn,Color("#5f7f3f"),"CornicheLawn"],[asphalt,Color("#55585b"),"CornicheRoad"],[paving,Color("#d8ccb4"),"Promenade"],[quay,Color("#b9ab92"),"Quay"]]:
+	for part: Array in [[lawn,Color("#66753f"),"CornicheLawn"],[asphalt,Color("#55585b"),"CornicheRoad"],[paving,Color("#d8ccb4"),"Promenade"],[quay,Color("#b9ab92"),"Quay"]]:
 		var surface: SurfaceTool = part[0]
 		surface.generate_normals()
 		surface.set_material(material(part[1]))
@@ -560,8 +627,9 @@ func build_corniche() -> void:
 					scenery.add_box(Vector3(0.22,6.5,0.22),Transform3D(turn,foot+Vector3.UP*3.25),canvas,shade,true,Color("#3f474b"))
 					scenery.add_box(Vector3(0.7,0.35,0.7),Transform3D(turn,foot+Vector3.UP*6.6),lamp,flat_shade,false,Color.WHITE)
 				var row := 0
-				while span==GARDENS and 26.0+row*12.0<shore-PROMENADE-4.0:
-					planted_rows.append(["palm",s+(row%2)*12.0,26.0+row*12.0,1,24.0,9.0+1.5*sin(s*0.3+row)])
+				if corniche_from(s)>20.0: row = 1
+				while span==GARDENS and not in_plaza(s) and 26.0+row*18.0<shore-PROMENADE-4.0:
+					if not in_building(flat(road(s+(row%2)*12.0,26.0+row*18.0)),4.0): planted_rows.append(["palm",s+(row%2)*12.0,26.0+row*18.0,1,24.0,9.0+1.5*sin(s*0.3+row)])
 					row += 1
 			s += 12.0
 			count += 1
@@ -624,41 +692,18 @@ func on_fan_ground(at: Vector2) -> bool:
 			s += 3.0
 	return fan_cells.has(Vector2i((at/GROUND_CELL).floor()))
 
-# Groves of palms on round lawns between the two legs, where the reclaimed ground is otherwise
-# bare sand; the real parks there are smaller patches along the return leg. Each lawn lies midway
-# between the legs and is as wide as the strip allows, at most 28 m across its radius. The lawns
-# are one mesh so the palms may stand on them.
-var grove_centres: Array[Vector2] = []
-func build_infield_groves() -> void:
-	var lawn := SurfaceTool.new()
-	lawn.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var s := LINE+2500.0
-	while s<LINE+3500.0 and grove_centres.size()<5:
+# Palms on the lawns between the two legs, where the surveyed ground (jeddah_ground.gd) has grass.
+func build_infield_palms() -> void:
+	var s := LINE+2420.0
+	while s<LINE+3900.0:
 		var apart := legs_apart(s)
-		var radius := minf(28.0,apart*0.5-WALL-6.0)
-		var centre := forest_floor(road(s,-apart*0.5))
-		s += 125.0
-		if radius<12.0 or not clear_of_road(centre,radius+WALL+4.0) or not tree_allowed(centre) or in_water(flat(centre),radius+4.0): continue
-		centre.y += 0.06
-		var ring: Array[Vector3] = []
-		for k in range(8):
-			var angle := TAU*k/8.0+0.2
-			ring.append(centre+Vector3(cos(angle),0,sin(angle))*radius*(1.0+0.1*sin(k*2.1+s)))
-		for k in range(0,8,2):
-			add_quad(lawn,centre,ring[k],ring[(k+2)%8],ring[k+1])
-		var station := s-125.0
-		var rows := floori((radius-6.0)/9.0)
-		for row in range(-rows,rows+1):
-			var half := sqrt(maxf(0.0,(radius-5.0)*(radius-5.0)-row*row*81.0))
-			var count := maxi(1,floori(half*2.0/11.0)+1)
-			planted_rows.append(["palm",station-(count-1)*5.5,-apart*0.5+row*9.0,count,11.0,8.0+row*0.8])
-		grove_centres.append(Vector2(centre.x,centre.z))
-	if grove_centres.is_empty(): return
-	lawn.set_material(material(Color("#5f7f3f")))
-	var item := MeshInstance3D.new()
-	item.name = "InfieldLawns"
-	item.mesh = lawn.commit()
-	add_child(item)
+		var lane := 20.0
+		while lane<minf(apart,240.0)-20.0:
+			var at := road(s+3.0*sin(lane),-lane)
+			if ground_cover.kind_at(flat(at))==GroundCover.GRASS and clear_of_road(at,WALL+5.0) and tree_allowed(at):
+				planted_rows.append(["palm",s+3.0*sin(lane),-lane,1,9.0,8.0+1.5*sin(s*0.31+lane)])
+			lane += 13.0
+		s += 14.0
 
 # How far apart the centrelines are, left of the return leg at station s: out to the first other
 # part of the road, or INF past 400 m.
@@ -671,14 +716,11 @@ func legs_apart(s: float) -> float:
 
 const Dressing := preload("res://src/tracks/dressing.gd")
 
-# Whether fans may stand at this ground point: out of the water, off mapped buildings and stands,
-# and off the groves' lawns.
+# Whether fans may stand at this ground point: out of the water and the run-off, and off mapped
+# buildings and stands.
 func crowd_open(location: Vector3) -> bool:
 	var at := flat(location)
-	if in_water(at,2.0) or in_building(at,6.0): return false
-	for centre in grove_centres:
-		if at.distance_to(centre)<36.0: return false
-	return true
+	return not in_water(at,2.0) and not in_building(at,6.0) and not on_runoff(location)
 
 # Whether a tent, building or tree belt may stand at this ground point: where fans may, clear of
 # mapped buildings, and off the corniche.
@@ -820,18 +862,17 @@ func build_landmarks() -> void:
 	var glow_green := night_material(Color("#24a064"),Color("#2be088"))
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var no_shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# Hardstanding behind the garages, ending before the return leg narrows
-	# the paddock. The slab sits just above the level reclaimed ground.
-	var apron_frame := Basis(across(LINE),Vector3.UP,-direction(LINE))
-	var apron := road(LINE-70,-32.0)-Vector3.UP*(GROUND_BELOW+0.12)
-	scenery.add_box(Vector3(28,0.36,210),Transform3D(apron_frame,apron),paint,no_shadow,false,Color("#84878b"))
-	# Two ribbon-glazed hospitality levels sit directly on the eleven garage bays.
-	# A continuous pale roof ties the inclined fins together.
+	# Two ribbon-glazed hospitality levels sit directly on the garage bays, and on closed bays of
+	# the same building towards Turn 27, 267 m before the line. A continuous pale roof ties the
+	# inclined fins together. Rows of offices stand behind (MORE_BUILDINGS).
 	var shell := Color("#e9eceb")
-	for i in 11:
+	for i in range(-9,11):
 		var station := LINE+pit_from+pit_box_at(i)
 		var frame := Basis(across(station),Vector3.UP,-direction(station))
 		var foot := road(station,-21.0)
+		if i<0:
+			scenery.add_box(Vector3(7.5,5.6,PIT_BOX_GAP),Transform3D(frame,foot+Vector3.UP*2.7),paint,no_shadow,true,shell)
+			scenery.add_box(Vector3(0.1,1.2,PIT_BOX_GAP-1.5),Transform3D(frame,foot+frame.x*3.78+Vector3.UP*4.2),paint,no_shadow,false,Color("#314859"))
 		for floor_index in 2:
 			var base := foot+Vector3.UP*(5.5+floor_index*3.5)
 			scenery.add_box(Vector3(7.5,3.2,10),Transform3D(frame,base+Vector3.UP*1.6),paint,no_shadow,false,Color("#314859"))
@@ -860,6 +901,220 @@ func build_landmarks() -> void:
 		scenery.add_box(Vector3(span_len,2.1,2.4),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,Color("#243038"))
 		for face: float in [-1.25,1.25]:
 			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),strip_mat,no_shadow,false,Color.WHITE)
+
+# Buildings the map does not hold, outlined from satellite imagery of January 2026 in the form
+# mapped_city.gd takes: [height, underside, facade, [x, z, ...]] in plan metres. The heights are
+# estimates.
+const MORE_BUILDINGS := [
+	# The rear half of the pit building and the row of offices behind it, each open at the plaza.
+	[10,0.0,1,[-26.7,275.1,-26.2,134.5,-48.0,134.4,-48.5,275.0]],
+	[10,0.0,1,[-26.1,112.4,-25.7,-4.1,-47.5,-4.2,-47.9,112.3]],
+	[8,0.0,1,[-63.1,224.8,-62.8,134.4,-82.7,134.3,-83.0,224.7]],
+	[8,0.0,1,[-62.8,112.3,-62.5,19.9,-82.3,19.8,-82.6,112.2]],
+	# The hospitality buildings on the outside of Turn 1 and before Turn 22, whose lower floors step
+	# down in planted terraces (TERRACES), and the hall beside the second.
+	[18,0.0,1,[12.5,-334,29.5,-334,29.5,-272,12.5,-272]],
+	[15,0.0,1,[-87.8,-357.1,-123.0,-300.8,-106.1,-290.2,-70.9,-346.5]],
+	[7,0.0,0,[-138.8,-291.3,-165.0,-249.3,-141.1,-234.4,-114.9,-276.4]],
+	# White halls between Turns 6 and 7 and the return leg, and beside the pit entry.
+	[9,0.0,0,[48.2,-1017.5,62.8,-1014.6,60.1,-950.9,42.8,-952.6]],
+	[9,0.0,0,[69.0,-997.2,84.6,-993.5,81.9,-930.9,66.6,-932.3]],
+	[9,0.0,0,[53.2,326.1,53.4,303.7,83.2,303.9,83.0,326.4]],
+	[4,0.0,0,[-30.9,315.1,-30.7,291.2,-48.5,291.1,-48.7,315.0]],
+	# Beyond Turn 22, inside Turn 27, and on the shore opposite the unfinished tower.
+	[6,0.0,0,[-79.8,-121.7,-84.8,-88.0,-104.1,-92.2,-99.5,-123.6]],
+	[8,0.0,0,[-177.1,780.1,-154.1,811.3,-168.2,822.2,-191.5,790.6]],
+	[10,0.0,3,[-154.4,834.4,-124.4,860.6,-158.9,918.5,-205.1,878.7]],
+	[8,0.0,2,[326.3,-1682.9,330.4,-1666.2,326.7,-1630.9,311.4,-1630.9,318.1,-1662.5]],
+	[8,0.0,1,[311.4,-1618.6,321.8,-1620.9,307.7,-1562.2,297.7,-1558.5,286.5,-1565.9,290.3,-1590.0,303.3,-1588.2]],
+	[9,0.0,2,[255.8,-1539.9,272.0,-1531.5,247.9,-1486.5,240.4,-1495.7]],
+	[9,0.0,0,[-148.1,-190.2,-132.5,-182.0,-139.9,-167.1,-154.8,-175.3]],
+]
+# The planted terraces: [corner, the way they step down, the way across (plan metres), width, the
+# floor heights in metres].
+const TERRACES := [
+	[Vector2(12.5,-272),Vector2(0,1),Vector2(1,0),17.0,[14.0,10.5,7.0,3.5]],
+	[Vector2(-106.1,-290.2),Vector2(-0.53,0.848),Vector2(-0.848,-0.53),20.0,[11.0,7.0,3.5]],
+]
+func build_terraces() -> void:
+	var paint := material(Color.WHITE)
+	for item: Array in TERRACES:
+		var down: Vector2 = item[1]
+		var across_it: Vector2 = item[2]
+		var width: float = item[3]*plan_scale
+		var turn := Basis(Vector3(across_it.x,0,across_it.y),Vector3.UP,Vector3(down.x,0,down.y))
+		if turn.determinant()<0.0: turn.x = -turn.x
+		var corner: Vector2 = item[0]*plan_scale
+		var heights: Array = item[4]
+		for k in range(heights.size()):
+			var deep := 8.0
+			var narrow := width*(1.0-0.08*k)
+			var at := corner+across_it*narrow*0.5+down*deep*(k+0.5)
+			var foot := forest_floor(Vector3(at.x,0,at.y))
+			if on_runoff(foot): continue
+			var high: float = heights[k]
+			scenery.add_box(Vector3(narrow,high+1.0,deep),Transform3D(turn,foot+Vector3.UP*(high-1.0)*0.5),paint,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,true,Color("#8d8377"))
+			scenery.add_box(Vector3(narrow-1.2,0.3,deep-1.2),Transform3D(turn,foot+Vector3.UP*(high+0.1)),paint,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,Color("#4c6a3a"))
+			taken_ground.append(Rect2(at-Vector2.ONE*width*0.5,Vector2.ONE*width))
+
+# The tower right of the road between Turns 12 and 13 stands unfinished: bare concrete floors round
+# a core, stepping in as they rise, with a crane. Its height today is an estimate from its shadow.
+const UNFINISHED_TOWER := 22
+func build_tower_and_plaza_roof() -> void:
+	var paint := material(Color.WHITE)
+	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var plain := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var flat_points: Array = Map.FOOTPRINTS[UNFINISHED_TOWER-1][3]
+	var outline := PackedVector2Array()
+	var centre := Vector2.ZERO
+	for k in range(0,flat_points.size(),2):
+		outline.append(Vector2(flat_points[k],flat_points[k+1])*plan_scale)
+		centre += outline[-1]
+	centre /= outline.size()
+	var foot := forest_floor(Vector3(centre.x,0,centre.y))
+	var surfaces := {}
+	const FLOOR := 4.6
+	for level in range(2,12):
+		var share := 0.86-0.045*level
+		var shape := PackedVector2Array()
+		for point in outline: shape.append(centre+(point-centre)*share)
+		add_canopy(surfaces,shape,level*FLOOR,0.5,Color("#a59b8c"))
+		for k in range(shape.size()):
+			var at := centre+(shape[k]-centre)*0.93
+			scenery.add_box(Vector3(0.9,FLOOR,0.9),Transform3D(Basis.IDENTITY,Vector3(at.x,foot.y+(level-0.5)*FLOOR,at.y)),paint,plain,false,Color("#8f8676"))
+	# The lattice roof over the plaza between the two halves of the pit building.
+	var lattice := PackedVector2Array()
+	for corner: Vector2 in [Vector2(-92.5,111.5),Vector2(-18.0,111.5),Vector2(-18.0,135.0),Vector2(-92.5,135.0)]: lattice.append(corner*plan_scale)
+	add_canopy(surfaces,lattice,13.0,0.6,Color("#b3ab98"))
+	for x: float in [-90.0,-73.0,-55.5]:
+		for z: float in [114.0,132.5]:
+			scenery.add_box(Vector3(0.6,13.2,0.6),Transform3D(Basis.IDENTITY,forest_floor(Vector3(x*plan_scale,0,z*plan_scale))+Vector3.UP*6.5),paint,plain,true,Color("#d5cfc2"))
+	var root := Node3D.new()
+	root.name = "TowerFloorsAndPlazaRoof"
+	add_child(root)
+	surface_roots.append(root)
+	for key: Vector2i in surfaces:
+		var mesh := MeshInstance3D.new()
+		mesh.mesh = (surfaces[key] as SurfaceTool).commit()
+		mesh.material_override = facade_material
+		root.add_child(mesh)
+	scenery.add_box(Vector3(13,58,13),Transform3D(Basis.IDENTITY,foot+Vector3.UP*28.0),paint,shade,false,Color("#8a8172"))
+	var mast := foot+Vector3(9,0,-4)
+	var yellow := Color("#d59a2c")
+	scenery.add_box(Vector3(1.6,72,1.6),Transform3D(Basis.IDENTITY,mast+Vector3.UP*36.0),paint,shade,false,yellow)
+	var swing := Basis(Vector3.UP,0.9)
+	scenery.add_box(Vector3(1.2,1.4,46),Transform3D(swing,mast+Vector3.UP*72.0-swing.z*14.0),paint,plain,false,yellow)
+	scenery.add_box(Vector3(2.4,2.4,3.0),Transform3D(swing,mast+Vector3.UP*70.5+swing.z*7.0),paint,plain,false,Color("#6f6a60"))
+
+# The two road bridges near the pit entry, 5640 and 5762 m into the lap: [points in plan metres, the
+# metres along them at which the deck reaches full height and leaves it, width, deck colour, side
+# colour]. The first carries the service road to the shore; the second, with a ramp down each side,
+# is black all over. Both cross about 7 m up, an estimate from their shadows.
+const ROAD_BRIDGES := [
+	[[149.0,565.7,80.1,553.8,20.0,543.4,-11.3,538.0,-22.3,534.6,-26.2,532.2,-29.1,527.2,-31.1,520.1,-30.2,503.0,-28.9,486.9,-27.7,450.0],
+		70.0,183.0,10.0,"#6f7a84","#dddbd2"],
+	[[-43.0,352.0,-39.0,380.0,-35.5,402.0,-31.0,413.0,-22.0,419.0,0.0,421.5,18.0,424.0,25.5,429.0,27.0,440.0,23.0,503.0],
+		50.0,129.0,9.0,"#2b2c2e","#232426"],
+]
+const BRIDGE_TOP := 7.6
+func build_road_bridges() -> void:
+	for item: Array in ROAD_BRIDGES:
+		var flat_points: Array = item[0]
+		var curve := Curve2D.new()
+		var count := flat_points.size()/2
+		for k in range(count):
+			var here := Vector2(flat_points[k*2],flat_points[k*2+1])*plan_scale
+			var before := Vector2(flat_points[maxi(k-1,0)*2],flat_points[maxi(k-1,0)*2+1])*plan_scale
+			var after := Vector2(flat_points[mini(k+1,count-1)*2],flat_points[mini(k+1,count-1)*2+1])*plan_scale
+			var way := (after-before).normalized()
+			curve.add_point(here,-way*here.distance_to(before)*0.3,way*here.distance_to(after)*0.3)
+		var length := curve.get_baked_length()
+		var pieces := ceili(length/4.0)
+		var half: float = item[3]*0.5
+		var deck := Color(item[4])
+		var sides := Color(item[5])
+		var level := road(LINE).y
+		var surface := SurfaceTool.new()
+		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+		# Each cross-section, from the left foot over the parapets and the deck to the right foot.
+		var last: Array[Vector3] = []
+		var last_high := false
+		var since := 0.0
+		for k in range(pieces+1):
+			var along := length*k/pieces
+			var at := curve.sample_baked(along,true)
+			var way := (curve.sample_baked(minf(along+1.0,length),true)-curve.sample_baked(maxf(along-1.0,0.0),true)).normalized()
+			var right := Vector2(-way.y,way.x)
+			var ground := forest_floor(Vector3(at.x,0,at.y)).y
+			var raised := minf(smoothstep(0.0,1.0,along/item[1]),smoothstep(0.0,1.0,(length-along)/(length-item[2])))
+			var top := lerpf(ground+0.12,level+BRIDGE_TOP,raised)
+			var high := top-ground>4.6
+			var under := top-1.0 if high else ground-1.0
+			var section: Array[Vector3] = []
+			for corner: Array in [[-half,under],[-half,top+1.0],[-half+0.35,top+1.0],[-half+0.35,top],[half-0.35,top],[half-0.35,top+1.0],[half,top+1.0],[half,under],[-half,under]]:
+				var spot: Vector2 = at+right*corner[0]
+				section.append(Vector3(spot.x,corner[1],spot.y))
+			if k>0:
+				# Where the deck leaves its embankment the wall ends in a face across it.
+				var start := last.duplicate()
+				if last_high!=high:
+					var foot := ground-1.0
+					for j: int in [0,7,8]:
+						if high: start[j].y = top-1.0
+						else: start[j].y = foot
+					var shut: Array[Vector3] = [Vector3(last[0].x,foot,last[0].z),Vector3(last[0].x,top-1.0,last[0].z),Vector3(last[7].x,top-1.0,last[7].z),Vector3(last[7].x,foot,last[7].z)]
+					bridge_face(surface,shut[0],shut[1],shut[2],shut[3],sides)
+					bridge_face(surface,shut[3],shut[2],shut[1],shut[0],sides)
+				for j in range(8): bridge_face(surface,start[j],start[j+1],section[j+1],section[j],deck if j==3 else sides)
+				since += length/pieces
+				if high and since>=16.0:
+					var foot_at := Vector3(at.x,ground,at.y)
+					if clear_of_road(foot_at,WALL+3.0) and not on_runoff(foot_at) and (pit_route==null or not pit_route.bounds.grow(1.0).has_point(at) or clear_of_road(foot_at,31.0)):
+						since = 0.0
+						var tall := top-1.0-ground
+						scenery.add_box(Vector3(half*1.1,tall+0.6,1.2),Transform3D(Basis(Vector3(right.x,0,right.y),Vector3.UP,Vector3(right.x,0,right.y).cross(Vector3.UP)),foot_at+Vector3.UP*(tall*0.5-0.2)),material(Color.WHITE),GeometryInstance3D.SHADOW_CASTING_SETTING_ON,true,sides)
+				var hit: Variant = null
+				for i in range(centres.size()-1):
+					if flat(centres[i]).distance_squared_to(at)>400.0: continue
+					hit = Geometry2D.segment_intersects_segment(Vector2(last[4].x,last[4].z).lerp(Vector2(last[3].x,last[3].z),0.5),at,flat(centres[i]),flat(centres[i+1]))
+					if hit!=null: pavement_profile.spans.append(Vector2(i*STEP,half))
+				taken_ground.append(Rect2(at-Vector2.ONE*(half+2.0),Vector2.ONE*(half+2.0)*2.0))
+			last = section
+			last_high = high
+		surface.index()
+		var mesh := MeshInstance3D.new()
+		mesh.name = "RoadBridge"
+		mesh.mesh = surface.commit()
+		mesh.material_override = material(Color.WHITE)
+		add_child(mesh)
+
+func bridge_face(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, colour: Color) -> void:
+	var normal := (c-a).cross(b-a)
+	if normal.length_squared()<0.0001: normal = (d-a).cross(c-a)
+	surface.set_normal(normal.normalized())
+	surface.set_color(colour)
+	for point: Vector3 in [a,b,c,a,c,d]: surface.add_vertex(point)
+
+# The round plaza inside Turn 13: a white dome in the middle of the surveyed rings, a thin mast
+# beside it, and a row of young trees along the road. The mast's height is an estimate from its
+# shadow.
+const PLAZA := Vector2(404.0,-1847.0)
+func build_turn_13_plaza() -> void:
+	var foot := forest_floor(Vector3(PLAZA.x,0,PLAZA.y))
+	var dome := SphereMesh.new()
+	dome.radius = 13.0
+	dome.height = 16.0
+	dome.radial_segments = 20
+	dome.rings = 8
+	var item := MeshInstance3D.new()
+	item.name = "PlazaDome"
+	item.mesh = dome
+	item.material_override = material(Color("#eeece6"))
+	item.position = foot
+	add_child(item)
+	scenery.add_box(Vector3(0.6,44,0.6),Transform3D(Basis.IDENTITY,foot+Vector3(16,22,6)),material(Color.WHITE),GeometryInstance3D.SHADOW_CASTING_SETTING_ON,true,Color("#d9dcdc"))
+	taken_ground.append(Rect2(PLAZA-Vector2.ONE*18.0,Vector2.ONE*36.0))
+	planted_rows.append(["broadleaf",LINE+2120.0,-30.0,23,9.0,4.5])
 
 # Distant scenery in the sky (track.gd backdrop()).
 func backdrop() -> Array:

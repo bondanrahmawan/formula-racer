@@ -352,3 +352,53 @@ func set_night(value: bool) -> void:
 func set_wet(value: bool) -> void:
 	super.set_wet(value)
 	if facade_material!=null: facade_material.set_shader_parameter("wet",value)
+
+# The station nearest a ground point and the point's lane there, as ImolaStands.station_of() gives
+# them, looking only at the centreline within NEAR_REACH metres: searching the whole lap for every
+# point slows the circuit's loading.
+const ImolaStands := preload("res://src/tracks/imola_stands.gd")
+const NEAR_REACH := 200.0
+var station_buckets := {}
+func station_near(at: Vector2) -> Vector2:
+	if station_buckets.is_empty():
+		for i in range(centres.size()-1):
+			var key := Vector2i(floori(centres[i].x/ROAD_BUCKET),floori(centres[i].z/ROAD_BUCKET))
+			if not station_buckets.has(key): station_buckets[key] = []
+			station_buckets[key].append(i)
+	var best := INF
+	var found := Vector2.ZERO
+	var reach := ceili(NEAR_REACH/ROAD_BUCKET)
+	var home := Vector2i((at/ROAD_BUCKET).floor())
+	for z in range(home.y-reach,home.y+reach+1):
+		for x in range(home.x-reach,home.x+reach+1):
+			for i: int in station_buckets.get(Vector2i(x,z),[]):
+				var a := Vector2(centres[i].x,centres[i].z)
+				var along := Vector2(centres[i+1].x,centres[i+1].z)-a
+				var share := clampf((at-a).dot(along)/along.length_squared(),0.0,1.0)
+				var offset := at-a-along*share
+				if offset.length_squared()>=best: continue
+				best = offset.length_squared()
+				found = Vector2((i+share)*STEP,offset.length()*signf(along.cross(offset)))
+	return found if best<INF else ImolaStands.station_of(self,at)
+
+# One of the light steel gantries over the road: a leg behind each wall and an open truss.
+func build_gantry(s: float) -> void:
+	var paint := material(Color.WHITE)
+	var steel := Color("#8fa9ba")
+	var off := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var right := flat(across(s)).normalized()
+	var basis := Basis(Vector3(right.x,0,right.y),Vector3.UP,Vector3(right.x,0,right.y).cross(Vector3.UP))
+	var reach := [-(wall_at(s,-1.0)+1.2),wall_at(s,1.0)+1.2]
+	var deck := road(s).y+7.2
+	for lane: float in reach:
+		var foot := forest_floor(road(s,lane))
+		scenery.add_box(Vector3(0.5,deck+1.6-foot.y+1.0,0.9),Transform3D(basis,Vector3(foot.x,(deck+1.6+foot.y-1.0)*0.5,foot.z)),paint,off,true,steel)
+	var middle := road(s,(reach[0]+reach[1])*0.5)
+	var width: float = reach[1]-reach[0]
+	for height: float in [0.0,1.5]:
+		scenery.add_box(Vector3(width,0.2,0.9),Transform3D(basis,Vector3(middle.x,deck+height,middle.z)),paint,off,false,steel)
+	var bays := roundi(width/3.0)
+	for k in range(bays):
+		var lean := Basis(basis.z,(PI*0.25 if k%2==0 else -PI*0.25))*basis
+		var at := middle+basis.x*((k+0.5)/bays-0.5)*width
+		scenery.add_box(Vector3(0.14,2.1,0.14),Transform3D(lean,Vector3(at.x,deck+0.75,at.z)),paint,off,false,steel)
