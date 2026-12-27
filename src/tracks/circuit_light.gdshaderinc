@@ -4,10 +4,20 @@ uniform vec4 shade_bounds = vec4(0.0);
 uniform vec4 lamp_tint : source_color = vec4(1.0);
 uniform bool night = false;
 uniform float sun_fraction = 1.0;
+// True while the sun casts real shadows, on top of the shade baked into shade_map.
+uniform bool cast_shadows = false;
+const float SHADE_FILL = 1.15;
 
 vec3 floodlight(vec2 metres) {
 	if (shade_bounds.z == 0.0) return vec3(0.0);
 	return lamp_tint.rgb * texture(lamp_field, (metres - shade_bounds.xy) * shade_bounds.zw).r;
+}
+
+// Light from the open sky in the shade of buildings and stands, as a share of the surface's own
+// colour. Where the sun casts real shadows, they and the baked shade darken the same ground, which
+// would otherwise turn black.
+float shade_fill(vec3 mask) {
+	return night || !cast_shadows || shade_bounds.z == 0.0 ? 0.0 : mask.r * SHADE_FILL * sun_fraction;
 }
 
 vec3 local_light_mask(vec2 metres, vec3 mask, out float bounce) {
@@ -19,12 +29,19 @@ vec3 local_light_mask(vec2 metres, vec3 mask, out float bounce) {
 	return vec3(contact * (1.0 - mask.r * (0.10 + 0.32 * sun_fraction)));
 }
 
-vec3 local_light(vec2 metres, out float bounce) {
+vec3 local_light_filled(vec2 metres, out float bounce, out float fill) {
 	bounce = 0.0;
+	fill = 0.0;
 	if (shade_bounds.z == 0.0) return vec3(1.0);
 	vec2 uv = (metres - shade_bounds.xy) * shade_bounds.zw;
 	vec3 mask = texture(shade_map, uv, 0.55).rgb;
+	fill = shade_fill(mask);
 	return local_light_mask(metres, mask, bounce);
+}
+
+vec3 local_light(vec2 metres, out float bounce) {
+	float fill;
+	return local_light_filled(metres, bounce, fill);
 }
 
 uniform float grass_stress = 0.0;

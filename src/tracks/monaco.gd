@@ -68,13 +68,15 @@ const HALF := 6.5
 # The two legs of the hotel hairpin run side by side about 14 m apart on the map. Each is eased
 # outward until their roads and curbs clear each other by this much, with one rail between them.
 const HAIRPIN_CLEARANCE := 0.4
+# Samples along the lap between the nearest points of the two legs.
+const LEGS_APART := 27
 # Steel rails stand this far beyond the road edge, with a catch fence this tall on top, in metres.
 const RAIL_OFFSET := 2.9
 const FENCE_HEIGHT := 3.2
 
 # The pit lane's middle on the plan, from OpenStreetMap ways 850261588 (Voie des stands) and
 # 1388331347 (Sortie des stands): it turns off between La Rascasse and Anthony Noghes, runs between
-# the harbour and the start straight, and rejoins inside Sainte Devote. The first bend is eased to
+# the harbour and the start straight, and rejoins after Sainte Devote. The first bend is eased to
 # a radius of about 17 m and stands up to 7 m from the map. The game's garages stand beside the
 # road, 16 m nearer to it than the real ones, so from 220 m into the lane the path comes over to
 # meet them, and the points beside the straight only join the two paths.
@@ -150,10 +152,10 @@ func build_layout() -> void:
 	pit_to = 334
 	pit_taper = 27
 	pit_box_from = -62
-	# The limit ends beside the road, before the way out inside Sainte Devote.
+	# The limit ends beside the road, before the way out after Sainte Devote.
 	pit_limit_to = 530
-	# Between the road and the lane, just after they part.
-	pit_in_sign = Vector2(52,12.3)
+	# Behind the rail, just before the lane turns off.
+	pit_in_sign = Vector2(-14,11.6)
 	for point: Vector2 in PIT_LANE: pit_survey.append(point*plan_scale)
 	pit_stretches = [Vector2(27,264),Vector2(540,644)]
 	pit_path_join = 8.0
@@ -520,8 +522,10 @@ var over_tunnel := {}
 func clear_of_road_pieces(outline: PackedVector2Array) -> Array[PackedVector2Array]:
 	var pieces := super.clear_of_road_pieces(outline)
 	var bounds := bounds_of(outline)
+	var cut := false
 	for k in range(tunnel_bands.size()):
 		if not tunnel_rects[k].intersects(bounds): continue
+		cut = true
 		var kept: Array[PackedVector2Array] = []
 		for piece in pieces:
 			if over_tunnel.has(hash(piece)): kept.append(piece)
@@ -531,7 +535,24 @@ func clear_of_road_pieces(outline: PackedVector2Array) -> Array[PackedVector2Arr
 			kept.append(piece)
 		pieces = kept
 	pieces = pieces.filter(func(piece: PackedVector2Array) -> bool: return not Geometry2D.is_polygon_clockwise(piece) or pieces.size()==1)
-	return pieces
+	if not cut: return pieces
+	var solid: Array[PackedVector2Array] = []
+	for piece in pieces:
+		if over_tunnel.has(hash(piece)): solid.append(piece)
+		else: solid.append_array(without_slivers(piece))
+	return solid
+
+# Where two tunnel bands of different reach meet, the cut leaves a strip of no width along their
+# shared edge, straight across the road, and its walls would stand in the tunnel. Drawing the outline
+# in and out again parts it there and drops whatever is narrower than twice SLIVER metres.
+const SLIVER := 0.2
+static func without_slivers(outline: PackedVector2Array) -> Array[PackedVector2Array]:
+	var parts: Array[PackedVector2Array] = []
+	for core in Geometry2D.offset_polygon(outline,-SLIVER,Geometry2D.JOIN_MITER):
+		if Geometry2D.is_polygon_clockwise(core): continue
+		for part in Geometry2D.offset_polygon(core,SLIVER,Geometry2D.JOIN_MITER):
+			if not Geometry2D.is_polygon_clockwise(part): parts.append(part)
+	return parts
 
 # Each built outline's lowest ground and its roof, as Vector2, by its place in building_outlines;
 # and each mapped building's roof, so that the pieces over the tunnel meet the rest of it.
@@ -600,12 +621,14 @@ func build_dressing() -> void:
 	dressing.mark_taken()
 	var slope := dressing.hillside_crowd(LINE+Stands.ROCHER[0],LINE+Stands.ROCHER[1],-1.0,rng,open_ground)
 	if not slope.is_empty(): crowd_ground.append(slope)
-	# The pavement runs from the fence, RAIL_OFFSET beyond the kerb, to the buildings' fronts.
-	var near: float = half_width+RAIL_OFFSET+1.2
+	# The pavement runs from the rail to the buildings' fronts. The rail stands farther out at the
+	# run-off of Sainte Devote and the chicane, so each spectator is placed from the rail there.
 	const BLOCK := 6.0
 	for side: float in [-1.0,1.0]:
 		var s := 0.0
 		while s<length_m:
+			var near := 0.0
+			for k in range(4): near = maxf(near,wall_at(s+BLOCK*k/3.0,side)+1.2)
 			var place := dressing.frame(s+BLOCK*0.5,side*(near+1.6))
 			var clear := tunnel_cover(s)==0.0 and tunnel_cover(s+BLOCK)==0.0 and not in_pits(place.origin,6.0) \
 				and clear_of_road(place.origin,near-0.5) \
@@ -614,10 +637,21 @@ func build_dressing() -> void:
 			while clear and at<s+BLOCK:
 				for row in range(3):
 					if rng.randf()<0.35: continue
-					Stands.add_person(self,dressing,dressing.frame(at+rng.randf_range(-0.3,0.3),side*(near+row*1.1+rng.randf_range(-0.2,0.2))),rng)
+					var along := at+rng.randf_range(-0.3,0.3)
+					var spot := dressing.frame(along,side*(wall_at(along,side)+1.2+row*1.1+rng.randf_range(-0.2,0.2)))
+					if spectator_ground(along,side,spot.origin): Stands.add_person(self,dressing,spot,rng)
 				at += 1.0
 			s += BLOCK
 	Landmarks.new(self,dressing).build()
+
+# Whether spectators may stand here: behind every rail, away from the openings where marshals
+# recover cars, not in front of the pit entry board, and not on the island inside the hotel hairpin.
+func spectator_ground(s: float, side: float, at: Vector3) -> bool:
+	if recovery_gap(s,side): return false
+	if side<0.0 and s>bends[5].x-12 and s<bends[5].y+12: return false
+	var board := fposmod(LINE+pit_from+pit_in_sign.x,length_m)
+	if side>0.0 and s>board-14 and s<board+3: return false
+	return clear_of_road(at,half_width+RAIL_OFFSET+0.5)
 
 # Lamps follow the pavement up Beau Rivage and around Casino Square. A tight
 # switchback can put a different street or the pit lane behind the first rail.
@@ -667,6 +701,28 @@ func pit_mouth_rails() -> Array:
 			pieces.append([points[k],points[k+1],-across(s)*pit_side])
 	return pieces
 
+# Where two legs run side by side, one rail midway between them serves both, with a face towards each
+# leg. The legs stand up to 1.5 m apart in height, so each face starts at its own leg's road and the
+# lower one is as tall as it takes to reach the upper. Same format as pit_mouth_rails().
+const MIDDLE_HALF := 0.1
+func middle_rails(segments: int) -> Array:
+	var partner := {}
+	for pair in side_by_side(segments,2.0*(half_width+RAIL_OFFSET),LEGS_APART): partner[pair.x] = pair.y
+	var pieces := []
+	for i: int in partner:
+		if not partner.has(i+1): continue
+		var s := (i+0.5)*STEP
+		var other: Vector3 = centres[partner[i]]-centres[i]
+		var side := 1 if other.dot(across(s))>0.0 else -1
+		var inward := -across(s)*side
+		var foot := func(at: int) -> Vector3:
+			var here := centres[at]
+			var there := centres[partner[at]]
+			return Vector3((here.x+there.x)*0.5,here.y,(here.z+there.z)*0.5)+inward*MIDDLE_HALF
+		var rise := maxf(0.0,maxf(centres[partner[i]].y-centres[i].y,centres[partner[i+1]].y-centres[i+1].y))
+		pieces.append([foot.call(i),foot.call(i+1),inward,side,rise])
+	return pieces
+
 func build_rails() -> void:
 	var steel := SurfaceTool.new()
 	steel.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -695,31 +751,24 @@ func build_rails() -> void:
 			if not clear_of_road((a+b)*0.5,minf(lane-1.2,wall_at(s,side)-0.5)): continue
 			pieces.append([a,b,-across((s+end)*0.5)*side,side])
 	for piece: Array in pit_mouth_rails(): pieces.append(piece+[int(pit_side)])
-	for piece: Array in pieces:
+	var middle := middle_rails(segments)
+	for piece: Array in pieces+middle:
 		var a: Vector3 = piece[0]
 		var b: Vector3 = piece[1]
 		var inward: Vector3 = piece[2]
+		var rise: float = piece[4] if piece.size()>4 else 0.0
+		var top := Vector3.UP*(0.95+rise)
 		if piece[3]<0:
-			add_quad(steel,b,a,b+Vector3.UP*0.95,a+Vector3.UP*0.95)
+			add_quad(steel,b,a,b+top,a+top)
 		else:
-			add_quad(steel,a,b,a+Vector3.UP*0.95,b+Vector3.UP*0.95)
+			add_quad(steel,a,b,a+top,b+top)
 		for row in range(3):
 			var lower := Vector3.UP*(0.035+0.31*row)+inward*0.012
 			var rib := lower+Vector3.UP*0.15+inward*0.055
 			var upper := lower+Vector3.UP*0.29
 			wall_face(folds,a+lower,b+lower,a+rib,b+rib,(inward-Vector3.UP*0.4).normalized(),true,Vector2(0,0.5))
 			wall_face(folds,a+rib,b+rib,a+upper,b+upper,(inward+Vector3.UP*0.4).normalized(),false,Vector2(0.5,1))
-		fence_runs.append([a+Vector3.UP*0.95,b+Vector3.UP*0.95,inward])
-	# Where two legs run side by side, one rail midway between them serves both.
-	var middle := {}
-	for pair in side_by_side(segments,2.0*lane):
-		if pair.x<pair.y: middle[pair.x] = (centres[pair.x]+centres[pair.y])*0.5
-	for i: int in middle:
-		if not middle.has(i+1): continue
-		var a: Vector3 = middle[i]
-		var b: Vector3 = middle[i+1]
-		add_quad(steel,a,b,a+Vector3.UP*0.95,b+Vector3.UP*0.95)
-		add_quad(steel,b,a,b+Vector3.UP*0.95,a+Vector3.UP*0.95)
+		if not middle.has(piece): fence_runs.append([a+Vector3.UP*0.95,b+Vector3.UP*0.95,inward])
 	var rails := MeshInstance3D.new()
 	steel.generate_normals()
 	rails.mesh = steel.commit()

@@ -214,14 +214,15 @@ func ease_points(count: int, points: Array, items: Array) -> void:
 			var blend := 1.0-smoothstep(float(reach),float(reach*2),float(absi(offset)))
 			centres[i] = source[i].lerp(total/weights,blend)
 
-# Stations, as [index, nearest index], where another part of the lap more than 120 m away along
-# it runs closer than reach metres. A coarse pass finds the places; a fine one the nearest points.
-func side_by_side(count: int, reach: float) -> Array[Vector2i]:
+# Stations, as [index, nearest index], where another part of the lap at least apart samples away
+# along it (120 m unless given) runs closer than reach metres. A coarse pass finds the places; a
+# fine one the nearest points.
+func side_by_side(count: int, reach: float, apart := 60) -> Array[Vector2i]:
 	var near := {}
 	for i in range(0,count,4):
 		for j in range(0,count,4):
 			var gap := absi(i-j)
-			if mini(gap,count-gap)<64: continue
+			if mini(gap,count-gap)<apart+4: continue
 			if Vector2(centres[i].x-centres[j].x,centres[i].z-centres[j].z).length()<reach+10.0:
 				for k in range(i-4,i+5): near[posmod(k,count)] = j
 	var pairs: Array[Vector2i] = []
@@ -231,7 +232,7 @@ func side_by_side(count: int, reach: float) -> Array[Vector2i]:
 		for k in range(near[i]-24,near[i]+25):
 			var j := posmod(k,count)
 			var gap := absi(i-j)
-			if mini(gap,count-gap)<60: continue
+			if mini(gap,count-gap)<apart: continue
 			var d := Vector2(centres[i].x-centres[j].x,centres[i].z-centres[j].z).length()
 			if d<best:
 				best = d

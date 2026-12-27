@@ -354,6 +354,9 @@ const FOLLOW_TIME := 0.15
 const YIELD_TURNING := 0.8
 const YIELD_MARGIN := 1.5
 const YIELD_SPEED := 9.0
+# On a dry road rivals leave each other this extra room only below this speed in m/s, as in
+# Monaco's hairpin. In faster bends they would brake for each other and block the road.
+const HAIRPIN_SPEED := 20.0
 # Braking (m/s²) a rival counts on to stay behind the car ahead: this plus FOLLOW_BRAKING_AERO ×
 # speed², about a third of what the car can do at 340 km/h. More closes the gap later but adds
 # collisions in a full field.
@@ -1269,7 +1272,7 @@ func apply_options() -> void:
 	apply_grade()
 	apply_ultra(detail>=ULTRA)
 	# Standard and High graphics cast real shadows on dry days; Low, night and wet cast none.
-	sun.shadow_enabled = sun_shadows()
+	cast_sun_shadows()
 	# Low graphics leaves out the extra scenery: most of the trees, the crowds, the paddock and the
 	# far part of a town.
 	if is_instance_valid(track):
@@ -2955,6 +2958,13 @@ func refresh_night() -> void:
 func sun_shadows() -> bool:
 	return profile.options.detail>=1 and not wet and not night
 
+# The ground needs to know too: it lightens its baked shade where the real shadow also falls.
+func cast_sun_shadows() -> void:
+	sun.shadow_enabled = sun_shadows()
+	if not is_instance_valid(track): return
+	for mat: ShaderMaterial in track.ground_materials.values()+track.pavement_materials.values():
+		mat.set_shader_parameter("cast_shadows",sun.shadow_enabled)
+
 # The picture's grade: Filmic on Low, AgX on Standard+, plus selective Glow on High+.
 const GRADE_EXPOSURE := 0.94
 const GRADE_CONTRAST := 1.06
@@ -2999,7 +3009,7 @@ func apply_sky() -> void:
 		air.set_shader_parameter("land_tint",track.land_tint)
 		air.set_shader_parameter("city_tint",track.city_tint)
 		air.set_shader_parameter("sea_tint",track.sea_tint)
-	sun.shadow_enabled = sun_shadows()
+	cast_sun_shadows()
 
 func apply_weather_light() -> void:
 	var blend := smoothstep(0.0,1.0,sky_wetness)
@@ -3720,9 +3730,9 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 				var future_line := lerpf(own_line[sample_index],own_line[(sample_index+1)%line_size],t-floorf(t))
 				blocked = absf(other.lane-future_line-bias)<follow_width
 			# The inside line saves lateral separation times turn angle in
-			# metres. Leave that room before turning into a tight wet bend.
+			# metres. Leave that room before turning into a tight bend.
 			var converging := false
-			if turning>0.55 and line_wetness>0.05 and gap>Car.BODY_SIZE.z and gap<22.0 and pit_phase[j]==0:
+			if turning>0.55 and (line_wetness>0.05 or car.speed<HAIRPIN_SPEED) and gap>Car.BODY_SIZE.z and gap<22.0 and pit_phase[j]==0:
 				var gain := absf(apart)*turning
 				converging = gap-gain<room_beside+Car.BODY_SIZE.z
 			# Under flags also follow nearby racing cars in other lanes.

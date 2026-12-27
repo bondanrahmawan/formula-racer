@@ -14,10 +14,13 @@ float hash(vec2 p) {
 }
 
 void fragment() {
+	// The number comes back from interpolation a hair off, which the hashes would turn into a
+	// different window at every pixel, so it is rounded.
+	float seed_id = floor(UV2.x * 1000.0 + 0.5) / 1000.0;
 	vec3 wall = COLOR.rgb;
 	float above = UV.y;
 	float storey = floor(above / STOREY);
-	float style = hash(vec2(UV2.x, 13.0));
+	float style = hash(vec2(seed_id, 13.0));
 	float spacing = BAY * mix(0.78,1.22,style);
 	float bay = floor(UV.x / spacing);
 	vec2 cell = fract(vec2(UV.x / spacing,above / STOREY));
@@ -49,7 +52,7 @@ void fragment() {
 	float base_ao = mix(0.82, 1.0, smoothstep(0.0, 4.5, max(above, 0.0)));
 	vec3 glass = wall * 0.30 + vec3(0.05, 0.08, 0.12);
 	float detail = (1.0-blur)*step(0.0,above);
-	float room = hash(vec2(bay+UV2.x,storey));
+	float room = hash(vec2(bay+seed_id,storey));
 	glass *= mix(1.0, (0.74+0.40*room+0.19*cell.y)*mix(0.44,1.0,inner),detail);
 	glass += vec3(0.08,0.11,0.14)*(1.0-face)*(1.0-face);
 	wall *= 1.0 + detail*(0.19*sill-0.23*joint-0.32*mullion*upper);
@@ -59,14 +62,14 @@ void fragment() {
 	SPECULAR = mix(0.29,0.78,share);
 	if (wet) ROUGHNESS *= 0.7;
 	if (night) {
-		float seed = hash(vec2(storey, bay) + UV2.x);
+		float seed = hash(vec2(storey, bay) + seed_id);
 		float lit = step(0.46, seed);
-		float temp_pick = hash(vec2(storey * 1.7 + 3.1, bay * 2.3 + 5.7) + UV2.x);
+		float temp_pick = hash(vec2(storey * 1.7 + 3.1, bay * 2.3 + 5.7) + seed_id);
 		vec3 warm = glow;
 		vec3 cool = vec3(0.76, 0.86, 1.0);
 		vec3 amber = vec3(1.0, 0.66, 0.34);
 		vec3 tint = temp_pick < 0.58 ? warm : (temp_pick < 0.84 ? cool : amber);
-		float level = 0.68 + 0.52 * hash(vec2(bay * 3.1, storey * 1.9) + UV2.x);
+		float level = 0.68 + 0.52 * hash(vec2(bay * 3.1, storey * 1.9) + seed_id);
 		// Slight interior vertical gradient so panes read less flat.
 		float interior = mix(0.78, 1.10, smoothstep(0.30, 0.86, cell.y));
 		float lit_share = mix(pane * lit * level * interior * inner, 0.22 * upper, blur);

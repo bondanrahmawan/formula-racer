@@ -3,12 +3,79 @@ extends SceneTree
 const Monaco := preload("res://src/tracks/monaco.gd")
 const Stands := preload("res://src/tracks/monaco_stands.gd")
 
+# Where the standing people are, read before the scenery goes to the graphics card, which gives
+# nothing back in a run without a window.
+func standing_people(track: Node3D) -> Array[Vector3]:
+	var people: Array[Vector3] = []
+	for key: Array in track.scenery.groups:
+		var size: Vector3 = key[0].get_aabb().size
+		if size.y>1.2 and size.y<1.6 and size.x<0.6:
+			for pose: Transform3D in track.scenery.groups[key][0]: people.append(pose.origin)
+	return people
+
 func _initialize() -> void:
 	run.call_deferred()
 
+# The space the cars drive through, as short lines: across the road at four heights and along it in
+# five lanes. RAY_CELL is the size in metres of the squares the lines are looked up by.
+const RAY_CELL := 8.0
+func road_rays(track: Node3D) -> Array:
+	var rays := []
+	for i in range(track.centres.size()-1):
+		var s: float = i*track.STEP
+		for height: float in [0.4,1.2,2.5,4.0]:
+			var up := Vector3.UP*height
+			rays.append([track.road(s,-track.half_width+0.5)+up,track.road(s,track.half_width-0.5)+up,s])
+			for lane: float in [-5.0,-2.5,0.0,2.5,5.0]:
+				rays.append([track.road(s,lane)+up,track.road(s+track.STEP,lane)+up,s])
+	return rays
+
+# Which of the lines a drawn surface crosses: line number -> the surface's node.
+func crossed(track: Node3D, rays: Array) -> Dictionary:
+	var cells := {}
+	for k in range(rays.size()):
+		var box := AABB(rays[k][0],Vector3.ZERO).expand(rays[k][1])
+		for z in range(floori(box.position.z/RAY_CELL),floori(box.end.z/RAY_CELL)+1):
+			for x in range(floori(box.position.x/RAY_CELL),floori(box.end.x/RAY_CELL)+1):
+				if not cells.has(Vector2i(x,z)): cells[Vector2i(x,z)] = []
+				cells[Vector2i(x,z)].append(k)
+	var lowest := INF
+	var highest := -INF
+	for point: Vector3 in track.centres:
+		lowest = minf(lowest,point.y)
+		highest = maxf(highest,point.y+5.0)
+	var found := {}
+	for item: MeshInstance3D in track.find_children("*","MeshInstance3D",true,false):
+		if item.mesh==null or not item.is_visible_in_tree(): continue
+		for surface in range(item.mesh.get_surface_count()):
+			var arrays := item.mesh.surface_get_arrays(surface)
+			var points: PackedVector3Array = item.global_transform*(arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array)
+			var order := PackedInt32Array()
+			if arrays[Mesh.ARRAY_INDEX]!=null: order = arrays[Mesh.ARRAY_INDEX]
+			if order.is_empty(): order = PackedInt32Array(range(points.size()))
+			for j in range(0,order.size()-2,3):
+				var a := points[order[j]]
+				var b := points[order[j+1]]
+				var c := points[order[j+2]]
+				if maxf(a.y,maxf(b.y,c.y))<lowest or minf(a.y,minf(b.y,c.y))>highest: continue
+				var box := AABB(a,Vector3.ZERO).expand(b).expand(c)
+				for z in range(floori(box.position.z/RAY_CELL),floori(box.end.z/RAY_CELL)+1):
+					for x in range(floori(box.position.x/RAY_CELL),floori(box.end.x/RAY_CELL)+1):
+						for k: int in cells.get(Vector2i(x,z),[]):
+							var from: Vector3 = rays[k][0]
+							var to: Vector3 = rays[k][1]
+							if maxf(from.y,to.y)<box.position.y or minf(from.y,to.y)>box.end.y: continue
+							if Geometry3D.segment_intersects_triangle(from,to,a,b,c)!=null: found[k] = item
+	return found
+
 func run() -> void:
 	var track := Monaco.new()
+	track.defer_build = true
 	root.add_child(track)
+	var people: Array[Vector3] = []
+	for step: Callable in track.build_steps().values():
+		if step==track.batch_scenery: people = standing_people(track)
+		step.call()
 	var faults := PackedStringArray()
 	var clearance := INF
 	for i in range(track.centres.size()-1):
@@ -19,6 +86,38 @@ func run() -> void:
 			if track.in_sea(track.flat(point)): faults.append("water under the road at lap %d" % (s-track.LINE))
 			if track.in_building(track.flat(point),0.0) and track.tunnel_cover(s)==0.0 and minf(s-track.tunnel_start,track.tunnel_end-s)<-1.0: faults.append("building on the road at lap %d" % (s-track.LINE))
 	if clearance<=0.0: faults.append("ground above the road")
+	# Nothing is drawn where the cars drive: a wall there need not be solid to be wrong.
+	var rays := road_rays(track)
+	var on_road := rays.size()
+	# The hairpin's two legs run side by side with a rail between them.
+	for pair: Vector2i in track.side_by_side(track.centres.size()-1,2.0*(track.half_width+track.RAIL_OFFSET),track.LEGS_APART):
+		var lap: float = pair.x*track.STEP-track.LINE
+		if pair.x>=pair.y or lap<1240 or lap>1285: continue
+		var up := Vector3.UP*(maxf(track.centres[pair.x].y,track.centres[pair.y].y)+0.6)
+		rays.append([track.centres[pair.x]*Vector3(1,0,1)+up,track.centres[pair.y]*Vector3(1,0,1)+up,pair.x*track.STEP])
+	var hits := crossed(track,rays)
+	var blocked := {}
+	var railed := 0
+	for k: int in hits:
+		if k>=on_road: railed += 1
+		else: blocked[roundi(rays[k][2]-track.LINE)] = hits[k].name
+	for lap: int in blocked: faults.append("%s drawn across the road at lap %d" % [blocked[lap],lap])
+	print("RAIL between the hairpin's legs at ",railed," of ",rays.size()-on_road," places")
+	if rays.size()-on_road<15 or railed<rays.size()-on_road: faults.append("open ground between the hairpin's legs")
+	# Everyone at road level stands behind the rail, and nobody on the island inside the hairpin.
+	var inside := 0
+	var island := 0
+	for person: Vector3 in people:
+		var place: Vector2 = track.station_near(track.flat(person))
+		if absf(person.y-track.road(place.x).y)>2.5 or absf(place.y)>25.0: continue
+		if absf(place.y)<track.wall_at(place.x,signf(place.y))+0.3:
+			inside += 1
+			if inside<=5: print("PERSON lap ",roundi(place.x-track.LINE)," lane ",snappedf(place.y,0.1))
+		if place.y<0.0 and place.y>-20.0 and place.x>track.bends[5].x and place.x<track.bends[5].y: island += 1
+	print("PEOPLE ",people.size()," in front of the rail ",inside," inside the hairpin ",island)
+	if people.size()<1000: faults.append("only %d people found" % people.size())
+	if inside>0: faults.append("%d people in front of the rail" % inside)
+	if island>0: faults.append("%d people inside the hairpin" % island)
 	# The bed stays under the water, up to the last few metres beside the quay walls.
 	var depth := INF
 	var ground := Rect2(track.hill_origin,Vector2(track.hill_columns-1,track.hill_rows-1)*track.grid_spacing)

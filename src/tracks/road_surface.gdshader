@@ -270,8 +270,9 @@ void fragment() {
 	float soak = mix(1.0, (kerb || marking) ? 0.90 : 0.76, sheen);
 	float bounce;
 	vec3 diffuse = paint * (0.94 + 0.12 * variation + agg * 0.20) * (1.0 - rubber) * (1.0 - fragments) * soak;
-	ALBEDO = local_light(road_metres,bounce) * diffuse * shade * night_lift;
-	EMISSION = diffuse * vec3(0.31,0.30,0.28) * bounce;
+	float fill;
+	ALBEDO = local_light_filled(road_metres,bounce,fill) * diffuse * shade * night_lift;
+	EMISSION = diffuse * vec3(0.31,0.30,0.28) * bounce + ALBEDO * fill;
 	if (tunnel.y > 0.0) {
 		// Ten-metre ceiling bays with daylight through the open left side.
 		float station = UV.y-tunnel.x;

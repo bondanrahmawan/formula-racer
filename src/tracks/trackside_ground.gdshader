@@ -135,7 +135,7 @@ void fragment() {
 	float shade = cloud_shadow > 0.001 ? (1.0 - cloud_shadow * cloud_cover_at(ground_metres)) : 1.0;
 	float bounce;
 	ALBEDO = local_light_mask(ground_metres, shade_sample.rgb, bounce) * paint * tint * (1.0 + grain * 0.23) * shade * (wet ? 0.78 : 1.0);
-	EMISSION = ALBEDO * vec3(0.16,0.15,0.13) * bounce;
+	EMISSION = ALBEDO * (vec3(0.16,0.15,0.13) * bounce + shade_fill(shade_sample.rgb));
 	ROUGHNESS = wet ? 0.79 : 0.96;
 	SPECULAR = 0.17;
 	if (!FRONT_FACING) {
