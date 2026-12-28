@@ -16,6 +16,8 @@ uniform vec4 cover_bounds = vec4(0.0);
 // Cloud shadows drifting over the ground: how much they darken it, and their drift in m/s.
 uniform float cloud_shadow = 0.0;
 uniform vec2 cloud_drift = vec2(3.0, 1.0);
+// Grass that takes over where the ground is steep: its colour, and in alpha how much; none by default.
+uniform vec4 slope_turf : source_color = vec4(0.0);
 varying vec2 ground_metres;
 varying float level;
 
@@ -124,6 +126,11 @@ void fragment() {
 		float slope = 1.0 - smoothstep(0.75, 0.96, level);
 		tint *= mix(vec3(1.0), vec3(0.80, 0.80, 0.70), slope);
 		tint *= ground_detail(ground_metres, ground_color.rgb, slope, macro, dune_sand);
+		if (slope_turf.a > 0.0 && level < 0.998) {
+			float grassed = 1.0 - smoothstep(0.955, 0.99, level + 0.022 * (cover - 0.5));
+			vec3 turf = slope_turf.rgb * mix(0.86, 1.12, macro) * mix(0.88, 1.10, cover) * mix(1.0, 0.86, slope);
+			tint = mix(tint, turf, grassed * slope_turf.a);
+		}
 		if (cover_bounds.z != 0.0 && !mown) {
 			vec2 at = (ground_metres - cover_bounds.xy) * cover_bounds.zw;
 			vec4 laid = texture(cover_map, at);

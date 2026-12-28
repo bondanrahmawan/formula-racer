@@ -174,6 +174,17 @@ func moor_yachts() -> void:
 				if rng.randf()<0.86: moor(a+along*t+out*(size*5.2+0.8),out,size)
 				t += size*2.0+0.9
 
+# A yacht's colours: hull, upperworks, windows, canopy.
+const LOOKS := [
+	[Color("#f1eee6"),Color("#f4f2ec"),Color("#2f4450"),Color("#e9e4d6")],
+	[Color("#1d2c4a"),Color("#f4f2ec"),Color("#1b242c"),Color("#24385e")],
+	[Color("#f1eee6"),Color("#e7e2d6"),Color("#181d22"),Color("#2b4a78")],
+	[Color("#4a5259"),Color("#dfe1e0"),Color("#14181c"),Color("#c9ccca")],
+	[Color("#dccfae"),Color("#f2ecdd"),Color("#4a3a2c"),Color("#b6532f")],
+	[Color("#2c5a5c"),Color("#f0eee6"),Color("#22343a"),Color("#e9e4d6")],
+	[Color("#7a2428"),Color("#f0ece4"),Color("#23262b"),Color("#8f2d31")]]
+const ENSIGNS := [Color("#c8262e"),Color("#f2f0ea"),Color("#1f3f86"),Color("#e3b32c"),Color("#2f7a4a")]
+
 static func edge_length(outline: PackedVector2Array, k: int) -> float:
 	return outline[k].distance_to(outline[(k+1)%outline.size()])
 
@@ -201,23 +212,40 @@ func moor(at: Vector2, out: Vector2, size: float) -> void:
 	for point in points: moored.append(Vector3(point.x,point.y,size))
 	var turn := Basis(Vector3.UP,atan2(-out.x,-out.y))
 	var place := Transform3D(turn,Vector3(at.x,track.water_level()+0.3*size,at.y))
+	# Her colours come from her berth, which leaves the places of the others as they are.
+	var pick := RandomNumberGenerator.new()
+	pick.seed = hash(Vector2i(at*4.0))
+	var look: Array = LOOKS[pick.rand_weighted(PackedFloat32Array([5.0,2.0,2.0,1.4,1.0,1.0,0.8]))]
 	var far: bool = track.clear_of_road(Vector3(at.x,0,at.y),150.0)
-	track.scenery.add(hull,Transform3D(turn.scaled(Vector3.ONE*size),place.origin),track.material(Color("#f1eee6")),
-		GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	track.scenery.add(hull,Transform3D(turn.scaled(Vector3.ONE*size),place.origin),paint,
+		GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,look[0])
 	var tiers := 1 if size<1.8 else 3
+	var stern := 5.2*size
 	var y := 0.62*size
 	var length := 5.4*size
 	var width := 2.9*size
 	for tier in range(tiers):
 		var high := 1.25*size if tiers==1 else 2.3
 		var back := 0.5*size+tier*0.4*size
-		part(place,Vector3(0,y+high*0.5,back),Vector3(width,high,length),Color("#f4f2ec"))
-		part(place,Vector3(0,y+high*0.6,back),Vector3(width+0.06,high*0.36,length*0.92),Color("#2f4450"),true)
+		part(place,Vector3(0,y+high*0.5,back),Vector3(width,high,length),look[1])
+		part(place,Vector3(0,y+high*0.6,back),Vector3(width+0.06,high*0.36,length*0.92),look[2],true)
 		y += high
 		length *= 0.74
 		width *= 0.86
 	part(place,Vector3(0,0.66*size,4.0*size),Vector3(2.9*size,0.1,1.9*size),Color("#b29168"),true)
 	part(place,Vector3(0,y+size*0.9,0.6*size),Vector3(0.12*size,1.8*size,0.12*size),Color("#d8dbdc"),far)
+	# The ensign on its staff at the stern, a canopy over the after deck and, on some, a
+	# line of signal flags from the mast to the bow.
+	var flag: Color = ENSIGNS[pick.randi_range(0,ENSIGNS.size()-1)]
+	part(place,Vector3(0,1.25*size,stern),Vector3(0.06*size,1.2*size,0.06*size),Color("#e4e2da"),true)
+	part(place,Vector3(0.34*size,1.62*size,stern),Vector3(0.66*size,0.42*size,0.03*size),flag,true)
+	if tiers>1 or pick.randf()<0.45:
+		part(place,Vector3(0,1.72*size,3.9*size),Vector3(2.5*size,0.08*size,1.7*size),look[3],true)
+	if tiers>1 and pick.randf()<0.45:
+		for k in range(6):
+			var t := (k+0.5)/6.0
+			part(place,Vector3(0,lerpf(y+size*1.7,1.0*size,t),lerpf(0.5,-5.6,t)*size),Vector3(0.04,0.3,0.42)*size,
+				ENSIGNS[k%ENSIGNS.size()],true)
 
 func part(place: Transform3D, at: Vector3, size: Vector3, tint: Color, extra := false) -> void:
 	track.scenery.add_box(size,place*Transform3D(Basis.IDENTITY,at),paint,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,tint,extra)

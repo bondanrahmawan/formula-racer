@@ -23,14 +23,16 @@ void vertex() {
 	}
 	float bend = VERTEX.y * VERTEX.y;
 	float shape = dot(VERTEX.xz, vec2(3.7, 6.1)) + phase * 7.13;
-	VERTEX.xz *= 1.0 + 0.135 * sin(shape + 8.0 * VERTEX.y);
-	VERTEX.y += 0.043 * sin(shape) * VERTEX.y;
+	// Clipped hedges and flower beds, marked by UV.x = 0.5, keep their trimmed shape.
+	float loose = UV.x > 0.45 && UV.x < 0.55 ? 0.0 : 1.0;
+	VERTEX.xz *= 1.0 + loose * 0.135 * sin(shape + 8.0 * VERTEX.y);
+	VERTEX.y += loose * 0.043 * sin(shape) * VERTEX.y;
 	vec3 metres = mat3(MODEL_MATRIX) * VERTEX;
 	leaf_uv = (metres.xy + metres.z * vec2(0.67, -0.42)) * 0.17 + phase;
 	crown_y = clamp(VERTEX.y, 0.0, 1.0);
 	reflected = night ? floodlight(MODEL_MATRIX[3].xz+metres.xz)*0.37 : vec3(0.0);
 	vec2 wind = sin(TIME * vec2(1.4, 1.1) + phase * vec2(1.0, 1.3));
-	VERTEX.xz += wind * vec2(1.0, 0.7) * (sway * bend);
+	VERTEX.xz += wind * vec2(1.0, 0.7) * (sway * bend * mix(0.15, 1.0, loose));
 }
 
 void fragment() {

@@ -172,10 +172,11 @@ func build_casino() -> void:
 func build_hotel_de_paris() -> void:
 	var k := building_at(Vector2(540,-395))
 	if k<0: return
+	# The frame lies 6.1 m outside the mapped wall.
 	var place := wall_frame(k,Vector2(566,-405),Vector2(547,-433))
 	for z: float in [-13.0,0.0,13.0]:
-		add(place,Vector3(4.2,1.2,z),Vector3(6.2,2.6,6.2),Color("#e6d1a9"))
-		dome(place,Vector3(4.2,2.75,z),3.45,4.8)
+		add(place,Vector3(10.6,1.2,z),Vector3(6.2,2.6,6.2),Color("#e6d1a9"))
+		dome(place,Vector3(10.6,2.75,z),3.45,4.8)
 
 # Red awnings over the terrace on the square, and its guests.
 func build_cafe_de_paris() -> void:

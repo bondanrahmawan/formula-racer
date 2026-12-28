@@ -46,6 +46,10 @@ float cloud_cover_at(vec2 metres) {
 	return smoothstep(0.56, 0.68, n);
 }
 
+// More of the sky's light on a road that runs between tall buildings. By day the paint is darkened
+// to match, so sunlit road stays as it was.
+uniform float shade_lift = 1.0;
+
 void vertex() {
 	road_metres = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
 	v_cloud_shade = cloud_shadow > 0.001 ? (1.0 - cloud_shadow * cloud_cover_at(road_metres)) : 1.0;
@@ -272,7 +276,8 @@ void fragment() {
 	vec3 diffuse = paint * (0.94 + 0.12 * variation + agg * 0.20) * (1.0 - rubber) * (1.0 - fragments) * soak;
 	float fill;
 	ALBEDO = local_light_filled(road_metres,bounce,fill) * diffuse * shade * night_lift;
-	EMISSION = diffuse * vec3(0.31,0.30,0.28) * bounce + ALBEDO * fill;
+	if (!night) ALBEDO *= 1.0 - 0.27 * (shade_lift - 1.0);
+	EMISSION = diffuse * vec3(0.31,0.30,0.28) * bounce + ALBEDO * fill * shade_lift;
 	if (tunnel.y > 0.0) {
 		// Ten-metre ceiling bays with daylight through the open left side.
 		float station = UV.y-tunnel.x;
@@ -280,7 +285,7 @@ void fragment() {
 		float pool = 0.85-0.15*cos(station*0.6283185);
 		float side = 1.0-smoothstep(0.0,12.0,abs(UV.x+3.6));
 		vec3 reflected = vec3(1.0,0.87,0.69)*pool*(0.43+0.21*side);
-		if (!night) reflected += vec3(0.16,0.20,0.25)*side;
+		if (!night) reflected = (reflected + vec3(0.16,0.20,0.25)*side) * shade_lift;
 		ALBEDO *= 1.0-(night ? 0.08 : 0.27)*roof;
 		EMISSION = mix(EMISSION,diffuse*reflected*(night ? 0.73 : 1.0),roof);
 	}

@@ -2,8 +2,14 @@ shader_type spatial;
 render_mode cull_disabled;
 #include "res://src/tracks/circuit_light.gdshaderinc"
 varying vec2 wall_position;
+// Sponsors' boards painted on lengths of the barrier. CUSTOM0 holds the place on the board, across
+// and down from 0 to 1, the board's row in board_art, or -1 for none, and 1 on a flat wall.
+uniform bool boards = false;
+uniform sampler2D board_art : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+varying vec4 board;
 
 void vertex() {
+	board = boards ? CUSTOM0 : vec4(0.0,0.0,-1.0,0.0);
 	wall_position = (MODEL_MATRIX * vec4(VERTEX,1.0)).xz;
 }
 
@@ -15,6 +21,13 @@ uniform bool wet = false;
 
 void fragment() {
 	vec3 colour = paint * (OUTPUT_IS_SRGB ? COLOR.rgb : pow(COLOR.rgb,vec3(2.2)));
+	vec2 step_x = dFdx(board.xy)*vec2(1.0,0.125);
+	vec2 step_y = dFdy(board.xy)*vec2(1.0,0.125);
+	bool painted = boards && board.z>-0.5;
+	if (painted) {
+		vec2 at = vec2(board.x,(floor(board.z+0.5)+clamp(board.y,0.03,0.97))*0.125);
+		colour = textureGrad(board_art,at,step_x,step_y).rgb * (0.82+0.18*COLOR.b);
+	}
 	vec3 base = colour;
 	vec2 metres = UV * vec2(4.0,steel ? 0.29 : 1.1);
 	vec2 pixel = max(fwidth(metres),vec2(0.001));
@@ -47,6 +60,6 @@ void fragment() {
 	vec3 light = local_light(wall_position,bounce);
 	ALBEDO = colour*(wet ? 0.78 : 1.0)*mix(light,vec3(1.0),0.65);
 	EMISSION = ALBEDO * (night ? floodlight(wall_position)*0.28 : vec3(0.13,0.12,0.10)*bounce);
-	METALLIC = steel ? 0.56 : hardware*0.65;
+	METALLIC = steel && !painted ? 0.56 : hardware*0.65;
 	ROUGHNESS = wet ? 0.31 : mix(steel ? 0.44 : 0.87,0.36,hardware);
 }

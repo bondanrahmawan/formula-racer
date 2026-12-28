@@ -97,6 +97,7 @@ const Harbour := preload("res://src/tracks/monaco_harbour.gd")
 const Stands := preload("res://src/tracks/monaco_stands.gd")
 const Landmarks := preload("res://src/tracks/monaco_landmarks.gd")
 const Dressing := preload("res://src/tracks/dressing.gd")
+const Gardens := preload("res://src/tracks/monaco_gardens.gd")
 # Wall colours of the mapped buildings: pastel plaster and pale stone, then the Hotel de Paris, the
 # Casino, the Cafe de Paris, the Fairmont and the Yacht Club.
 const FACADES := [Color("#e2d4bd"),Color("#d4ad92"),Color("#ead9b4"),Color("#d7b591"),Color("#efe8da"),Color("#e9c9a4"),
@@ -163,6 +164,7 @@ func build_layout() -> void:
 	sprint_finish = bends[3].y+18
 	grass_color = Color("#756d64")
 	verge_color = Color("#777571")
+	cover_tints = {GroundCover.GRASS:Color("#6f9148")}
 	load_shore()
 	tunnel_start = floorf(bends[7].y+16)
 	tunnel_end = tunnel_start+10.0*ceilf((floorf(bends[8].y)-tunnel_start)/10.0)
@@ -306,15 +308,9 @@ func apply_dem_hills() -> void:
 			hill_heights[k] = minf(height,ceiling[k])
 	grade_to_pit_route(true)
 
-# Green gardens and the bare rock of the steepest slopes among the paving.
-func hill_colours(vertices: PackedVector3Array, normals: PackedVector3Array) -> PackedColorArray:
-	var tints := PackedColorArray()
-	for k in range(vertices.size()):
-		var tint := Color.WHITE
-		if in_garden(flat(vertices[k])): tint = Color("#8fbb62")
-		elif normals[k].y<0.86: tint = Color("#eef2dc")
-		tints.append(tint)
-	return tints
+# The parks and lawns (monaco_gardens.gd), painted on the ground.
+func surveyed_cover() -> Array:
+	return Gardens.cover()
 
 var gardens: Array[PackedVector2Array] = []
 var garden_rects: Array[Rect2] = []
@@ -398,6 +394,7 @@ func build_scenery() -> void:
 	build_tunnel()
 	Harbour.new(self).build()
 	build_buildings(Map.FOOTPRINTS,FACADES)
+	facade_material.set_shader_parameter("old_town",true)
 	Stands.build(self)
 	build_street_lamps()
 	build_dressing()
@@ -406,32 +403,42 @@ func build_scenery() -> void:
 	rng.seed = 1929
 	build_forest(rng,160)
 
+const ROAD_SHADE_LIFT := 1.55
+# The slopes among the paving and the lawns are grassed (trackside_ground.gdshader).
+const SLOPE_TURF := Color("#66803f")
+
 func build_tunnel() -> void:
+	for mat: ShaderMaterial in ground_materials.values(): mat.set_shader_parameter("slope_turf",SLOPE_TURF)
 	for mat: ShaderMaterial in pavement_materials.values():
 		mat.set_shader_parameter("tunnel",Vector2(tunnel_start,tunnel_end))
+		mat.set_shader_parameter("shade_lift",ROAD_SHADE_LIFT)
 	# Follow the road through the tunnel so the portals and roof clear both lanes.
 	var lamp := StandardMaterial3D.new()
 	lamp.emission_enabled = true
 	lamp.emission = Color("#ffe3af")
 	lamp.emission_energy_multiplier = 2.0
+	# The roof and the wall share one material, which paints the lamps' light and the boards.
+	var lined := ShaderMaterial.new()
+	lined.shader = preload("res://src/tracks/monaco_tunnel.gdshader")
+	lined.set_shader_parameter("board_art",BOARD_ART)
+	barrier_materials["monaco_tunnel"] = lined
+	var number := 0
 	for s in range(int(tunnel_start),int(tunnel_end),10):
 		var middle := road(s+5)
-		var roof := block(Vector3(2*half_width+6,1.2,11),middle+Vector3.UP*7.2,Color("#625e58"))
-		roof.basis = Basis.looking_at(road(s+10)-road(s),Vector3.UP)
+		var facing := Basis.looking_at(road(s+10)-road(s),Vector3.UP)
+		scenery.add_box(Vector3(2*half_width+6,1.2,11),Transform3D(facing,middle+Vector3.UP*7.2),lined,GeometryInstance3D.SHADOW_CASTING_SETTING_ON,false,Color(0,1,0))
 		# The hill side is walled; the other opens on the sea between pillars.
-		var lining := block(Vector3(0.55,7.4,10.7),road(s+5,wall_at(s+5,1)+0.72)+Vector3.UP*3.35,Color("#a39e92"))
-		lining.basis = roof.basis
-		var stripe := block(Vector3(0.08,0.38,10.7),lining.position-across(s+5)*0.3-Vector3.UP*1.6,Color("#d2b881"))
-		stripe.basis = lining.basis
+		scenery.add_box(Vector3(0.55,7.4,10.7),Transform3D(facing,road(s+5,wall_at(s+5,1)+0.72)+Vector3.UP*3.35),lined,
+			GeometryInstance3D.SHADOW_CASTING_SETTING_ON,false,Color((number/2*3%8)/16.0,0,0))
+		number += 1
 		var pillar := block(Vector3(0.9,7,1.4),road(s+5,-wall_at(s+5,-1)-0.68)+Vector3.UP*3.4,Color("#d7c8b4"))
-		pillar.rotation.y = roof.rotation.y
-		var strip := block(Vector3(0.45,0.12,6.4),road(s+5,-3.6)+Vector3.UP*6.52,Color("#ffe3af"))
-		strip.basis = roof.basis
-		strip.material_override = lamp
-		strip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		pillar.rotation.y = facing.get_euler().y
+		var strip := road(s+5,-3.6)+Vector3.UP*6.52
+		scenery.add(scenery.unit_box,Transform3D(facing*Basis.from_scale(Vector3(0.45,0.12,6.4)),strip),lamp,
+			GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,Color.WHITE,0.0,0.0)
 		if (s-int(tunnel_start))%30==10:
 			var light := OmniLight3D.new()
-			light.position = strip.position-Vector3.UP*0.3
+			light.position = strip-Vector3.UP*0.3
 			light.light_color = lamp.emission
 			light.light_energy = 1.3
 			light.omni_range = 19.0
@@ -621,6 +628,7 @@ func build_dressing() -> void:
 	dressing.mark_taken()
 	var slope := dressing.hillside_crowd(LINE+Stands.ROCHER[0],LINE+Stands.ROCHER[1],-1.0,rng,open_ground)
 	if not slope.is_empty(): crowd_ground.append(slope)
+	Gardens.new(self,dressing).build()
 	# The pavement runs from the rail to the buildings' fronts. The rail stands farther out at the
 	# run-off of Sainte Devote and the chicane, so each spectator is placed from the rail there.
 	const BLOCK := 6.0
@@ -723,6 +731,44 @@ func middle_rails(segments: int) -> Array:
 		pieces.append([foot.call(i),foot.call(i+1),inward,side,rise])
 	return pieces
 
+const BOARD_ART := preload("res://src/tracks/monaco_boards.png")
+const BOARD_COUNT := 8
+
+# Rails that carry sponsors' boards: a barrier finish of its own, so no other circuit's changes.
+func board_finish() -> ShaderMaterial:
+	if not barrier_materials.has("monaco_boards"):
+		var finish: ShaderMaterial = barrier_finish(Color("#c3c7c6"),true).duplicate()
+		finish.set_shader_parameter("boards",true)
+		finish.set_shader_parameter("board_art",BOARD_ART)
+		barrier_materials["monaco_boards"] = finish
+	return barrier_materials["monaco_boards"]
+
+# One face of a barrier from a to b, its upper edge from c to d. board holds how far across the
+# board a and b lie, and its row, or -1 for a plain face; down holds how far down it the lower and
+# the upper edge lie.
+func board_face(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, normal: Vector3, grounded: bool, vertical: Vector2, board: Vector3, down: Vector2) -> void:
+	var points := [a,b,c,b,d,c]
+	for k in range(6):
+		var ahead: bool = k in [1,3,4]
+		var low: bool = k in [0,1,3]
+		surface.set_uv(Vector2(float(ahead),vertical.x if low else vertical.y))
+		surface.set_uv2(Vector2(a.x,a.z).round())
+		surface.set_color(Color(0.76,0.77,0.79) if grounded and low else Color.WHITE)
+		surface.set_custom(0,Color(board.y if ahead else board.x,down.x if low else down.y,board.z,0.0))
+		surface.set_normal(normal)
+		surface.add_vertex(points[k])
+
+# The pit wall's lengths, for the boards on both of its faces.
+var pit_wall_poses: Array[Transform3D] = []
+func build_pit_wall() -> void:
+	var first := get_child_count()
+	super()
+	for k in range(first,get_child_count()):
+		var wall := get_child(k) as MeshInstance3D
+		if wall==null or not wall.mesh is BoxMesh: continue
+		var size: Vector3 = (wall.mesh as BoxMesh).size
+		if is_equal_approx(size.x,0.5) and is_equal_approx(size.y,0.9) and size.z>6.2: pit_wall_poses.append(wall.transform)
+
 func build_rails() -> void:
 	var steel := SurfaceTool.new()
 	steel.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -731,11 +777,13 @@ func build_rails() -> void:
 	# impact face behind the folds so wheel contacts cannot snag.
 	var folds := SurfaceTool.new()
 	folds.begin(Mesh.PRIMITIVE_TRIANGLES)
-	folds.set_material(barrier_finish(Color("#c3c7c6"),true))
+	folds.set_custom_format(0,SurfaceTool.CUSTOM_RGBA_FLOAT)
+	folds.set_material(board_finish())
 	var lane := half_width+RAIL_OFFSET
 	var segments := centres.size()-1
 	var fence_runs := []
 	var pieces := []
+	var berths := {}
 	for side in [-1,1]:
 		for i in range(0,segments,2):
 			var s := i*STEP
@@ -750,9 +798,23 @@ func build_rails() -> void:
 			# The hairpin and harbour switchbacks bring separate streets close together.
 			if not clear_of_road((a+b)*0.5,minf(lane-1.2,wall_at(s,side)-0.5)): continue
 			pieces.append([a,b,-across((s+end)*0.5)*side,side])
+			berths[Vector2i(side,i/2)] = pieces.size()-1
+	# A board covers two pieces, eight metres: four of one sponsor's in a row, then two plain
+	# lengths. Those on the driver's right read from the far end. The tunnel's wall has its own.
+	var boards := {}
+	for berth: Vector2i in berths:
+		var half := berth.y%2
+		var number := berth.y/2
+		var s := number*4*STEP
+		if number%6>3 or not berths.has(Vector2i(berth.x,berth.y+1-2*half)) or (berth.x>0 and s>tunnel_start-8.0 and s<tunnel_end): continue
+		var row := (number/6*3+(5 if berth.x>0 else 0))%BOARD_COUNT
+		boards[berths[berth]] = Vector3(half*0.5,half*0.5+0.5,row) if berth.x<0 else Vector3(1.0-half*0.5,0.5-half*0.5,row)
 	for piece: Array in pit_mouth_rails(): pieces.append(piece+[int(pit_side)])
 	var middle := middle_rails(segments)
+	var index := -1
 	for piece: Array in pieces+middle:
+		index += 1
+		var board: Vector3 = boards.get(index,Vector3(0,0,-1))
 		var a: Vector3 = piece[0]
 		var b: Vector3 = piece[1]
 		var inward: Vector3 = piece[2]
@@ -766,9 +828,19 @@ func build_rails() -> void:
 			var lower := Vector3.UP*(0.035+0.31*row)+inward*0.012
 			var rib := lower+Vector3.UP*0.15+inward*0.055
 			var upper := lower+Vector3.UP*0.29
-			wall_face(folds,a+lower,b+lower,a+rib,b+rib,(inward-Vector3.UP*0.4).normalized(),true,Vector2(0,0.5))
-			wall_face(folds,a+rib,b+rib,a+upper,b+upper,(inward+Vector3.UP*0.4).normalized(),false,Vector2(0.5,1))
+			var down := Vector3(1.0-0.31*row/0.91,1.0-(0.31*row+0.15)/0.91,1.0-(0.31*row+0.29)/0.91)
+			board_face(folds,a+lower,b+lower,a+rib,b+rib,(inward-Vector3.UP*0.4).normalized(),true,Vector2(0,0.5),board,Vector2(down.x,down.y))
+			board_face(folds,a+rib,b+rib,a+upper,b+upper,(inward+Vector3.UP*0.4).normalized(),false,Vector2(0.5,1),board,Vector2(down.y,down.z))
 		if not middle.has(piece): fence_runs.append([a+Vector3.UP*0.95,b+Vector3.UP*0.95,inward])
+	# The pit wall's boards stand 1.5 cm off its faces.
+	for k in range(pit_wall_poses.size()):
+		var pose := pit_wall_poses[k]
+		for face: float in [-1.0,1.0]:
+			var foot := pose*Vector3(face*0.265,-0.33,-2.9)
+			var far := pose*Vector3(face*0.265,-0.33,2.9)
+			var rise := pose.basis.y*0.7
+			board_face(folds,foot,far,foot+rise,far+rise,pose.basis.x*face,false,Vector2(0.45,0.55),
+				Vector3(0.5+0.5*face,0.5-0.5*face,(k/3*5)%BOARD_COUNT),Vector2(1,0))
 	var rails := MeshInstance3D.new()
 	steel.generate_normals()
 	rails.mesh = steel.commit()
