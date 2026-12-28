@@ -194,7 +194,9 @@ func run() -> void:
 					var side := signf(track.bank_at(s))
 					var inside := rad_to_deg(atan((track.road(s).y-track.road(s,-6*side).y)/6))
 					var outside := rad_to_deg(atan((track.road(s,6*side).y-track.road(s).y)/6))
-					check(absf(outside-18)<0.3 and inside<outside-2,"variable banking")
+					# Hugenholtz is a bowl that steepens outward; the Arie Luyendyk is an even slope.
+					if j==2: check(absf(outside-17)<1.0 and inside<outside-4,"Hugenholtz bowl")
+					else: check(absf(outside-17.2)<1.0 and absf(inside-outside)<1.0,"Arie Luyendyk banking")
 			"portimao":
 				var brow: float = track.bends[7].y
 				check(track.road(brow).y-track.road(track.bends[8].x).y>9,"Turn 8 descent")

@@ -23,7 +23,7 @@ const VENUES := {
 	"interlagos": [Kerb.BEVEL,{1:Kerb.STEPPED,6:Kerb.RAISED,9:Kerb.RIBBED},[1,3],[4,9],16.2,18.5,3],
 	"silverstone": [Kerb.FLAT,{4:Kerb.RAISED,10:Kerb.RIBBED,11:Kerb.STEPPED,14:Kerb.RAISED},[3,14],[9,12],17.1,20.0,6],
 	"monaco": [Kerb.FLAT,{1:Kerb.BEVEL,6:Kerb.RAISED,10:Kerb.STEPPED,13:Kerb.SAUSAGE},[1,10],[],9.4,11.4,10],
-	"zandvoort": [Kerb.RIBBED,{1:Kerb.RAISED,3:Kerb.FLAT,10:Kerb.STEPPED},[10],[6],16.0,18.1,8],
+	"zandvoort": [Kerb.RIBBED,{1:Kerb.RAISED,3:Kerb.FLAT,10:Kerb.STEPPED},[],[],11.0,18.1,8],
 	"mexico": [Kerb.BEVEL,{2:Kerb.SAUSAGE,5:Kerb.STEPPED,13:Kerb.FLAT},[1,4,12],[7,10],16.7,19.0,4],
 	"bahrain": [Kerb.RIBBED,{1:Kerb.RAISED,8:Kerb.BEVEL,10:Kerb.STEPPED},[1,4,10],[12],17.2,20.0,4],
 	"jeddah": [Kerb.FLAT,{1:Kerb.STEPPED,13:Kerb.BEVEL,22:Kerb.RIBBED},[],[],11.4,16.9,13],
@@ -108,7 +108,8 @@ func _init(course) -> void:
 	var spec: Array = VENUES[course.circuit_id]
 	length_m = course.length_m
 	step = course.STEP
-	street = spec[4]<14.0
+	# Zandvoort's barriers stand as close to the road as a street circuit's, with grass before them.
+	street = spec[4]<14.0 and course.circuit_id!="zandvoort"
 	var n: int = course.centres.size()-1
 	for i in range(n):
 		left.append(Section.new())

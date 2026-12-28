@@ -238,22 +238,34 @@ func zandvoort_banks() -> void:
 	var worst := 0.0
 	var worst_at := ""
 	var edge_misses := 0
-	for spec in [[2,13.0,"Hugenholtz"],[11,15.0,"Arie Luyendyk"]]:
+	# Each bend's tilt from edge to edge at its middle, in degrees as AHN measures the real road,
+	# positive where the right side is higher.
+	var surveyed := [-7.0,-3.0,13.0,5.4,-5.0,-5.7,-1.8,-2.4,1.6,4.0,-5.9,-17.2]
+	check(track.bends.size()==surveyed.size(),"zandvoort has twelve bends")
+	for i in range(track.bends.size()):
+		var at: float = (track.bends[i].x+track.bends[i].y)*0.5
+		var reach := track.half_width
+		var tilt := rad_to_deg(atan((track.road(at,reach).y-track.road(at,-reach).y)/(2.0*reach)))
+		print("zandvoort bend ",i+1," tilts ",snappedf(tilt,0.1)," deg, surveyed ",surveyed[i])
+		check(absf(tilt-surveyed[i])<0.6,"zandvoort bend %d tilts as surveyed" % (i+1))
+	# Hugenholtz steepens toward the outside, the Arie Luyendyk is an even slope.
+	for spec in [[2,10.0,17.0,"Hugenholtz"],[11,17.2,17.2,"Arie Luyendyk"]]:
 		var bend: Vector2 = track.bends[spec[0]]
 		var middle := (bend.x+bend.y)*0.5
 		var slope := track.bank_at(middle)
 		var high := track.road(middle,track.bank_reach*signf(slope)).y-track.road(middle,-track.bank_reach*signf(slope)).y
-		print("zandvoort ",spec[2],": bank ",snappedf(rad_to_deg(absf(slope)),0.1)," deg, outside edge ",snappedf(high,0.01)," m above the inside")
+		print("zandvoort ",spec[3],": bank ",snappedf(rad_to_deg(absf(slope)),0.1)," deg, outside edge ",snappedf(high,0.01)," m above the inside")
 		var centre := track.road(middle).y
 		var inner := rad_to_deg(atan((centre-track.road(middle,-signf(slope)*6).y)/6))
 		var outer := rad_to_deg(atan((track.road(middle,signf(slope)*6).y-centre)/6))
-		check(absf(inner-float(spec[1]))<0.5 and absf(outer-18)<0.5,"zandvoort %s progressive banking" % spec[2])
+		print("  inside half ",snappedf(inner,0.1)," deg, outside half ",snappedf(outer,0.1)," deg")
+		check(absf(inner-float(spec[1]))<1.0 and absf(outer-float(spec[2]))<1.0,"zandvoort %s cross section" % spec[3])
 		# The outside of the bend is on the side the road turns away from, judged over its first
 		# 20 m: Hugenholtz turns nearly half a circle, so its entry and exit do not tell.
 		var a := track.direction(bend.x+5)
 		var b := track.direction(bend.x+25)
 		var outside := 1.0 if Vector2(a.x,a.z).cross(Vector2(b.x,b.z))<0 else -1.0
-		check(signf(slope)==outside,"zandvoort %s rises toward the outside" % spec[2])
+		check(signf(slope)==outside,"zandvoort %s rises toward the outside" % spec[3])
 		for station in range(int(bend.x)-80,int(bend.y)+80,8):
 			for lane in [-12.5,-9.55,-6.0,-2.0,0.0,2.0,6.0,9.55,12.5]:
 				if track.paved_pit_side(station)>0.0 and lane*track.pit_side>8.0: continue

@@ -314,6 +314,7 @@ func _build_layout_inputs() -> void:
 	build_bank_into()
 	build_elevation()
 	build_pit_route()
+	survey_pit_bends()
 	build_curb_reference()
 	if profile_edges!=null:
 		venue = VenueDetail.new(circuit_id)
@@ -1171,17 +1172,23 @@ func build_elevation() -> void:
 	grades.clear()
 	dips.clear()
 	var n := centres.size()-1
+	var heights := PackedFloat32Array()
+	heights.resize(n)
+	# On a circuit with surveyed tilt the centreline is lowered by the lift that tilt adds, so the
+	# height is read from the road itself.
+	var surveyed := profile_edges!=null and not profile_edges.folds.is_empty()
+	for i in range(n): heights[i] = road(i*STEP).y if surveyed else centres[i].y
 	var flat := true
 	for i in range(n):
-		if absf(centres[i].y-centres[0].y)>0.05: flat = false
+		if absf(heights[i]-heights[0])>0.05: flat = false
 	if flat: return
 	grades.resize(n)
 	dips.resize(n)
 	var reach := ELEVATION_SPAN*STEP
 	for i in range(n):
-		var before := centres[posmod(i-ELEVATION_SPAN,n)].y
-		var here := centres[i].y
-		var after := centres[(i+ELEVATION_SPAN)%n].y
+		var before := heights[posmod(i-ELEVATION_SPAN,n)]
+		var here := heights[i]
+		var after := heights[(i+ELEVATION_SPAN)%n]
 		grades[i] = (after-before)/(2.0*reach)
 		dips[i] = (before-2.0*here+after)/(reach*reach)
 
@@ -1389,6 +1396,9 @@ func _road_height(point: Vector3, lane: float, t: float, i: int) -> Vector3:
 		var rise := lerpf(absf(slopes[i]),absf(slopes[i+1]),t-i)
 		point.y += slope*clampf(lane,-bank_reach,bank_reach)+rise*bank_reach
 		point.y += lerpf(crown[i],crown[i+1],t-i)*maxf(bank_reach-absf(lane),0.0)
+		if lane!=0.0 and not profile_edges.folds.is_empty():
+			var fold := profile_edges.folds[i].lerp(profile_edges.folds[i+1],t-i)
+			point.y += (fold.x if lane<0.0 else fold.y)*maxf(0.0,1.0-absf(absf(lane)/(bank_reach*0.5)-1.0))
 	elif not banks.is_empty():
 		var slope := tan(lerpf(banks[i%banks.size()],banks[(i+1)%banks.size()],t-i))
 		point.y += slope*clampf(lane,-bank_reach,bank_reach)+absf(slope)*bank_reach
@@ -2450,6 +2460,31 @@ func pit_lane_at(d: float) -> float:
 	if d<pit_taper: lane = lerpf(pit_join,PIT_FAST,smoothstep(0.0,pit_taper,d))
 	elif d>span-pit_merge(): lane = lerpf(PIT_FAST,pit_join,smoothstep(span-pit_merge(),span,d))
 	return lane*pit_side
+
+# The speed in m/s that lets a car hold the fast lane d metres into the pit lane, where the lane
+# turns tightly on the inside of a road bend, and on the way into that bend; INF elsewhere. At the
+# pit limit a car needs a radius of about 35 m.
+const PIT_BEND_GRIP := 14.0
+const PIT_BEND_FROM := 34.0
+var pit_bend_speeds := PackedFloat32Array()
+func pit_bend_speed(d: float) -> float:
+	if pit_bend_speeds.is_empty() or d<0.0 or d>pit_length(): return INF
+	return pit_bend_speeds[mini(int(d/STEP),pit_bend_speeds.size()-1)]
+
+func survey_pit_bends() -> void:
+	pit_bend_speeds.clear()
+	var speeds := PackedFloat32Array()
+	var tight := false
+	for i in range(ceili(pit_length()/STEP)):
+		var d := i*STEP
+		var s := LINE+pit_from+d
+		var lane := pit_lane_at(d)
+		var radius := INF if pit_stretch(s)!=null else bend_radius(road(s-6.0,lane),road(s,lane),road(s+6.0,lane))
+		tight = tight or radius<PIT_BEND_FROM
+		speeds.append(sqrt(PIT_BEND_GRIP*radius) if radius<PIT_BEND_FROM else INF)
+	if not tight: return
+	for i in range(speeds.size()-2,-1,-1): speeds[i] = minf(speeds[i],sqrt(speeds[i+1]**2+2.0*PitRoute.BRAKES*STEP))
+	pit_bend_speeds = speeds
 
 # Where the next stretch on the pit lane's own path starts, in metres into the lane; INF past the last.
 func pit_narrows_after(d: float) -> float:

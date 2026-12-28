@@ -366,6 +366,9 @@ const FOLLOW_BRAKING_AERO := 0.0012
 # throttle fully open. A car whose damage_pace() is FLAT_OUT_DAMAGE or less slows down instead.
 const FLAT_OUT_MARGIN := 3.0
 const FLAT_OUT_DAMAGE := 0.9
+# How fast a rival's line crosses the road, in m/s sideways: from the first its own sideways moves
+# in the same direction slow down, and at the second they stop.
+const LINE_CROSSING := Vector2(2.0,5.0)
 # A rival nurses an overheating engine: from LIFT_HEAT.x of engine heat it comes off the throttle
 # before its braking points and coasts, LIFT_AHEAD.x metres before the slowing starts, up to
 # LIFT_AHEAD.y metres at LIFT_HEAT.y. Once a lap, on the way to the pit entry, its team calls it
@@ -3850,6 +3853,7 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 			cover_lane[index] = lane
 			defend_until[index] = elapsed+DEFEND_HOLD[skill]
 			defended[index] = clocks[index].lap
+	var line_ahead := line_for(index,car.s+lookahead)
 	if recovering:
 		# Stay on the same side while traffic passes. Aim just inside the
 		# edge once clear, then blend back to the normal line.
@@ -3861,8 +3865,11 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 		target_speed = minf(target_speed,12.0 if clear_time[index]<0.35 else 22.0)
 		rival_bias[index] = chosen-line_here
 	else:
-		rival_bias[index] = move_toward(rival_bias[index],chosen-line_here,dt*(3.0+traits.y-0.5))
-	var line_ahead := line_for(index,car.s+lookahead)
+		# Where the line itself crosses the road quickly, a move the same way is slower, or
+		# the two together carry the car over the edge.
+		var move := chosen-line_here-rival_bias[index]
+		var crossing := maxf((line_ahead-line_here)*signf(move),0.0)/lookahead*car.speed
+		rival_bias[index] = move_toward(rival_bias[index],chosen-line_here,dt*(3.0+traits.y-0.5)*(1.0-smoothstep(LINE_CROSSING.x,LINE_CROSSING.y,crossing)))
 	if lowest>highest:
 		# Squeezed between two cars: hold the middle, on the road, and drop back.
 		lowest = clampf((lowest+highest)/2,road_min,road_max)
@@ -4274,6 +4281,7 @@ func pit_input(i: int) -> Vector3:
 	if pit_phase[i] in [3,PIT_THROUGH] and d>track.pit_limit_end(): limit = 90.0
 	if d>=track.pit_limit_start() and d<=track.pit_limit_end(): limit = minf(limit,Track.PIT_SPEED)
 	if track.pit_route!=null: limit = minf(limit,track.pit_route.speed_at(d)*pace)
+	limit = minf(limit,track.pit_bend_speed(d)*pace)
 	if d<track.pit_taper and is_finite(track.pit_entry_speed):
 		limit = minf(limit,sqrt((track.pit_entry_speed*pace)**2+2.0*Track.PitRoute.BRAKES*maxf(0.0,-track.pit_taper-d)))
 	# Where the lane joins the road, also keep to a speed the bend allows on this line.

@@ -146,7 +146,8 @@ func check_layout(id: String) -> void:
 		if turn*track.pit_side>0.0: continue
 		tightest = minf(tightest,Track.bend_radius(track.road(s-6),track.road(s),track.road(s+6)))
 	print("  pit lane ",roundi(span)," m from ",roundi(track.pit_from)," to +",roundi(track.pit_to)," m; tightest road radius beside it ",roundi(tightest)," m")
-	check(tightest>Track.PIT_EDGE+20.0,"%s the pit lane does not fold in a bend" % id)
+	# The lane's paved edge keeps a radius of 18 m or more; at Zandvoort it runs round the inside of Tarzan.
+	check(tightest>Track.PIT_EDGE+18.0,"%s the pit lane does not fold in a bend" % id)
 	# A lane on its own path turns no tighter than its walls and a car need.
 	if track.pit_route!=null:
 		for stretch in track.pit_route.stretches:

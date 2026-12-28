@@ -16,8 +16,9 @@ const TIME_LIMIT := 150.0
 const LIMIT_LANE := 870.0
 # Seconds added where every car files into the lane slowly: at Monaco it leaves the road straight
 # after a hairpin, at about 30 km/h, and runs 340 m further than the boxes need. At Spa it leaves in
-# the Bus Stop, and its own bends allow about 48 km/h.
-const SLOW_WAY_IN := {"monaco":10.0,"spa":10.0}
+# the Bus Stop, and its own bends allow about 48 km/h. At Zandvoort the way out runs 385 m past the
+# last box and slows to about 65 km/h round the inside of Tarzan.
+const SLOW_WAY_IN := {"monaco":10.0,"spa":10.0,"zandvoort":10.0}
 const SPACING := 35.0
 # The shortest way in, in metres, the places of the cars standing in it are set for.
 const ENTRY_LENGTH := 55.0

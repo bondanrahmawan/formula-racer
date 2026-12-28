@@ -11,8 +11,9 @@ func run() -> void:
 	check_terrain(Imola.new(),[2250,2800,3400,3900])
 
 # steep_ok lists [from, to] stations, in metres along the lap, where a circuit expects steep
-# banks: between two parts of the road at different heights that run close together.
-func check_terrain(track: HillTrack, distances: Array, steep_ok := []) -> void:
+# banks: between two parts of the road at different heights that run close together. max_grade is
+# the steepest a bank may be anywhere, for a circuit whose surveyed ground is steep all round the lap.
+func check_terrain(track: HillTrack, distances: Array, steep_ok := [], max_grade := INF) -> void:
 	root.add_child(track)
 	var failures := 0
 	var min_clearance := INF
@@ -52,7 +53,7 @@ func check_terrain(track: HillTrack, distances: Array, steep_ok := []) -> void:
 			print(distance," m, side ",side,", drop ",snappedf(drop,0.01)," m")
 			if absf(drop)>0.25*(width-track.VERGE): failures += 1
 	print("Minimum ground clearance ",min_clearance,", maximum grade ",steepest,", longest steep run ",longest)
-	if min_clearance<=0.0 or longest>=50.0: failures += 1
+	if min_clearance<=0.0 or longest>=50.0 or steepest>max_grade: failures += 1
 	if track.terrain_margin>=0.0 and overlap>0.01:
 		push_error("Terrain above bank collision by %s m" % overlap)
 		failures += 1

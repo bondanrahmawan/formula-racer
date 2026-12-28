@@ -36,21 +36,73 @@ const POINTS := [
 	Vector2(42.01,384.9), Vector2(25.38,365.3), Vector2(14.86,346.43), Vector2(3.54,313.21),
 	Vector2(0.16,287.65), Vector2(-0.19,14.28)
 ]
-# Lap distance and height in metres from AHN, the Dutch national laser height model (0.5 m
-# terrain grid, read at 2.5 m through PDOK), sampled every 20 m along the mapped trace and
-# smoothed over about 80 m. AHN measures the banked surfaces; the lift the game adds to a
-# banked road's centreline was taken out first, so the two are not counted twice.
+# Lap distance and height in metres of the middle of the road, from AHN, the Dutch national laser
+# height model (0.5 m terrain grid, read through PDOK every 5 m along the real road and smoothed
+# over about 20 m). road_profile.gd takes out the lift a tilted road gives its middle, so the
+# drawn road's middle runs at these heights.
 # https://service.pdok.nl/rws/ahn/wcs/v1_0
 const PROFILE := [
-	Vector2(0,5.1), Vector2(100,5.2), Vector2(200,5.1), Vector2(300,5.2), Vector2(400,5.8), Vector2(499,6),
-	Vector2(599,4.7), Vector2(699,4.6), Vector2(799,5.8), Vector2(899,1), Vector2(999,5.9), Vector2(1099,10.6),
-	Vector2(1199,7.2), Vector2(1299,4.3), Vector2(1398,4.4), Vector2(1498,8.4), Vector2(1598,11.1), Vector2(1698,8.7),
-	Vector2(1798,4.9), Vector2(1898,6.3), Vector2(1998,6.1), Vector2(2098,4.5), Vector2(2197,3.7), Vector2(2297,3.8),
-	Vector2(2397,3.7), Vector2(2497,3.8), Vector2(2597,4.3), Vector2(2697,4.6), Vector2(2797,4.9), Vector2(2897,5.5),
-	Vector2(2997,6.7), Vector2(3096,4.9), Vector2(3196,3.4), Vector2(3296,2.7), Vector2(3396,2.6), Vector2(3496,2.8),
-	Vector2(3596,3.2), Vector2(3696,2), Vector2(3796,4.3), Vector2(3896,4.4), Vector2(3995,5.3), Vector2(4095,5.9),
-	Vector2(4195,5.2), Vector2(4259,5.1)
+	Vector2(0,5.17), Vector2(20,5.17), Vector2(40,5.17), Vector2(60,5.18), Vector2(80,5.19), Vector2(100,5.20), Vector2(120,5.20),
+	Vector2(140,5.20), Vector2(160,5.20), Vector2(180,5.20), Vector2(200,5.20), Vector2(220,5.18), Vector2(240,5.18), Vector2(260,5.19),
+	Vector2(280,5.21), Vector2(300,5.28), Vector2(320,5.36), Vector2(340,5.45), Vector2(360,5.52), Vector2(380,5.68), Vector2(400,6.06),
+	Vector2(420,6.35), Vector2(440,6.50), Vector2(460,6.48), Vector2(480,6.38), Vector2(500,6.11), Vector2(520,5.64), Vector2(540,5.27),
+	Vector2(560,4.99), Vector2(580,4.76), Vector2(600,4.60), Vector2(620,4.63), Vector2(640,4.79), Vector2(660,4.87), Vector2(680,4.76),
+	Vector2(700,4.61), Vector2(720,4.51), Vector2(740,4.76), Vector2(760,5.37), Vector2(780,5.87), Vector2(800,6.16), Vector2(820,6.21),
+	Vector2(840,6.03), Vector2(860,5.63), Vector2(880,5.04), Vector2(900,4.35), Vector2(920,4.20), Vector2(940,4.43), Vector2(960,5.37),
+	Vector2(980,6.51), Vector2(1000,7.71), Vector2(1020,8.92), Vector2(1040,9.82), Vector2(1060,10.47), Vector2(1080,10.87), Vector2(1100,10.93),
+	Vector2(1120,10.66), Vector2(1140,10.13), Vector2(1160,9.38), Vector2(1180,8.44), Vector2(1200,7.39), Vector2(1220,6.30), Vector2(1240,5.31),
+	Vector2(1260,4.66), Vector2(1280,4.34), Vector2(1300,4.25), Vector2(1320,4.15), Vector2(1340,4.05), Vector2(1360,4.06), Vector2(1380,4.04),
+	Vector2(1400,4.18), Vector2(1420,4.60), Vector2(1440,5.40), Vector2(1460,6.53), Vector2(1480,7.64), Vector2(1500,8.62), Vector2(1520,9.52),
+	Vector2(1540,10.27), Vector2(1560,10.81), Vector2(1580,11.15), Vector2(1600,11.29), Vector2(1620,11.19), Vector2(1640,10.87), Vector2(1660,10.38),
+	Vector2(1680,9.77), Vector2(1700,8.89), Vector2(1720,7.91), Vector2(1740,6.84), Vector2(1760,5.81), Vector2(1780,5.09), Vector2(1800,4.63),
+	Vector2(1820,4.54), Vector2(1840,4.84), Vector2(1860,5.33), Vector2(1880,5.85), Vector2(1900,6.34), Vector2(1920,6.64), Vector2(1940,6.80),
+	Vector2(1960,6.77), Vector2(1980,6.54), Vector2(2000,6.13), Vector2(2020,5.64), Vector2(2040,5.20), Vector2(2060,4.85), Vector2(2080,4.64),
+	Vector2(2100,4.44), Vector2(2120,4.12), Vector2(2140,3.88), Vector2(2160,3.77), Vector2(2180,3.75), Vector2(2200,3.72), Vector2(2220,3.71),
+	Vector2(2240,3.72), Vector2(2260,3.73), Vector2(2280,3.75), Vector2(2300,3.84), Vector2(2320,3.86), Vector2(2340,3.84), Vector2(2360,3.82),
+	Vector2(2380,3.74), Vector2(2400,3.71), Vector2(2420,3.69), Vector2(2440,3.69), Vector2(2460,3.68), Vector2(2480,3.67), Vector2(2500,3.72),
+	Vector2(2520,3.82), Vector2(2540,3.95), Vector2(2560,4.08), Vector2(2580,4.18), Vector2(2600,4.28), Vector2(2620,4.39), Vector2(2640,4.50),
+	Vector2(2660,4.57), Vector2(2680,4.63), Vector2(2700,4.65), Vector2(2720,4.67), Vector2(2740,4.71), Vector2(2760,4.77), Vector2(2780,4.86),
+	Vector2(2800,4.95), Vector2(2820,5.06), Vector2(2840,5.16), Vector2(2860,5.26), Vector2(2880,5.40), Vector2(2900,5.61), Vector2(2920,5.88),
+	Vector2(2940,6.22), Vector2(2960,6.59), Vector2(2980,6.82), Vector2(3000,6.85), Vector2(3020,6.68), Vector2(3040,6.31), Vector2(3060,5.84),
+	Vector2(3080,5.33), Vector2(3100,4.81), Vector2(3120,4.29), Vector2(3140,3.87), Vector2(3160,3.68), Vector2(3180,3.60), Vector2(3200,3.47),
+	Vector2(3220,3.26), Vector2(3240,3.03), Vector2(3260,2.92), Vector2(3280,2.95), Vector2(3300,2.91), Vector2(3320,2.73), Vector2(3340,2.64),
+	Vector2(3360,2.63), Vector2(3380,2.64), Vector2(3400,2.65), Vector2(3420,2.66), Vector2(3440,2.69), Vector2(3460,2.69), Vector2(3480,2.68),
+	Vector2(3500,2.69), Vector2(3520,2.80), Vector2(3540,3.01), Vector2(3560,3.08), Vector2(3580,3.06), Vector2(3600,3.09), Vector2(3620,3.12),
+	Vector2(3640,3.14), Vector2(3660,3.31), Vector2(3680,3.73), Vector2(3700,4.38), Vector2(3720,5.10), Vector2(3740,5.85), Vector2(3760,6.63),
+	Vector2(3780,7.40), Vector2(3800,7.88), Vector2(3820,8.12), Vector2(3840,8.07), Vector2(3860,8.15), Vector2(3880,8.12), Vector2(3900,8.01),
+	Vector2(3920,7.78), Vector2(3940,7.78), Vector2(3960,7.93), Vector2(3980,7.79), Vector2(4000,7.58), Vector2(4020,7.28), Vector2(4040,6.93),
+	Vector2(4060,6.54), Vector2(4080,6.18), Vector2(4100,5.89), Vector2(4120,5.66), Vector2(4140,5.49), Vector2(4160,5.35), Vector2(4180,5.23),
+	Vector2(4200,5.16), Vector2(4220,5.16), Vector2(4240,5.17), Vector2(4259,5.17)
 ]
+# The road's tilt in degrees, every 20 m from the line, fitted across the same survey: positive
+# where the right side is higher. Each bend tilts toward its inside. Between Bocht 9 and Hans Ernst
+# the road leans steadily to one side. Through Hugenholtz it is the slope from edge to edge.
+const TILT := [
+	-1.2, -1.1, -1.2, -1.2, -1.3, -1.4, -1.4, -1.4, -1.4, -1.5, -1.5, -1.3, -1.3, -1.2, -1.2, -1.8, -2.8, -4.2, -5.4, -6.2,
+	-7.0, -6.9, -7.0, -7.0, -6.9, -6.7, -6.6, -5.5, -4.0, -2.4, -0.8, 1.3, 3.7, 5.2, 4.5, 2.0, -0.5, -2.0, -3.1, -2.8,
+	-2.0, -0.9, 1.3, 4.6, 9.8, 11.9, 13.0, 13.1, 10.8, 6.3, 2.1, 0.3, -0.8, -2.2, -4.2, -5.3, -5.8, -5.4, -4.8, -3.6,
+	-2.6, -1.4, -0.1, 1.8, 3.7, 5.1, 5.4, 5.5, 5.1, 3.4, 1.7, -0.1, -2.0, -3.8, -4.8, -5.2, -4.5, -2.5, -1.0, 0.6,
+	0.5, 0.2, -0.8, -2.7, -4.6, -5.6, -5.7, -5.8, -5.8, -5.6, -5.5, -5.4, -5.3, -4.4, -3.0, -2.3, -1.6, -1.1, -0.2, 0.7,
+	0.9, 0.2, -0.6, -1.5, -2.4, -3.0, -2.5, -2.0, -1.8, -1.8, -1.7, -1.7, -1.7, -1.7, -1.9, -2.6, -3.0, -3.0, -2.4, -1.9,
+	-1.8, -1.4, -0.3, 1.0, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.7, 1.9, 1.9, 1.9, 1.8, 1.7, 1.6,
+	1.7, 1.7, 1.7, 1.7, 1.7, 1.8, 1.7, 1.8, 1.8, 1.7, 1.7, 1.7, 1.6, 1.7, 1.6, 0.7, -0.2, -0.8, -0.9, -1.0,
+	0.3, 3.2, 5.3, 5.7, 5.6, 4.9, 2.7, 1.8, 1.8, 1.7, 1.7, 1.3, 0.3, -1.0, -1.7, -1.8, -2.9, -5.1, -5.8, -5.9,
+	-5.9, -5.8, -5.7, -5.9, -7.0, -8.5, -10.6, -12.7, -14.5, -15.9, -16.7, -17.1, -17.2, -17.1, -16.9, -16.3, -15.8, -15.1, -14.0, -12.7,
+	-11.5, -9.9, -8.3, -6.4, -3.5, -1.5, -0.6, -0.5, -0.7, -0.8, -1.0, -1.0, -1.1
+]
+const TILT_SPACING := 20.0
+# Hugenholtz is a bowl: its cross section steepens toward the outside. How far, in metres, the road
+# lies above a straight line from edge to edge, halfway out on the left, in the middle and halfway
+# out on the right, every 10 m from 820 m past the line.
+const BOWL := [
+	Vector3(0.00,0.00,0.00), Vector3(0.02,0.03,0.02), Vector3(0.05,0.08,0.06), Vector3(0.06,0.10,0.10), Vector3(0.03,0.07,0.08),
+	Vector3(-0.06,-0.04,0.00), Vector3(-0.22,-0.22,-0.08), Vector3(-0.35,-0.41,-0.15), Vector3(-0.42,-0.53,-0.23), Vector3(-0.45,-0.58,-0.27),
+	Vector3(-0.46,-0.59,-0.31), Vector3(-0.46,-0.60,-0.33), Vector3(-0.44,-0.58,-0.34), Vector3(-0.37,-0.46,-0.24), Vector3(-0.19,-0.19,0.01),
+	Vector3(-0.03,0.01,0.17), Vector3(0.01,0.07,0.23), Vector3(0.01,0.05,0.17), Vector3(0.01,0.03,0.07), Vector3(0.00,0.01,0.02),
+	Vector3(0.00,0.00,0.00)
+]
+const BOWL_FROM := 820.0
+const BOWL_SPACING := 10.0
 # Entry and exit point indices on the mapped trace, in driving order. The names follow the
 # official 2026 map, which calls the bend before the Arie Luyendyk Bocht 13.
 const BENDS := [
@@ -58,10 +110,9 @@ const BENDS := [
 	[39,42,"SLOTEMAKER"], [44,54,"SCHEIVLAK"], [57,64,"MASTERS"], [65,70,"BOCHT 9"],
 	[73,79,"BOCHT 10"], [88,96,"HANS ERNST"], [98,104,"BOCHT 13"], [105,116,"ARIE LUYENDYK"]
 ]
-# Effective slopes for speed planning. The outside reaches 18 degrees on both
-# bowls. Inside slopes are estimates, with a gentler line through Hugenholtz.
-const HUGENHOLTZ_BANK := 15.53
-const LUYENDYK_BANK := 16.51
+# Half the road's nominal width. In the 2025 PDOK aerial photographs the road is about 12 m wide on
+# the start straight, 9 to 10 m through Scheivlak and up to 15 m in the slow bends.
+const HALF := 6.5
 # The surveyed ground, land cover, stands and spectator areas round the circuit.
 const Map := preload("res://src/tracks/zandvoort_map.gd")
 
@@ -71,96 +122,270 @@ func build_layout() -> void:
 	land_tint = Color("#a7a477")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 19.0
+	set_road_width(HALF)
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
-	pit_from = -200.0
-	pit_to = 150.0
+	# OpenStreetMap's pit lane: it leaves the road at the end of the Arie Luyendyk, runs round the
+	# inside of Tarzan 10 to 12 m from the road's middle and rejoins about 600 m past the line.
+	pit_from = -175.0
+	pit_to = 600.0
+	pit_taper = 65.0
+	pit_exit_taper = 100.0
 	pit_box_from = -90.0
 	apply_profile(PROFILE,LAP_METRES)
-	apply_banking([[bends[2].x,bends[2].y,HUGENHOLTZ_BANK],[bends[11].x,bends[11].y,LUYENDYK_BANK]])
+	banks.resize(centres.size()-1)
+	for i in range(banks.size()): banks[i] = deg_to_rad(tilt_at(i*STEP-LINE))
 	# The sprint ends beyond the banked Hugenholtz.
 	sprint_finish = bends[2].y+50
+
+# The surveyed tilt in degrees at a distance past the line.
+func tilt_at(metres: float) -> float:
+	var t := fposmod(metres,length_m)/TILT_SPACING
+	var i := int(t)
+	var n := TILT.size()
+	return cubic_interpolate(TILT[i%n],TILT[(i+1)%n],TILT[posmod(i-1,n)],TILT[(i+2)%n],t-i)
+
+# BOWL's three heights at station s, zero away from Hugenholtz.
+func bowl_at(s: float) -> Vector3:
+	var t := (fposmod(s-LINE,length_m)-BOWL_FROM)/BOWL_SPACING
+	if t<=0.0 or t>=BOWL.size()-1: return Vector3.ZERO
+	var from: Vector3 = BOWL[int(t)]
+	return from.lerp(BOWL[int(t)+1],t-floorf(t))
 
 func _init() -> void:
 	rolling_terrain = true
 	grid_spacing = 10.0
-	terrain_margin = 7.0
-	# The dune banks beside the lap climb steeply from behind the barrier.
-	terrain_clearance_grade = 0.4
+	# The dunes climb steeply from behind the barrier. With this margin a slope of one in one
+	# between the ground's 10 m points still stays below the verge.
+	terrain_margin = 10.0
+	terrain_clearance_grade = 1.0
 	embankment_width = 38.0
 	embankment_most = 42.0
 	service_vehicles = true
-	# Dune grass and sand.
-	grass_color = Color("#8d9560")
-	verge_color = Color("#b4aa80")
+	# Dry dune grass, as the 2025 aerial photograph shows it.
+	grass_color = Color("#6a6b47")
+	verge_color = Color("#706f49")
+	survey_runoff()
 
-# The ground is the surveyed one (Map.HEIGHTS), held down beside the road as hill_track.gd holds
-# its own, with the banked bowls supported and the lakes filled.
+# The run-off areas and the barriers that stand further back than on the straights, read by eye
+# from the 2025 PDOK aerial photographs to about 1 m (track.gd runoff_zones).
+func survey_runoff() -> void:
+	const ASPHALT := Boundary.Ground.ASPHALT
+	const SHALLOW := Boundary.Ground.SHALLOW
+	const DEEP := Boundary.Ground.DEEP
+	const GRASS := Boundary.Ground.GRASS
+	runoff_zones = [
+		# Tarzan: asphalt at the end of the straight, then the gravel trap.
+		[280.0,384.0,-1.0,[Vector2(280,11), Vector2(320,13), Vector2(360,15), Vector2(384,16.5)],
+			GRASS,GRASS,2.0,0.0,0.0],
+		[386.0,418.0,-1.0,[Vector2(386,17), Vector2(400,22), Vector2(410,35), Vector2(417,50), Vector2(418,50)],
+			ASPHALT,ASPHALT,4.0,0.0,0.0],
+		[420.0,562.0,-1.0,[Vector2(420,50), Vector2(428,50), Vector2(437,40), Vector2(445,35), Vector2(470,35), Vector2(480,30), Vector2(487,25),
+			Vector2(500,21), Vector2(520,21), Vector2(540,18), Vector2(555,15), Vector2(562,14)],
+			SHALLOW,DEEP,2.1,0.0,0.0],
+		[564.0,590.0,-1.0,[Vector2(564,13.5), Vector2(575,12), Vector2(590,11)],
+			GRASS,GRASS,2.0,0.0,0.0],
+		# Gerlach's exit, up to the Hugenholtz, and the asphalt after it.
+		[752.0,766.0,-1.0,[Vector2(752,11), Vector2(755,12), Vector2(762,20), Vector2(766,23)],
+			ASPHALT,ASPHALT,4.0,0.0,0.0],
+		[768.0,854.0,-1.0,[Vector2(768,24.5), Vector2(775,30), Vector2(784,39), Vector2(795,28), Vector2(805,24), Vector2(820,22.5), Vector2(840,18),
+			Vector2(854,16)],
+			SHALLOW,DEEP,2.1,0.0,0.0],
+		[856.0,998.0,-1.0,[Vector2(856,16), Vector2(866,15), Vector2(970,14), Vector2(985,12), Vector2(998,13)],
+			GRASS,GRASS,2.0,0.0,0.0],
+		[1000.0,1056.0,-1.0,[Vector2(1000,13), Vector2(1010,15), Vector2(1040,15), Vector2(1056,14.5)],
+			ASPHALT,ASPHALT,4.0,0.0,0.0],
+		[1058.0,1130.0,-1.0,[Vector2(1058,14.5), Vector2(1070,14), Vector2(1100,12), Vector2(1130,11)],
+			GRASS,GRASS,2.0,0.0,0.0],
+		# Scheivlak.
+		[1616.0,1948.0,-1.0,[Vector2(1616,11), Vector2(1620,11.5), Vector2(1625,15), Vector2(1665,15), Vector2(1690,20), Vector2(1700,26), Vector2(1718,30.5),
+			Vector2(1750,30.5), Vector2(1770,33), Vector2(1780,38), Vector2(1795,38), Vector2(1810,37), Vector2(1830,33), Vector2(1850,30),
+			Vector2(1880,27), Vector2(1905,23), Vector2(1935,17), Vector2(1948,15)],
+			SHALLOW,DEEP,2.1,0.0,0.0],
+		[1950.0,1974.0,-1.0,[Vector2(1950,15), Vector2(1974,11)],
+			GRASS,GRASS,2.0,0.0,0.0],
+		# The Masters bends: gravel, from the end of the kerb behind a strip of asphalt.
+		[2010.0,2092.0,-1.0,[Vector2(2010,11), Vector2(2020,12.5), Vector2(2040,12.5), Vector2(2060,11.5), Vector2(2075,11), Vector2(2088,11), Vector2(2092,16)],
+			GRASS,GRASS,2.0,0.0,0.0],
+		[2094.0,2138.0,-1.0,[Vector2(2094,18), Vector2(2096,20), Vector2(2103,26), Vector2(2108,30), Vector2(2112,40), Vector2(2117,55), Vector2(2130,55),
+			Vector2(2136,48), Vector2(2138,47)],
+			SHALLOW,DEEP,2.1,0.0,0.0],
+		[2140.0,2198.0,-1.0,[Vector2(2140,46), Vector2(2150,42.5), Vector2(2160,36), Vector2(2170,32), Vector2(2180,28.5), Vector2(2186,26), Vector2(2198,24.5)],
+			ASPHALT,DEEP,6.5,0.0,0.0],
+		# Bocht 9, and the grass beside the straight to Bocht 10 and inside it.
+		[2200.0,2318.0,-1.0,[Vector2(2200,24.5), Vector2(2214,22.5), Vector2(2220,24), Vector2(2310,24), Vector2(2318,30)],
+			GRASS,GRASS,2.0,0.0,0.0],
+		[2320.0,2400.0,-1.0,[Vector2(2320,32.5), Vector2(2332,48), Vector2(2342,45), Vector2(2350,38), Vector2(2362,30), Vector2(2372,25), Vector2(2385,22),
+			Vector2(2392,20), Vector2(2396,25), Vector2(2400,22.5)],
+			SHALLOW,DEEP,2.1,0.0,0.0],
+		[2402.0,2700.0,-1.0,[Vector2(2402,21), Vector2(2415,16), Vector2(2430,14), Vector2(2460,13), Vector2(2480,15), Vector2(2510,16), Vector2(2530,20),
+			Vector2(2548,25), Vector2(2560,23), Vector2(2620,23), Vector2(2640,16), Vector2(2665,13), Vector2(2700,11)],
+			GRASS,GRASS,2.0,0.0,0.0],
+		# Inside the Masters bends and Bocht 9, then the gravel outside Bocht 10.
+		[2076.0,2548.0,1.0,[Vector2(2076,11), Vector2(2080,13.5), Vector2(2090,17), Vector2(2100,14), Vector2(2110,13), Vector2(2300,13), Vector2(2360,12.5),
+			Vector2(2512,12.5), Vector2(2515,18), Vector2(2528,12), Vector2(2545,12), Vector2(2548,14)],
+			GRASS,GRASS,2.0,0.0,0.0],
+		[2550.0,2704.0,1.0,[Vector2(2550,15), Vector2(2558,22), Vector2(2567,30), Vector2(2573,42), Vector2(2583,35), Vector2(2590,30), Vector2(2605,27),
+			Vector2(2630,29), Vector2(2660,29), Vector2(2680,26), Vector2(2700,20), Vector2(2704,18)],
+			SHALLOW,DEEP,2.1,0.0,0.0],
+		[2706.0,2724.0,1.0,[Vector2(2706,17), Vector2(2718,13), Vector2(2724,11)],
+			GRASS,GRASS,2.0,0.0,0.0],
+		# Hans Ernst: gravel on the left, grass on the right.
+		[3158.0,3170.0,-1.0,[Vector2(3158,11), Vector2(3170,22)],
+			GRASS,GRASS,2.0,0.0,0.0],
+		[3172.0,3178.0,-1.0,[Vector2(3172,23), Vector2(3178,27)],
+			ASPHALT,ASPHALT,4.0,0.0,0.0],
+		[3180.0,3274.0,-1.0,[Vector2(3180,28), Vector2(3274,27)],
+			SHALLOW,DEEP,2.1,0.0,0.0],
+		[3276.0,3292.0,-1.0,[Vector2(3276,25), Vector2(3285,13), Vector2(3292,11)],
+			GRASS,GRASS,2.0,0.0,0.0],
+		[3142.0,3290.0,1.0,[Vector2(3142,11), Vector2(3158,14), Vector2(3188,14), Vector2(3200,13), Vector2(3275,13), Vector2(3290,11)],
+			GRASS,GRASS,2.0,0.0,0.0],
+		# Bocht 13.
+		[3546.0,3556.0,-1.0,[Vector2(3546,11), Vector2(3552,13), Vector2(3556,15)],
+			GRASS,GRASS,2.0,0.0,0.0],
+		[3558.0,3716.0,-1.0,[Vector2(3558,16), Vector2(3568,20), Vector2(3578,26), Vector2(3590,30), Vector2(3620,30), Vector2(3640,29), Vector2(3660,27),
+			Vector2(3680,24), Vector2(3703,19), Vector2(3706,25), Vector2(3716,20)],
+			SHALLOW,DEEP,2.1,0.0,0.0],
+		[3718.0,3744.0,-1.0,[Vector2(3718,19), Vector2(3730,15), Vector2(3744,11)],
+			GRASS,GRASS,2.0,0.0,0.0],
+		[3512.0,3650.0,1.0,[Vector2(3512,11), Vector2(3530,20), Vector2(3560,20), Vector2(3580,22), Vector2(3600,22), Vector2(3620,20), Vector2(3635,15),
+			Vector2(3650,11)],
+			GRASS,GRASS,2.0,0.0,0.0],
+	]
+
+# The ground is the surveyed one (Map.HEIGHTS), held down only where it would reach over the road,
+# its verges or its run-off, with the outside of the steep bowls supported and the lakes filled.
 func build_rolling_heights() -> void:
 	super.build_rolling_heights()
-	ground_material(grass_color).set_shader_parameter("dune_sand",true)
+	plant_picture()
 	for z in range(hill_rows):
 		for x in range(hill_columns):
 			var p := hill_vertex(x,z)
 			var real := mapped_height(Vector2(p.x,p.z))
 			if not is_nan(real): hill_heights[z*hill_columns+x] = real
 	limit_near_road()
-	# Support the high side of each bowl. A nearby lower street still needs
-	# clearance under its road mesh, even when its neighbour is fully banked.
+	find_lakes()
+
+# Holds the ground below the road, its verges, run-off and pit lane, then lets it climb at most
+# terrain_clearance_grade from terrain_margin metres beyond them. On the outside of a bowl the
+# ground is also filled up to just below the road's high edge.
+func limit_near_road() -> void:
+	const REACH := 90.0
 	var ceiling := PackedFloat32Array()
 	ceiling.resize(hill_heights.size())
 	ceiling.fill(INF)
 	var supported := hill_heights.duplicate()
-	var radius := ceili(85.0/grid_spacing)
-	for i in range(0,centres.size()-1,6):
+	var radius := ceili(REACH/grid_spacing)
+	var free := grid_spacing*sqrt(2.0)-terrain_margin+1.0
+	for i in range(0,centres.size()-1,3):
+		var s := i*STEP
 		var centre := Vector2(centres[i].x,centres[i].z)
 		var cell := Vector2i(((centre-hill_origin)/grid_spacing).floor())
 		var right := Vector2(cos(headings[i]),sin(headings[i]))
 		var slope := tan(banks[i])
-		var left_clearance := bank_start(i*STEP,-1.0)+grid_spacing
-		var right_clearance := bank_start(i*STEP,1.0)+grid_spacing
+		var middle := road(s).y
+		var bowl := smoothstep(0.13,0.22,absf(slope))
+		var left_clearance := bank_start(s,-1.0)+terrain_margin
+		var right_clearance := bank_start(s,1.0)+terrain_margin
 		for z in range(maxi(0,cell.y-radius),mini(hill_rows,cell.y+radius+2)):
 			for x in range(maxi(0,cell.x-radius),mini(hill_columns,cell.x+radius+2)):
 				var delta := hill_origin+Vector2(x,z)*grid_spacing-centre
 				var distance := delta.length()
-				if distance>85.0: continue
+				if distance>REACH: continue
 				var k := z*hill_columns+x
 				var lane := delta.dot(right)
-				var edge := centres[i].y+absf(slope)*bank_reach+clampf(lane,-bank_reach,bank_reach)*slope
+				var edge := middle+clampf(lane,-bank_reach,bank_reach)*slope
+				# The coarse ground cuts across the fold at a tilted road's low edge.
+				var room := 0.35+absf(slope)*2.4
 				var clearance := left_clearance if lane<0.0 else right_clearance
-				ceiling[k] = minf(ceiling[k],edge-1.0+maxf(0.0,distance-clearance)*terrain_clearance_grade)
-				if lane*slope>0.0:
+				# A ground triangle's corners lie at most a cell's diagonal apart, so ground farther out
+				# than that never reaches back over the verge or run-off.
+				if distance<clearance+free: ceiling[k] = minf(ceiling[k],edge-room+maxf(0.0,distance-clearance)*terrain_clearance_grade)
+				if bowl>0.0 and lane*slope>0.0:
 					var support := lerpf(edge-0.9-distance*0.035,hill_heights[k],smoothstep(44.0,82.0,distance))
-					supported[k] = maxf(supported[k],support)
+					supported[k] = maxf(supported[k],lerpf(hill_heights[k],support,bowl))
 	for k in range(hill_heights.size()):
 		hill_heights[k] = minf(supported[k],ceiling[k])
-	find_lakes()
 
-# hill_track.gd's limit beside the road, again over the surveyed ground: no higher than the road
-# within the verge's clearance, then climbing at most terrain_clearance_grade.
-func limit_near_road() -> void:
-	var radius := ceili(132.0/grid_spacing)
-	for i in range(0,centres.size()-1,4):
-		var p := centres[i]
-		var cell := (Vector2(p.x,p.z)-hill_origin)/grid_spacing
-		var verge := PIT_EDGE+2.0 if paved_pit_side(i*STEP)!=0.0 else VERGE
-		var clearance := verge+terrain_margin
-		for z in range(maxi(0,floori(cell.y)-radius),mini(hill_rows,ceili(cell.y)+radius+1)):
-			for x in range(maxi(0,floori(cell.x)-radius),mini(hill_columns,ceili(cell.x)+radius+1)):
-				var distance := cell.distance_to(Vector2(x,z))*grid_spacing
-				var index := z*hill_columns+x
-				hill_heights[index] = minf(hill_heights[index],p.y+maxf(0.0,distance-clearance)*terrain_clearance_grade-0.35)
+# limit_near_road already holds the ground below the run-off areas, and lets the dunes rise closer
+# behind their barriers than the shared rule does.
+func clear_runoff_heights() -> void:
+	pass
+
+# The ground's 10 m grid is too coarse to climb straight up behind a barrier, so the bank's own
+# strips follow the surveyed dune there, at most DUNE_GRADE steep from the barrier and down to the
+# ground at the bank's outer edge.
+const DUNE_GRADE := 0.9
+# How many sections, STEP metres apart, bank_point looks at each way along the lap.
+const NEIGHBOURS := 24
+func bank_point(s: float, side: float, start: float, width: float, fraction: float) -> Vector3:
+	var point := super.bank_point(s,side,start,width,fraction)
+	if fraction<=0.0 or fraction>=1.0: return point
+	if side==pit_side and pit_approach(s)>-40.0 and pit_approach(s)<pit_length()+40.0: return point
+	var dune := mapped_height(Vector2(point.x,point.z))
+	if is_nan(dune): return point
+	dune = minf(dune,road(s,side*start).y+(width-start)*fraction*DUNE_GRADE)
+	dune = minf(dune,forest_floor(road(s,side*width)).y+(width-start)*(1.0-fraction)*DUNE_GRADE)
+	if dune<=point.y: return point
+	# Where the barrier steps outward along the lap, the dune falls to it as gently as it does
+	# across the lap, so neighbouring sections meet.
+	if bank_toes.is_empty(): find_bank_toes()
+	var toes: PackedVector2Array = bank_toes[1 if side>0.0 else 0]
+	var n := toes.size()
+	var i := roundi(s/STEP)
+	for k in range(i-NEIGHBOURS,i+NEIGHBOURS+1):
+		var j := posmod(k,n)
+		var toe := toes[j]
+		if toe.x<=start: continue
+		var out := Vector2(point.x-centres[j].x,point.z-centres[j].z).length()-toe.x
+		dune = minf(dune,toe.y+maxf(0.0,out)*DUNE_GRADE)
+	# Another part of the lap close by keeps its verge and run-off clear.
+	for j: int in legs_near(s):
+		var other := j*STEP
+		var delta := Vector2(point.x-centres[j].x,point.z-centres[j].z)
+		var lane := delta.dot(Vector2(cos(headings[j]),sin(headings[j])))
+		var clearance: float = bank_toes[1 if lane>0.0 else 0][j].x+2.0
+		dune = minf(dune,road(other,clampf(lane,-clearance,clearance)).y-0.35+maxf(0.0,delta.length()-clearance)*DUNE_GRADE)
+	point.y = maxf(point.y,dune)
+	return point
+
+# For each side, left then right, how far from the middle of the road the bank starts at each
+# centreline point and the height there.
+var bank_toes := []
+func find_bank_toes() -> void:
+	for side: float in [-1.0,1.0]:
+		var toes := PackedVector2Array()
+		for i in range(centres.size()-1):
+			var start := bank_start(i*STEP,side)
+			toes.append(Vector2(start,road(i*STEP,side*start).y))
+		bank_toes.append(toes)
+
+# Every fourth centreline point within 110 m of station s that belongs to another part of the lap.
+var near_legs := {}
+func legs_near(s: float) -> PackedInt32Array:
+	var n := centres.size()-1
+	var i := posmod(roundi(s/STEP),n)
+	if near_legs.has(i): return near_legs[i]
+	var found := PackedInt32Array()
+	for j in range(0,n,4):
+		if absi(posmod(j-i+n/2,n)-n/2)*STEP>90.0 and centres[j].distance_to(centres[i])<110.0: found.append(j)
+	near_legs[i] = found
+	return found
 
 var map_heights := PackedByteArray()
 var map_cover := PackedByteArray()
+var map_plants := PackedByteArray()
 func load_map() -> void:
 	if not map_heights.is_empty(): return
 	map_heights = Marshalls.base64_to_raw(Map.HEIGHTS)
 	map_cover = Marshalls.base64_to_raw(Map.COVER)
+	map_plants = Marshalls.base64_to_raw(Map.PLANTS).decompress(Map.PLANT_COLUMNS*Map.PLANT_ROWS,FileAccess.COMPRESSION_DEFLATE)
 
 # The surveyed ground height at a plan point, NAN beyond the survey.
 func mapped_height(at: Vector2) -> float:
 	load_map()
-	var uv := (at-Map.GRID_ORIGIN)/Map.GRID_SPACING
+	# The map is in true metres; the road is stretched by plan_scale to reach the official lap length.
+	var uv := (at/plan_scale-Map.GRID_ORIGIN)/Map.GRID_SPACING
 	var x := floori(uv.x)
 	var z := floori(uv.y)
 	if x<0 or z<0 or x>=Map.GRID_COLUMNS-1 or z>=Map.GRID_ROWS-1: return NAN
@@ -172,9 +397,43 @@ func mapped_height(at: Vector2) -> float:
 # The mapped land cover at a plan point (Map.OPEN, Map.WATER and so on), -1 beyond the survey.
 func cover_at(at: Vector2) -> int:
 	load_map()
-	var cell := Vector2i(((at-Map.GRID_ORIGIN)/Map.GRID_SPACING).round())
+	var cell := Vector2i(((at/plan_scale-Map.GRID_ORIGIN)/Map.GRID_SPACING).round())
 	if cell.x<0 or cell.y<0 or cell.x>=Map.GRID_COLUMNS or cell.y>=Map.GRID_ROWS: return -1
 	return map_cover[cell.y*Map.GRID_COLUMNS+cell.x]
+
+# What grows at a plan point (Map.Plants), -1 beyond the photograph.
+func plants_at(at: Vector2) -> int:
+	load_map()
+	var cell := Vector2i(((at/plan_scale-Map.GRID_ORIGIN)/Map.PLANT_CELL).floor())
+	if cell.x<0 or cell.y<0 or cell.x>=Map.PLANT_COLUMNS or cell.y>=Map.PLANT_ROWS: return -1
+	return map_plants[cell.y*Map.PLANT_COLUMNS+cell.x]
+
+# The ground's colour under each of Map.Plants: bare sand, straw, rough grass, green grass, grass
+# with bushes in it, and the shade under a thicket. Bare ground on land that COVER leaves open is
+# gravel and paving: the car parks and the caravan site west of the main straight.
+const PLANT_COLOURS := [Color("#b3a582"),Color("#827d57"),Color("#696a43"),Color("#5c6c3b"),Color("#525e36"),Color("#3f4c2b")]
+const GRAVEL_LAND := Color("#878173")
+# Colours the dunes from the plant map, one pixel for each of its squares.
+func plant_picture() -> void:
+	load_map()
+	var bytes := PackedByteArray()
+	bytes.resize(map_plants.size()*4)
+	for k in range(map_plants.size()):
+		var colour: Color = PLANT_COLOURS[map_plants[k]]
+		if map_plants[k]==Map.Plants.BARE:
+			var at := Map.GRID_ORIGIN+Vector2(k%Map.PLANT_COLUMNS+0.5,k/Map.PLANT_COLUMNS+0.5)*Map.PLANT_CELL
+			if cover_at(at*plan_scale) in [Map.OPEN,Map.HOUSES]: colour = GRAVEL_LAND
+		bytes.encode_u32(k*4,colour.to_abgr32())
+	var picture := Image.create_from_data(Map.PLANT_COLUMNS,Map.PLANT_ROWS,false,Image.FORMAT_RGBA8,bytes)
+	picture.generate_mipmaps()
+	var corner := Map.GRID_ORIGIN*plan_scale
+	var pixel := Map.PLANT_CELL*plan_scale
+	var laid := ImageTexture.create_from_image(picture)
+	# The verge beside the road wears the same grass as the land behind it.
+	for ground: ShaderMaterial in [ground_material(grass_color),ground_material(verge_color,true)]:
+		ground.set_shader_parameter("dune_sand",true)
+		ground.set_shader_parameter("cover_map",laid)
+		ground.set_shader_parameter("cover_bounds",Vector4(corner.x,corner.y,1.0/(Map.PLANT_COLUMNS*pixel),1.0/(Map.PLANT_ROWS*pixel)))
 
 # The mapped lakes and ponds behind the dunes. Each one's water lies level, 0.3 m below the lowest
 # ground round it, over a bed sunk 1.5 m below that; a pond of fewer than three ground points
@@ -249,10 +508,8 @@ func in_lake(at: Vector2) -> bool:
 func on_dry_ground(location: Vector3) -> bool:
 	return not in_lake(Vector2(location.x,location.z))
 
-func has_outside_runoff(s: float) -> bool:
-	# Gravel and sand on the outside of Tarzan, Hans Ernst and the Masters bends.
-	for i in [0, 6, 9]:
-		if s>=bends[i].x-12 and s<bends[i].y+10: return true
+# All run-off is in runoff_zones.
+func has_outside_runoff(_s: float) -> bool:
 	return false
 
 func tree_excluded(s: float,side: float) -> bool:
@@ -346,7 +603,14 @@ func build_stands() -> void:
 		var side: float = stand[3]
 		var front: float = stand[4]
 		for run: Array in stand_runs(from,to,side,front,stand[5]*ROW_DEPTH):
-			(covered if stand[6] else open).bank(run,stand[6])
+			var batch := covered if stand[6] else open
+			# The bank behind the barrier can stand above the hillside: the front row clears it.
+			var rise := 0.0
+			for m in range(int(from),int(to)+1,4):
+				var foot := road(LINE+m,side*front)
+				rise = maxf(rise,verge_floor(LINE+m,side*front).y-forest_floor(foot).y)
+			batch.front_height = 1.7+rise
+			batch.bank(run,stand[6])
 		crowd_spots.append(forest_floor(road(LINE+(from+to)*0.5,side*(front+8.0)))+Vector3.UP*4.0)
 	if not open.bays.is_empty(): open.finish("Stands")
 	if not covered.bays.is_empty(): covered.finish("MainStand")
@@ -395,6 +659,7 @@ var crowd_ground: Array = []
 func build_dressing() -> void:
 	gather_boxes(self)
 	var dressing := Dressing.new(self)
+	dressing.uneven = 0.8
 	dressing.mark_taken()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1952
@@ -499,16 +764,19 @@ func plant_ground_cover() -> void:
 	dune_cover = DuneCover.new(self,1948)
 	dune_cover.plant(dune_chance,dune_open)
 
-# How likely scrub and marram are at a plan point, as Vector2(scrub, marram), by the mapped cover.
-func dune_chance(at: Vector2) -> Vector2:
-	match cover_at(at):
-		Map.SCRUB: return Vector2(0.86,0.94)
-		Map.WOOD: return Vector2(0.45,0.2)
-		Map.SAND: return Vector2(0.035,0.32)
-		Map.OPEN: return Vector2(0.4,0.7)
-		Map.LAWN: return Vector2(0.05,0.1)
-		-1: return Vector2(0.8,0.0)
-	return Vector2.ZERO
+# How likely scrub, marram and rough grass are at a plan point, as Vector3(scrub, marram, grass),
+# by what the aerial photograph shows there.
+func dune_chance(at: Vector2) -> Vector3:
+	var cover := cover_at(at)
+	if cover==Map.WATER or cover==Map.HOUSES: return Vector3.ZERO
+	match plants_at(at):
+		Map.Plants.BARE: return Vector3(0.0,0.3,0.0)
+		Map.Plants.STRAW: return Vector3(0.02,0.25,0.6)
+		Map.Plants.ROUGH: return Vector3(0.28 if cover==Map.SCRUB else 0.05,0.12,1.0)
+		Map.Plants.GREEN: return Vector3(0.03,0.0,0.8)
+		Map.Plants.MIXED: return Vector3(0.7,0.1,1.0)
+		Map.Plants.THICKET: return Vector3(0.6 if cover==Map.WOOD else 1.0,0.0,0.0)
+	return Vector3(0.6,0.0,0.0)
 
 func dune_open(location: Vector3) -> bool:
 	return tree_allowed(location) and not paddock_ground(location)
@@ -519,23 +787,14 @@ func paddock_ground(location: Vector3) -> bool:
 	var place := locate(Vector2(location.x,location.z))
 	return place.y>0.0 or place.x<300.0
 
-# The ground under the scrub is greener than the bare sand, and the paddocks are paved.
-func hill_colours(vertices: PackedVector3Array, normals: PackedVector3Array) -> PackedColorArray:
+# The paddocks are paved: without alpha this is the ground's whole colour, and the plant map's
+# is left out. Beyond the photograph the ground is scrub.
+func hill_colours(vertices: PackedVector3Array, _normals: PackedVector3Array) -> PackedColorArray:
 	var colours := PackedColorArray()
 	for point in vertices:
-		var at := Vector2(point.x,point.z)
 		var tint := Color.WHITE
-		match cover_at(at):
-			Map.SCRUB,-1: tint = Color("#c2c9a1")
-			Map.WOOD: tint = Color("#9aaa82")
-			Map.LAWN: tint = Color("#d2dfa7")
-			Map.OPEN: tint = Color("#e7e0bf")
-		# Wind-scoured dune faces expose pale sand on steeper slopes.
-		if cover_at(at) in [Map.SAND,Map.OPEN,Map.SCRUB]:
-			var face := 1.0-normals[colours.size()].y
-			var windward := smoothstep(0.01,0.19,face)
-			tint = tint.lerp(Color("#fff0c5"),windward*0.7)
-		if paddock_ground(point): tint = Color("#aca7df")
+		if paddock_ground(point): tint = Color("#686a5e",0.0)
+		elif plants_at(Vector2(point.x,point.z))<0: tint = Color("#cfd6b8")
 		colours.append(tint)
 	return colours
 

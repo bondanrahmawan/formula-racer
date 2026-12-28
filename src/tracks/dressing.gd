@@ -114,6 +114,9 @@ func level_enough(s: float, lane: float, depth: float) -> bool:
 # start is how far behind the barrier the crowd begins: a circuit whose walls stand nearer the road
 # than the barrier may give less, down to its walls. packed is how many groups of simple people, on
 # average, stand between the detailed ones of each cell: 1 is 8 people in 32 square metres.
+# uneven is how far, in metres, a cell's ground may lie from the plane the crowd stands on: a circuit
+# with rough dunes leaves such cells empty, so nobody floats or sinks.
+var uneven := INF
 func hillside_crowd(from: float, to: float, side: float, random: RandomNumberGenerator, open := Callable(),
 		reach := 28.0, lines := 2, shirts: Array = SHIRTS, start := 6.0, packed := PACKED) -> Array:
 	const BLOCK := 8.0
@@ -138,6 +141,11 @@ func hillside_crowd(from: float, to: float, side: float, random: RandomNumberGen
 			var corner := ground(s,side*(row-ROW))
 			var along := ground(s+BLOCK,side*(row-ROW))-corner
 			var outward := ground(s,side*row)-corner
+			if uneven<INF:
+				var off := absf((ground(s+BLOCK,side*row)-corner-along-outward).y)
+				for part: float in [0.25,0.5,0.75]:
+					off = maxf(off,absf((ground(s+BLOCK*part,middle)-corner-along*part-outward*0.5).y))
+				if off>uneven: continue
 			pack_cell(corner,along/BLOCK,outward/ROW,packed,BLOCK,ceili(lines*0.5),shirts)
 			for k in range(5*lines):
 				if random.randf()>0.6: continue

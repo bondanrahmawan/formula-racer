@@ -11,6 +11,7 @@ uniform bool gravel;
 uniform bool dune_sand;
 // The surveyed ground cover (ground_cover.gd): its colour, and in alpha whether there is any.
 // cover_bounds is the picture's corner in metres and one over its size; zero where there is none.
+// Dunes (dune_sand) take what grows on them from it instead (zandvoort.gd plant_picture()).
 uniform sampler2D cover_map : source_color, filter_linear_mipmap, repeat_disable;
 uniform vec4 cover_bounds = vec4(0.0);
 // Cloud shadows drifting over the ground: how much they darken it, and their drift in m/s.
@@ -100,10 +101,23 @@ void fragment() {
 		float macro = mottling(ground_metres * 0.012 + vec2(3.7, 1.9));
 		tint = mix(vec3(0.87, 0.91, 0.92), vec3(1.07, 1.03, 0.96), cover);
 		tint *= mix(vec3(0.93, 0.95, 0.96), vec3(1.08, 1.02, 0.92), smoothstep(0.25, 0.78, macro));
+		bool bare = false;
 		if (dune_sand) {
 			vec2 drift = vec2(ground_metres.x + ground_metres.y * 0.55, ground_metres.y);
 			float sand = mottling(drift * vec2(0.045, 0.018)) + 0.15 * mottling(cover_uv * 1.7);
-			tint = mix(tint, vec3(1.32, 1.21, 1.25), smoothstep(0.47, 0.76, sand)) * ground_color.rgb;
+			tint = mix(tint, vec3(1.32, 1.21, 1.25), smoothstep(0.72, 0.95, sand)) * mix(vec3(1.0), ground_color.rgb, COLOR.a);
+			bare = true;
+			if (cover_bounds.z != 0.0) {
+				// The picture's squares are a few metres across, so its edges are made ragged. A
+				// vertex colour without alpha is paved ground and gives the whole colour.
+				vec2 stray = vec2(mottling(ground_metres * 0.41), mottling(ground_metres * 0.41 + 23.7))
+					+ 0.5 * vec2(mottling(ground_metres * 1.3 + 5.1), mottling(ground_metres * 1.3 + 41.3)) - 0.75;
+				vec2 at = (ground_metres + stray * 5.0 - cover_bounds.xy) * cover_bounds.zw;
+				vec4 laid = texture(cover_map, at);
+				float strength = laid.a * COLOR.a * step(abs(at.x - 0.5), 0.5) * step(abs(at.y - 0.5), 0.5);
+				tint = mix(tint, laid.rgb * mix(0.90, 1.08, macro) * mix(0.90, 1.08, cover), strength);
+				bare = strength < 0.5 || laid.r > 0.40;
+			}
 		} else {
 			tint *= turf_color_alpha(ground_color.rgb, shade_sample.a, macro, cover - 0.5);
 		}
@@ -125,13 +139,13 @@ void fragment() {
 		// Slopes take a darker, browner green than level ground.
 		float slope = 1.0 - smoothstep(0.75, 0.96, level);
 		tint *= mix(vec3(1.0), vec3(0.80, 0.80, 0.70), slope);
-		tint *= ground_detail(ground_metres, ground_color.rgb, slope, macro, dune_sand);
+		tint *= ground_detail(ground_metres, ground_color.rgb, slope, macro, bare);
 		if (slope_turf.a > 0.0 && level < 0.998) {
 			float grassed = 1.0 - smoothstep(0.955, 0.99, level + 0.022 * (cover - 0.5));
 			vec3 turf = slope_turf.rgb * mix(0.86, 1.12, macro) * mix(0.88, 1.10, cover) * mix(1.0, 0.86, slope);
 			tint = mix(tint, turf, grassed * slope_turf.a);
 		}
-		if (cover_bounds.z != 0.0 && !mown) {
+		if (cover_bounds.z != 0.0 && !mown && !dune_sand) {
 			vec2 at = (ground_metres - cover_bounds.xy) * cover_bounds.zw;
 			vec4 laid = texture(cover_map, at);
 			float strength = smoothstep(0.3, 0.7, laid.a) * step(abs(at.x - 0.5), 0.5) * step(abs(at.y - 0.5), 0.5);

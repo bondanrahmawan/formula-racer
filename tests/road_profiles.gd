@@ -43,7 +43,7 @@ func run() -> void:
 	quit(1 if failures else 0)
 
 func check_road(course: Track) -> void:
-	var target := 12.5 if course.circuit_id in ["monaco","baku"] else 13.0 if course.circuit_id in ["imola","interlagos"] else 16.0
+	var target := 12.5 if course.circuit_id in ["monaco","baku","zandvoort"] else 13.0 if course.circuit_id in ["imola","interlagos"] else 16.0
 	var n := course.centres.size()-1
 	var total := 0.0
 	var counted := 0
@@ -178,7 +178,8 @@ func check_boundaries(course: Track) -> void:
 				if not hit.is_empty() and hit.collider.is_in_group(Track.BARRIER_GROUP): wall_hits += 1
 	print("kerb kinds ",kinds.keys()," probes ",probes," misses ",misses," layers ",materials.keys()," invalid bands ",bad_band," wall hits ",wall_hits)
 	check(kinds.size()>=2 and single>0 and misses==0,"individual kerbs and collision")
-	check(outside>0 and escape>0 and materials.size()>=3 and bad_band==0,"runoff bands")
+	# Zandvoort has no paved escape road beside a bend: its run-off is grass, gravel and asphalt strips.
+	check(outside>0 and (escape>0 or course.circuit_id=="zandvoort") and materials.size()>=3 and bad_band==0,"runoff bands")
 	if course.circuit_id=="spielberg": check(austrian_exits.size()==2,"2.5 m of gravel before paint at both exits")
 	if course.circuit_id=="monaco":
 		check(not materials.has(Track.Boundary.Ground.DEEP) and not materials.has(Track.Boundary.Ground.SHALLOW),"paved street runoff")

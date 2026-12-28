@@ -42,6 +42,10 @@ var narrow := Vector2(INF,-INF)
 var narrow_clearance := INF
 var crown := PackedFloat32Array()
 var slopes := PackedFloat32Array()
+# Where the cross section also folds halfway out on each side: how far, in metres, the road there
+# lies above the straight line from its middle to its edge, on the left (x) and right (y). The road
+# and collision meshes both have a seam there. Empty on circuits without such a bowl.
+var folds := PackedVector2Array()
 var step: float
 var length_m: float
 
@@ -66,6 +70,8 @@ func _init(course) -> void:
 	crown.resize(n+1)
 	slopes.resize(n+1)
 	if course.banks.is_empty(): course.banks.resize(n)
+	var surveyed: bool = course.circuit_id=="zandvoort"
+	if surveyed: folds.resize(n+1)
 	# Vary each shoulder separately. Use local heading change so the outside
 	# switches within esses, including those stored as a single named bend.
 	for j in range(course.bends.size()):
@@ -82,6 +88,7 @@ func _init(course) -> void:
 			var entry := 0.32*(1.0-smoothstep(-45.0,16.0,d))
 			var shift := -turn*(0.23+0.18*smoothstep(0.35,0.9,d/maxf(span,1.0)))
 			edges[i] = edges[i].lerp(Vector2(shift-width-entry,shift+width+entry),weight)
+			if surveyed: continue
 			# Blend mild crossfall into otherwise unbanked bends.
 			var slope: float = course.banks[i]
 			course.banks[i] -= turn*weight*0.005*(1.0-smoothstep(0.0,0.018,absf(slope)))
@@ -177,15 +184,16 @@ func _init(course) -> void:
 		slopes[i] = tan(course.banks[i])
 		var crossfall := 1.0-smoothstep(0.0,0.016,absf(course.banks[i]))
 		crown[i] = 0.005*crossfall*deck[i]
-		if course.circuit_id=="zandvoort":
-			# A negative crown increases slope toward the high side. Each
-			# half is planar so rendering and the wheel mesh agree exactly.
-			var bank := absf(slopes[i])
-			var outer := tan(deg_to_rad(18.0))
-			var difference := (outer-bank)*smoothstep(0.0,0.24,bank)
-			if bank>0.0:
-				var inside := tan(deg_to_rad(13.0 if slopes[i]>0 else 15.0))
-				crown[i] -= minf(difference,bank*(outer-inside)/(outer+inside))
+		if surveyed:
+			# Its tilt and heights are surveyed: the bowl's cross section is added, and the
+			# middle of the road is brought back to the surveyed height.
+			var bowl: Vector3 = course.bowl_at(i*step)
+			crown[i] += bowl.y/course.bank_reach
+			folds[i] = Vector2(bowl.x-bowl.y*0.5,bowl.z-bowl.y*0.5)
+			course.centres[i].y -= (absf(slopes[i])+crown[i])*course.bank_reach
+	if not folds.is_empty():
+		folds[n] = folds[0]
+		course.centres[n] = course.centres[0]
 	mean /= n
 	# Filter small heading fluctuations before normalizing the width.
 	for pass_index in range(3):
