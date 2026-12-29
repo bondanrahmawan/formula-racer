@@ -35,6 +35,20 @@ func check_car_shadows() -> void:
 			check(checked[car.team]==shadow.mesh,"teammates share the shadow mesh")
 			continue
 		checked[car.team] = shadow.mesh
+		var shell := car.shell.mesh.surface_get_arrays(0)
+		var distant := car.far_body.mesh.surface_get_arrays(0)
+		var colours: PackedColorArray = shell[Mesh.ARRAY_COLOR]
+		var merged: PackedColorArray = distant[Mesh.ARRAY_COLOR]
+		var indices: PackedInt32Array = distant[Mesh.ARRAY_INDEX]
+		check(indices.size()>merged.size(),"distant paint reuses vertices")
+		var shaded := false
+		var matches := true
+		for i in colours.size():
+			var tint := colours[i]
+			if tint.r<0.9: shaded = true
+			if absf(tint.r-merged[i].r)>0.005: matches = false
+		check(shaded and matches and car.paint_material.vertex_color_use_as_albedo,"shell shading survives the distance change")
+		check(merged.size()>colours.size() and merged[-1]==Color.WHITE,"wing paint stays at full strength")
 		var paint := PackedVector3Array()
 		var trim := PackedVector3Array()
 		for part: MeshInstance3D in [car.shell,car.front_wing_part,car.rear_wing_part]:

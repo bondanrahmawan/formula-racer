@@ -2992,9 +2992,9 @@ func apply_daylight_grade(blend: float) -> void:
 	var daylight := 0.0 if night else 1.0-blend
 	# Filmic reaches white sooner than AgX. Preserve cloud detail on Low.
 	env.tonemap_white = 1.0+0.65*daylight if env.tonemap_mode==Environment.TONE_MAPPER_FILMIC else 1.0
-	env.tonemap_exposure = (GRADE_EXPOSURE_HIGH if high else GRADE_EXPOSURE)+0.075*daylight
-	env.adjustment_contrast = (GRADE_CONTRAST_HIGH if high else GRADE_CONTRAST)+0.035*daylight
-	env.adjustment_saturation = (GRADE_SATURATION_HIGH if high else GRADE_SATURATION)+0.14*daylight
+	env.tonemap_exposure = (GRADE_EXPOSURE_HIGH if high else GRADE_EXPOSURE)+0.055*daylight
+	env.adjustment_contrast = (GRADE_CONTRAST_HIGH if high else GRADE_CONTRAST)+0.05*daylight
+	env.adjustment_saturation = (GRADE_SATURATION_HIGH if high else GRADE_SATURATION)+0.085*daylight
 
 func day_mood() -> Dictionary:
 	return Track.CircuitLight.mood(track.circuit_id if is_instance_valid(track) else profile.circuit)
@@ -3040,7 +3040,7 @@ func apply_weather_light() -> void:
 		air.set_shader_parameter("zenith",mood.zenith.lerp(Color("#606e83"),blend))
 		air.set_shader_parameter("horizon",horizon_col.lerp(Color("#b6bdc4"),blend))
 		env.ambient_light_color = Color("#dce4f1").lerp(horizon_col,0.26).lerp(Color("#bfc8cc"),blend)
-		env.ambient_light_energy = lerpf(0.38+mood.cover*0.24,0.50,blend)
+		env.ambient_light_energy = lerpf(0.405+mood.cover*0.215,0.50,blend)
 		env.ambient_light_sky_contribution = lerpf(0.54,0.68,blend)
 		# Rain brings mist. A dry day has haze that thickens with distance, so the land fades
 		# into the horizon's colour where it meets the distant scenery in the sky.
@@ -3048,7 +3048,7 @@ func apply_weather_light() -> void:
 		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 		var land: Color = track.land_tint if is_instance_valid(track) else horizon_col
 		env.fog_light_color = horizon_col.lerp(land.darkened(0.18),0.20).lerp(Color("#9aa3a5"),blend)
-		env.fog_density = lerpf(0.79/mood.visibility,0.0045,blend)
+		env.fog_density = lerpf(0.71/mood.visibility,0.0045,blend)
 		env.fog_sky_affect = 0.24*blend
 		sun.rotation_degrees = mood.sun_rot
 		sun.light_color = mood.sun_col.lerp(Color("#dbe2ec"),blend)

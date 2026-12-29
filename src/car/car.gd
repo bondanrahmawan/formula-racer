@@ -602,7 +602,8 @@ var front_wing_part := MeshInstance3D.new()
 var rear_wing_part := MeshInstance3D.new()
 # Beyond FAR_BODY metres the body, wings and tyres are drawn as one mesh. The parts stay for
 # FAR_OVERLAP metres more, as each is measured from its own middle, so nothing is missing between.
-const FAR_BODY := 250.0
+# Keep moving tyres through the rim and suspension fade (95 m plus 10 m).
+const FAR_BODY := 110.0
 const FAR_OVERLAP := 4.0
 var far_body := MeshInstance3D.new()
 var body_shadow := MeshInstance3D.new()
@@ -674,11 +675,13 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 	add_child(chassis)
 	var body := paint_material
 	body.albedo_color = paint
-	body.metallic = 0.26
-	body.roughness = 0.18
+	body.vertex_color_use_as_albedo = true
+	body.vertex_color_is_srgb = true
+	body.metallic = 0.19
+	body.roughness = 0.25
 	body.clearcoat_enabled = true
 	body.clearcoat = 0.85
-	body.clearcoat_roughness = 0.16
+	body.clearcoat_roughness = 0.21
 	var carbon := StandardMaterial3D.new()
 	carbon.albedo_color = Color("#1c2228")
 	shell.mesh = Body.get_mesh()

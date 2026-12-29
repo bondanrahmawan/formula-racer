@@ -28,11 +28,12 @@ static var body_shadows := {}
 static func body_shadow(team: int) -> ArrayMesh:
 	return body_shadows[team*2+int(detailed)]
 
-static func make_shadow(paint: PackedVector3Array, trim: PackedVector3Array) -> ArrayMesh:
+static func make_shadow(paint: Array, trim: Array) -> ArrayMesh:
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for point in paint: surface.add_vertex(point)
-	for point in trim: surface.add_vertex(point)
+	for data: Array in [paint,trim]:
+		var points: PackedVector3Array = data[0]
+		for index in data[3]: surface.add_vertex(points[index])
 	surface.index()
 	return surface.commit()
 
@@ -45,16 +46,16 @@ static var _far_mat: StandardMaterial3D = null
 static func get_far_mesh(team: int, tyres: Array[Mesh], places: Array[Transform3D]) -> ArrayMesh:
 	var key := team*2+int(detailed)
 	if far_meshes.has(key): return far_meshes[key]
-	var paint: Array = [PackedVector3Array(),PackedVector3Array(),PackedColorArray()]
-	var rest: Array = [PackedVector3Array(),PackedVector3Array(),PackedColorArray()]
+	var paint: Array = [PackedVector3Array(),PackedVector3Array(),PackedColorArray(),PackedInt32Array()]
+	var rest: Array = [PackedVector3Array(),PackedVector3Array(),PackedColorArray(),PackedInt32Array()]
 	var look := team_look(team)
 	for part: Array in [[get_mesh(team),Vector3.ZERO],[get_front_wing(team),FRONT_WING_AT],[get_rear_wing(team),REAR_WING_AT]]:
 		var mesh: ArrayMesh = part[0]
 		for s in range(mesh.get_surface_count()):
 			var accent: bool = mesh.surface_get_material(s)==look[1]
 			add_far(paint if s==PAINT_SURFACE else rest,mesh,s,Transform3D(Basis.IDENTITY,part[1]),look[1].albedo_color if accent else FAR_CARBON)
-	body_shadows[key] = make_shadow(paint[0],rest[0])
-	for i in range(tyres.size()): add_far(rest,tyres[i],0,places[i],FAR_RUBBER)
+	body_shadows[key] = make_shadow(paint,rest)
+	for i in range(tyres.size()): add_far(rest,tyres[i],0,places[i],Color.WHITE,true)
 	if _far_mat==null:
 		_far_mat = StandardMaterial3D.new()
 		_far_mat.vertex_color_use_as_albedo = true
@@ -67,25 +68,37 @@ static func get_far_mesh(team: int, tyres: Array[Mesh], places: Array[Transform3
 		arrays.resize(Mesh.ARRAY_MAX)
 		arrays[Mesh.ARRAY_VERTEX] = data[0]
 		arrays[Mesh.ARRAY_NORMAL] = data[1]
-		if data==rest: arrays[Mesh.ARRAY_COLOR] = data[2]
+		arrays[Mesh.ARRAY_COLOR] = data[2]
+		arrays[Mesh.ARRAY_INDEX] = data[3]
 		whole.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
 	whole.surface_set_material(1,_far_mat)
 	far_meshes[key] = whole
 	return whole
 
-# The carbon and tyre colours their own shaders show from far away.
+# The carbon shader's base colour.
 const FAR_CARBON := Color(0.145,0.163,0.18)
-const FAR_RUBBER := Color(0.125,0.125,0.13)
-static func add_far(into: Array, mesh: Mesh, surface: int, at: Transform3D, tint: Color) -> void:
-	var tool := SurfaceTool.new()
-	tool.create_from(mesh,surface)
-	tool.deindex()
-	var arrays := tool.commit_to_arrays()
+static func add_far(into: Array, mesh: Mesh, surface: int, at: Transform3D, tint: Color, tyre := false) -> void:
+	# Keep shared vertices when joining the distant car's parts.
+	var arrays := mesh.surface_get_arrays(surface)
+	var offset: int = into[0].size()
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	for i in indices.size(): indices[i] += offset
+	into[3].append_array(indices)
 	var points: PackedVector3Array = at*(arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array)
 	var normals: PackedVector3Array = Transform3D(at.basis,Vector3.ZERO)*(arrays[Mesh.ARRAY_NORMAL] as PackedVector3Array)
 	var tints := PackedColorArray()
 	tints.resize(points.size())
-	tints.fill(tint)
+	if surface==PAINT_SURFACE and not tyre:
+		# The wings have no baked shade. Their team paint stays at full strength.
+		if arrays[Mesh.ARRAY_COLOR]!=null: tints = arrays[Mesh.ARRAY_COLOR]
+		else: tints.fill(Color.WHITE)
+	elif tyre:
+		# Match the tyre shader's sidewall and tread without its fine scrub marks.
+		for i in points.size():
+			var rubber := lerpf(0.139,0.115,smoothstep(0.18,0.78,absf(normals[i].x)))
+			tints[i] = Color(rubber,rubber,rubber*1.04)
+	else:
+		tints.fill(tint)
 	into[0].append_array(points)
 	into[1].append_array(normals)
 	into[2].append_array(tints)
@@ -252,7 +265,7 @@ static func get_mesh(team := 0) -> ArrayMesh:
 	nose_carbon.set_material(carbon_mat)
 	stripe.set_material(stripe_mat)
 	tail_stripe.set_material(stripe_mat)
-	var shared_mesh := body.commit()
+	var shared_mesh := painted_shell(body)
 	carbon.commit(shared_mesh)
 	stripe.commit(shared_mesh)
 	team_meshes[team] = shared_mesh
@@ -263,6 +276,35 @@ static func get_mesh(team := 0) -> ArrayMesh:
 	tail_stripe.commit(rear)
 	rear_wings[team] = rear
 	return shared_mesh
+
+# Work on the indexed shell once per team. Blend adjoining bevels without rounding
+# square corners or changing the silhouette, triangle order or shadow geometry.
+static func painted_shell(body: SurfaceTool) -> ArrayMesh:
+	var arrays := body.commit_to_arrays()
+	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var joined := {}
+	for i in points.size():
+		if not joined.has(points[i]): joined[points[i]] = []
+		joined[points[i]].append(normals[i])
+	var shade := PackedColorArray()
+	shade.resize(points.size())
+	for i in points.size():
+		var point := points[i]
+		var normal := normals[i]
+		var blended := normal
+		for neighbour: Vector3 in joined[point]:
+			if normal.dot(neighbour)>0.56 and not normal.is_equal_approx(neighbour):
+				blended += neighbour*0.52
+		normals[i] = blended.normalized()
+		# The floor shades the bottom of the tub and the inner sides of the pods.
+		var floor_shade := 1.0-smoothstep(0.28,0.54,point.y)
+		var inner := maxf(0.0,-normal.x*signf(point.x))
+		shade[i] = Color.WHITE.darkened((0.21*floor_shade+0.12*inner)*(1.0-smoothstep(0.6,1.15,point.z)))
+	arrays[Mesh.ARRAY_COLOR] = shade
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	return mesh
 
 static func tapered_body(at: Vector3, rear_width: float, front_width: float, length: float, height: float, surface: SurfaceTool, radial_segments := 4) -> void:
 	var mesh := CylinderMesh.new()
@@ -391,7 +433,7 @@ static func get_detailed_mesh(team: int) -> ArrayMesh:
 	nose_carbon.set_material(team_look(team)[0])
 	stripe.set_material(team_look(team)[1])
 	tail_stripe.set_material(team_look(team)[1])
-	var mesh := body.commit()
+	var mesh := painted_shell(body)
 	carbon.commit(mesh)
 	stripe.commit(mesh)
 	detailed_meshes[team] = mesh

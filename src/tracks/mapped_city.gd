@@ -264,6 +264,8 @@ func add_walls(surfaces: Dictionary, outline: PackedVector2Array, low: float, fo
 		fresh.begin(Mesh.PRIMITIVE_TRIANGLES)
 		surfaces[key] = fresh
 	var surface: SurfaceTool = surfaces[key]
+	# Fade the shade at street level up the wall. Raised floors stay open to light.
+	var foot_colour := colour.darkened(0.14) if foot<=low else colour
 	var seed_value := float(number)*0.618
 	var along := 0.0
 	for k in range(outline.size()):
@@ -275,7 +277,7 @@ func add_walls(surfaces: Dictionary, outline: PackedVector2Array, low: float, fo
 		var uvs := [Vector2(along,top-low),Vector2(along+edge.length(),top-low),Vector2(along+edge.length(),foot-low),Vector2(along,foot-low)]
 		# Clockwise as seen from outside, which faces the wall outward.
 		for index in [0,2,1,0,3,2]:
-			surface.set_color(colour)
+			surface.set_color(foot_colour if index>=2 else colour)
 			surface.set_normal(normal)
 			surface.set_uv(uvs[index])
 			surface.set_uv2(Vector2(seed_value,top-low))

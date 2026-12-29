@@ -86,7 +86,7 @@ void fragment() {
 	// Lift painted edges before applying rubber, dust and wear.
 	if (!night && (kerb || apron || marking)) {
 		float pigment = max(paint.r, max(paint.g, paint.b)) - min(paint.r, min(paint.g, paint.b));
-		paint *= 1.0 + sun_fraction * (0.04 + 0.08 * pigment);
+		paint *= 1.0 + sun_fraction * (0.05 + 0.10 * pigment);
 	}
 	float pixel = max(fwidth(UV.x),fwidth(UV.y));
 	float close_detail = 1.0 - smoothstep(0.035,0.20,pixel);
@@ -108,7 +108,7 @@ void fragment() {
 		float rim = 1.0-smoothstep(0.0,0.17,min(UV2.y,1.0-UV2.y));
 		float pits = hash_cell(floor(road_metres*26.0));
 		float chips = smoothstep(0.69,0.84,0.52*detail+0.28*variation+0.20*pits+0.14*rim);
-		float exposed = close_detail * chips * (0.46+0.38*contact+0.16*rim);
+		float exposed = close_detail * chips * (0.30+0.43*contact+0.23*rim);
 		paint = mix(paint,vec3(0.52,0.51,0.47)*(0.72+0.39*pits),exposed);
 		float dirt = smoothstep(0.63,1.0,UV2.y)*(0.10+0.36*variation);
 		paint = mix(paint,vec3(0.31,0.25,0.18),dirt);
@@ -201,7 +201,7 @@ void fragment() {
 			polish = UV2.y*wheel_paths*(0.045+0.14*trail);
 			wheel_paths *= 0.85+0.65*trail;
 		}
-		rubber = ((0.045 + 0.24 * UV2.y) * band + (0.025 + 0.18 * UV2.y) * wheel_paths) * (0.74 + 0.42 * detail);
+		rubber = ((0.035 + 0.19 * UV2.y) * band + (0.025 + 0.16 * UV2.y) * wheel_paths) * (0.74 + 0.42 * detail);
 	}
 	// The line dries first: within about 1.5 m of it the road shows the line's water.
 	bool damp = wetness > 0.0 || line_wetness > 0.0;
@@ -238,7 +238,7 @@ void fragment() {
 		// Rotate the fine fraction so the crushed stone has no square grid.
 		vec2 fine = mat2(vec2(0.8,0.6),vec2(-0.6,0.8))*agg_uv*2.3;
 		float stone = mottling(agg_uv);
-		float fine_mix = mix(0.5,mottling(fine+4.1),1.0-smoothstep(0.12,0.43,agg_fw));
+		float fine_mix = agg_fw < 0.43 ? mix(0.5,mottling(fine+4.1),1.0-smoothstep(0.12,0.43,agg_fw)) : 0.5;
 		float a0 = stone*0.63+fine_mix*0.37-0.5;
 		a0 += 0.26*smoothstep(0.69,0.89,fine_mix)-0.14*(1.0-smoothstep(0.10,0.30,stone));
 		agg = a0 * agg_fade * grain;
@@ -273,7 +273,7 @@ void fragment() {
 	// Water darkens the asphalt; painted kerbs and lines darken less so they stay readable in the rain.
 	float soak = mix(1.0, (kerb || marking) ? 0.90 : 0.76, sheen);
 	float bounce;
-	vec3 diffuse = paint * (0.94 + 0.12 * variation + agg * 0.20) * (1.0 - rubber) * (1.0 - fragments) * soak;
+	vec3 diffuse = paint * (0.96 + 0.08 * variation + agg * 0.15) * (1.0 - rubber) * (1.0 - fragments) * soak;
 	float fill;
 	ALBEDO = local_light_filled(road_metres,bounce,fill) * diffuse * shade * night_lift;
 	if (!night) ALBEDO *= 1.0 - 0.27 * (shade_lift - 1.0);
@@ -289,7 +289,7 @@ void fragment() {
 		ALBEDO *= 1.0-(night ? 0.08 : 0.27)*roof;
 		EMISSION = mix(EMISSION,diffuse*reflected*(night ? 0.73 : 1.0),roof);
 	}
-	ROUGHNESS = clamp(mix((marking ? 0.76 : 0.88) + (grain - 1.0) * 0.14 - rubber * 0.28 - agg * 0.12 - polish - steel*0.37, mix(0.13, 0.33, variation), sheen) + 0.16 * fragments, 0.08, 0.98);
+	ROUGHNESS = clamp(mix((marking ? 0.70 : 0.86) + (grain - 1.0) * 0.14 - rubber * 0.28 - agg * 0.12 - polish - steel*0.37, mix(0.13, 0.33, variation), sheen) + 0.16 * fragments, 0.08, 0.98);
 	METALLIC = steel*0.58;
 	SPECULAR = mix(0.33, 0.78, sheen);
 	if (night) {

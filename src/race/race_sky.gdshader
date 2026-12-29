@@ -33,7 +33,7 @@ float cloud_noise(vec2 p) {
 
 void sky() {
 	float altitude = max(EYEDIR.y, 0.0);
-	vec3 light = mix(horizon.rgb, zenith.rgb, pow(altitude, 0.53 - 0.14 * clear_day));
+	vec3 light = mix(horizon.rgb, zenith.rgb, pow(altitude, 0.53 - 0.19 * clear_day));
 	float sun_facing = 0.0;
 	if (daylight && LIGHT0_ENABLED) {
 		sun_facing = max(dot(EYEDIR,LIGHT0_DIRECTION),0.0);
@@ -55,16 +55,17 @@ void sky() {
 		if (clouds > 0.001) {
 			// Cloud volume: darker undersides near the base, warm silver-lining toward the sun.
 			float depth = smoothstep(0.71-cover,0.98-cover,shape);
-			vec3 cloud_col = cloud_tint.rgb * mix(vec3(1.05),vec3(0.77,0.81,0.87),depth);
+			vec3 cloud_col = cloud_tint.rgb * mix(vec3(1.05),vec3(0.70,0.76,0.86),depth);
 			if (daylight && LIGHT0_ENABLED) {
 				float rim = pow(sun_facing, 6.0) * (1.0 - 0.55 * cover);
 				float facing = cloud_noise(p+LIGHT0_DIRECTION.xz*0.17);
-				cloud_col += LIGHT0_COLOR * (rim * (0.32-0.22*depth) + (bank-facing)*0.34*clear_day);
+				cloud_col += LIGHT0_COLOR * (rim * (0.39-0.29*depth) + (bank-facing)*0.34*clear_day);
 			}
 			color = mix(light, cloud_col, clouds);
 		}
 	}
-	if (has_backdrop) {
+	// Above the highest silhouette the backdrop has zero opacity.
+	if (has_backdrop && EYEDIR.y < sin(BACKDROP_PEAK + 0.0016)) {
 		vec4 scene = texture(backdrop, vec2(atan(EYEDIR.x, -EYEDIR.z) / 6.2831853 + 0.5, 0.5));
 		float elevation = asin(clamp(EYEDIR.y, -1.0, 1.0));
 		float top = scene.r * BACKDROP_PEAK;
@@ -73,7 +74,7 @@ void sky() {
 		float rel_h = clamp(elevation / max(top, 0.001), 0.0, 1.0);
 		float base_mist = (1.0 - smoothstep(0.0, 0.45, rel_h)) * 0.28;
 		float air = (1.0-scene.a)*(0.13*cover+0.09*sun_facing*sun_facing);
-		float haze = clamp(mix(0.86, 0.22, scene.a) + base_mist + air, 0.0, 0.94);
+		float haze = clamp(mix(0.82, 0.17, scene.a) + base_mist + air, 0.0, 0.94);
 		vec3 tint = scene.g > 0.8 ? city_tint.rgb : land_tint.rgb;
 		if (scene.g > 0.5 && scene.g < 0.8 && elevation > top - 0.011 - 0.04 * top) {
 			tint = vec3(0.90, 0.92, 0.95);
@@ -90,7 +91,7 @@ void sky() {
 	// through the environment map used for diffuse light and reflections.
 	if (AT_CUBEMAP_PASS) {
 		float value = dot(color, vec3(0.2126, 0.7152, 0.0722));
-		color = mix(color, vec3(value), 0.48 * clear_day);
+		color = mix(color, vec3(value), 0.40 * clear_day);
 	}
 	COLOR = color;
 }

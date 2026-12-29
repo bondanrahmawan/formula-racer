@@ -154,8 +154,9 @@ func plant(count: int, mix: Dictionary) -> void:
 			var width: float = height*species.width*rng.randf_range(0.85,1.15)
 			var pose := Transform3D(Basis(Vector3.UP,rng.randf_range(0,TAU)).scaled(Vector3(width,height,width)),floor+Vector3.DOWN*0.25)
 			var light := rng.randf_range(0.80,1.0)*(0.9+0.16*shade.get_noise_2d(at.x,at.y))
-			var tint := Color(light,light,light*0.94)
 			var irregular := sin(at.x*1.87+at.y*0.77)
+			# Share the same cool and warm foliage tints across both viewing distances.
+			var tint := Color(light*(0.96+0.09*irregular),light,light*(0.94-0.08*irregular))
 			pose.basis.z *= 1.0+0.21*irregular
 			pose.basis.y.x += width*0.09*irregular
 			if track.venue!=null:

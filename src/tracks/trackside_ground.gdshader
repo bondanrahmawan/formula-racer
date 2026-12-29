@@ -99,7 +99,7 @@ void fragment() {
 		vec2 cover_uv = ground_metres * 0.05;
 		float cover = stepped(mottling(cover_uv) * 0.7 + mottling(cover_uv * 2.7) * 0.3, 4.0);
 		float macro = mottling(ground_metres * 0.012 + vec2(3.7, 1.9));
-		tint = mix(vec3(0.87, 0.91, 0.92), vec3(1.07, 1.03, 0.96), cover);
+		tint = mix(vec3(0.79, 0.82, 0.94), vec3(1.04, 0.97, 0.89), cover);
 		tint *= mix(vec3(0.93, 0.95, 0.96), vec3(1.08, 1.02, 0.92), smoothstep(0.25, 0.78, macro));
 		bool bare = false;
 		if (dune_sand) {
@@ -124,7 +124,7 @@ void fragment() {
 		vec2 grain_uv = ground_metres * vec2(2.8, 3.3);
 		float footprint = max(fwidth(grain_uv.x), fwidth(grain_uv.y));
 		if (footprint < 1.0) {
-			grain = (mottling(grain_uv) - 0.5) * (1.0 - smoothstep(0.28, 1.0, footprint)) * 0.5;
+			grain = (mottling(grain_uv) - 0.5) * (1.0 - smoothstep(0.28, 1.0, footprint)) * 0.36;
 		} else {
 			grain = 0.0;
 		}
