@@ -79,6 +79,7 @@ static func engine_sample(on_load: bool, low_register := false) -> AudioStreamWA
 
 # Ringing in the exhaust collector follows each pressure pulse at high load.
 static func exhaust_sample() -> AudioStreamWAV:
+	if _cache.has("exhaust"): return _cache["exhaust"]
 	var data := PackedByteArray()
 	data.resize(RATE*2*2)
 	for i in range(RATE*2):
@@ -88,10 +89,13 @@ static func exhaust_sample() -> AudioStreamWAV:
 		var ring := 0.9*sin(TAU*phase*2.0-0.6)+0.50*sin(TAU*phase*3.6)+0.26*sin(TAU*phase*5.4)
 		var strength: float = CYLINDER_STRENGTH[floori(turns)%6]
 		data.encode_s16(i*2,roundi(ring*envelope*strength*20500))
-	return clip_from(data,true)
+	var out := clip_from(data,true)
+	_cache["exhaust"] = out
+	return out
 
 # Compressor speed changes independently of the engine firing order.
 static func turbo_sample() -> AudioStreamWAV:
+	if _cache.has("turbo"): return _cache["turbo"]
 	var raw := PackedFloat32Array()
 	var fade := RATE/5
 	raw.resize(RATE*2+fade)
@@ -104,11 +108,14 @@ static func turbo_sample() -> AudioStreamWAV:
 		air = lerpf(air,white,0.45)
 		var whistle := sin(TAU*1880.0*t+0.9*sin(TAU*17.0*t))
 		raw[i] = 0.32*whistle+0.75*(white-air)
-	return loop_from(raw,fade,0.72)
+	var out := loop_from(raw,fade,0.72)
+	_cache["turbo"] = out
+	return out
 
 # The MGU-K: an electric motor's whine, a few clean harmonics with a faint inverter hiss. Every
 # tone fits a whole number of cycles in the loop, so it loops without a click.
 static func mgu_sample() -> AudioStreamWAV:
+	if _cache.has("mgu"): return _cache["mgu"]
 	var raw := PackedFloat32Array()
 	var fade := RATE/5
 	raw.resize(RATE*2+fade)
@@ -120,9 +127,12 @@ static func mgu_sample() -> AudioStreamWAV:
 		var white := rng.randf_range(-1,1)
 		hiss = lerpf(hiss,white,0.6)
 		raw[i] = 0.55*sin(TAU*420.0*t)+0.22*sin(TAU*840.0*t+0.4)+0.12*sin(TAU*1260.0*t+1.1)+0.08*(white-hiss)
-	return loop_from(raw,fade,0.6)
+	var out := loop_from(raw,fade,0.6)
+	_cache["mgu"] = out
+	return out
 
 static func road_sample() -> AudioStreamWAV:
+	if _cache.has("road"): return _cache["road"]
 	var raw := PackedFloat32Array()
 	var fade := RATE/4
 	raw.resize(RATE*3+fade)
@@ -134,11 +144,14 @@ static func road_sample() -> AudioStreamWAV:
 		tread = lerpf(tread,rng.randf_range(-1,1),0.09)
 		chassis = lerpf(chassis,tread,0.025)
 		raw[i] = chassis*2.8+(tread-chassis)*0.8
-	return loop_from(raw,fade,0.9)
+	var out := loop_from(raw,fade,0.9)
+	_cache["road"] = out
+	return out
 
 # Tyres ploughing loose stones: a steady crunch under many dull knocks. The knocks are filtered
 # noise, since a pure tone in each one rings like struck metal.
 static func gravel_sample() -> AudioStreamWAV:
+	if _cache.has("gravel"): return _cache["gravel"]
 	var fade := 800
 	var samples := PackedFloat32Array()
 	samples.resize(RATE*3+fade)
@@ -163,10 +176,13 @@ static func gravel_sample() -> AudioStreamWAV:
 		for j in range(220):
 			knock = lerpf(knock,rng.randf_range(-1,1),tone)
 			samples[start+j] += level*knock*stone_env[j]
-	return loop_from(samples,fade,0.8)
+	var out := loop_from(samples,fade,0.8)
+	_cache["gravel"] = out
+	return out
 
 # One low thump per revolution, at ten revolutions per second before pitch scaling.
 static func flat_sample() -> AudioStreamWAV:
+	if _cache.has("flat"): return _cache["flat"]
 	var data := PackedByteArray()
 	var count := int(RATE/10.0)
 	data.resize(count*2)
@@ -174,10 +190,13 @@ static func flat_sample() -> AudioStreamWAV:
 		var t := float(j)/RATE
 		var wave := sin(TAU*86*t)+0.38*sin(TAU*231*t)
 		data.encode_s16(2*j,roundi(wave*exp(-t*104)*22000))
-	return clip_from(data,true)
+	var out := clip_from(data,true)
+	_cache["flat"] = out
+	return out
 
 # At the reference speed of 40 m/s the wheel crosses twenty curb ridges per second.
 static func curb_sample() -> AudioStreamWAV:
+	if _cache.has("curb"): return _cache["curb"]
 	var data := PackedByteArray()
 	data.resize(RATE*2)
 	for i in range(RATE):
@@ -186,10 +205,13 @@ static func curb_sample() -> AudioStreamWAV:
 		var pulse := exp(-strike*95.0)*minf(strike*1400.0,1.0)
 		var wave := pulse*(0.58*sin(TAU*100*t)+0.25*sin(TAU*240*t)+0.12*sin(TAU*480*t))
 		data.encode_s16(i*2,roundi(wave*26000))
-	return clip_from(data,true)
+	var out := clip_from(data,true)
+	_cache["curb"] = out
+	return out
 
 # A gear change: a short mechanical click over a dip and bark from the exhaust.
 static func shift_sample() -> AudioStreamWAV:
+	if _cache.has("shift"): return _cache["shift"]
 	var frames := int(RATE*0.14)
 	var data := PackedByteArray()
 	data.resize(frames*2)
@@ -200,7 +222,9 @@ static func shift_sample() -> AudioStreamWAV:
 		var click := exp(-t*180)*rng.randf_range(-0.8,0.8)
 		var bark := exp(-t*30)*(sin(TAU*190*t)*0.45+rng.randf_range(-0.25,0.25))*clampf(t*90,0,1)
 		data.encode_s16(i*2,roundi(clampf(click+bark,-1,1)*22000))
-	return clip_from(data,false)
+	var out := clip_from(data,false)
+	_cache["shift"] = out
+	return out
 
 # Menu sounds: a short tick when the selection moves, a rising two-note chime to confirm and
 # a falling one to go back.
@@ -222,6 +246,7 @@ static func ui_sample(kind: String) -> AudioStreamWAV:
 
 # Lifting off at high revs: three uneven pops from the exhaust.
 static func pop_sample() -> AudioStreamWAV:
+	if _cache.has("pop"): return _cache["pop"]
 	var frames := int(RATE*0.42)
 	var data := PackedByteArray()
 	data.resize(frames*2)
@@ -236,10 +261,13 @@ static func pop_sample() -> AudioStreamWAV:
 			if since>=0:
 				wave += exp(-since*65)*(rng.randf_range(-0.7,0.7)+0.4*sin(TAU*95*since))*(1.0-k*0.22)
 		data.encode_s16(i*2,roundi(clampf(wave,-1,1)*23000))
-	return clip_from(data,false)
+	var out := clip_from(data,false)
+	_cache["pop"] = out
+	return out
 
 # Tyre squeal loop shared by all six positional emitters.
 static func tire_sample() -> AudioStreamWAV:
+	if _cache.has("tire"): return _cache["tire"]
 	var data := PackedByteArray()
 	data.resize(RATE*2)
 	var rng := RandomNumberGenerator.new()
@@ -248,11 +276,14 @@ static func tire_sample() -> AudioStreamWAV:
 		var phase := TAU*float(i)/RATE
 		var wave := sin(phase*860 + 1.8*sin(phase*71))*0.39 + rng.randf_range(-0.16,0.16)
 		data.encode_s16(i*2,roundi(wave*22000.0))
-	return clip_from(data,true)
+	var out := clip_from(data,true)
+	_cache["tire"] = out
+	return out
 
 # The wash and patter use filtered noise. Drop energy builds over several
 # milliseconds so overlapping drops never reset the waveform mid-cycle.
 static func rain_sample() -> AudioStreamWAV:
+	if _cache.has("rain"): return _cache["rain"]
 	var fade := RATE/2
 	var raw := PackedFloat32Array()
 	raw.resize(RATE*5+fade)
@@ -273,9 +304,12 @@ static func rain_sample() -> AudioStreamWAV:
 		drop_energy *= 0.998
 		drop_level = lerpf(drop_level,drop_energy,0.009)
 		raw[i] = wash*0.42+patter*(0.38+drop_level*0.65)
-	return loop_from(raw,fade,0.53)
+	var out := loop_from(raw,fade,0.53)
+	_cache["rain"] = out
+	return out
 
 static func impact_sample() -> AudioStreamWAV:
+	if _cache.has("impact"): return _cache["impact"]
 	var frames := int(RATE*0.19)
 	var data := PackedByteArray()
 	data.resize(frames*2)
@@ -285,7 +319,9 @@ static func impact_sample() -> AudioStreamWAV:
 		var t := float(i)/RATE
 		var wave := exp(-t*27)*(sin(TAU*76*t)*0.60+noise.randf_range(-0.37,0.37))
 		data.encode_s16(i*2,roundi(wave*24000))
-	return clip_from(data,false)
+	var out := clip_from(data,false)
+	_cache["impact"] = out
+	return out
 
 # Encodes a loop, blending its last frames into its first so the repeat has no click.
 static func loop_from(samples: PackedFloat32Array, fade: int, gain: float) -> AudioStreamWAV:
@@ -302,6 +338,7 @@ static func loop_from(samples: PackedFloat32Array, fade: int, gain: float) -> Au
 
 # Rushing air: low noise with slow gusts and a faint whistle. Played louder and higher with speed.
 static func wind_sample() -> AudioStreamWAV:
+	if _cache.has("wind"): return _cache["wind"]
 	var fade := RATE/4
 	var raw := PackedFloat32Array()
 	raw.resize(RATE*2+fade)
@@ -316,10 +353,13 @@ static func wind_sample() -> AudioStreamWAV:
 		band = lerpf(band,white,0.3)
 		var gust := 0.75+0.25*sin(TAU*0.5*t+sin(TAU*1.5*t))
 		raw[i] = (low*2.4+(band-low)*0.22)*gust
-	return loop_from(raw,fade,0.85)
+	var out := loop_from(raw,fade,0.85)
+	_cache["wind"] = out
+	return out
 
 # Upper airflow has a different loop length and noise band from the low rush.
 static func fast_wind_sample() -> AudioStreamWAV:
+	if _cache.has("fast_wind"): return _cache["fast_wind"]
 	var fade := RATE/4
 	var raw := PackedFloat32Array()
 	raw.resize(RATE*3+fade)
@@ -333,10 +373,13 @@ static func fast_wind_sample() -> AudioStreamWAV:
 		upper = lerpf(upper,noise,0.52)
 		var swell := 0.88+0.12*sin(TAU*float(i)/RATE*0.73)
 		raw[i] = (upper-low)*swell
-	return loop_from(raw,fade,0.85)
+	var out := loop_from(raw,fade,0.85)
+	_cache["fast_wind"] = out
+	return out
 
 # A crowd: many voices as band-limited noise with slow swells, and an occasional cheer.
 static func crowd_sample() -> AudioStreamWAV:
+	if _cache.has("crowd"): return _cache["crowd"]
 	var fade := RATE/2
 	var raw := PackedFloat32Array()
 	raw.resize(RATE*4+fade)
@@ -356,7 +399,9 @@ static func crowd_sample() -> AudioStreamWAV:
 		cheer_level *= 0.99993
 		cheer = lerpf(cheer,white,0.55)
 		raw[i] = murmur*1.4+(cheer-mid)*cheer_level*0.5
-	return loop_from(raw,fade,1.0)
+	var out := loop_from(raw,fade,1.0)
+	_cache["crowd"] = out
+	return out
 
 static func note(midi: int) -> float:
 	return 440.0*pow(2.0,(midi-69)/12.0)

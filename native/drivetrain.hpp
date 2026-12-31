@@ -94,7 +94,36 @@ inline void drivetrain(double *v) {
     std::fill(v+LONG_SUM, v+DT, 0.0);
     v[DISC_WORK] = v[MOST_SLIP] = v[HARD_SLIP] = 0;
     v[ICE_POWER] = v[ERS_POWER] = v[REGEN_SHARE] = 0;
+    v[SCRUB_OUT] = 0;
     if (!(v[STEPS] >= 1 && v[STEPS] <= 64)) return;
+    if (v[PREP_MODE] != 0.0) {
+        const double radius = v[RADIUS];
+        const double peak_ratio = v[PEAK_RATIO];
+        const double dt = v[DT];
+        const double spd_t = std::clamp((v[SPEED_ABS] - 2.0) / (12.0 - 2.0), 0.0, 1.0);
+        const double spd_s = spd_t * spd_t * (3.0 - 2.0 * spd_t);
+        double scrub = 0.0;
+        for (int i = 0; i < 4; ++i) {
+            if (v[SURFACE+i] < 0.0) continue;
+            const double load_i = v[WHEEL_LOAD+i];
+            const double sens = std::clamp(1.0 - v[LOAD_SENS] * (load_i / v[NOM_LOAD] - 1.0), 0.6, 1.2);
+            const double peak = float(v[GRIP_CONST] * v[GRIP_MUL+i] * sens * load_i * (i >= 2 ? v[REAR_BIAS] : 1.0));
+            const double ref = std::max(std::abs(v[LONG_SPEED+i]), v[SLIP_REF]);
+            const double lat = (v[SIDE_SPEED+i] / ref) * v[INV_TAN_PEAK];
+            const double roll_t = v[ROLL_RES+i] * radius;
+            const double stiff = radius * radius * peak * 2.0 / (peak_ratio * ref);
+            v[PEAK+i] = peak;
+            v[REFERENCE+i] = ref;
+            v[LATERAL+i] = lat;
+            v[ROLLING+i] = roll_t;
+            v[INERTIA+i] = (i < 2 ? v[WHEEL_INERTIA] : v[REAR_INERTIA]) + dt * stiff;
+            if (i < 2 && v[SURFACE+i] < v[GRASS]) {
+                const double lt = std::clamp((std::abs(lat) - 0.40) / (1.05 - 0.40), 0.0, 1.0);
+                scrub = std::max(scrub, lt * lt * (3.0 - 2.0 * lt) * spd_s);
+            }
+        }
+        v[SCRUB_OUT] = scrub;
+    }
     for (int step = 0; step < v[STEPS]; ++step) {
         const double wheel_rpm = (v[SPIN+2]+v[SPIN+3])*0.5*60.0/v[TAU_VALUE];
         const double coupled = wheel_rpm*v[RATIO];
@@ -123,6 +152,30 @@ inline void drivetrain(double *v) {
                 allowed = std::min(allowed,std::clamp(1.0-(v[REAR_SLIDE]-v[SLIDE_LIMIT])*v[SLIDE_GAIN],0.05,1.0));
         }
         v[CUT] = allowed < v[CUT] ? allowed : std::min(1.0,v[CUT]+v[DT]*2.5);
+    }
+    const double full_dt = v[FULL_DT];
+    if (full_dt > 0.0) {
+        const double spd = std::max(0.0, v[SPEED]);
+        for (int i = 0; i < 4; ++i) {
+            double gained = 0.0;
+            if (v[SURFACE+i] >= 0.0) {
+                const double load = v[WHEEL_LOAD+i] / v[TYRE_LOAD];
+                const double slide = std::min(v[SLIDE+i], 3.0);
+                gained = (v[ROLL_HEAT] + v[SLIDE_HEAT]*slide*slide*load) * spd * v[HEAT_SHARE];
+            }
+            const double lost = v[TYRE_COOLING] * (v[TYRE_TEMP+i] - v[ROAD_C]) * v[AIR_COOLING] * (1.0 + v[WATER_COOLING]*v[WHEEL_WATER+i]);
+            v[TYRE_TEMP+i] = float(v[TYRE_TEMP+i] + (gained - lost) * full_dt);
+        }
+        if (v[WEAR_RATE] > 0.0) {
+            for (int i = 0; i < 4; ++i) {
+                if (v[SURFACE+i] >= 0.0) {
+                    const double slide = std::min(v[SLIDE+i], 3.0);
+                    const double water = std::clamp(v[WHEEL_WATER+i], 0.0, 1.0);
+                    const double wf = (1.0 + std::max(0.0, v[TYRE_TEMP+i] - v[WINDOW_HI]) / v[HOT_WEAR_SPAN]) * (1.0 - v[WATER_WEAR]*water);
+                    v[WEAR+i] = float(std::min(1.0, v[WEAR+i] + v[TRAVELLED]*v[WEAR_RATE]*(0.5 + 0.5*slide*slide)*wf));
+                }
+            }
+        }
     }
 }
 }

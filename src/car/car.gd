@@ -319,9 +319,16 @@ var turned := PackedFloat32Array([0,0,0,0])
 const WheelLayout := preload("res://native/wheel_layout.gd")
 const S := WheelLayout.Suspension
 const T := WheelLayout.Tyre
+const WR := WheelLayout.WheelRays
 var native_wheels := WheelLayout.available()
 var _suspension := PackedFloat64Array()
 var _tyres := PackedFloat64Array()
+var _cached_tyre_compound := -1
+var _cached_wear_rate := -1.0
+var _cached_tyre_load := -1.0
+var _cached_ice_scale := -1.0
+var _cached_slide_limit := -1.0
+var _parts_batched := false
 var _corrective_brakes := PackedFloat32Array([0,0,0,0])
 var _spring_lengths := PackedFloat32Array([SPRING_LENGTH,SPRING_LENGTH,SPRING_LENGTH,SPRING_LENGTH])
 var _long_speed := PackedFloat32Array([0,0,0,0])
@@ -574,8 +581,13 @@ var exhaust_flash := MeshInstance3D.new()
 var flash_left := -1.0
 const FLASH_TIME := 0.11
 const FLASH_AT := Vector3(0,0.60,-2.42)
-var lamp_on := StandardMaterial3D.new()
-var lamp_off := StandardMaterial3D.new()
+static var _shared_lamp_on: StandardMaterial3D
+static var _shared_lamp_off: StandardMaterial3D
+static var _shared_wishbone_carbon: StandardMaterial3D
+static var _shared_wishbone_mesh: BoxMesh
+var lamp_on: StandardMaterial3D
+var lamp_off: StandardMaterial3D
+var _was_near_wheels := true
 # Damage: each part from 0 (intact) to 1 (destroyed), wheels in MOUNTS order. toe holds each
 # wheel's outward turn in radians. engine_heat runs to 1, when the engine fails. retired names
 # what stopped the car ("accident", "suspension" or "engine"); it is empty while it runs.
@@ -653,6 +665,19 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 		_tyres[T.STORE_EFF] = PowerUnit.STORE_EFFICIENCY
 		_tyres[T.WINDOW] = PowerUnit.STORE_WINDOW
 		_tyres[T.MIN_OMEGA] = PowerUnit.HARVEST_MIN_OMEGA
+		_tyres[T.ROLL_HEAT] = TYRE_ROLL_HEAT
+		_tyres[T.SLIDE_HEAT] = TYRE_SLIDE_HEAT
+		_tyres[T.TYRE_COOLING] = TYRE_COOLING
+		_tyres[T.WATER_COOLING] = WATER_COOLING
+		_tyres[T.HOT_WEAR_SPAN] = Tyres.HOT_WEAR_SPAN
+		_tyres[T.WATER_WEAR] = Tyres.WATER_WEAR
+		_tyres[T.GRIP_CONST] = GRIP
+		_tyres[T.REAR_BIAS] = REAR_GRIP_BIAS
+		_tyres[T.LOAD_SENS] = LOAD_SENSITIVITY
+		_tyres[T.NOM_LOAD] = NOMINAL_LOAD
+		_tyres[T.SLIP_REF] = SLIP_REFERENCE_SPEED
+		_tyres[T.INV_TAN_PEAK] = INV_TAN_PEAK_SLIP_ANGLE
+		_tyres[T.PREP_MODE] = 1.0
 		assert(TORQUE_CURVE.size()*2==T.CURVE_END-T.CURVE)
 		for i in range(TORQUE_CURVE.size()):
 			_tyres[T.CURVE+i*2] = TORQUE_CURVE[i].x
@@ -683,8 +708,22 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 	body.clearcoat_enabled = true
 	body.clearcoat = 0.85
 	body.clearcoat_roughness = 0.21
-	var carbon := StandardMaterial3D.new()
-	carbon.albedo_color = Color("#1c2228")
+	if _shared_wishbone_carbon==null:
+		_shared_wishbone_carbon = StandardMaterial3D.new()
+		_shared_wishbone_carbon.albedo_color = Color("#1c2228")
+		_shared_wishbone_mesh = BoxMesh.new()
+		_shared_wishbone_mesh.size = Vector3(0.035,0.045,1.0)
+		_shared_wishbone_mesh.material = _shared_wishbone_carbon
+	if _shared_lamp_on==null:
+		_shared_lamp_on = StandardMaterial3D.new()
+		_shared_lamp_on.albedo_color = Color("#ff472f")
+		_shared_lamp_on.emission_enabled = true
+		_shared_lamp_on.emission = Color("#fa3928")
+		_shared_lamp_on.emission_energy_multiplier = 2.4
+		_shared_lamp_off = StandardMaterial3D.new()
+		_shared_lamp_off.albedo_color = Color("#66302a")
+	lamp_on = _shared_lamp_on
+	lamp_off = _shared_lamp_off
 	shell.mesh = Body.get_mesh()
 	shell.set_surface_override_material(Body.PAINT_SURFACE,body)
 	add_child(shell)
@@ -708,11 +747,6 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 	body_shadow.visibility_range_end = FAR_BODY+FAR_OVERLAP
 	body_shadow.visible = false
 	add_child(body_shadow)
-	lamp_on.albedo_color = Color("#ff472f")
-	lamp_on.emission_enabled = true
-	lamp_on.emission = Color("#fa3928")
-	lamp_on.emission_energy_multiplier = 2.4
-	lamp_off.albedo_color = Color("#66302a")
 	rear_lamp = part(Vector3(0.28,0.19,0.08),Vector3(0,0.50,-2.30),lamp_off)
 	rear_lamp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	rear_lamp.visibility_range_end = 160.0
@@ -746,10 +780,12 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 		spinner.add_child(rim)
 		if mount.z>0:
 			for arm in range(2):
-				var link := part(Vector3(0.035,0.045,1.0),Vector3.ZERO,carbon)
+				var link := MeshInstance3D.new()
+				link.mesh = _shared_wishbone_mesh
 				link.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				link.visibility_range_end = 95.0
 				link.visibility_range_end_margin = 10.0
+				add_child(link)
 				wishbones.append(link)
 		wheel_nodes.append(holder)
 		spin_nodes.append(spinner)
@@ -1837,6 +1873,19 @@ func show_state(state: Dictionary) -> void:
 # A copy of the car as a replay draws it: bodywork, wheels and shadow without physics, sounds or
 # name tag. Its brake discs, tyre markings and brake light are its own, so it can show how the
 # car looked at a recorded moment while the car itself races on.
+func set_parts_batched(enabled: bool) -> void:
+	if _parts_batched==enabled: return
+	_parts_batched = enabled
+	var layer := 0 if enabled else 1
+	var tire_shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if enabled else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	for spinner in spin_nodes:
+		var tire := spinner.get_child(0) as MeshInstance3D
+		tire.layers = layer
+		tire.cast_shadow = tire_shadow
+		(spinner.get_child(1) as MeshInstance3D).layers = layer
+	for link in wishbones: link.layers = layer
+	if rear_lamp!=null: rear_lamp.layers = layer
+
 func replay_body() -> ReplayBody:
 	var body := ReplayBody.new()
 	body.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
@@ -1858,14 +1907,23 @@ func replay_body() -> ReplayBody:
 			body.steering.material_override = steering.material_override.duplicate()
 		elif part==front_wing_part: body.front_wing = copy
 		elif part==rear_wing_part: body.rear_wing = copy
-		elif part==rear_lamp: body.lamp = copy
-		elif part is MeshInstance3D and wishbones.has(part): body.links[wishbones.find(part)] = copy
+		elif part==rear_lamp:
+			body.lamp = copy
+			body.lamp.layers = 1
+		elif part is MeshInstance3D and wishbones.has(part):
+			copy.layers = 1
+			body.links[wishbones.find(part)] = copy
 		elif wheel_nodes.has(part):
 			var i := wheel_nodes.find(part)
 			body.wheels[i] = copy
 			body.spinners[i] = copy.get_child(0)
-			body.spinners[i].get_child(1).material_override = body.wheel_finish
-			body.spinners[i].get_child(0).visibility_range_end = 0.0
+			var copy_tire: MeshInstance3D = body.spinners[i].get_child(0)
+			var copy_rim: MeshInstance3D = body.spinners[i].get_child(1)
+			copy_tire.layers = 1
+			copy_tire.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			copy_tire.visibility_range_end = 0.0
+			copy_rim.layers = 1
+			copy_rim.material_override = body.wheel_finish
 	# The replay's cameras zoom in from far away, so its copies are always drawn in parts.
 	for piece: GeometryInstance3D in [body.steering.get_parent(),body.front_wing,body.rear_wing]:
 		piece.layers = 1
@@ -1915,7 +1973,7 @@ class ReplayBody extends Node3D:
 		var axis := outer-inner
 		return Transform3D(Basis.looking_at(axis.normalized(),Vector3.UP).scaled_local(Vector3(1,1,axis.length())),(inner+outer)*0.5)
 
-func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_aim := false, cam_dist_sq := 0.0) -> void:
+func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_aim := false, cam_dist_sq := 0.0, precast_rays: PackedFloat64Array = PackedFloat64Array(), car_index := -1) -> void:
 	var previous_speed := speed
 	sense_hits()
 	if not retired.is_empty(): throttle = 0.0
@@ -1977,55 +2035,99 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 			# Yawing left (positive) is slowed by the right front wheel, and the reverse.
 			_corrective_brakes[1 if yaw>0 else 0] = torque
 			command *= clampf(1.0-(excess-0.05)*3.0,0.0,1.0)
-	var space := get_world_3d().direct_space_state
 	var centre := body_pose*center_of_mass
 	var ray_drop := up*(SPRING_LENGTH+WHEEL_RADIUS)
 	bump = maxf(0.0,bump-dt*9.0)
-	for i in range(4):
-		var mount := body_pose*MOUNTS[i]
-		wheel_ray.from = mount
-		wheel_ray.to = mount-ray_drop
-		var hit := space.intersect_ray(wheel_ray)
-		if native_wheels:
-			_suspension[S.PREVIOUS+i] = spring[i]
-			_suspension[S.DISTANCE+i] = -1.0
-		if hit.is_empty():
-			loads[i] = 0.0
-			wheel_grounded[i] = false
-			wheel_contact[i] = Vector3.ZERO
-			wheel_normal[i] = up
-			_spring_lengths[i] = SPRING_LENGTH
-			continue
-		var contact: Vector3 = hit.position
-		wheel_grounded[i] = true
-		wheel_contact[i] = contact
-		wheel_normal[i] = hit.normal
-		if native_wheels:
-			_suspension[S.DISTANCE+i] = mount.distance_to(contact)
-			continue
-		_spring_lengths[i] = maxf(0.0,mount.distance_to(contact)-WHEEL_RADIUS)
-		# Read back the rounded spring length before computing the damper load.
-		var rate := FRONT_SPRING if i<2 else REAR_SPRING
-		var length := _spring_lengths[i]
-		var closing := (spring[i]-length)/dt
-		bump = maxf(bump,smoothstep(0.35,2.6,closing))
-		var force := rate*(SPRING_LENGTH-length)+closing*(BUMP_DAMPING if closing>0 else REBOUND_DAMPING)
-		if length<BUMP_STOP_LENGTH: force += BUMP_STOP_RATE*(BUMP_STOP_LENGTH-length)
-		loads[i] = force
-	if native_wheels:
-		_suspension[S.DT] = dt
-		_suspension[S.BUMP] = bump
-		_suspension = ClassDB.class_call_static(&"FormulaWheels",&"suspension",_suspension)
-		bump = _suspension[S.BUMP]
+	var used_precast := false
+	if car_index>=0 and not precast_rays.is_empty() and precast_rays[WR.ACTIVE+car_index]!=0.0:
+		var pi := WR.POS+car_index*3
+		if body_pose.origin.x==precast_rays[pi] and body_pose.origin.y==precast_rays[pi+1] and body_pose.origin.z==precast_rays[pi+2]:
+			used_precast = true
+			var wi := car_index*4
+			if native_wheels:
+				bump = precast_rays[WR.BUMP_OUT+car_index]
+				for i in range(4):
+					var vi := (wi+i)*3
+					wheel_grounded[i] = precast_rays[WR.HIT+wi+i]!=0.0
+					wheel_contact[i] = Vector3(precast_rays[WR.CONTACT+vi],precast_rays[WR.CONTACT+vi+1],precast_rays[WR.CONTACT+vi+2])
+					wheel_normal[i] = Vector3(precast_rays[WR.NORMAL+vi],precast_rays[WR.NORMAL+vi+1],precast_rays[WR.NORMAL+vi+2])
+					_spring_lengths[i] = precast_rays[WR.LENGTH+wi+i]
+					loads[i] = precast_rays[WR.LOAD+wi+i]
+			else:
+				for i in range(4):
+					var vi := (wi+i)*3
+					if precast_rays[WR.HIT+wi+i]==0.0:
+						loads[i] = 0.0
+						wheel_grounded[i] = false
+						wheel_contact[i] = Vector3.ZERO
+						wheel_normal[i] = up
+						_spring_lengths[i] = SPRING_LENGTH
+						continue
+					var mount := body_pose*MOUNTS[i]
+					var contact := Vector3(precast_rays[WR.CONTACT+vi],precast_rays[WR.CONTACT+vi+1],precast_rays[WR.CONTACT+vi+2])
+					wheel_grounded[i] = true
+					wheel_contact[i] = contact
+					wheel_normal[i] = Vector3(precast_rays[WR.NORMAL+vi],precast_rays[WR.NORMAL+vi+1],precast_rays[WR.NORMAL+vi+2])
+					_spring_lengths[i] = maxf(0.0,mount.distance_to(contact)-WHEEL_RADIUS)
+					var rate := FRONT_SPRING if i<2 else REAR_SPRING
+					var length := _spring_lengths[i]
+					var closing := (spring[i]-length)/dt
+					bump = maxf(bump,smoothstep(0.35,2.6,closing))
+					var force := rate*(SPRING_LENGTH-length)+closing*(BUMP_DAMPING if closing>0 else REBOUND_DAMPING)
+					if length<BUMP_STOP_LENGTH: force += BUMP_STOP_RATE*(BUMP_STOP_LENGTH-length)
+					loads[i] = force
+				for axle in range(0,4,2):
+					if wheel_grounded[axle] and wheel_grounded[axle+1]:
+						var roll := (_spring_lengths[axle]-_spring_lengths[axle+1])*(FRONT_ANTI_ROLL if axle==0 else REAR_ANTI_ROLL)
+						loads[axle] -= roll
+						loads[axle+1] += roll
+	if not used_precast:
+		var space := get_world_3d().direct_space_state
 		for i in range(4):
-			_spring_lengths[i] = _suspension[S.LENGTH+i]
-			loads[i] = _suspension[S.LOAD+i]
-	else:
-		for axle in range(0,4,2):
-			if wheel_grounded[axle] and wheel_grounded[axle+1]:
-				var roll := (_spring_lengths[axle]-_spring_lengths[axle+1])*(FRONT_ANTI_ROLL if axle==0 else REAR_ANTI_ROLL)
-				loads[axle] -= roll
-				loads[axle+1] += roll
+			var mount := body_pose*MOUNTS[i]
+			wheel_ray.from = mount
+			wheel_ray.to = mount-ray_drop
+			var hit := space.intersect_ray(wheel_ray)
+			if native_wheels:
+				_suspension[S.PREVIOUS+i] = spring[i]
+				_suspension[S.DISTANCE+i] = -1.0
+			if hit.is_empty():
+				loads[i] = 0.0
+				wheel_grounded[i] = false
+				wheel_contact[i] = Vector3.ZERO
+				wheel_normal[i] = up
+				_spring_lengths[i] = SPRING_LENGTH
+				continue
+			var contact: Vector3 = hit.position
+			wheel_grounded[i] = true
+			wheel_contact[i] = contact
+			wheel_normal[i] = hit.normal
+			if native_wheels:
+				_suspension[S.DISTANCE+i] = mount.distance_to(contact)
+				continue
+			_spring_lengths[i] = maxf(0.0,mount.distance_to(contact)-WHEEL_RADIUS)
+			# Read back the rounded spring length before computing the damper load.
+			var rate := FRONT_SPRING if i<2 else REAR_SPRING
+			var length := _spring_lengths[i]
+			var closing := (spring[i]-length)/dt
+			bump = maxf(bump,smoothstep(0.35,2.6,closing))
+			var force := rate*(SPRING_LENGTH-length)+closing*(BUMP_DAMPING if closing>0 else REBOUND_DAMPING)
+			if length<BUMP_STOP_LENGTH: force += BUMP_STOP_RATE*(BUMP_STOP_LENGTH-length)
+			loads[i] = force
+		if native_wheels:
+			_suspension[S.DT] = dt
+			_suspension[S.BUMP] = bump
+			_suspension = ClassDB.class_call_static(&"FormulaWheels",&"suspension",_suspension)
+			bump = _suspension[S.BUMP]
+			for i in range(4):
+				_spring_lengths[i] = _suspension[S.LENGTH+i]
+				loads[i] = _suspension[S.LOAD+i]
+		else:
+			for axle in range(0,4,2):
+				if wheel_grounded[axle] and wheel_grounded[axle+1]:
+					var roll := (_spring_lengths[axle]-_spring_lengths[axle+1])*(FRONT_ANTI_ROLL if axle==0 else REAR_ANTI_ROLL)
+					loads[axle] -= roll
+					loads[axle+1] += roll
 	for i in range(4):
 		spring[i] = _spring_lengths[i]
 		loads[i] = maxf(0.0,loads[i])
@@ -2072,6 +2174,8 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 	var dry_road := wetness==0.0 and line_wetness==0.0
 	var with_film := surface_map!=null and (not dry_road or surface_map.has_dirt)
 	var inner_edge := road_profile.clearance_at(s) if road_profile!=null else road_half_width
+	var steer_cos := cos(wheel_angle)
+	var steer_sin := sin(wheel_angle)
 	for i in range(4):
 		if not wheel_grounded[i]:
 			_long_speed[i] = 0.0
@@ -2082,7 +2186,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 			_rolling_resistance[i] = 0.0
 			continue
 		var angle := (wheel_angle if i<2 else 0.0)+toe[i]
-		var heading := forward if angle==0.0 else forward.rotated(up,angle)
+		var heading := forward if angle==0.0 else (forward*steer_cos+left*steer_sin if (i<2 and toe[i]==0.0) else forward.rotated(up,angle))
 		var n := wheel_normal[i]
 		var wf := (heading-n*heading.dot(n)).normalized()
 		var wl := n.cross(wf)
@@ -2096,7 +2200,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 		var offset := wheel_contact[i]-body_pose.origin
 		var signed_lane := lane+offset.dot(across_road)
 		var wheel_lane := absf(signed_lane)
-		var station := wheel_station(offset)
+		var station := s+offset.x*road_right.z-offset.z*road_right.x
 		contact_station[i] = station
 		# Only edge contacts need the exact local width. Include the paint
 		# and a margin for the rounding of interpolated edge coordinates.
@@ -2130,22 +2234,30 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 			wheel_surface[i] = 2
 		elif wheel_lane>boundary:
 			wheel_surface[i] = 1
-		var sensitivity := clampf(1.0-LOAD_SENSITIVITY*(loads[i]/NOMINAL_LOAD-1.0),0.6,1.2)
 		if surface_map!=null and wheel_surface[i]==ROAD and wheel_lane<=boundary:
-			var patch := surface_map.sample_at(station,signed_lane,with_film,dry_road)
-			var film := surface_map.sampled_residue if with_film else Color.BLACK
-			if not dry_road: water = Evolution.water(patch,water,wetness,film.g)
-			surface_grip[i] = Evolution.grip(patch,water,film.r)
+			if dry_road and not with_film:
+				surface_grip[i] = surface_map.sample_dry_grip(station,signed_lane)
+			else:
+				var patch := surface_map.sample_at(station,signed_lane,with_film,dry_road)
+				var film := surface_map.sampled_residue if with_film else Color.BLACK
+				if not dry_road: water = Evolution.water(patch,water,wetness,film.g)
+				surface_grip[i] = Evolution.grip(patch,water,film.r)
 		wheel_water[i] = water
 		var tread := _tread_factor[i] if used_limits and water==_tread_water[i] else tread_factor(i,water)
-		_peak_grip[i] = GRIP*(tread*surface_grip[i])*SURFACE_GRIP[wheel_surface[i]]*sensitivity*loads[i]*(REAR_GRIP_BIAS if i>=2 else 1.0)
-		# Contact speed and load stay fixed while wheel spin changes over the substeps.
-		var reference := maxf(absf(_long_speed[i]),SLIP_REFERENCE_SPEED)
-		_reference_speed[i] = reference
-		_lateral_slip[i] = (_side_speed[i]/reference)*INV_TAN_PEAK_SLIP_ANGLE
-		_rolling_torque[i] = _rolling_resistance[i]*WHEEL_RADIUS
-		var stiffness := WHEEL_RADIUS*WHEEL_RADIUS*_peak_grip[i]*2.0/(PEAK_SLIP_RATIO*reference)
-		_effective_inertia[i] = (WHEEL_INERTIA if i<2 else rear_inertia)+h*stiffness
+		if native_wheels:
+			_tyres[T.SIDE_SPEED+i] = _side_speed[i]
+			_tyres[T.GRIP_MUL+i] = (tread*surface_grip[i])*SURFACE_GRIP[wheel_surface[i]]
+			_tyres[T.ROLL_RES+i] = _rolling_resistance[i]
+		else:
+			var sensitivity := clampf(1.0-LOAD_SENSITIVITY*(loads[i]/NOMINAL_LOAD-1.0),0.6,1.2)
+			_peak_grip[i] = GRIP*(tread*surface_grip[i])*SURFACE_GRIP[wheel_surface[i]]*sensitivity*loads[i]*(REAR_GRIP_BIAS if i>=2 else 1.0)
+			# Contact speed and load stay fixed while wheel spin changes over the substeps.
+			var reference := maxf(absf(_long_speed[i]),SLIP_REFERENCE_SPEED)
+			_reference_speed[i] = reference
+			_lateral_slip[i] = (_side_speed[i]/reference)*INV_TAN_PEAK_SLIP_ANGLE
+			_rolling_torque[i] = _rolling_resistance[i]*WHEEL_RADIUS
+			var stiffness := WHEEL_RADIUS*WHEEL_RADIUS*_peak_grip[i]*2.0/(PEAK_SLIP_RATIO*reference)
+			_effective_inertia[i] = (WHEEL_INERTIA if i<2 else rear_inertia)+h*stiffness
 	var sum_long_force := Vector4.ZERO
 	var sum_side_force := Vector4.ZERO
 	var most_slip := 0.0
@@ -2174,26 +2286,49 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 	var front_right := (front_brake+_corrective_brakes[1])*efficiency
 	var airborne_reference := maxf(absf(forward_speed),SLIP_REFERENCE_SPEED)
 	var locking := lerpf(DIFF_LOCKING_SLOW,DIFF_LOCKING,smoothstep(4.0,9.0,absf(forward_speed)))
+	var travelled := velocity.length()*dt
+	var native_scrub := 0.0
 	if native_wheels:
 		_tyres[T.DT] = h
+		_tyres[T.FULL_DT] = dt
+		_tyres[T.TRAVELLED] = travelled
+		if compound!=_cached_tyre_compound:
+			_cached_tyre_compound = compound
+			_tyres[T.HEAT_SHARE] = Tyres.HEAT[compound]
+			_tyres[T.WINDOW_HI] = Tyres.WINDOW[compound].y
+			_cached_wear_rate = -1.0
+		_tyres[T.AIR_COOLING] = 1.0+speed/TYRE_COOLING_SPEED
+		_tyres[T.ROAD_C] = road_c
+		if tyre_load!=_cached_tyre_load:
+			_cached_tyre_load = tyre_load
+			_tyres[T.TYRE_LOAD] = tyre_load
+		var w_rate := wear_per_metre*Tyres.WEAR[compound]
+		if w_rate!=_cached_wear_rate:
+			_cached_wear_rate = w_rate
+			_tyres[T.WEAR_RATE] = w_rate
 		_tyres[T.LOCKING] = locking
 		_tyres[T.LEFT_BRAKE] = front_left
 		_tyres[T.RIGHT_BRAKE] = front_right
 		_tyres[T.ABS_FACTOR] = abs_factor
 		_tyres[T.SPEED] = forward_speed
+		_tyres[T.SPEED_ABS] = speed
 		_tyres[T.AIR_REFERENCE] = airborne_reference
 		_tyres[T.REAR_INERTIA] = rear_inertia
 		_tyres[T.RATIO] = ratio
 		_tyres[T.MIN_RPM] = maxf(IDLE_RPM,launch_rpm)
 		_tyres[T.COMMAND] = command
-		_tyres[T.ICE_SCALE] = ice_scale
+		if ice_scale!=_cached_ice_scale:
+			_cached_ice_scale = ice_scale
+			_tyres[T.ICE_SCALE] = ice_scale
 		_tyres[T.COOLING] = cooling_keep
 		_tyres[T.HEAT] = heat_keep
 		_tyres[T.CLUTCH] = clutch
 		_tyres[T.SHIFTING] = int(shift_timer>0)
 		_tyres[T.DISCONNECTED] = int(shift_timer>0 or dry)
 		_tyres[T.TRACTION] = int(traction_enabled)
-		_tyres[T.SLIDE_LIMIT] = traction_slide
+		if traction_slide!=_cached_slide_limit:
+			_cached_slide_limit = traction_slide
+			_tyres[T.SLIDE_LIMIT] = traction_slide
 		_tyres[T.BRAKE_EFF] = efficiency
 		_tyres[T.PEDAL_TORQUE] = pedal*brake_torque
 		_tyres[T.REAR_REQUEST] = rear_request
@@ -2221,12 +2356,12 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 			_tyres[T.SLIP+i] = slip_ratios[i]
 			_tyres[T.SURFACE+i] = wheel_surface[i] if wheel_grounded[i] else -1
 			_tyres[T.LONG_SPEED+i] = _long_speed[i]
-			_tyres[T.LATERAL+i] = _lateral_slip[i]
-			_tyres[T.PEAK+i] = _peak_grip[i]
-			_tyres[T.REFERENCE+i] = _reference_speed[i]
-			_tyres[T.ROLLING+i] = _rolling_torque[i]
-			_tyres[T.INERTIA+i] = _effective_inertia[i]
+			_tyres[T.TYRE_TEMP+i] = tyre_temp[i]
+			_tyres[T.WHEEL_WATER+i] = wheel_water[i]
+			_tyres[T.WHEEL_LOAD+i] = loads[i]
+			_tyres[T.WEAR+i] = wear[i]
 		_tyres = ClassDB.class_call_static(&"FormulaWheels",&"drivetrain",_tyres)
+		native_scrub = _tyres[T.SCRUB_OUT]
 		rpm = _tyres[T.RPM]
 		delivered_load = _tyres[T.LOAD_OUT]
 		traction_cut = _tyres[T.CUT]
@@ -2252,6 +2387,8 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 			wheel_slide[i] = _tyres[T.SLIDE+i]
 			sum_long_force[i] = _tyres[T.LONG_SUM+i]
 			sum_side_force[i] = _tyres[T.SIDE_SUM+i]
+			tyre_temp[i] = _tyres[T.TYRE_TEMP+i]
+			wear[i] = _tyres[T.WEAR+i]
 	else:
 		for step in range(steps):
 			var wheel_rpm := (spin[2]+spin[3])*0.5*60.0/TAU
@@ -2364,10 +2501,10 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 	# Apply the averaged tyre forces. At very low speed each force is limited to what
 	# stops that corner of the car within one tick, so a parked car does not creep or jitter.
 	var corner_mass := dry_mass*0.25
-	var scrub := 0.0
+	var scrub := native_scrub if native_wheels else 0.0
 	for i in range(4):
 		if not wheel_grounded[i]: continue
-		if i<2 and wheel_surface[i]<GRASS:
+		if not native_wheels and i<2 and wheel_surface[i]<GRASS:
 			scrub = maxf(scrub,smoothstep(0.40,1.05,absf(_lateral_slip[i]))*smoothstep(2.0,12.0,speed))
 		var along := sum_long_force[i]/steps
 		var across := sum_side_force[i]/steps
@@ -2383,7 +2520,6 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 	squeal = clampf((hard_slip-0.9)*2.0,0,1)
 	# Fuel burns with distance and throttle; the hybrid's engine burns it by the work it does.
 	# Tyres wear with distance, much faster when sliding.
-	var travelled := velocity.length()*dt
 	var road_water := line_wetness
 	if surface_map!=null and wetness>0.0:
 		var total := 0.0
@@ -2391,7 +2527,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 		road_water = total*0.25
 	weather_grip = Tyres.road_grip(compound,road_water)
 	update_tread(dt)
-	heat_tyres(wheel_grounded,dt)
+	if not native_wheels: heat_tyres(wheel_grounded,dt)
 	if burn_per_metre>0:
 		var burnt := travelled*burn_per_metre*(0.35+0.65*throttle)
 		if power_unit: burnt = maxf(ice_power,0.0)*dt/PowerUnit.FUEL_ENERGY
@@ -2409,37 +2545,43 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 	if speed>PUNCTURE_FLOOR_SPEED:
 		for i in range(4):
 			if punctured[i] and wheel_grounded[i]: floor_damage = minf(1.0,floor_damage+travelled*PUNCTURE_FLOOR)
-	if wear_per_metre>0:
+	if wear_per_metre>0 and not native_wheels:
 		for i in range(4):
 			if wheel_grounded[i]:
 				var slide := minf(wheel_slide[i],3.0)
 				wear[i] = minf(1.0,wear[i]+travelled*wear_per_metre*Tyres.WEAR[compound]*(0.5+0.5*slide*slide)*Tyres.wear_factor(compound,tyre_temp[i],wheel_water[i]))
 	# Cover the 95 m visibility range, its 10 m margin and the front axle offset.
 	var near_wishbones := cam_dist_sq<110.0*110.0
+	# Beyond FAR_BODY + FAR_OVERLAP the individual wheels, rims and hubs are hidden by far_body.
+	var near_wheels := cam_dist_sq<(FAR_BODY+FAR_OVERLAP+4.0)*(FAR_BODY+FAR_OVERLAP+4.0)
 	# The rims and tyre markings are drawn up to 105 m away; a plain tyre looks the same as it turns.
 	var spin_seen := cam_dist_sq<SPIN_SEEN*SPIN_SEEN
-	var steer_changed := wheel_angle!=_last_wheel_angle
-	_last_wheel_angle = wheel_angle
+	var reentered_wheels := near_wheels and not _was_near_wheels
+	_was_near_wheels = near_wheels
+	var steer_changed := reentered_wheels or wheel_angle!=_last_wheel_angle
+	if near_wheels: _last_wheel_angle = wheel_angle
 	for i in range(4):
+		turned[i] = fposmod(turned[i]+spin[i]*dt,TAU)
 		var length := _spring_lengths[i] if wheel_grounded[i] else SPRING_LENGTH
 		# Compare at Node3D precision so a settled hub does not dirty its entire subtree.
 		var hub := wheel_nodes[i].position
 		var old_y := hub.y
 		hub.y = MOUNTS[i].y-length
 		if old_y!=hub.y: wheel_nodes[i].position = hub
+		if not near_wheels: continue
 		if i<2 and near_wishbones and _wishbone_height[i]!=hub.y:
 			update_wishbones(i)
 		if i<2 and steer_changed: wheel_nodes[i].rotation.y = wheel_angle
-		turned[i] = fposmod(turned[i]+spin[i]*dt,TAU)
-		if spin_seen: spin_nodes[i].rotation.x = turned[i]
+		if spin_seen and not _parts_batched: spin_nodes[i].rotation.x = turned[i]
 	if cam_dist_sq<225.0 and wheel_angle!=_last_steer_visual:
 		_last_steer_visual = wheel_angle
 		Steering.turn(steering,wheel_angle)
 	# Only the friction brakes heat up; the MGU-K's share of the braking does not.
 	brake_heat = clampf(brake_heat+disc_work*WHEEL_RADIUS/brake_torque*HEAT_RATE-brake_heat*COOLING*(0.18+0.012*absf(speed))*dt,0.0,1.0)
 	# Material and lamp changes go to the renderer, so they are made only when the value changes.
-	var glow := 3.0*smoothstep(GLOW_HEAT,1.0,brake_heat)
-	wheel_finish.glow = glow
+	if near_wheels:
+		var glow := 3.0*smoothstep(GLOW_HEAT,1.0,brake_heat)
+		wheel_finish.glow = glow
 	rain_flash = fmod(rain_flash+dt,0.46)
 	var lamp := lamp_on if pedal>0.15 or (wetness>0.2 and rain_flash<0.29) else lamp_off
 	if rear_lamp.material_override!=lamp: rear_lamp.material_override = lamp
@@ -2591,11 +2733,25 @@ func follow_unheard() -> void:
 	held_gas = gas
 	settled_throttle = gas
 
-func update_audio(curbed_section := false, dt := 0.016667, nose_view := false, listener_pos := Vector3.INF, listener_velocity := Vector3.ZERO, distance_sq := -1.0) -> void:
+func _set_voice_level(voice: AudioStreamPlayer3D, db: float, pitch: float) -> void:
+	if db<-55.0:
+		if not voice.stream_paused: voice.stream_paused = true
+		return
+	if voice.stream_paused: voice.stream_paused = false
+	voice.pitch_scale = pitch
+	voice.volume_db = db
+
+func update_audio(curbed_section := false, dt := 0.016667, nose_view := false, listener_pos := Vector3.INF, listener_velocity := Vector3.ZERO, distance_sq := -1.0, allow_audio := true) -> void:
 	update_kerb_cue(curbed_section)
 	if flash_left>-1.0: fade_flash(dt)
 	if not player_audio and listener_pos.is_finite():
 		var d2 := distance_sq if distance_sq>=0.0 else global_position.distance_squared_to(listener_pos)
+		if not allow_audio:
+			if not audio_culled:
+				audio_culled = true
+				_set_loop_voices_paused(true)
+			follow_unheard()
+			return
 		if not audio_culled:
 			if d2 > 80.0 * 80.0:
 				audio_culled = true
@@ -2620,10 +2776,6 @@ func update_audio(curbed_section := false, dt := 0.016667, nose_view := false, l
 	var shifted := doppler(global_position-listener_pos,linear_velocity-listener_velocity) if not player_audio and listener_pos.is_finite() else 1.0
 	var note := shifted*lerpf(0.4,1.0,engine_life)
 	var pitch := clampf(rpm/Sound.ENGINE_NOTE_RPM,0.85,3.4)*note
-	engine_low_voice.pitch_scale = pitch
-	engine_voice.pitch_scale = pitch
-	engine_off_voice.pitch_scale = pitch
-	exhaust_voice.pitch_scale = pitch
 	var firing_load := delivered_load
 	if shift_timer>0.0 and not last_shift_up:
 		firing_load = maxf(firing_load,0.62*clampf(shift_timer/(SHIFT_TIME*0.5),0.0,1.0))
@@ -2632,37 +2784,48 @@ func update_audio(curbed_section := false, dt := 0.016667, nose_view := false, l
 	var revs := clampf((rpm-IDLE_RPM)/(LIMITER_RPM-IDLE_RPM),0,1)
 	var perspective := (0.0 if nose_view else 1.5) if player_audio else -12.0
 	level += perspective
-	# At a held RPM, opening the throttle brings the loaded register in earlier.
-	var register_rpm := rpm+lerpf(-550.0,400.0,load_mix)
-	var mid_weight := smoothstep(4900.0,7600.0,register_rpm) if engine_low_voice.stream else 1.0
 	# Super-clipping, the MGU-K takes part of the engine's power at full throttle: the note drops.
 	clip_mix = move_toward(clip_mix,1.0 if ers_source==HARVEST_CLIP else 0.0,dt*4.0)
 	var loaded_level := -7.0+revs*2.0+level-5.0*clip_mix
-	engine_low_voice.volume_db = loaded_level+linear_to_db(maxf(load_mix*(1.0-mid_weight),0.00001))
-	engine_voice.volume_db = loaded_level+linear_to_db(maxf(load_mix*mid_weight,0.00001))
 	var overrun := 1.0-load_mix
 	if shift_timer>0 and last_shift_up: overrun *= 0.35
-	engine_off_voice.volume_db = -8.0+revs*2.0+level+linear_to_db(maxf(overrun,0.00001))
-	var boost_target := load_mix*smoothstep(4200.0,UPSHIFT_RPM,rpm)
-	# With no MGU-H to spin the turbocharger up, the hybrid's turbo spools up more slowly.
-	var spool_up := 1.6 if power_unit else 5.0
-	spool = lerpf(spool,boost_target,1.0-exp(-dt*(spool_up if boost_target>spool else 3.0)))
-	turbo_voice.pitch_scale = (0.63+0.91*spool)*note
-	turbo_voice.volume_db = level-23.0+linear_to_db(maxf(spool,0.00001))
-	# The MGU-K whines with the crankshaft's speed, louder with its power either way.
-	if mgu_voice.stream and power_unit:
-		var motor := absf(ers_power)/PowerUnit.K_POWER
-		mgu_mix = lerpf(mgu_mix,motor,1.0-exp(-dt*12.0))
-		mgu_voice.pitch_scale = clampf(rpm/Sound.ENGINE_NOTE_RPM,0.5,3.4)*note
-		mgu_voice.volume_db = level-19.0+linear_to_db(maxf(mgu_mix,0.00001))
-	# Follow pedal movement so a gearbox torque cut cannot retrigger the exhaust accent.
-	settled_throttle = lerpf(settled_throttle,gas,1.0-exp(-dt/0.19))
-	var pickup := maxf(0.0,gas-settled_throttle)
-	var middle := smoothstep(3200.0,4200.0,rpm)*(1.0-smoothstep(6100.0,7200.0,rpm))
-	var collector := middle*(0.19*load_mix*load_mix+2.7*pickup)
-	var resonance := (smoothstep(6800.0,UPSHIFT_RPM,rpm)+collector)*load_mix
-	var exhaust_focus := (-4.0 if nose_view else 1.5) if player_audio else 0.0
-	exhaust_voice.volume_db = -13.0+exhaust_focus+level+linear_to_db(maxf(resonance,0.00001))
+	var off_db := -8.0+revs*2.0+level+linear_to_db(maxf(overrun,0.00001))
+	if player_audio:
+		# At a held RPM, opening the throttle brings the loaded register in earlier.
+		var register_rpm := rpm+lerpf(-550.0,400.0,load_mix)
+		var mid_weight := smoothstep(4900.0,7600.0,register_rpm) if engine_low_voice.stream else 1.0
+		_set_voice_level(engine_low_voice,loaded_level+linear_to_db(maxf(load_mix*(1.0-mid_weight),0.00001)),pitch)
+		_set_voice_level(engine_voice,loaded_level+linear_to_db(maxf(load_mix*mid_weight,0.00001)),pitch)
+		_set_voice_level(engine_off_voice,off_db,pitch)
+		var boost_target := load_mix*smoothstep(4200.0,UPSHIFT_RPM,rpm)
+		# With no MGU-H to spin the turbocharger up, the hybrid's turbo spools up more slowly.
+		var spool_up := 1.6 if power_unit else 5.0
+		spool = lerpf(spool,boost_target,1.0-exp(-dt*(spool_up if boost_target>spool else 3.0)))
+		_set_voice_level(turbo_voice,level-23.0+linear_to_db(maxf(spool,0.00001)),(0.63+0.91*spool)*note)
+		# The MGU-K whines with the crankshaft's speed, louder with its power either way.
+		if mgu_voice.stream and power_unit:
+			var motor := absf(ers_power)/PowerUnit.K_POWER
+			mgu_mix = lerpf(mgu_mix,motor,1.0-exp(-dt*12.0))
+			_set_voice_level(mgu_voice,level-19.0+linear_to_db(maxf(mgu_mix,0.00001)),clampf(rpm/Sound.ENGINE_NOTE_RPM,0.5,3.4)*note)
+		elif not mgu_voice.stream_paused:
+			mgu_voice.stream_paused = true
+		# Follow pedal movement so a gearbox torque cut cannot retrigger the exhaust accent.
+		settled_throttle = lerpf(settled_throttle,gas,1.0-exp(-dt/0.19))
+		var pickup := maxf(0.0,gas-settled_throttle)
+		var middle := smoothstep(3200.0,4200.0,rpm)*(1.0-smoothstep(6100.0,7200.0,rpm))
+		var collector := middle*(0.19*load_mix*load_mix+2.7*pickup)
+		var resonance := (smoothstep(6800.0,UPSHIFT_RPM,rpm)+collector)*load_mix
+		var exhaust_focus := -4.0 if nose_view else 1.5
+		_set_voice_level(exhaust_voice,-13.0+exhaust_focus+level+linear_to_db(maxf(resonance,0.00001)),pitch)
+	else:
+		# Rivals run a 2-voice engine mix (loaded + overrun) to keep active streams low in traffic.
+		_set_voice_level(engine_voice,loaded_level+linear_to_db(maxf(load_mix,0.00001)),pitch)
+		_set_voice_level(engine_off_voice,off_db,pitch)
+		if not engine_low_voice.stream_paused: engine_low_voice.stream_paused = true
+		if not exhaust_voice.stream_paused: exhaust_voice.stream_paused = true
+		if not turbo_voice.stream_paused: turbo_voice.stream_paused = true
+		if not mgu_voice.stream_paused: mgu_voice.stream_paused = true
+		settled_throttle = gas
 	if shifts!=heard_shifts:
 		heard_shifts = shifts
 		if engine_gain>0:

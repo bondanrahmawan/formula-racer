@@ -123,6 +123,29 @@ func sample_at(s: float, lane: float, with_residue := false, dry_contact := fals
 		cell_bytes[i00+3]*w00+cell_bytes[i10+3]*w10+cell_bytes[i01+3]*w01+cell_bytes[i11+3]*w11 if not dry_contact else 0.0
 	)
 
+func sample_dry_grip(s: float, lane: float) -> float:
+	var y := fposmod(s*rows_per_metre,rows)
+	var first := int(y)
+	var second := (first+1)%rows
+	if rubber_rows[first]==0 and rubber_rows[second]==0: return 1.0
+	var x := clampf(lane+centre,0,2*centre-0.001)
+	var left := int(x)
+	var tx := x-left
+	var ty := y-first
+	var i00 := (first*width+left)*4
+	var i10 := i00+4
+	var i01 := (second*width+left)*4
+	var i11 := i01+4
+	var w00 := (1.0-tx)*(1.0-ty)*INV_255
+	var w10 := tx*(1.0-ty)*INV_255
+	var w01 := (1.0-tx)*ty*INV_255
+	var w11 := tx*ty*INV_255
+	var rg := Vector2(
+		cell_bytes[i00]*w00+cell_bytes[i10]*w10+cell_bytes[i01]*w01+cell_bytes[i11]*w11,
+		cell_bytes[i00+1]*w00+cell_bytes[i10+1]*w10+cell_bytes[i01+1]*w01+cell_bytes[i11+1]*w11
+	)
+	return 1.0+rg.x*0.035-rg.y*0.12
+
 func residue_at(s: float, lane: float) -> Color:
 	sample_at(s,lane,true)
 	return sampled_residue
@@ -135,13 +158,14 @@ static func water(state: Color, base: float, off_line: float, shade := 0.0) -> f
 static func grip(state: Color, depth: float, soil := 0.0) -> float:
 	return 1.0+state.r*0.035*(1.0-smoothstep(0.05,0.55,depth))-state.g*0.12-soil*0.095
 
+const MARK_OFFSETS := [-3,3]
+
 func set_soil(ri: int, value: int, x: int, row: int) -> void:
 	var previous := residue_bytes[ri]
 	if previous==value: return
 	if previous==0: dirty_cells += 1
 	elif value==0: dirty_cells -= 1
 	residue_bytes[ri] = value
-	residue.set_pixel(x,row,Color(value*INV_255,residue_bytes[ri+1]*INV_255,0.0,1.0))
 	residue_dirty = true
 
 # Called once as a wheel crosses a new row. Parked cars and respawns leave no trail.
@@ -170,7 +194,6 @@ func cross_row(row: int, lane: float, slip: float, depth: float, speed: float, b
 		cell_bytes[ci+2] = clampi(roundi(minf(0.55,cell_bytes[ci+2]*INV_255+minf(depth,0.024*smoothstep(1.0,32.0,speed)))*255.0),0,255)
 		had_water = true
 	if old_r!=cell_bytes[ci] or old_g!=cell_bytes[ci+1] or old_b!=cell_bytes[ci+2]:
-		cells.set_pixel(x,row,Color(cell_bytes[ci]*INV_255,cell_bytes[ci+1]*INV_255,cell_bytes[ci+2]*INV_255,cell_bytes[ci+3]*INV_255))
 		dirty = true
 	# Shed fragments either side of the swept path. Passing cars clean a
 	# second line by rolling over the loose rubber.
@@ -179,7 +202,7 @@ func cross_row(row: int, lane: float, slip: float, depth: float, speed: float, b
 		var min_edge := centre+ceili(limits.x)
 		var max_edge := centre+floori(limits.y)
 		var out_row := outside[row]
-		for offset in [-3,3]:
+		for offset in MARK_OFFSETS:
 			var edge := clampi(x+int(offset),min_edge,max_edge)
 			if abs(edge-x)<2: continue
 			var li := (row*width+edge)*4
@@ -187,7 +210,6 @@ func cross_row(row: int, lane: float, slip: float, depth: float, speed: float, b
 			if loose==cell_bytes[li+1]: continue
 			cell_bytes[li+1] = loose
 			dirty = true
-			cells.set_pixel(edge,row,Color(cell_bytes[li]*INV_255,cell_bytes[li+1]*INV_255,cell_bytes[li+2]*INV_255,cell_bytes[li+3]*INV_255))
 
 func advance(dt: float, raining: bool, off_line: float) -> void:
 	# Spread rain replenishment across a second. No whole-lap scan each tick.
@@ -223,15 +245,17 @@ func advance(dt: float, raining: bool, off_line: float) -> void:
 				cell_bytes[ci+2] = clampi(roundi(next_b*255.0),0,255)
 				if raining:
 					cell_bytes[ci+1] = clampi(roundi(maxf(0.0,g_byte*INV_255-refill*0.25)*255.0),0,255)
-				cells.set_pixel(x,row,Color(cell_bytes[ci]*INV_255,cell_bytes[ci+1]*INV_255,cell_bytes[ci+2]*INV_255,cell_bytes[ci+3]*INV_255))
 				dirty = true
 				if cell_bytes[ci+2]>0 or cell_bytes[ci+1]>0: wash_rows[row] = 1
 		if not raining: had_water = false
 	upload_age += dt
 	if upload_age>=UPLOAD_INTERVAL and (dirty or residue_dirty):
 		upload_age = 0.0
-		if dirty: texture.update(cells)
+		if dirty:
+			cells.set_data(width,rows,false,Image.FORMAT_RGBA8,cell_bytes)
+			texture.update(cells)
 		if residue_dirty:
+			residue.set_data(width,rows,false,Image.FORMAT_RG8,residue_bytes)
 			residue_texture.update(residue)
 			# Switch the shader with the uploaded image, including the last wash.
 			if _soil_visible!=has_dirt:

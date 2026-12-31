@@ -55,12 +55,24 @@ var _traffic_gaps := PackedFloat64Array()
 # The interpolation coordinate is shared by every driver sampling this car's station.
 var _traffic_line_t := PackedFloat64Array()
 const Traffic := Car.WheelLayout.Traffic
+const Scan := Car.WheelLayout.Scan
 var _traffic := PackedFloat64Array()
+var _scan_buf := PackedFloat64Array()
 var _batched_traffic := false
 var _scan_ready := false
 var native_scan := true
+var _has_native_project := false
+var _has_native_traffic := false
+var _has_native_scan := false
+var _is_headless := DisplayServer.get_name()=="headless"
 const GridProjection := Car.WheelLayout.GridProjection
+const WheelRays := Car.WheelLayout.WheelRays
 var _projection := PackedFloat64Array()
+var _wheel_rays := PackedFloat64Array()
+var _has_native_ground := false
+var _ground_ready := false
+var native_ground := true
+var _empty_f64 := PackedFloat64Array()
 var camera := Camera3D.new()
 var events := preload("res://src/race/trackside_events.gd").new()
 const RaceControl := preload("res://src/race/race_control.gd")
@@ -625,6 +637,12 @@ var _circuit_load_cancelled := false
 var _circuit_previous_disable_3d := false
 
 func _ready() -> void:
+	_is_headless = DisplayServer.get_name()=="headless"
+	Car.WheelLayout.available()
+	_has_native_project = ClassDB.class_has_method(&"FormulaWheels",&"project_grid")
+	_has_native_traffic = ClassDB.class_has_method(&"FormulaWheels",&"traffic")
+	_has_native_scan = ClassDB.class_has_method(&"FormulaWheels",&"scan")
+	_has_native_ground = ClassDB.class_has_method(&"FormulaWheels",&"set_ground") and ClassDB.class_has_method(&"FormulaWheels",&"raycast_grid")
 	add_child(events)
 	bay.position = Vector3(0,2000,0)
 	add_child(bay)
@@ -692,6 +710,7 @@ func _ready() -> void:
 	tail_glow.visible = false
 	add_child(tail_glow)
 	add_child(effects)
+	effects.parts.bind(self)
 	add_child(warmup)
 	add_child(guide)
 	add_child(ghost)
@@ -817,6 +836,7 @@ func configure_grid() -> void:
 	for i in range(car_pool.size()):
 		var car := car_pool[i]
 		if i>=teams.size():
+			car.set_parts_batched(false)
 			car.hide()
 			car.freeze = true
 			car.collision_layer = 0
@@ -825,6 +845,7 @@ func configure_grid() -> void:
 			continue
 		cars.append(car)
 		car.set_team(teams[i])
+		car.set_parts_batched(not _is_headless)
 		car.engine_gain = float(profile.options.engine)
 		car.effects_gain = float(profile.options.effects)
 		if i>0:
@@ -893,6 +914,14 @@ func _prepare_course() -> void:
 	track.set_far_trees(profile.options.detail>=ULTRA)
 	track.set_ultra_scenery(profile.options.detail>=ULTRA)
 	track.set_setup(track.default_setup())
+	track.bake_lut()
+	_ground_ready = false
+	if _has_native_ground:
+		var geom := track.collect_ground_geometry()
+		var tris: PackedFloat32Array = geom[0]
+		var boxes: PackedFloat32Array = geom[1]
+		ClassDB.class_call_static(&"FormulaWheels",&"set_ground",PackedFloat64Array([tris.size(),boxes.size()]),tris,boxes)
+		_ground_ready = true
 	apply_air()
 	if env!=null: refresh_night()
 	planned_key = ""
@@ -958,7 +987,7 @@ func build_crowd() -> void:
 		voice.volume_db = linear_to_db(maxf(float(profile.options.effects)*0.3*track.venue.occupancy,0.00001))
 		track.add_child(voice)
 		crowd_voices.append(voice)
-		if ambience_on and DisplayServer.get_name()!="headless": play_crowd(voice)
+		if ambience_on and not _is_headless: play_crowd(voice)
 
 # Starts a crowd voice at a point in the loop set by where it stands, so that crowds near each other
 # do not swell and cheer in step.
@@ -1748,7 +1777,7 @@ func update_wind(dt := 1.0/60.0) -> void:
 	wind_voice.pitch_scale = 0.74+0.36*rush
 	fast_wind_voice.volume_db = linear_to_db(maxf(0.00001,0.105*upper*gain))
 	fast_wind_voice.pitch_scale = 0.85+0.30*upper
-	if ambience_on and DisplayServer.get_name()!="headless":
+	if ambience_on and not _is_headless:
 		track_audio.update(self,car,dt,gain)
 		var listener_pos := camera.global_position
 		for voice in crowd_voices:
@@ -3643,7 +3672,10 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 	# Where the plan is flat out, keep the throttle open and let power and drag set the speed.
 	# In another car's dirty air through a bend, slow down only when the grip left is less than the share
 	# of the car's grip this skill level plans to use.
-	var top := track.top_speed_at(car.s)
+	var lut_ok := track._lut_n>0
+	var lut_s := fposmod(car.s,track.length_m) if lut_ok else 0.0
+	var lut_i := floori(lut_s*track._lut_inv_step)%track._lut_n if lut_ok else 0
+	var top := (track.top_speeds[lut_i%track.top_speeds.size()] if not track.top_speeds.is_empty() else track.top_speed) if lut_ok else track.top_speed_at(car.s)
 	var flat_out := ai and planned>=top-0.5 and damage>FLAT_OUT_DAMAGE
 	if flat_out:
 		target_speed = maxf(target_speed,top+FLAT_OUT_MARGIN)
@@ -3654,7 +3686,7 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 		target_speed *= minf(1.0,sqrt(grip_left/float(SKILL_GRIP[int(profile.options.rival_skill)])))
 	if ai and planned<top-0.5:
 		target_speed *= 1.0-0.026*wear-0.042*line_wetness*(1.0-traits.w)
-	var bend := track.turn_ahead(car.s,150.0)
+	var bend := track._lut_turn150[lut_i] if lut_ok else track.turn_ahead(car.s,150.0)
 	var inside := signf(bend) if absf(bend)>0.25 else 0.0
 	var braking_ahead := speed_for(index,car.s+120.0)<car.speed*0.8
 	var skill := int(profile.options.rival_skill)
@@ -3688,7 +3720,7 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 	var road_max := minf(here_limits.y,ahead_limits.y)
 	var lowest := road_min
 	var highest := road_max
-	var turning := path_turning(car)
+	var turning := track._lut_path_turn[lut_i] if lut_ok else path_turning(car)
 	var follow_width := lerpf(FOLLOW_APART,FOLLOW_APART_BENDS,clampf(turning/0.3,0.0,1.0))
 	# A car turned across the road in a slow bend sweeps more of its width.
 	var room_beside := 3.4/sqrt(car.weather_grip)+0.5*minf(turning,2.0)
@@ -3703,33 +3735,34 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 	# only needs a driver's plan and the compact car snapshot.
 	var scanned := batched and _scan_ready and ai and not held_back and not recovering and line_size>0
 	if scanned:
-		_traffic[Traffic.DRIVER] = index
-		_traffic[Traffic.LINE_SIZE] = line_size
-		_traffic[Traffic.BIAS] = bias
-		_traffic[Traffic.PASSING] = passing[index]
-		_traffic[Traffic.DEFEND] = DEFEND_RANGE[skill]
-		_traffic[Traffic.ROOM] = room_beside
-		_traffic[Traffic.TURN] = turning
-		_traffic[Traffic.FOLLOW_WIDTH] = follow_width
-		_traffic[Traffic.HAIRPIN] = float(turning>0.55 and (line_wetness>0.05 or car.speed<HAIRPIN_SPEED))
-		_traffic[Traffic.GRIP] = car.weather_grip
-		_traffic[Traffic.DECEL] = decel
-		_traffic[Traffic.REACTION] = reaction
-		_traffic[Traffic.LOW] = lowest
-		_traffic[Traffic.HIGH] = highest
-		_traffic[Traffic.TARGET] = target_speed
-		_traffic = ClassDB.class_call_static(&"FormulaWheels",&"scan",_traffic,own_line)
-		lowest = _traffic[Traffic.LOW]
-		highest = _traffic[Traffic.HIGH]
-		target_speed = _traffic[Traffic.TARGET]
-		threatened = _traffic[Traffic.THREAT]!=0
-		pursuit = _traffic[Traffic.PURSUIT]
-		overlap = _traffic[Traffic.OVERLAP]!=0
-		traffic = int(_traffic[Traffic.CROWD])
-		nearest_ahead = _traffic[Traffic.NEAREST]
-		blocker = int(_traffic[Traffic.BLOCKER])
-		for k in range(int(_traffic[Traffic.BESIDE_COUNT])):
-			ai_beside.append(cars[int(_traffic[Traffic.BESIDE+k])])
+		if _scan_buf.is_empty(): _scan_buf.resize(Scan.SIZE)
+		_scan_buf[Scan.DRIVER] = index
+		_scan_buf[Scan.LINE_SIZE] = line_size
+		_scan_buf[Scan.BIAS] = bias
+		_scan_buf[Scan.PASSING] = passing[index]
+		_scan_buf[Scan.DEFEND] = DEFEND_RANGE[skill]
+		_scan_buf[Scan.ROOM] = room_beside
+		_scan_buf[Scan.TURN] = turning
+		_scan_buf[Scan.FOLLOW_WIDTH] = follow_width
+		_scan_buf[Scan.HAIRPIN] = float(turning>0.55 and (line_wetness>0.05 or car.speed<HAIRPIN_SPEED))
+		_scan_buf[Scan.GRIP] = car.weather_grip
+		_scan_buf[Scan.DECEL] = decel
+		_scan_buf[Scan.REACTION] = reaction
+		_scan_buf[Scan.LOW] = lowest
+		_scan_buf[Scan.HIGH] = highest
+		_scan_buf[Scan.TARGET] = target_speed
+		_scan_buf = ClassDB.class_call_static(&"FormulaWheels",&"scan",_scan_buf,_traffic,own_line)
+		lowest = _scan_buf[Scan.LOW]
+		highest = _scan_buf[Scan.HIGH]
+		target_speed = _scan_buf[Scan.TARGET]
+		threatened = _scan_buf[Scan.THREAT]!=0
+		pursuit = _scan_buf[Scan.PURSUIT]
+		overlap = _scan_buf[Scan.OVERLAP]!=0
+		traffic = int(_scan_buf[Scan.CROWD])
+		nearest_ahead = _scan_buf[Scan.NEAREST]
+		blocker = int(_scan_buf[Scan.BLOCKER])
+		for k in range(int(_scan_buf[Scan.BESIDE_COUNT])):
+			ai_beside.append(cars[int(_scan_buf[Scan.BESIDE+k])])
 		candidates = 0
 	for k in range(candidates):
 		var j := int(_traffic[Traffic.INDEX+row+k]) if batched else k
@@ -3850,7 +3883,7 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 		if to_line>65.0+skill*18.0+traits.y*20.0 and control.leader(true)==index:
 			target_speed = minf(target_speed,36.0)
 	if scanned:
-		target_speed = minf(target_speed,_traffic[Traffic.PASS_HOLD if pass_target!=null else Traffic.HOLD])
+		target_speed = minf(target_speed,_scan_buf[Scan.PASS_HOLD if pass_target!=null else Scan.HOLD])
 	var spacing := lerpf(7.0,(8.0+buffer)/car.weather_grip,clampf(car.speed/15.0,0.0,1.0))
 	if in_queue and not control.sc_gone:
 		spacing = maxf(spacing,10.0+3.0*smoothstep(0.55,1.5,turning))
@@ -5187,7 +5220,7 @@ func follow_pit_route(i: int, previous: float) -> bool:
 func project_grid() -> bool:
 	var count := cars.size()
 	if count==0 or count>Traffic.CAPACITY or not cars[0].native_wheels or not online_setup.is_empty(): return false
-	if not ClassDB.class_has_method(&"FormulaWheels",&"project_grid"): return false
+	if not _has_native_project: return false
 	if track.plan_coordinates.size()<4 or track.plan_coordinates.size()!=2*track.centres.size(): return false
 	if _projection.is_empty(): _projection.resize(GridProjection.SIZE)
 	_projection[GridProjection.COUNT] = count
@@ -5225,14 +5258,29 @@ func update_progress(i: int,dt: float, projected := false) -> void:
 	car.pit_side = track.pit_side
 	car.road_right = right
 	car.road_half_width = track.half_width
-	car.curb_beside = track.curb_at(car.s,car.lane)
-	car.runoff_side = track.runoff_at(car.s)
-	car.runoff_paved = track.runoff_paved_at(car.s)
-	car.aero_zone = car.active_aero and track.aero_zone_at(car.s) and straight_mode_allowed(i)
-	if car.power_unit and not formation: update_hybrid(i,previous)
-	car.wetness = wetness
-	car.line_wetness = line_wetness
-	car.line_lane = track.line_at(car.s)
+	if track._lut_n>0:
+		var s_mod := fposmod(car.s,track.length_m)
+		var lut_t := s_mod*track._lut_inv_step
+		var step_i := floori(lut_t)%track._lut_n
+		car.curb_beside = (track._lut_curb_left[step_i]!=0 or track._lut_curb_right[step_i]!=0) if car.lane==0.0 else ((track._lut_curb_left[step_i]!=0) if car.lane<0.0 else (track._lut_curb_right[step_i]!=0))
+		car.runoff_side = track.runoff_sides[step_i%track.runoff_sides.size()] if not track.runoff_sides.is_empty() else 0.0
+		car.runoff_paved = track._lut_runoff_paved[step_i]!=0
+		car.aero_zone = car.active_aero and (not track.aero_zones.is_empty() and track.aero_zones[step_i%track.aero_zones.size()]==1) and straight_mode_allowed(i)
+		if car.power_unit and not formation: update_hybrid(i,previous)
+		car.wetness = wetness
+		car.line_wetness = line_wetness
+		var ln := track.line.size()
+		var li := step_i%ln
+		car.line_lane = lerpf(track.line[li],track.line[(li+1)%ln],lut_t-floorf(lut_t))
+	else:
+		car.curb_beside = track.curb_at(car.s,car.lane)
+		car.runoff_side = track.runoff_at(car.s)
+		car.runoff_paved = track.runoff_paved_at(car.s)
+		car.aero_zone = car.active_aero and track.aero_zone_at(car.s) and straight_mode_allowed(i)
+		if car.power_unit and not formation: update_hybrid(i,previous)
+		car.wetness = wetness
+		car.line_wetness = line_wetness
+		car.line_lane = track.line_at(car.s)
 	car.road_c = track.air_temp_c+ROAD_SUN*(1.0-wetness)*(0.0 if night else 1.0)
 	if not car.retired.is_empty() and clock.retired.is_empty() and clock.finished_at<0 and countdown<=0:
 		retire_car(i)
@@ -5379,7 +5427,8 @@ func update_progress(i: int,dt: float, projected := false) -> void:
 	if own and mode=="race" and not finished: watch_race_lap()
 	if i==0: update_ghost()
 	if is_ai(i) and pit_phase[i]==0:
-		var reversed := car.global_transform.basis.z.dot(track.direction(car.s)) < -0.35
+		var fwd := track.direction(car.s) if car.on_pit_route else road_frame.basis.z
+		var reversed := car.global_transform.basis.z.dot(fwd) < -0.35
 		if car.speed<1 or reversed: clock.stalled += dt
 		else: clock.stalled = 0
 		if clock.stalled>4.0: recover(i)
@@ -5452,6 +5501,94 @@ func _classified_before(a: int,b: int) -> bool:
 var _spectator_order: Array[int] = []
 var _player_hud_order: Array[int] = []
 
+const MAX_RIVAL_AUDIO := 6
+const RIVAL_AUDIO_DIST_SQ := 65.0*65.0
+var _audio_allowed := PackedByteArray()
+var _audio_best_idx := PackedInt32Array()
+var _audio_best_d2 := PackedFloat32Array()
+var _view_distances := PackedFloat32Array()
+
+func _select_audio_cars(cam_pos: Vector3) -> void:
+	var count := cars.size()
+	if _audio_allowed.size()!=count:
+		_audio_allowed.resize(count)
+		_view_distances.resize(count)
+	if _audio_best_idx.is_empty():
+		_audio_best_idx.resize(MAX_RIVAL_AUDIO)
+		_audio_best_d2.resize(MAX_RIVAL_AUDIO)
+	_audio_allowed.fill(0)
+	var picked := 0
+	for i in range(count):
+		var car := cars[i]
+		if not car.visible: continue
+		var d2 := car.global_position.distance_squared_to(cam_pos)
+		_view_distances[i] = d2
+		if car.player_audio:
+			_audio_allowed[i] = 1
+			continue
+		if d2>=RIVAL_AUDIO_DIST_SQ: continue
+		if picked<MAX_RIVAL_AUDIO or d2<_audio_best_d2[MAX_RIVAL_AUDIO-1]:
+			var pos := picked if picked<MAX_RIVAL_AUDIO else MAX_RIVAL_AUDIO-1
+			while pos>0 and d2<_audio_best_d2[pos-1]:
+				_audio_best_d2[pos] = _audio_best_d2[pos-1]
+				_audio_best_idx[pos] = _audio_best_idx[pos-1]
+				pos -= 1
+			_audio_best_d2[pos] = d2
+			_audio_best_idx[pos] = i
+			if picked<MAX_RIVAL_AUDIO: picked += 1
+	for k in range(picked):
+		_audio_allowed[_audio_best_idx[k]] = 1
+
+func _raycast_grid(dt: float) -> bool:
+	var count := cars.size()
+	if not _ground_ready or not native_ground or count==0 or count>Traffic.CAPACITY or not online_setup.is_empty(): return false
+	if _wheel_rays.is_empty():
+		_wheel_rays.resize(WheelRays.SIZE)
+		_wheel_rays[WheelRays.DROP_LEN] = Car.SPRING_LENGTH+Car.WHEEL_RADIUS
+		_wheel_rays[WheelRays.RADIUS] = Car.WHEEL_RADIUS
+		_wheel_rays[WheelRays.REST] = Car.SPRING_LENGTH
+		_wheel_rays[WheelRays.FRONT] = Car.FRONT_SPRING
+		_wheel_rays[WheelRays.REAR] = Car.REAR_SPRING
+		_wheel_rays[WheelRays.COMPRESSION] = Car.BUMP_DAMPING
+		_wheel_rays[WheelRays.REBOUND] = Car.REBOUND_DAMPING
+		_wheel_rays[WheelRays.STOP_LENGTH] = Car.BUMP_STOP_LENGTH
+		_wheel_rays[WheelRays.STOP_RATE] = Car.BUMP_STOP_RATE
+		_wheel_rays[WheelRays.FRONT_ROLL] = Car.FRONT_ANTI_ROLL
+		_wheel_rays[WheelRays.REAR_ROLL] = Car.REAR_ANTI_ROLL
+		for w in range(4):
+			var m: Vector3 = Car.MOUNTS[w]
+			_wheel_rays[WheelRays.MOUNTS+w*3] = m.x
+			_wheel_rays[WheelRays.MOUNTS+w*3+1] = m.y
+			_wheel_rays[WheelRays.MOUNTS+w*3+2] = m.z
+	_wheel_rays[WheelRays.COUNT] = count
+	_wheel_rays[WheelRays.DT] = dt
+	for j in range(count):
+		var car := cars[j]
+		if not car.visible or is_remote(j):
+			_wheel_rays[WheelRays.ACTIVE+j] = 0.0
+			continue
+		_wheel_rays[WheelRays.ACTIVE+j] = 1.0
+		var pose := car.global_transform
+		var p := j*3
+		_wheel_rays[WheelRays.POS+p] = pose.origin.x
+		_wheel_rays[WheelRays.POS+p+1] = pose.origin.y
+		_wheel_rays[WheelRays.POS+p+2] = pose.origin.z
+		_wheel_rays[WheelRays.BASIS_X+p] = pose.basis.x.x
+		_wheel_rays[WheelRays.BASIS_X+p+1] = pose.basis.x.y
+		_wheel_rays[WheelRays.BASIS_X+p+2] = pose.basis.x.z
+		_wheel_rays[WheelRays.BASIS_Y+p] = pose.basis.y.x
+		_wheel_rays[WheelRays.BASIS_Y+p+1] = pose.basis.y.y
+		_wheel_rays[WheelRays.BASIS_Y+p+2] = pose.basis.y.z
+		_wheel_rays[WheelRays.BASIS_Z+p] = pose.basis.z.x
+		_wheel_rays[WheelRays.BASIS_Z+p+1] = pose.basis.z.y
+		_wheel_rays[WheelRays.BASIS_Z+p+2] = pose.basis.z.z
+		_wheel_rays[WheelRays.BUMP_IN+j] = maxf(0.0,car.bump-dt*9.0)
+		var wi := j*4
+		for w in range(4):
+			_wheel_rays[WheelRays.PREVIOUS+wi+w] = car.spring[w]
+	_wheel_rays = ClassDB.class_call_static(&"FormulaWheels",&"raycast_grid",_wheel_rays)
+	return true
+
 func _physics_process(dt: float) -> void:
 	if not _spectator_order.is_empty(): _spectator_order.clear()
 	if not _player_hud_order.is_empty(): _player_hud_order.clear()
@@ -5489,10 +5626,13 @@ func _physics_process(dt: float) -> void:
 	# fixed until the solver runs after all drivers have applied forces.
 	var use_snapshot := online_setup.is_empty()
 	var arrivals := false
-	var is_headless := DisplayServer.get_name()=="headless"
+	var is_headless := _is_headless
 	var nose_view := int(profile.options.camera)!=DrivingView.Mount.CHASE
 	var cam_pos := camera.global_position
 	var watch_vel := cars[watch_car].linear_velocity if not cars.is_empty() else Vector3.ZERO
+	if not is_headless: _select_audio_cars(cam_pos)
+	var precast := _raycast_grid(dt)
+	var now_ms := Time.get_ticks_msec()
 	for i in range(cars.size()):
 		var car := cars[i]
 		if not car.visible: continue
@@ -5533,9 +5673,9 @@ func _physics_process(dt: float) -> void:
 				car.stop_audio()
 		var remote := is_remote(i)
 		if car.visible and remote: follow_remote(i,dt)
-		var view_distance := car.global_position.distance_squared_to(cam_pos)
+		var view_distance := _view_distances[i] if (not is_headless and i<_view_distances.size()) else car.global_position.distance_squared_to(cam_pos)
 		if car.visible and not remote:
-			car.drive(command.x,command.y,command.z,dt,true,view_distance)
+			car.drive(command.x,command.y,command.z,dt,true,view_distance,_wheel_rays if precast else _empty_f64,i)
 			# Later drivers see the speed that drive() just measured. Never
 			# replace it with the previous tick's value or predict it in parallel.
 			if _scan_ready: _traffic[Traffic.SPEED+i] = car.speed
@@ -5544,9 +5684,9 @@ func _physics_process(dt: float) -> void:
 				if i==0 and has_player_radio(): radio.mechanical_warning(car)
 		if i==0 and not finished and not clocks[0].out_of_race() and has_player_radio():
 			radio.tick(dt,command.z if countdown<=0 else 0.0)
-		effects.update_car(car,cam_pos,remote,view_distance)
+		effects.update_car(car,cam_pos,remote,view_distance,now_ms)
 		if car.visible and not is_headless:
-			car.update_audio(car.curb_beside,dt,nose_view,cam_pos,watch_vel,view_distance)
+			car.update_audio(car.curb_beside,dt,nose_view,cam_pos,watch_vel,view_distance,_audio_allowed[i]!=0)
 	if countdown<=0 and surface_map!=null: update_surface(dt)
 	events.service(self,dt,float(profile.options.effects))
 	update_crowd(dt)
@@ -5768,7 +5908,7 @@ func batch_traffic(count: int) -> void:
 		_traffic[Traffic.YIELD_MARGIN] = YIELD_MARGIN
 		_traffic[Traffic.YIELD_SPEED] = YIELD_SPEED
 		_traffic[Traffic.BODY_LENGTH] = Car.BODY_SIZE.z
-	_scan_ready = native_scan and ClassDB.class_has_method(&"FormulaWheels",&"scan") and pit_phase.count(0)==count and clocks.size()==count
+	_scan_ready = native_scan and _has_native_scan and clocks.size()==count
 	_traffic[Traffic.COUNT] = count
 	_traffic[Traffic.LAP] = track.length_m
 	_traffic_line_t.resize(count)
@@ -5779,7 +5919,7 @@ func batch_traffic(count: int) -> void:
 		var p := j*3
 		_traffic_line_t[j] = fposmod(car.s,track.length_m)/Track.STEP
 		if _scan_ready:
-			_scan_ready = car.visible and not clocks[j].out_of_race()
+			_traffic[Traffic.FLAGS+j] = float((1 if car.visible else 0) | (2 if pit_phase[j]==0 else 0) | (4 if not clocks[j].out_of_race() else 0))
 			_traffic[Traffic.LINE_T+j] = _traffic_line_t[j]
 			_traffic[Traffic.LANE+j] = car.lane
 			_traffic[Traffic.DRIFT+j] = velocity.dot(car.road_right)*0.4
@@ -5806,7 +5946,7 @@ func batch_traffic(count: int) -> void:
 func update_air() -> void:
 	# Each car's position is read once here rather than once for every pair of cars.
 	var count := cars.size()
-	_batched_traffic = count>0 and count<=Traffic.CAPACITY and online_setup.is_empty() and countdown<=0 and cars[0].native_wheels and ClassDB.class_has_method(&"FormulaWheels",&"traffic")
+	_batched_traffic = count>0 and count<=Traffic.CAPACITY and online_setup.is_empty() and countdown<=0 and cars[0].native_wheels and _has_native_traffic
 	if _batched_traffic:
 		batch_traffic(count)
 		return
@@ -6096,7 +6236,7 @@ func _process(dt: float) -> void:
 		# The shader warm-up moves the camera round the lap behind the loading screen.
 		if not warmup.busy:
 			update_camera(dt,false)
-			if not replay.playing and DisplayServer.get_name()!="headless":
+			if not replay.playing and not _is_headless:
 				effects.update_contacts(cars,camera.global_position,remotes,camera.global_basis.z)
 		update_tags()
 		hud_text_wait -= dt
@@ -6197,8 +6337,8 @@ func update_tags() -> void:
 		# A changed colour rebuilds the tag's text mesh: fade only a tag that is shown, and only
 		# when its fade changes (it holds at 1 within 33 m).
 		if not vis: continue
-		# Compare at Color precision to avoid rebuilding an unchanged label.
-		var fade := Color(1,1,1,clampf((45.0-sqrt(dist_sq))/12.0,0.0,1.0)).a
+		# Quantize fade steps so moving cars between 33 m and 45 m do not rebuild text meshes every frame.
+		var fade := snappedf(clampf((45.0-sqrt(dist_sq))/12.0,0.0,1.0),0.125)
 		if tag.modulate.a!=fade: tag.modulate.a = fade
 		if tag.outline_modulate.a!=fade: tag.outline_modulate.a = fade
 
@@ -6425,13 +6565,39 @@ const HUD_TEXT_TIME := 1.0/15.0
 var hud_text_wait := 0.0
 var hud_news := 0
 
+var _hud_mode := ""
+var _hud_watch := -1
+var _hud_flags := 0
+var _hud_message := ""
+var _hud_control := -1
+var _hud_lap := -1
+var _hud_penalty := -1.0
+var _hud_finished_at := -1.0
+var _hud_retired := ""
+var _hud_pit_phase := -1
+
 # Whether the HUD text is to be written again this frame: on its interval, throughout the start,
 # and at once when something the driver has to act on changes.
 func hud_text_due() -> bool:
-	var news := hash([mode,watch_car,finished,formation,cooling_lap,manual_start,launch_armed,message_until>elapsed,message,
-		control.state,clocks[0].lap,clocks[0].penalty,clocks[0].finished_at,clocks[0].retired,pit_phase[0],pit_called[0],override_offer>=0.0,hud.using_pad])
-	if hud_text_wait>0.0 and news==hud_news and not before_start() and not formation and not manual_start: return false
-	hud_news = news
+	var clock := clocks[0]
+	var flags := int(finished) | (int(formation)<<1) | (int(cooling_lap)<<2) | (int(manual_start)<<3) \
+		| (int(launch_armed)<<4) | (int(message_until>elapsed)<<5) | (int(pit_called[0])<<6) \
+		| (int(override_offer>=0.0)<<7) | (int(hud.using_pad)<<8)
+	var unchanged: bool = flags==_hud_flags and mode==_hud_mode and watch_car==_hud_watch \
+		and message==_hud_message and control.state==_hud_control and clock.lap==_hud_lap \
+		and clock.penalty==_hud_penalty and clock.finished_at==_hud_finished_at \
+		and clock.retired==_hud_retired and pit_phase[0]==_hud_pit_phase
+	if hud_text_wait>0.0 and unchanged and not before_start() and not formation and not manual_start: return false
+	_hud_flags = flags
+	_hud_mode = mode
+	_hud_watch = watch_car
+	_hud_message = message
+	_hud_control = control.state
+	_hud_lap = clock.lap
+	_hud_penalty = clock.penalty
+	_hud_finished_at = clock.finished_at
+	_hud_retired = clock.retired
+	_hud_pit_phase = pit_phase[0]
 	hud_text_wait = HUD_TEXT_TIME
 	return true
 

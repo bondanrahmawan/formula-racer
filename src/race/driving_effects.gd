@@ -43,6 +43,8 @@ var bursts := 0
 var debris_bursts := 0
 var floor_spark_at := {}
 var active_layer := 1
+const CarPartsBatch := preload("res://src/race/car_parts_batch.gd")
+var parts := CarPartsBatch.new()
 var contacts := MultiMeshInstance3D.new()
 var _floor_slots := PackedByteArray()
 
@@ -126,6 +128,7 @@ func update_contacts(cars: Array[Car], eye: Vector3, remotes: Array = [], behind
 
 func set_active_layer(layer: int) -> void:
 	active_layer = layer
+	parts.set_active_layer(layer)
 	contacts.layers = layer
 	for mmi: MultiMeshInstance3D in mark_pools: mmi.layers = layer
 	for node: GPUParticles3D in sparks: node.layers = layer
@@ -134,6 +137,7 @@ func set_active_layer(layer: int) -> void:
 	for node: GPUParticles3D in spray.values(): node.layers = layer
 
 func _ready() -> void:
+	add_child(parts)
 	build_contacts()
 	for k in range(BURST_POOL):
 		sparks.append(new_sparks())
@@ -176,6 +180,7 @@ func _ready() -> void:
 		mark_pool_lru[p] = 0
 
 func clear() -> void:
+	parts.clear()
 	contacts.multimesh.visible_instance_count = 0
 	mark_count = 0
 	next_mark = 0
@@ -483,7 +488,7 @@ func plank_contact(car: Car) -> Vector3:
 	var hit := car.get_world_3d().direct_space_state.intersect_ray(plank_ray)
 	return Vector3.INF if hit.is_empty() else hit.position
 
-func update_car(car: Car,view := Vector3.INF, remote := false, distance_sq := -1.0) -> void:
+func update_car(car: Car,view := Vector3.INF, remote := false, distance_sq := -1.0, now_ms := -1) -> void:
 	if not last_points.has(car):
 		last_points[car] = [Vector3(NAN,0,0),Vector3(NAN,0,0),Vector3(NAN,0,0),Vector3(NAN,0,0)]
 		hold[car] = [0,0,0,0]
@@ -499,6 +504,9 @@ func update_car(car: Car,view := Vector3.INF, remote := false, distance_sq := -1
 	var braking := car.brake_pedal>0.05
 	var spray_remote := remote and shown and car.wetness>0.04
 	var local_contact := not remote and shown
+	var d2 := (distance_sq if distance_sq>=0.0 else car.global_position.distance_squared_to(view)) if view.is_finite() else 0.0
+	var far_marks := view.is_finite() and not car.player_audio and d2>260.0*260.0
+	var far_from_view := view.is_finite() and not car.player_audio and d2>220.0*220.0
 	for i in range(4):
 		# Remote snapshots carry wheel height but no contact or surface data.
 		if spray_remote:
@@ -521,6 +529,9 @@ func update_car(car: Car,view := Vector3.INF, remote := false, distance_sq := -1
 			if car.wheel_surface[i]==2: grass += 1
 			elif car.wheel_surface[i]==3: gravel += 1
 			elif car.wheel_surface[i]==1: curb += 1
+		if far_marks:
+			if not is_nan(points[i].x): points[i] = Vector3(NAN,0,0)
+			continue
 		if locked or (car.wheel_slide[i]>MARK_SLIP and (car.speed>3 or absf(car.slip_ratios[i])>0.3)): held[i] = MARK_HOLD
 		elif held[i]>0: held[i] -= 1
 		if on_road and held[i]>0 and car.wheel_water[i]<0.25:
@@ -531,8 +542,7 @@ func update_car(car: Car,view := Vector3.INF, remote := false, distance_sq := -1
 			points[i] = point
 		elif not is_nan(points[i].x):
 			points[i] = Vector3(NAN,0,0)
-	var now_ms := Time.get_ticks_msec()
-	var far_from_view := view.is_finite() and not car.player_audio and (distance_sq if distance_sq>=0.0 else car.global_position.distance_squared_to(view))>220.0*220.0
+	if now_ms<0: now_ms = Time.get_ticks_msec()
 	if car.visible and not far_from_view and compressed and car.speed>44.0:
 		if now_ms-int(floor_spark_at.get(car,-400))>380:
 			var contact := plank_contact(car)
@@ -540,6 +550,8 @@ func update_car(car: Car,view := Vector3.INF, remote := false, distance_sq := -1
 				floor_spark_at[car] = now_ms
 				car.floor_struck_ms = now_ms
 				floor_sparks(contact,car.linear_velocity)
+			else:
+				floor_spark_at[car] = now_ms-260
 	var stirring := car.visible and not far_from_view and (gravel>0 or smoke_wheel>=0 or (car.wetness<0.3 and (grass>0 or (curb>0 and car.speed>15))))
 	if stirring or dust.has(car):
 		var puff := dust_for(car)

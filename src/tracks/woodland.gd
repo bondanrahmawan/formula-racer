@@ -162,7 +162,7 @@ func plant(count: int, mix: Dictionary) -> void:
 			if track.venue!=null:
 				tint *= Color.WHITE.lerp(Color("#ffdc99"),track.venue.dryness*(0.30+0.22*irregular))
 			var extra := rng.randf()>BASE_SHARE
-			var shadows := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			var shadows := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if kind=="bush" else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			if kind=="bush":
 				track.scenery.add(models[kind],pose,material,shadows,tint,0.0,BUSH_REACH,extra,CELL)
 				continue
@@ -176,7 +176,7 @@ func plant(count: int, mix: Dictionary) -> void:
 				foot = track.forest_floor(foot)
 				if road_allows(Vector2(foot.x,foot.z)) and track.tree_allowed(foot) and not track.bare_ground(foot) and track.on_dry_ground(foot) and absf(foot.y-floor.y)<1.25:
 					var small := Transform3D(Basis(Vector3.UP,at.x).scaled(Vector3(3.2+irregular,1.4+irregular,2.4)),foot-Vector3.UP*0.1)
-					track.scenery.add(models["bush"],small,material,shadows,tint.darkened(0.14),0.0,BUSH_REACH,true,CELL)
+					track.scenery.add(models["bush"],small,material,GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,tint.darkened(0.14),0.0,BUSH_REACH,true,CELL)
 					track.venue.understory += 1
 
 func add_tree(kind: String, pose: Transform3D, tint: Color, extra: bool, shadows := GeometryInstance3D.SHADOW_CASTING_SETTING_ON) -> void:

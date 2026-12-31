@@ -178,6 +178,7 @@ func pier(top: Vector3, ground: float, out: Vector3) -> void:
 func finish(label: String) -> void:
 	var node := MeshInstance3D.new()
 	node.name = label
+	surface.index()
 	node.mesh = surface.commit()
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	track.scenery.add_child(node)

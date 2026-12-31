@@ -55,7 +55,7 @@ func _init(owner) -> void:
 	track = owner
 	rng.seed = int(track.length_m*10.0)
 	packing.seed = 1952
-	paint = track.material(Color.WHITE)
+	paint = track._shared_box_material(false)
 	people = ShaderMaterial.new()
 	people.shader = CROWD_SHADER
 	flags = ShaderMaterial.new()
@@ -96,6 +96,7 @@ static func person_mesh(body: float) -> ArrayMesh:
 		surface.set_normal(Vector3.UP)
 		surface.set_uv(Vector2(0,1.245))
 		surface.add_vertex(last[i])
+	surface.index()
 	return surface.commit()
 
 # Adds a group whose people face +Z of the pose, drawn from begin to end metres away.

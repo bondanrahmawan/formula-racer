@@ -112,24 +112,39 @@ func add_box(size: Vector3, pose: Transform3D, material: Material, shadows := Ge
 	add(mesh,pose*Transform3D(Basis.from_scale(size),Vector3.ZERO),material,shadows,tint,0.0,-1.0,extra,cell)
 
 # A batch drawn at any distance with at most MERGE_MOST pieces joins the others of its kind in
-# a block MERGE_SQUARES squares across. Its square only decides what is left out of view, so
-# this draws the same picture in fewer draw calls. Batches with a reach keep their square: their
-# distance is measured from its middle.
+# a block MERGE_SQUARES squares across. Bounded non-tree small batches merge in MERGE_BOUNDED
+# squares and widen their reach by one original cell half-diagonal so nothing culls sooner.
+# Tree batches keep their cell so near/far LOD centres remain synchronized.
 const MERGE_MOST := 16
 const MERGE_SQUARES := 4
+const MERGE_BOUNDED := 2
 
 func merge_small_batches() -> void:
 	for key: Array in groups.keys():
-		if key[5]!=0.0 or key[6]!=0.0 or groups[key][0].size()>MERGE_MOST: continue
-		var square: Vector2i = key[4]
-		var block := key.duplicate()
-		block[4] = Vector2i(floori(square.x/float(MERGE_SQUARES)),floori(square.y/float(MERGE_SQUARES)))
-		block.append("block")
-		if not groups.has(block): groups[block] = [[],[],false]
-		groups[block][0].append_array(groups[key][0])
-		groups[block][1].append_array(groups[key][1])
-		if groups[key][2]: groups[block][2] = true
-		groups.erase(key)
+		if groups[key][0].size()>MERGE_MOST: continue
+		if key[5]==0.0 and key[6]==0.0:
+			var square: Vector2i = key[4]
+			var block := key.duplicate()
+			block[4] = Vector2i(floori(square.x/float(MERGE_SQUARES)),floori(square.y/float(MERGE_SQUARES)))
+			block.append("block")
+			if not groups.has(block): groups[block] = [[],[],false]
+			groups[block][0].append_array(groups[key][0])
+			groups[block][1].append_array(groups[key][1])
+			if groups[key][2]: groups[block][2] = true
+			groups.erase(key)
+		elif key[5]==0.0 and key[6]>0.0 and not near_woodland_meshes.has(key[0]) and not (key[0].resource_name in ["VergeGrass","VergeStone"]):
+			var square: Vector2i = key[4]
+			var cell: float = key[3]
+			var block := key.duplicate()
+			block[3] = cell*MERGE_BOUNDED
+			block[4] = Vector2i(floori(square.x/float(MERGE_BOUNDED)),floori(square.y/float(MERGE_BOUNDED)))
+			block[6] = float(key[6])+cell*0.71
+			block.append("bounded_block")
+			if not groups.has(block): groups[block] = [[],[],false]
+			groups[block][0].append_array(groups[key][0])
+			groups[block][1].append_array(groups[key][1])
+			if groups[key][2]: groups[block][2] = true
+			groups.erase(key)
 
 # Builds the draw batches. Call once, after every piece is added.
 func finish() -> void:

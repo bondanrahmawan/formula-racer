@@ -137,7 +137,21 @@ class CourseMap extends Control:
 	func project_point(point: Vector3) -> Vector2:
 		return origin+Vector2(point.x,point.z)*scale_factor
 
+	static var _team_base_colors := PackedColorArray()
+	static var _team_ring_colors := PackedColorArray()
+
+	static func _ensure_team_colors() -> void:
+		if not _team_base_colors.is_empty(): return
+		_team_base_colors.resize(Teams.BASE.size())
+		_team_ring_colors.resize(Teams.BASE.size())
+		for t in range(Teams.BASE.size()):
+			var base := Color(Teams.BASE[t])
+			var accent := Color(Teams.ACCENT[t])
+			_team_base_colors[t] = base
+			_team_ring_colors[t] = accent if accent.get_luminance()>0.15 else base
+
 	func update_markers(cars: Array, highlight: int) -> void:
+		_ensure_team_colors()
 		markers.resize(cars.size())
 		marker_colors.resize(cars.size())
 		ring_colors.resize(cars.size())
@@ -148,8 +162,8 @@ class CourseMap extends Control:
 			if not car.visible: continue
 			markers[count] = project_point(car.position)
 			if i==highlight: marked = count
-			marker_colors[count] = Color(Teams.BASE[car.team])
-			ring_colors[count] = ring_color(car.team)
+			marker_colors[count] = _team_base_colors[car.team]
+			ring_colors[count] = _team_ring_colors[car.team]
 			count += 1
 		markers.resize(count)
 		marker_colors.resize(count)
@@ -704,10 +718,18 @@ func show_position(position_text: String, lap: String) -> void:
 	var field := "/ "+position_text.get_slice(" / ",1) if position_text.contains(" / ") else ""
 	if field_label.text!=field: field_label.text = field
 
+var _has_condition := false
+var _last_condition_raw := ""
+var _last_condition_warnings := {}
+
 # The condition text, with the parts named in warnings (text to colour) in their colour.
 func show_condition(text: String, warnings: Dictionary) -> void:
 	condition_label.visible = text!=""
 	condition_panel.visible = text!=""
+	if _has_condition and text==_last_condition_raw and warnings==_last_condition_warnings: return
+	_has_condition = true
+	_last_condition_raw = text
+	_last_condition_warnings = warnings.duplicate()
 	var marked := text.replace("[","[lb]")
 	for part: String in warnings:
 		marked = marked.replace(part,"[color=#%s]%s[/color]" % [warnings[part].to_html(false),part])

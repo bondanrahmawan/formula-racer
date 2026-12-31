@@ -11,26 +11,31 @@ var mat := StandardMaterial3D.new()
 # Race day sells out: the share of seats taken.
 const TURNOUT := 0.97
 
+static var _atlas_cache := {}
+
 func _init(accent: Color) -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = accent.to_rgba32()
-	var colours := [accent,accent,Color("#262833"),Color("#284975"),Color("#d9dce2"),
-		Color("#b32925"),Color("#e97929"),Color("#424651"),Color("#007f82"),Color("#edbc4b"),Color("#96bfd0")]
-	var image := Image.create(768,480,false,Image.FORMAT_RGB8)
-	# One crowd member occupies 12 by 24 pixels. A white strip supplies
-	# the solid panels in the same atlas. Rows run from back to front.
-	image.fill(Color.WHITE)
-	image.fill_rect(Rect2i(0,96,768,384),Color("#242d34"))
-	for row in 16:
-		for col in 64:
-			var x := col*12
-			var y := 96+row*24
-			if col%32<2:
-				image.fill_rect(Rect2i(x,y,12,22),CONCRETE)
-				continue
-			draw_fan(image,rng,x,y,accent,colours,TURNOUT)
-	image.generate_mipmaps()
-	mat.albedo_texture = ImageTexture.create_from_image(image)
+	var cache_key := accent.to_rgba32()
+	if not _atlas_cache.has(cache_key):
+		var rng := RandomNumberGenerator.new()
+		rng.seed = cache_key
+		var colours := [accent,accent,Color("#262833"),Color("#284975"),Color("#d9dce2"),
+			Color("#b32925"),Color("#e97929"),Color("#424651"),Color("#007f82"),Color("#edbc4b"),Color("#96bfd0")]
+		var image := Image.create(768,480,false,Image.FORMAT_RGB8)
+		# One crowd member occupies 12 by 24 pixels. A white strip supplies
+		# the solid panels in the same atlas. Rows run from back to front.
+		image.fill(Color.WHITE)
+		image.fill_rect(Rect2i(0,96,768,384),Color("#242d34"))
+		for row in 16:
+			for col in 64:
+				var x := col*12
+				var y := 96+row*24
+				if col%32<2:
+					image.fill_rect(Rect2i(x,y,12,22),CONCRETE)
+					continue
+				draw_fan(image,rng,x,y,accent,colours,TURNOUT)
+		image.generate_mipmaps()
+		_atlas_cache[cache_key] = ImageTexture.create_from_image(image)
+	mat.albedo_texture = _atlas_cache[cache_key]
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mat.vertex_color_use_as_albedo = true
 	mat.vertex_color_is_srgb = true
@@ -156,6 +161,7 @@ func build(track, label: String, start: float, end: float, lane: float, depth: f
 		last = row
 	var item := MeshInstance3D.new()
 	item.name = label
+	st.index()
 	item.mesh = st.commit()
 	item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	track.scenery.add_child(item)

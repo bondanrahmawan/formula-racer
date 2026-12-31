@@ -245,14 +245,16 @@ void fragment() {
 		// Subtle screen-space normal perturbation from smooth metre-scale + aggregate height.
 		h = (detail - 0.5) * 0.45 + agg * 0.55;
 	}
-	vec3 dpdx = dFdx(VERTEX);
-	vec3 dpdy = dFdy(VERTEX);
-	float dhdx = dFdx(h);
-	float dhdy = dFdy(h);
-	if (agg_fade > 0.01 && !kerb) {
-		vec3 bump = normalize(NORMAL - (dpdx * dhdx + dpdy * dhdy) * (0.045 * agg_fade * (1.0 - 0.65 * sheen)));
-		if (dot(bump, NORMAL) > 0.5) {
-			NORMAL = bump;
+	if (!kerb && !marking) {
+		vec3 dpdx = dFdx(VERTEX);
+		vec3 dpdy = dFdy(VERTEX);
+		float dhdx = dFdx(h);
+		float dhdy = dFdy(h);
+		if (agg_fade > 0.01) {
+			vec3 bump = normalize(NORMAL - (dpdx * dhdx + dpdy * dhdy) * (0.045 * agg_fade * (1.0 - 0.65 * sheen)));
+			if (dot(bump, NORMAL) > 0.5) {
+				NORMAL = bump;
+			}
 		}
 	}
 	// R is the overlap of actual floodlight cones. G/B are board spill and hue.

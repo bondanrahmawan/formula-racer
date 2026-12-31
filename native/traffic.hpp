@@ -108,68 +108,73 @@ inline void solve(double *v) {
 
 // Green-flag rivals. Race.rival_input still owns intent, passing and recovery.
 // Keep the nearest blocker separate so a successful pass can change its cap.
-inline void scan(double *v, const float *line, int length) {
-    if (!(v[COUNT]>=1 && v[COUNT]<=CAPACITY && v[DRIVER]>=0 && v[DRIVER]<v[COUNT])) return;
-    const int n = int(v[COUNT]), i = int(v[DRIVER]);
-    if (!(i<n && v[NEIGHBORS+i]>=0 && v[NEIGHBORS+i]<=n)) return;
+// Reads the immutable Traffic snapshot in place and writes only the compact Scan buffer.
+inline void scan(double *out, const double *snap, const float *line, int length) {
+    if (!(snap[COUNT]>=1 && snap[COUNT]<=CAPACITY && out[Scan::DRIVER]>=0 && out[Scan::DRIVER]<snap[COUNT])) return;
+    const int n = int(snap[COUNT]), i = int(out[Scan::DRIVER]);
+    if (!(i<n && snap[NEIGHBORS+i]>=0 && snap[NEIGHBORS+i]<=n)) return;
     const double inf = std::numeric_limits<double>::infinity();
-    v[THREAT] = v[PURSUIT] = v[OVERLAP] = v[CROWD] = v[BESIDE_COUNT] = 0;
-    v[NEAREST] = v[HOLD] = v[PASS_HOLD] = inf;
-    v[BLOCKER] = -1;
+    out[Scan::THREAT] = out[Scan::PURSUIT] = out[Scan::OVERLAP] = out[Scan::CROWD] = out[Scan::BESIDE_COUNT] = 0;
+    out[Scan::NEAREST] = out[Scan::HOLD] = out[Scan::PASS_HOLD] = inf;
+    out[Scan::BLOCKER] = -1;
     int follow[CAPACITY], used = 0, beside = 0;
-    const double speed = v[SPEED+i], lane = v[LANE+i];
-    for (int k=i*n; k<i*n+int(v[NEIGHBORS+i]); ++k) {
-        if (!(v[INDEX+k]>=0 && v[INDEX+k]<n)) return;
-        const int j = int(v[INDEX+k]);
-        const double along = v[GAP+k], gap = v[CLOSE+k];
+    const double speed = snap[SPEED+i], lane = snap[LANE+i];
+    for (int k=i*n; k<i*n+int(snap[NEIGHBORS+i]); ++k) {
+        if (!(snap[INDEX+k]>=0 && snap[INDEX+k]<n)) return;
+        const int j = int(snap[INDEX+k]);
+        const double along = snap[GAP+k], gap = snap[CLOSE+k];
         if (along<=-40) continue;
-        if (std::abs(along)<11) v[BESIDE+beside++] = j;
-        if (n>6 && std::abs(gap)<22) ++v[CROWD];
-        const double other = v[LANE+j], apart = other-lane, delta = std::abs(apart);
-        const double pace = v[SPEED+j];
-        if (gap < -5 && delta<5 && pace>15) {
+        const int flags = int(snap[FLAGS+j]);
+        if ((flags & 1) == 0) continue;
+        const bool pit0 = (flags & 2) != 0;
+        const bool racing = (flags & 4) != 0;
+        if (std::abs(along)<11) out[Scan::BESIDE+beside++] = j;
+        if (n>6 && std::abs(gap)<22) ++out[Scan::CROWD];
+        const double other = snap[LANE+j], apart = other-lane, delta = std::abs(apart);
+        const double pace = snap[SPEED+j];
+        if (pit0 && racing && gap < -5 && delta<5 && pace>15) {
             const double t = unit((-gap/pace-0.20)/(0.78-0.20));
-            v[PURSUIT] = std::max(v[PURSUIT],1.-t*t*(3.-2.*t));
+            out[Scan::PURSUIT] = std::max(out[Scan::PURSUIT],1.-t*t*(3.-2.*t));
         }
         if (std::abs(gap)<8) {
-            v[OVERLAP] = 1;
-            const double drift = v[DRIFT+j];
-            const double approach = (v[DRIFT+i]-drift)*((apart>0)-(apart<0));
-            if (delta-std::max(0.,approach)<v[ROOM]+0.2) {
+            out[Scan::OVERLAP] = 1;
+            const double drift = snap[DRIFT+j];
+            const double approach = (snap[DRIFT+i]-drift)*((apart>0)-(apart<0));
+            if (delta-std::max(0.,approach)<out[Scan::ROOM]+0.2) {
                 if (delta>0.1 ? apart<0 : i>j)
-                    v[LOW] = std::max(v[LOW],std::max(other,other+drift)+v[ROOM]);
+                    out[Scan::LOW] = std::max(out[Scan::LOW],std::max(other,other+drift)+out[Scan::ROOM]);
                 else
-                    v[HIGH] = std::min(v[HIGH],std::min(other,other+drift)-v[ROOM]);
-                if (v[TURN]>v[YIELD_ANGLE] && gap>0.5)
-                    v[TARGET] = std::min(v[TARGET],std::max(pace-v[YIELD_MARGIN],v[YIELD_SPEED]));
+                    out[Scan::HIGH] = std::min(out[Scan::HIGH],std::min(other,other+drift)-out[Scan::ROOM]);
+                if (pit0 && out[Scan::TURN]>snap[YIELD_ANGLE] && gap>0.5)
+                    out[Scan::TARGET] = std::min(out[Scan::TARGET],std::max(pace-snap[YIELD_MARGIN],snap[YIELD_SPEED]));
             }
         }
-        if (gap < -8 && -gap<v[DEFEND] && pace>speed+0.5) v[THREAT] = 1;
+        if (gap < -8 && -gap<out[Scan::DEFEND] && pace>speed+0.5) out[Scan::THREAT] = 1;
         if (gap<=0) continue;
-        bool blocked = delta<v[FOLLOW_WIDTH];
+        bool blocked = delta<out[Scan::FOLLOW_WIDTH];
         if (!blocked && gap>7.5) {
-            const double t = v[LINE_T+j];
+            const double t = snap[LINE_T+j];
             if (!(t>=0 && t<=2147483647)) return;
             const int a = int(t)%length;
             const double from = line[a], to = line[(a+1)%length];
-            blocked = std::abs(other-(from+(to-from)*(t-std::floor(t)))-v[BIAS])<v[FOLLOW_WIDTH];
+            blocked = std::abs(other-(from+(to-from)*(t-std::floor(t)))-out[Scan::BIAS])<out[Scan::FOLLOW_WIDTH];
         }
-        const bool converging = v[HAIRPIN] && gap>v[BODY_LENGTH] && gap<22 &&
-            gap-delta*v[TURN]<v[ROOM]+v[BODY_LENGTH];
+        const bool converging = pit0 && out[Scan::HAIRPIN] && gap>snap[BODY_LENGTH] && gap<22 &&
+            gap-delta*out[Scan::TURN]<out[Scan::ROOM]+snap[BODY_LENGTH];
         if (blocked || converging) follow[used++] = k;
-        if (gap<v[NEAREST] && (blocked || (j==v[PASSING] && delta<4.5))) {
-            v[NEAREST] = gap;
-            v[BLOCKER] = j;
+        if (gap<out[Scan::NEAREST] && (blocked || (j==out[Scan::PASSING] && delta<4.5))) {
+            out[Scan::NEAREST] = gap;
+            out[Scan::BLOCKER] = j;
         }
     }
-    v[BESIDE_COUNT] = beside;
-    const double spacing = 7.+((v[CROWD]>=3 ? 12. : 8.)/v[GRIP]-7.)*unit(speed/15.);
+    out[Scan::BESIDE_COUNT] = beside;
+    const double spacing = 7.+((out[Scan::CROWD]>=3 ? 12. : 8.)/out[Scan::GRIP]-7.)*unit(speed/15.);
     for (int m=0; m<used; ++m) {
-        const int k = follow[m], j = int(v[INDEX+k]);
-        const double gap = v[CLOSE+k], r = v[REACTION], pace = v[SPEED+j];
-        const double hold = std::max(0.,std::sqrt(std::max(0.,r*r+pace*pace+2.*v[DECEL]*(gap-spacing)))-r);
-        v[HOLD] = std::min(v[HOLD],hold);
-        v[PASS_HOLD] = std::min(v[PASS_HOLD],j==v[BLOCKER] && gap>6.5 ? std::max(hold,5.) : hold);
+        const int k = follow[m], j = int(snap[INDEX+k]);
+        const double gap = snap[CLOSE+k], r = out[Scan::REACTION], pace = snap[SPEED+j];
+        const double hold = std::max(0.,std::sqrt(std::max(0.,r*r+pace*pace+2.*out[Scan::DECEL]*(gap-spacing)))-r);
+        out[Scan::HOLD] = std::min(out[Scan::HOLD],hold);
+        out[Scan::PASS_HOLD] = std::min(out[Scan::PASS_HOLD],j==out[Scan::BLOCKER] && gap>6.5 ? std::max(hold,5.) : hold);
     }
 }
 }

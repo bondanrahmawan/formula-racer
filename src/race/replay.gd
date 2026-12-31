@@ -111,6 +111,12 @@ func _ready() -> void:
 	help.position = Vector2(38,74)
 	help.add_theme_font_size_override("font_size",17)
 	add_child(video)
+	# Pre-allocate ring slots outside the race start so recording avoids frame hitches.
+	frames.resize(MAX_FRAMES)
+	_slot_sequences.resize(MAX_FRAMES)
+	for i in range(MAX_FRAMES):
+		frames[i] = _take_slot()
+		_slot_sequences[i] = -1
 	# The video shows the replay without its labels.
 	video.changed.connect(func() -> void: layer.visible = playing and not video.active)
 

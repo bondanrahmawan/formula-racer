@@ -173,6 +173,7 @@ func build_buildings(footprints: Array, facades: Array) -> void:
 	surface_roots.append(buildings_root)
 	for key: Vector2i in surfaces:
 		var surface: SurfaceTool = surfaces[key]
+		surface.index()
 		var mesh := MeshInstance3D.new()
 		mesh.name = "Buildings%d_%d" % [key.x,key.y]
 		mesh.mesh = surface.commit()

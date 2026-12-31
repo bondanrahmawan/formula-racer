@@ -17,6 +17,8 @@ class Mirrors extends MeshInstance3D:
 	func _ready() -> void:
 		viewport.size = Vector2i(384,88)
 		viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		viewport.msaa_3d = Viewport.MSAA_DISABLED
+		viewport.positional_shadow_atlas_size = 0
 		viewport.disable_3d = false
 		add_child(viewport)
 		# The race and replay cameras already supply an interpolated pose.

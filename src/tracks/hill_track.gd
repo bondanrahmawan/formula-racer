@@ -166,6 +166,7 @@ func build_ground() -> void:
 				ground_mesh.surface_set_material(0,grass_mat)
 				var item := MeshInstance3D.new()
 				item.mesh = ground_mesh
+				item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				ground_meshes.add_child(item)
 				continue
 			var terrain := SurfaceTool.new()
@@ -942,6 +943,7 @@ func add_ground_mesh(surface: SurfaceTool) -> void:
 	surface.index()
 	var mesh := MeshInstance3D.new()
 	mesh.mesh = surface.commit()
+	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	ground_meshes.add_child(mesh)
 
 # Banked bends as [from station, to station, degrees], stations in metres along the lap. The

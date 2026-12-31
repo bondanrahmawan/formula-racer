@@ -17,7 +17,7 @@ try {
     if ($LASTEXITCODE) { throw "Godot interface generation failed" }
     if ($Only -ne "video") {
         $layout = Get-Content -Raw -LiteralPath "$PSScriptRoot/wheel_layout.gd"
-        $header = foreach ($name in "Suspension","Tyre","Traffic","GridProjection") {
+        $header = foreach ($name in "Suspension","Tyre","Traffic","Scan","GridProjection","WheelRays") {
             if ($layout -notmatch "(?s)enum $name\s*(\{[^}]+\})") { throw "Missing $name layout" }
             "namespace $name { enum Field $($Matches[1].Replace('Traffic.CAPACITY','Traffic::CAPACITY')); }"
         }

@@ -1384,7 +1384,7 @@ func driving_frame(s: float) -> Transform3D:
 	var h := lerp_angle(headings[i],headings[i+1],t-i)
 	var origin := centres[i].lerp(centres[i+1],t-i)
 	var right := (origin+Vector3(cos(h),0,sin(h))-origin).normalized()
-	return Transform3D(Basis(right,Vector3.UP,right.cross(Vector3.UP)),_road_height(origin,0.0,t,i))
+	return Transform3D(Basis(right,Vector3.UP,Vector3(-right.z,0.0,right.x)),_road_height(origin,0.0,t,i))
 
 func _road_height(point: Vector3, lane: float, t: float, i: int) -> Vector3:
 	if profile_edges!=null:
@@ -2840,6 +2840,8 @@ func build_pit_wall() -> void:
 # edge and leaning toward the road, on a steel post every second run. Each run is
 # [from, to, inward]: two points on the wall top and the level direction toward the road.
 # The fence is seen, not driven into: the wall below it stops the cars.
+static var _fence_material: ShaderMaterial
+
 func build_catch_fence(runs: Array, height: float) -> void:
 	if runs.is_empty(): return
 	const CHUNK := 220.0
@@ -2882,8 +2884,10 @@ func build_catch_fence(runs: Array, height: float) -> void:
 			var socket := Basis(Quaternion(Vector3.UP,axis.normalized()))
 			posts.append_from(box,0,Transform3D(socket.scaled_local(Vector3(0.23,0.24,0.23)),a+axis.normalized()*0.12))
 			posts.append_from(box,0,Transform3D(socket.scaled_local(Vector3(0.17,0.12,0.17)),a_top-axis.normalized()*0.06))
-	var fence := ShaderMaterial.new()
-	fence.shader = FENCE_SHADER
+	if _fence_material==null:
+		_fence_material = ShaderMaterial.new()
+		_fence_material.shader = FENCE_SHADER
+	var fence := _fence_material
 	var panel_root := Node3D.new()
 	panel_root.name = "CatchFence"
 	add_child(panel_root)
@@ -2909,6 +2913,7 @@ func build_catch_fence(runs: Array, height: float) -> void:
 		var post_mesh := MeshInstance3D.new()
 		post_mesh.name = "CatchFencePosts%d_%d" % [key.x,key.y]
 		post_mesh.mesh = pst.commit()
+		post_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		post_root.add_child(post_mesh)
 
 func make_barrier(item: MeshInstance3D, trimesh := false) -> void:
@@ -3017,7 +3022,7 @@ func build_barriers() -> void:
 			var a := verge_floor(s,side*wall_at(s,side))+Vector3.DOWN*0.4
 			var b := verge_floor(end,side*wall_at(end,side))+Vector3.DOWN*0.4
 			if not (clear_of_road(a,BARRIER-1.2) and clear_of_road(b,BARRIER-1.2)): continue
-			var sector := floori(s/220.0)
+			var sector := floori(s/440.0)
 			if not sector_belts.has(sector): sector_belts[sector] = barrier_belts(colours)
 			var belts: Array = sector_belts[sector]
 			if illumination!=null: illumination.segment(a,b,BARRIER_HEIGHT)
@@ -3539,3 +3544,103 @@ func set_start_lights(count: int) -> void:
 	for k in range(start_lamps.size()):
 		var look := lamp_lit if k<count else lamp_dark
 		if start_lamps[k].material_override!=look: start_lamps[k].material_override = look
+
+# Pre-baked per-step lookup tables to avoid repeated track queries per car per tick.
+var _lut_n := 0
+var _lut_inv_step := 1.0/STEP
+var _lut_curb_left := PackedByteArray()
+var _lut_curb_right := PackedByteArray()
+var _lut_runoff_paved := PackedByteArray()
+var _lut_turn150 := PackedFloat32Array()
+var _lut_path_turn := PackedFloat32Array()
+
+func bake_lut() -> void:
+	_lut_n = maxi(centres.size()-1,0)
+	if _lut_n==0: return
+	_lut_curb_left.resize(_lut_n)
+	_lut_curb_right.resize(_lut_n)
+	_lut_runoff_paved.resize(_lut_n)
+	_lut_turn150.resize(_lut_n)
+	_lut_path_turn.resize(_lut_n)
+	for i in range(_lut_n):
+		var s := i*STEP
+		_lut_curb_left[i] = 1 if curb_at(s,-1.0) else 0
+		_lut_curb_right[i] = 1 if curb_at(s,1.0) else 0
+		_lut_runoff_paved[i] = 1 if runoff_paved_at(s) else 0
+		_lut_turn150[i] = turn_ahead(s,150.0)
+		_lut_path_turn[i] = maxf(absf(turn_ahead(s,20.0)),absf(turn_ahead(s+20.0,20.0)))
+
+# Collect all layer-1 static collider geometry in world space for the native ground raycaster.
+func collect_ground_geometry() -> Array:
+	var tris := PackedFloat32Array()
+	var boxes := PackedFloat32Array()
+	var stack: Array[Node] = [self]
+	while not stack.is_empty():
+		var node: Node = stack.pop_back()
+		for child in node.get_children():
+			stack.append(child)
+		if not node is StaticBody3D: continue
+		var body := node as StaticBody3D
+		if (body.collision_layer&1)==0: continue
+		for child in body.get_children():
+			if not child is CollisionShape3D: continue
+			var col := child as CollisionShape3D
+			if col.disabled or col.shape==null: continue
+			var xf := col.global_transform
+			if col.shape is ConcavePolygonShape3D:
+				var faces: PackedVector3Array = (col.shape as ConcavePolygonShape3D).get_faces()
+				if xf==Transform3D.IDENTITY:
+					var bytes := faces.to_byte_array()
+					if bytes.size()==faces.size()*12:
+						tris.append_array(bytes.to_float32_array())
+						continue
+				var start := tris.size()
+				tris.resize(start+faces.size()*3)
+				var k := start
+				for v in faces:
+					var w := xf*v
+					tris[k] = w.x
+					tris[k+1] = w.y
+					tris[k+2] = w.z
+					k += 3
+			elif col.shape is BoxShape3D:
+				var half := (col.shape as BoxShape3D).size*0.5
+				var b := xf.basis
+				if is_zero_approx(b.x.y) and is_zero_approx(b.x.z) and is_zero_approx(b.y.x) and is_zero_approx(b.y.z) and is_zero_approx(b.z.x) and is_zero_approx(b.z.y):
+					var ext := Vector3(absf(b.x.x)*half.x,absf(b.y.y)*half.y,absf(b.z.z)*half.z)
+					var c := xf.origin
+					var start := boxes.size()
+					boxes.resize(start+6)
+					boxes[start] = c.x-ext.x
+					boxes[start+1] = c.y-ext.y
+					boxes[start+2] = c.z-ext.z
+					boxes[start+3] = c.x+ext.x
+					boxes[start+4] = c.y+ext.y
+					boxes[start+5] = c.z+ext.z
+				else:
+					var bm := BoxMesh.new()
+					bm.size = (col.shape as BoxShape3D).size
+					var faces: PackedVector3Array = bm.get_faces()
+					var start := tris.size()
+					tris.resize(start+faces.size()*3)
+					var k := start
+					for v in faces:
+						var w := xf*v
+						tris[k] = w.x
+						tris[k+1] = w.y
+						tris[k+2] = w.z
+						k += 3
+			elif col.shape is ConvexPolygonShape3D:
+				var dbg := (col.shape as ConvexPolygonShape3D).get_debug_mesh()
+				if dbg==null: continue
+				var faces: PackedVector3Array = dbg.get_faces()
+				var start := tris.size()
+				tris.resize(start+faces.size()*3)
+				var k := start
+				for v in faces:
+					var w := xf*v
+					tris[k] = w.x
+					tris[k+1] = w.y
+					tris[k+2] = w.z
+					k += 3
+	return [tris,boxes]

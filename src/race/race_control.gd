@@ -420,7 +420,7 @@ func watch_stopped() -> void:
 	for i in range(race.cars.size()):
 		var car: Car = race.cars[i]
 		if car.speed>STOPPED_SPEED or not eligible(i) or absf(car.lane)>race.track.edge_at(car.s,car.lane):
-			halted_since.erase(i)
+			if not halted_since.is_empty(): halted_since.erase(i)
 			continue
 		if not halted_since.has(i): halted_since[i] = race.elapsed
 		if race.elapsed-halted_since[i]<STOPPED_AFTER: continue
@@ -936,7 +936,8 @@ func stranded(i: int) -> bool:
 
 func update_train(first: int, dt: float) -> void:
 	for i in range(race.cars.size()):
-		if race.cars[i].speed>0.5 or not eligible(i): stopped_since.erase(i)
+		if race.cars[i].speed>0.5 or not eligible(i):
+			if not stopped_since.is_empty(): stopped_since.erase(i)
 		elif not stopped_since.has(i): stopped_since[i] = race.elapsed
 	if first<0 or sc_gone: return
 	var lead: Car = race.cars[first]
@@ -1072,22 +1073,24 @@ func judge_passes(previous_sc_s: float = sc_s) -> void:
 		previous_s.resize(cars.size())
 		for i in range(cars.size()): previous_s[i] = cars[i].s
 		return
-	for i in restart_lines.keys():
-		if not eligible(i) or cars[i].s>=restart_lines[i]:
-			restart_lines.erase(i)
-			if i==0 and eligible(i) and not race.watching(): race.notify_driver("GREEN FLAG - racing resumes")
-	for pair in return_due.keys():
-		if not eligible(pair.y):
-			return_due.erase(pair)
-		elif cars[pair.x].s<cars[pair.y].s+return_due[pair].offset:
-			# Keep the exemption through the reverse crossing on this tick.
-			return_due[pair].returned = true
-		elif return_due[pair].reason==YELLOW_PASS and cars[pair.y].speed<SLOW_CAR:
-			# The car it passed has since slowed to a crawl and may be passed.
-			return_due.erase(pair)
-		elif race.elapsed>=return_due[pair].deadline or not eligible(pair.x):
-			race.add_penalty(pair.x,return_due[pair].reason)
-			return_due.erase(pair)
+	if not restart_lines.is_empty():
+		for i in restart_lines.keys():
+			if not eligible(i) or cars[i].s>=restart_lines[i]:
+				restart_lines.erase(i)
+				if i==0 and eligible(i) and not race.watching(): race.notify_driver("GREEN FLAG - racing resumes")
+	if not return_due.is_empty():
+		for pair in return_due.keys():
+			if not eligible(pair.y):
+				return_due.erase(pair)
+			elif cars[pair.x].s<cars[pair.y].s+return_due[pair].offset:
+				# Keep the exemption through the reverse crossing on this tick.
+				return_due[pair].returned = true
+			elif return_due[pair].reason==YELLOW_PASS and cars[pair.y].speed<SLOW_CAR:
+				# The car it passed has since slowed to a crawl and may be passed.
+				return_due.erase(pair)
+			elif race.elapsed>=return_due[pair].deadline or not eligible(pair.x):
+				race.add_penalty(pair.x,return_due[pair].reason)
+				return_due.erase(pair)
 	if state==GREEN and hazards.is_empty() and restart_lines.is_empty() and return_due.is_empty():
 		for i in range(cars.size()): previous_s[i] = cars[i].s
 		return

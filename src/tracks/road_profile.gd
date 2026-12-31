@@ -47,10 +47,11 @@ var slopes := PackedFloat32Array()
 # and collision meshes both have a seam there. Empty on circuits without such a bowl.
 var folds := PackedVector2Array()
 var step: float
+var inv_step := 0.5
 var length_m: float
 
 func at(s: float) -> Vector2:
-	var t := fposmod(s,length_m)/step
+	var t := fposmod(s,length_m)*inv_step
 	var i := int(t)%(edges.size()-1)
 	return edges[i].lerp(edges[i+1],t-floorf(t))
 
@@ -61,6 +62,7 @@ func clearance_at(s: float) -> float:
 
 func _init(course) -> void:
 	step = course.STEP
+	inv_step = 1.0/step
 	length_m = course.length_m
 	var n: int = course.centres.size()-1
 	var features: Array = FEATURES[course.circuit_id]

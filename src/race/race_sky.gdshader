@@ -46,22 +46,27 @@ void sky() {
 		vec2 p = EYEDIR.xz / (0.12 + altitude) * vec2(1.8, 2.8) + vec2(0.010, 0.004) * TIME;
 		// Broad banks, broken edges and a thinner, faster layer of high cloud.
 		float bank = cloud_noise(p);
-		vec2 curl = p + vec2(bank,cloud_noise(p*1.3+7.0))*0.42;
-		float shape = 0.54*bank+0.26*cloud_noise(curl*2.1)+0.14*cloud_noise(curl*4.3)+0.06*cloud_noise(curl*9.1);
-		float clouds = smoothstep(0.69-cover, 0.90-cover, shape)*smoothstep(0.0,0.14,altitude);
-		float veil = smoothstep(0.53,0.84,cloud_noise(p*vec2(0.75,3.4)+TIME*0.009));
-		light = mix(light,cloud_tint.rgb,veil*0.16*smoothstep(0.02,0.28,altitude));
-		color = light;
-		if (clouds > 0.001) {
-			// Cloud volume: darker undersides near the base, warm silver-lining toward the sun.
-			float depth = smoothstep(0.71-cover,0.98-cover,shape);
-			vec3 cloud_col = cloud_tint.rgb * mix(vec3(1.05),vec3(0.70,0.76,0.86),depth);
-			if (daylight && LIGHT0_ENABLED) {
-				float rim = pow(sun_facing, 6.0) * (1.0 - 0.55 * cover);
-				float facing = cloud_noise(p+LIGHT0_DIRECTION.xz*0.17);
-				cloud_col += LIGHT0_COLOR * (rim * (0.39-0.29*depth) + (bank-facing)*0.34*clear_day);
+		if (AT_CUBEMAP_PASS) {
+			float clouds = smoothstep(0.69-cover, 0.90-cover, bank)*smoothstep(0.0,0.14,altitude);
+			color = mix(light, cloud_tint.rgb, clouds);
+		} else {
+			vec2 curl = p + vec2(bank,cloud_noise(p*1.3+7.0))*0.42;
+			float shape = 0.54*bank+0.26*cloud_noise(curl*2.1)+0.14*cloud_noise(curl*4.3)+0.06*cloud_noise(curl*9.1);
+			float clouds = smoothstep(0.69-cover, 0.90-cover, shape)*smoothstep(0.0,0.14,altitude);
+			float veil = smoothstep(0.53,0.84,cloud_noise(p*vec2(0.75,3.4)+TIME*0.009));
+			light = mix(light,cloud_tint.rgb,veil*0.16*smoothstep(0.02,0.28,altitude));
+			color = light;
+			if (clouds > 0.001) {
+				// Cloud volume: darker undersides near the base, warm silver-lining toward the sun.
+				float depth = smoothstep(0.71-cover,0.98-cover,shape);
+				vec3 cloud_col = cloud_tint.rgb * mix(vec3(1.05),vec3(0.70,0.76,0.86),depth);
+				if (daylight && LIGHT0_ENABLED) {
+					float rim = pow(sun_facing, 6.0) * (1.0 - 0.55 * cover);
+					float facing = cloud_noise(p+LIGHT0_DIRECTION.xz*0.17);
+					cloud_col += LIGHT0_COLOR * (rim * (0.39-0.29*depth) + (bank-facing)*0.34*clear_day);
+				}
+				color = mix(light, cloud_col, clouds);
 			}
-			color = mix(light, cloud_col, clouds);
 		}
 	}
 	// Above the highest silhouette the backdrop has zero opacity.

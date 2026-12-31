@@ -21,11 +21,8 @@ uniform vec2 cloud_drift = vec2(3.0, 1.0);
 uniform vec4 slope_turf : source_color = vec4(0.0);
 varying vec2 ground_metres;
 varying float level;
-
-void vertex() {
-	ground_metres = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
-	level = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz).y;
-}
+varying float v_macro;
+varying float v_cloud_shade;
 
 float hash_cell(vec2 cell) {
 	vec3 h = fract(vec3(cell.xyx) * vec3(0.1031, 0.1030, 0.0973));
@@ -41,18 +38,25 @@ float mottling(vec2 p) {
 	           mix(hash_cell(cell + vec2(0, 1)), hash_cell(cell + 1.0), f.x), f.y);
 }
 
-// A smooth value cut into a few flat steps, with each step's edge one pixel soft.
-float stepped(float value, float steps) {
-	float q = value * steps;
-	float edge = fwidth(q);
-	return (floor(q) + smoothstep(1.0 - edge, 1.0, fract(q))) / steps;
-}
-
 // Share of light the clouds take at this point, 0 in the sun.
 float cloud_cover_at(vec2 metres) {
 	vec2 p = (metres - cloud_drift * TIME) * 0.0045;
 	float n = 0.65 * mottling(p) + 0.35 * mottling(p * 2.3 + 7.1);
 	return smoothstep(0.56, 0.68, n);
+}
+
+void vertex() {
+	ground_metres = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
+	level = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz).y;
+	v_macro = mottling(ground_metres * 0.012 + vec2(3.7, 1.9));
+	v_cloud_shade = cloud_shadow > 0.001 ? (1.0 - cloud_shadow * cloud_cover_at(ground_metres)) : 1.0;
+}
+
+// A smooth value cut into a few flat steps, with each step's edge one pixel soft.
+float stepped(float value, float steps) {
+	float q = value * steps;
+	float edge = fwidth(q);
+	return (floor(q) + smoothstep(1.0 - edge, 1.0, fract(q))) / steps;
 }
 
 void fragment() {
@@ -98,7 +102,7 @@ void fragment() {
 		// Patches of grass in a few flat shades, tens of metres across, plus broad macro variation.
 		vec2 cover_uv = ground_metres * 0.05;
 		float cover = stepped(mottling(cover_uv) * 0.7 + mottling(cover_uv * 2.7) * 0.3, 4.0);
-		float macro = mottling(ground_metres * 0.012 + vec2(3.7, 1.9));
+		float macro = v_macro;
 		tint = mix(vec3(0.79, 0.82, 0.94), vec3(1.04, 0.97, 0.89), cover);
 		tint *= mix(vec3(0.93, 0.95, 0.96), vec3(1.08, 1.02, 0.92), smoothstep(0.25, 0.78, macro));
 		bool bare = false;
@@ -153,7 +157,7 @@ void fragment() {
 			grain *= 1.0 - 0.6 * strength;
 		}
 	}
-	float shade = cloud_shadow > 0.001 ? (1.0 - cloud_shadow * cloud_cover_at(ground_metres)) : 1.0;
+	float shade = v_cloud_shade;
 	float bounce;
 	ALBEDO = local_light_mask(ground_metres, shade_sample.rgb, bounce) * paint * tint * (1.0 + grain * 0.23) * shade * (wet ? 0.78 : 1.0);
 	EMISSION = ALBEDO * (vec3(0.16,0.15,0.13) * bounce + shade_fill(shade_sample.rgb));
