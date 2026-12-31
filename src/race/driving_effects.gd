@@ -483,7 +483,7 @@ func plank_contact(car: Car) -> Vector3:
 	var hit := car.get_world_3d().direct_space_state.intersect_ray(plank_ray)
 	return Vector3.INF if hit.is_empty() else hit.position
 
-func update_car(car: Car,view := Vector3.INF, remote := false) -> void:
+func update_car(car: Car,view := Vector3.INF, remote := false, distance_sq := -1.0) -> void:
 	if not last_points.has(car):
 		last_points[car] = [Vector3(NAN,0,0),Vector3(NAN,0,0),Vector3(NAN,0,0),Vector3(NAN,0,0)]
 		hold[car] = [0,0,0,0]
@@ -495,9 +495,13 @@ func update_car(car: Car,view := Vector3.INF, remote := false) -> void:
 	var water := 0.0
 	var smoke_wheel := -1
 	var compressed := false
+	var shown := car.visible
+	var braking := car.brake_pedal>0.05
+	var spray_remote := remote and shown and car.wetness>0.04
+	var local_contact := not remote and shown
 	for i in range(4):
 		# Remote snapshots carry wheel height but no contact or surface data.
-		if remote and car.visible and car.wetness>0.04:
+		if spray_remote:
 			var wheel := car.wheel_nodes[i].position
 			if wheel.y>Car.MOUNTS[i].y-Car.SPRING_LENGTH+0.001:
 				var offset := car.global_basis*wheel
@@ -507,8 +511,8 @@ func update_car(car: Car,view := Vector3.INF, remote := false) -> void:
 					var station := car.wheel_station(offset)
 					depth = Car.Evolution.water(car.surface_map.sample_at(station,lane,true),depth,car.wetness,car.surface_map.sampled_residue.g)
 				water += 0.25*depth
-		var on_road: bool = not remote and car.visible and car.wheel_grounded[i] and car.wheel_surface[i]<2
-		var locked := on_road and car.locked_wheel(i)
+		var on_road: bool = local_contact and car.wheel_grounded[i] and car.wheel_surface[i]<2
+		var locked := braking and on_road and car.locked_wheel(i)
 		if on_road:
 			water += car.wheel_water[i]*0.25
 			if car.spring[i]<=0.09: compressed = true
@@ -517,18 +521,18 @@ func update_car(car: Car,view := Vector3.INF, remote := false) -> void:
 			if car.wheel_surface[i]==2: grass += 1
 			elif car.wheel_surface[i]==3: gravel += 1
 			elif car.wheel_surface[i]==1: curb += 1
-		var point: Vector3 = car.wheel_contact[i]
 		if locked or (car.wheel_slide[i]>MARK_SLIP and (car.speed>3 or absf(car.slip_ratios[i])>0.3)): held[i] = MARK_HOLD
 		elif held[i]>0: held[i] -= 1
 		if on_road and held[i]>0 and car.wheel_water[i]<0.25:
+			var point: Vector3 = car.wheel_contact[i]
 			var previous: Vector3 = points[i]
 			if not is_nan(previous.x):
 				add_mark(previous,point,car.wheel_normal[i],1.0 if locked else car.wheel_slide[i]-MARK_SLIP)
 			points[i] = point
-		else:
+		elif not is_nan(points[i].x):
 			points[i] = Vector3(NAN,0,0)
 	var now_ms := Time.get_ticks_msec()
-	var far_from_view := view.is_finite() and not car.player_audio and car.global_position.distance_squared_to(view)>220.0*220.0
+	var far_from_view := view.is_finite() and not car.player_audio and (distance_sq if distance_sq>=0.0 else car.global_position.distance_squared_to(view))>220.0*220.0
 	if car.visible and not far_from_view and compressed and car.speed>44.0:
 		if now_ms-int(floor_spark_at.get(car,-400))>380:
 			var contact := plank_contact(car)

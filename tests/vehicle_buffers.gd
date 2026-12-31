@@ -6,6 +6,7 @@ extends SceneTree
 # include other engine work in that interval. Hashes are for same-machine A/B comparison.
 # For native parity, run --full with --native-wheels and --script-wheels
 # separately. Use the same --wet and --hybrid options on both runs.
+# --full --interleave compares adjacent ticks in ABBA order under the same load.
 const Race := preload("res://src/race/race.gd")
 const Profile := preload("res://src/data/driver_profile.gd")
 const WARMUP := 120
@@ -28,6 +29,11 @@ func run() -> void:
 	race.profile.circuit = "monza"
 	var args := OS.get_cmdline_user_args()
 	var full := args.has("--full")
+	var interleave := args.has("--interleave")
+	if interleave and (not full or args.has("--script-wheels") or args.has("--native-wheels")):
+		printerr("Use --full --interleave without forcing a solver.")
+		quit(1)
+		return
 	race.profile.options.detail = Race.ULTRA if full else 1
 	race.profile.options.weather = 0
 	race.profile.options.grid_size = 22 if full else 2
@@ -42,19 +48,33 @@ func run() -> void:
 		prepare(race,size)
 		if args.has("--script-wheels"):
 			for car in race.cars: car.native_wheels = false
-		if args.has("--native-wheels"):
+		if args.has("--native-wheels") or interleave:
 			check(race.cars.all(func(c): return c.native_wheels),"native solver active on every car")
+			if failures:
+				quit(1)
+				return
 		check(race.cars.size()==size and race.team_ids.size()==size,"grid resized to %d" % size)
 		for tick in range(WARMUP): await physics_frame
+		if args.has("--native-wheels") or interleave:
+			check(race._batched_traffic,"native traffic active")
+			if full:
+				check(race._scan_ready and not race._projection.is_empty(),"native rival scan and projection active")
 		var start_position: Vector3 = race.cars[0].global_position
 		var timings := PackedFloat64Array()
+		var paired: Array[Array] = [[],[]]
 		var trace := HashingContext.new()
 		trace.start(HashingContext.HASH_SHA256)
 		for tick in range(SAMPLES):
 			await physics_frame
+			var use_native := tick%4==1 or tick%4==2
+			if interleave:
+				for car in race.cars: car.native_wheels = use_native
 			var tick_started := Time.get_ticks_usec()
 			await process_frame
 			timings.append((Time.get_ticks_usec()-tick_started)/1000.0)
+			if interleave:
+				check(race._batched_traffic==use_native,"expected traffic path at tick %d" % tick)
+				paired[int(use_native)].append(timings[-1])
 			var snapshot := []
 			for i in range(race.cars.size()):
 				var car = race.cars[i]
@@ -67,6 +87,13 @@ func run() -> void:
 					car.harvested,car.deployed_total,car.power_unit.state() if car.power_unit else null])
 			trace.update(var_to_bytes(snapshot))
 		timings.sort()
+		if interleave:
+			for path in range(2):
+				var samples := paired[path]
+				samples.sort()
+				print("cars=%d native=%s ticks=%d median=%.3f ms p95=%.3f ms p99=%.3f ms" % [
+					size,bool(path),samples.size(),samples[samples.size()/2],
+					samples[ceili(samples.size()*0.95)-1],samples[ceili(samples.size()*0.99)-1]])
 		check(race.cars[0].global_position.distance_to(start_position)>1.0,"cars move during sampled race")
 		print("cars=%d ticks=%d physics median=%.3f ms p99=%.3f ms trace_sha256=%s" % [size,SAMPLES,timings[SAMPLES/2],timings[ceili(SAMPLES*0.99)-1],trace.finish().hex_encode()])
 	if full:

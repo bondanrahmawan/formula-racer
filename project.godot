@@ -26,6 +26,7 @@ theme/custom_font="res://assets/ui_font.tres"
 common/physics_ticks_per_second=60
 common/physics_interpolation=true
 3d/physics_engine="GodotPhysics3D"
+3d/run_on_separate_thread=true
 
 [rendering]
 gl_compatibility/item_buffer_size=2048

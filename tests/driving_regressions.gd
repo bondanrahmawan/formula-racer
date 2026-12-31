@@ -41,8 +41,75 @@ func run() -> void:
 	aids()
 	guide()
 	surface_response()
+	traffic_parity()
 	print("FAILURES ",failures)
 	quit(1 if failures else 0)
+
+func traffic_parity() -> void:
+	if not race.cars[0].native_wheels or not ClassDB.class_has_method(&"FormulaWheels",&"traffic"): return
+	race.countdown = 0
+	check(race.cars.size()==22,"22 cars in traffic parity test")
+	if race.cars.size()!=22: return
+	const T := Race.Traffic
+	var lap := race.track.length_m
+	var stations := [-156.0,-150.0,-95.0,-40.0,-12.0,-1.0,0.0,0.1,1.0,5.0,10.5,
+		11.0,12.0,22.0,39.9,40.0,95.0,150.0,151.0,lap-5.0,lap+3.0,2.0*lap+9.0]
+	# Test both search radii, including the circuit seam and cars off line.
+	if ClassDB.class_has_method(&"FormulaWheels",&"project_grid"):
+		var same := true
+		for pass_index in range(32):
+			for i in range(race.cars.size()):
+				var car := race.cars[i]
+				car.s = float(stations[i])+lap*pass_index/32.0
+				car.position = race.track.road(car.s+(i%5-2)*3.8,(i%9-4)*3.1)
+			if not race.project_grid():
+				same = false
+				break
+			for i in range(race.cars.size()):
+				var car := race.cars[i]
+				if race._projection[Race.GridProjection.RESULT+i]!=race.track.progress(car.position,car.s):
+					same = false
+		check(same,"704 native grid projections match the original search exactly")
+	var forward := Vector3(0,0.1,1).normalized()
+	for i in range(race.cars.size()):
+		var car := race.cars[i]
+		var s: float = stations[i]
+		var lane := 0.73*(i%4)
+		car.place(forward*wrapf(s,-lap/2,lap/2)*0.85+Vector3.RIGHT*lane,forward,s,lane)
+		car.speed = 30.0
+		car.linear_velocity = forward*(2.3+(i%6)*1.5)
+	race.cars[4].visible = false
+	race.cars[8].collision_layer = 0
+	race.cars[0].native_wheels = false
+	race.update_air()
+	var tow := PackedFloat64Array()
+	var wake := PackedFloat64Array()
+	for car in race.cars:
+		tow.append(car.tow)
+		wake.append(car.wake)
+	race.cars[0].native_wheels = true
+	race.update_air()
+	check(race._batched_traffic,"native traffic on the full grid")
+	if not race._batched_traffic: return
+	var batch := race._traffic
+	var count := race.cars.size()
+	var same_air := true
+	var same_neighbors := true
+	for i in range(count):
+		same_air = same_air and tow[i]==race.cars[i].tow and wake[i]==race.cars[i].wake
+		var used := 0
+		for j in range(count):
+			var gap := race._traffic_gaps[i*count+j]
+			if i==j or gap<=-95.0 or gap>150.0: continue
+			var k := i*count+used
+			var close := gap
+			if absf(gap)<40:
+				close = signf(gap)*minf(absf(gap),race.cars[i].global_position.distance_to(race.cars[j].global_position))
+			same_neighbors = same_neighbors and batch[T.INDEX+k]==j and batch[T.GAP+k]==gap and batch[T.CLOSE+k]==close
+			used += 1
+		same_neighbors = same_neighbors and batch[T.NEIGHBORS+i]==used
+	check(same_air,"identical tow and wake across lap boundaries")
+	check(same_neighbors,"identical candidate order, wrapped gaps and close distances")
 
 func boundaries() -> void:
 	var track := race.track
@@ -195,9 +262,10 @@ func guide() -> void:
 	race.update_weather(0.0)
 	check(race.wet and is_equal_approx(race.sun.light_energy,clear_light),"rain begins while the sky is still clear")
 	race.update_weather(Race.SKY_CHANGE_SECONDS*0.5)
-	check(race.sun.light_energy<clear_light and race.sun.light_energy>0.32,"the daylight dims gradually into rain")
+	const RAIN_DAYLIGHT := 0.45
+	check(race.sun.light_energy<clear_light and race.sun.light_energy>RAIN_DAYLIGHT,"the daylight dims gradually into rain")
 	race.update_weather(Race.RAIN_SOAK)
-	check(is_equal_approx(race.sun.light_energy,0.32),"the sky reaches the rain lighting")
+	check(is_equal_approx(race.sun.light_energy,RAIN_DAYLIGHT),"the sky reaches the rain lighting")
 	var soaked := race.player_plan.duplicate()
 	var corner := 0
 	for i in range(dry.size()):
@@ -210,7 +278,7 @@ func guide() -> void:
 	race.rain_change_at = race.elapsed
 	race.update_weather(0.0)
 	race.update_weather(Race.SKY_CHANGE_SECONDS*0.5)
-	check(not race.wet and race.sun.light_energy>0.32 and race.sun.light_energy<clear_light,"the sky clears gradually after rain")
+	check(not race.wet and race.sun.light_energy>RAIN_DAYLIGHT and race.sun.light_energy<clear_light,"the sky clears gradually after rain")
 	race.update_weather(Race.DRY_LINE)
 	check(is_equal_approx(race.sun.light_energy,clear_light),"dry daylight returns")
 	check(race.player_plan==dry and track.car_setup==usual,"drying restores the dry guide and preserves the rival setup")

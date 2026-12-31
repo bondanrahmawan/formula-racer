@@ -24,6 +24,10 @@ static var team_looks := {}
 # The near shadow uses the same body and wing positions as the distant
 # mesh, before tyres are added. The four live tyres cast their own shadows.
 static var body_shadows := {}
+static var intact_meshes := {}
+
+static func intact_mesh(team: int) -> ArrayMesh:
+	return intact_meshes[team*2+int(detailed)]
 
 static func body_shadow(team: int) -> ArrayMesh:
 	return body_shadows[team*2+int(detailed)]
@@ -48,12 +52,30 @@ static func get_far_mesh(team: int, tyres: Array[Mesh], places: Array[Transform3
 	if far_meshes.has(key): return far_meshes[key]
 	var paint: Array = [PackedVector3Array(),PackedVector3Array(),PackedColorArray(),PackedInt32Array()]
 	var rest: Array = [PackedVector3Array(),PackedVector3Array(),PackedColorArray(),PackedInt32Array()]
+	var carbon: Array = [PackedVector3Array(),PackedVector3Array(),PackedColorArray(),PackedInt32Array()]
+	var stripe: Array = [PackedVector3Array(),PackedVector3Array(),PackedColorArray(),PackedInt32Array()]
+	var local_points := PackedVector3Array()
 	var look := team_look(team)
 	for part: Array in [[get_mesh(team),Vector3.ZERO],[get_front_wing(team),FRONT_WING_AT],[get_rear_wing(team),REAR_WING_AT]]:
 		var mesh: ArrayMesh = part[0]
 		for s in range(mesh.get_surface_count()):
 			var accent: bool = mesh.surface_get_material(s)==look[1]
 			add_far(paint if s==PAINT_SURFACE else rest,mesh,s,Transform3D(Basis.IDENTITY,part[1]),look[1].albedo_color if accent else FAR_CARBON)
+			if s!=PAINT_SURFACE:
+				add_far(stripe if accent else carbon,mesh,s,Transform3D(Basis.IDENTITY,part[1]),Color.WHITE)
+				if not accent: local_points.append_array(mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX])
+	# Near cars retain all three original materials. The carbon weave is
+	# evaluated relative to its original part, including on the front wing.
+	var near_body := ArrayMesh.new()
+	append_surface(near_body,paint)
+	append_surface(near_body,carbon,local_points)
+	append_surface(near_body,stripe)
+	if _joined_carbon==null:
+		_joined_carbon = look[0].duplicate()
+		_joined_carbon.set_shader_parameter("joined",true)
+	near_body.surface_set_material(1,_joined_carbon)
+	near_body.surface_set_material(2,look[1])
+	intact_meshes[key] = near_body
 	body_shadows[key] = make_shadow(paint,rest)
 	for i in range(tyres.size()): add_far(rest,tyres[i],0,places[i],Color.WHITE,true)
 	if _far_mat==null:
@@ -63,17 +85,24 @@ static func get_far_mesh(team: int, tyres: Array[Mesh], places: Array[Transform3
 		_far_mat.roughness = 0.43
 		_far_mat.metallic_specular = 0.36
 	var whole := ArrayMesh.new()
-	for data: Array in [paint,rest]:
-		var arrays := []
-		arrays.resize(Mesh.ARRAY_MAX)
-		arrays[Mesh.ARRAY_VERTEX] = data[0]
-		arrays[Mesh.ARRAY_NORMAL] = data[1]
-		arrays[Mesh.ARRAY_COLOR] = data[2]
-		arrays[Mesh.ARRAY_INDEX] = data[3]
-		whole.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	append_surface(whole,paint)
+	append_surface(whole,rest)
 	whole.surface_set_material(1,_far_mat)
 	far_meshes[key] = whole
 	return whole
+
+static func append_surface(mesh: ArrayMesh, data: Array, local_points := PackedVector3Array()) -> void:
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = data[0]
+	arrays[Mesh.ARRAY_NORMAL] = data[1]
+	arrays[Mesh.ARRAY_COLOR] = data[2]
+	arrays[Mesh.ARRAY_INDEX] = data[3]
+	var flags := 0
+	if not local_points.is_empty():
+		arrays[Mesh.ARRAY_CUSTOM0] = local_points.to_byte_array().to_float32_array()
+		flags = Mesh.ARRAY_CUSTOM_RGB_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays,[],{},flags)
 
 # The carbon shader's base colour.
 const FAR_CARBON := Color(0.145,0.163,0.18)
@@ -118,6 +147,7 @@ const LIVERY := [Vector4(0.49,0.035,0.96,0.20),Vector4(0.67,0.015,1.54,0.10),
 	Vector4(0.39,0.055,1.34,0.27),Vector4(0.62,0.04,1.18,0.12),Vector4(0.85,0.05,0.77,0.22)]
 
 static var _carbon_mat: ShaderMaterial = null
+static var _joined_carbon: ShaderMaterial
 # The carbon and accent materials of a team, shared by its meshes: [carbon, accent].
 static func team_look(team: int) -> Array:
 	if not team_looks.has(team):

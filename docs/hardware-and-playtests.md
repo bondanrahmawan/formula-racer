@@ -4,11 +4,86 @@ The owner requires playability on a Windows PC with **8 GB of installed system R
 
 | Test configuration | Proposed target |
 |---|---|
-| Owner's Acer Swift 3 SF314, eighth-generation Core i5 hard-capped at 1.6 GHz, 20 GB RAM, dedicated GeForce MX150 | 1280 × 720 at 60 frames per second during six-car racing, approximately 16.7 milliseconds per frame. Keep the CPU cap in place. |
+| Owner's Acer Swift 3 SF314, eighth-generation Core i5 hard-capped at 1.6 GHz, 20 GB RAM, dedicated GeForce MX150 | 1280 × 720 at 60 frames per second during 22-car racing, approximately 16.7 milliseconds per frame. Keep the CPU cap in place. |
 | Physical 8 GB Windows laptop, candidate Core i5-8250U and Intel UHD 620 integrated graphics | 1280 × 720 on low settings at a stable 30 frames per second, approximately 33.3 milliseconds per frame. Higher frame rates are desirable. Record memory channel configuration because integrated graphics shares system memory. |
 | Game process on both machines | Aim for at most 2 GB of peak private committed memory across launch, loading, racing and restarting. Also record available physical RAM and graphics memory usage. Lower memory use leaves more room for the system. |
 
 The candidate Intel configuration gives the 8 GB test a reproducible graphics target. The owner's exact CPU model and a machine for the physical 8 GB test remain unverified. [Intel candidate processor specification](https://www.intel.com/content/www/us/en/products/sku/124967/intel-core-i58250u-processor-6m-cache-up-to-3-40-ghz/specifications.html) · [Windows memory measurements](https://learn.microsoft.com/en-us/windows/win32/memory/memory-performance-information)
+
+## Windows release comparison, 31 December 2026
+
+The baseline already had native suspension, drivetrain, tow and wake. The new build adds a separate Godot physics thread, native green-flag traffic decisions and batched track projection. Intact cars share one near body mesh per team and detail level. It has three material surfaces covering the same triangles as the seven individual shell and wing surfaces. Damage restores the individual meshes. Replays always use separate parts.
+
+The MX150 ran Standard at 1280 × 720 in a window with the Compatibility renderer. Both releases used the same Godot 4.7.2 Windows template, dry Spa, daytime, 22 cars, spectator camera, a fixed start seed and no random faults or mistakes. Each live sample spans 25 wall-clock seconds after three seconds of racing. Frame time includes presentation and any catch-up ticks. Each row is a separate run.
+
+| Build | Pacing | FPS | Median ms | p95 ms | p99 ms | Frames above 16.67 ms | Physics ticks |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Before | Unlimited | 47.65 | 17.47 | 33.60 | 47.88 | 833 / 1195 | 1509 |
+| Before | Unlimited | 49.41 | 17.98 | 31.48 | 38.18 | 887 / 1236 | 1500 |
+| After | Unlimited | 61.39 | 16.41 | 20.82 | 28.83 | 650 / 1536 | 1501 |
+| After | Unlimited | 64.39 | 15.65 | 25.18 | 32.42 | 486 / 1610 | 1500 |
+| Before | VSync | 21.45 | 22.28 | 172.14 | 264.38 | 484 / 538 | 1337 |
+| After | VSync | 49.29 | 16.80 | 36.38 | 104.65 | 696 / 1235 | 1498 |
+| After | 60 FPS limiter | 53.51 | 16.65 | 32.48 | 48.34 | 658 / 1339 | 1501 |
+
+**Stable 60 FPS remains unverified.** Both uncapped runs averaged above 60, but even the faster one missed budget on 30% of frames. The original VSync run lost simulation time. System load varied and the VSync results were single runs. An instrumented run averaged 55.57 FPS. A separate render thread crashed on this setup. Two uncapped runs with an experimental native axle solver averaged 44.59 and 46.91 FPS. Both experiments were excluded from the delivered build.
+
+The final release reproduced the original 600-tick Monza state hashes for all 22 cars, dry and wet hybrid. The track projection check also compared 704 positions against the script, including lap boundaries and wide searches. These tests do not cover every track, multiplayer session or possible collision.
+
+### Build and reproduce
+
+After building the wheel extension, use the official Windows x64 release template at `.tools/templates/windows_release_x86_64.exe` or pass its location with `-Template`. Keep the DLL alongside each executable. The normal export opens the game. The benchmark export uses a separate main scene that runs the scenery test. Leave the window focused.
+
+```powershell
+.\native\release.ps1
+.\native\release.ps1 -Benchmark
+.\build\benchmark\FormulaRacer.exe --quit-after 5000 -- cars=22 circuit=spa detail=1 size=1280x720 baseline-only native-wheels rolling live=25
+```
+
+Append `vsync` or `cap60` to measure the corresponding pacing mode. The normal source launcher still uses the editor binary. Use `build/FormulaRacer.exe` for release performance.
+
+## Earlier full-grid simulation, 31 December 2026
+
+Godot 4.7.2, Windows x64, i5-8250U, MX150 driver 582.78. All race measurements in this section used 22 cars. Windows reported 1.6 GHz at the time of inspection. No clock or power settings were changed.
+
+The native extension runs suspension, drivetrain and offline traffic calculations. Its traffic snapshot preserves grid order and distinguishes double-precision distance along the track from the single-precision wake calculation. Network races continue to read moving rivals live. The game falls back to GDScript if the DLL is absent. Build outputs in `native/bin` are local, so rebuild on a fresh checkout.
+
+### Reproduce the comparison
+
+Run in PowerShell at the project root with UCRT64 g++ on PATH. Alternatively supply `-Compiler .\.tools\ziglang\zig.exe` to the build command for a local Zig 0.13 installation.
+
+```powershell
+.\native\build.ps1 -Only wheels
+.\native\compare.ps1 -Runs 2
+$godot = ".\.tools\Godot_v4.7.2-stable_win64_console.exe"
+& $godot --headless --fixed-fps 60 --quit-after 1200 -s tests/vehicle_buffers.gd -- --full --interleave
+& $godot --headless --fixed-fps 60 --quit-after 1200 -s tests/vehicle_buffers.gd -- --full --interleave --wet --hybrid
+& $godot --quit-after 4000 -s tests/scenery_performance.gd -- cars=22 circuit=spa size=1280x720 detail=1 baseline-only live=20 script-wheels
+& $godot --quit-after 4000 -s tests/scenery_performance.gd -- cars=22 circuit=spa size=1280x720 detail=1 baseline-only live=20 native-wheels
+```
+
+The comparison script alternates whole-run order and fails if traces disagree. The interleaved test alternates adjacent physics ticks in groups of four (script, native, native, script). That balances short-term changes in load across both solvers. Each path receives 300 samples after 120 warm-up ticks at Monza. Timing excludes trace hashing and includes engine work between the physics and process signals.
+
+| Monza, same race | Script median | Native median | Script p95 | Native p95 |
+|---|---:|---:|---:|---:|
+| Dry | 11.782 ms | 10.486 ms | 21.789 ms | 15.898 ms |
+| Wet, hybrid | 11.945 ms | 10.534 ms | 17.268 ms | 15.167 ms |
+
+Both interleaved runs matched their respective pre-change 600-tick vehicle traces. These are short start sequences. They do not establish full-season or multiplayer parity.
+
+### Live Spa results
+
+Three consecutive runs on the final code used Standard graphics, dry daylight, a 1280 × 720 window and VSync off. The first three wall-clock seconds were discarded. The remaining 20 seconds include the start sequence. Use `rolling` to exclude the countdown in future tests.
+
+| Solver in run order | Mean FPS | Median frame | p99 frame | Median GPU | Physics ticks |
+|---|---:|---:|---:|---:|---:|
+| Native | 36.3 | 18.60 ms | 112.54 ms | 4.75 ms | 1198 |
+| Script | 38.4 | 20.95 ms | 73.48 ms | 4.73 ms | 1201 |
+| Native | 44.6 | 18.93 ms | 46.34 ms | 4.74 ms | 1201 |
+
+Earlier wall-clock runs varied substantially, including 13.2 FPS before the changes and 15.4 FPS during development. Treat the controlled physics comparison as stronger evidence than any individual FPS result. The 60 FPS target remains open. Power draw was unavailable on this GPU. Timing alone does not establish a reduction in watts.
+
+The fixed Spa poses retained the same draw calls and primitive counts in both sectors. Their screenshot mean absolute channel differences were 1.44 and 1.52 on a 0–255 scale. Time-driven sky, tree and crowd shaders were active. These captures cannot establish pixel identity.
 
 ## Spa opening sector findings, December 2026
 

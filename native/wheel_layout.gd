@@ -1,6 +1,6 @@
 extends RefCounted
 
-# The DLL build reads these two enums to share the packed buffer layout.
+# The DLL build reads these enums to share the packed buffer layout.
 # Each group of four is ordered front left, front right, rear left, rear right.
 enum Suspension {
 	DISTANCE = 0, PREVIOUS = 4, LOAD = 8, LENGTH = 12,
@@ -25,7 +25,27 @@ enum Tyre {
 	HARVEST, CURVE = HARVEST+4, CURVE_END = CURVE+12, SIZE = CURVE_END
 }
 
+# One immutable pose snapshot per tick. Candidate rows preserve grid order.
+enum Traffic {
+	CAPACITY = 22, COUNT = 0, LAP, RANGE_M, NEAR_M, EDGE, WIDTH, DRAG, DOWN, WAKE_RANGE,
+	STATION, SPEED = STATION+CAPACITY, ACTIVE = SPEED+CAPACITY,
+	POS = ACTIVE+CAPACITY, FRONT = POS+3*CAPACITY, LEFT = FRONT+3*CAPACITY,
+	VELOCITY = LEFT+3*CAPACITY, TOW = VELOCITY+3*CAPACITY, WAKE = TOW+CAPACITY,
+	NEIGHBORS = WAKE+CAPACITY, INDEX = NEIGHBORS+CAPACITY,
+	GAP = INDEX+CAPACITY*CAPACITY, CLOSE = GAP+CAPACITY*CAPACITY,
+	LANE = CLOSE+CAPACITY*CAPACITY, DRIFT = LANE+CAPACITY, LINE_T = DRIFT+CAPACITY,
+	DRIVER = LINE_T+CAPACITY, LINE_SIZE, BIAS, PASSING, DEFEND, ROOM, TURN, FOLLOW_WIDTH,
+	YIELD_ANGLE, YIELD_MARGIN, YIELD_SPEED, BODY_LENGTH, HAIRPIN, GRIP, DECEL, REACTION,
+	LOW, HIGH, TARGET, THREAT, PURSUIT, OVERLAP, CROWD, NEAREST, BLOCKER, HOLD, PASS_HOLD,
+	BESIDE_COUNT, BESIDE, SIZE = BESIDE+CAPACITY
+}
+
 const EXTENSION := "res://native/bin/wheels.gdextension"
+
+enum GridProjection {
+	COUNT, LENGTH, STEP, X, Z = X+Traffic.CAPACITY, PREVIOUS = Z+Traffic.CAPACITY,
+	RESULT = PREVIOUS+Traffic.CAPACITY, SIZE = RESULT+Traffic.CAPACITY
+}
 
 static func available() -> bool:
 	if not ClassDB.class_exists(&"FormulaWheels"):

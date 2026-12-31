@@ -125,6 +125,10 @@ func check_race() -> void:
 	race.pit_phase[0] = 3
 	race.events.service(race,0.016,0.0)
 	check(not race.events.crews[0].visible and race.events.crews[11].visible,"the crew turns to the waiting team-mate")
+	race.pit_phase.fill(0)
+	for tick in range(2): race.events.service(race,0.016,0.0)
+	check(race.events.served.is_empty() and not race.events.crews[11].visible and race.cars[0].service_lift==0,
+		"last service clears the shared box before the idle ticks")
 	race.menu_command("home")
 	race.menu_command("watch_race")
 	while race.elapsed<25.0: await physics_frame

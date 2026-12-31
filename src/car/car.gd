@@ -606,6 +606,7 @@ var rear_wing_part := MeshInstance3D.new()
 const FAR_BODY := 110.0
 const FAR_OVERLAP := 4.0
 var far_body := MeshInstance3D.new()
+var intact_body := MeshInstance3D.new()
 var body_shadow := MeshInstance3D.new()
 # Hit sensing: the last HIT_TICKS contact velocity changes in m/s, the largest sum already
 # turned into damage in this contact, the ticks since the last contact, the velocity change
@@ -700,6 +701,9 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 	far_body.visibility_range_begin = FAR_BODY
 	far_body.visible = false
 	add_child(far_body)
+	intact_body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	intact_body.visibility_range_end = FAR_BODY+FAR_OVERLAP
+	add_child(intact_body)
 	body_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 	body_shadow.visibility_range_end = FAR_BODY+FAR_OVERLAP
 	body_shadow.visible = false
@@ -849,6 +853,8 @@ func dress_shadow_and_far_meshes() -> void:
 	far_body.mesh = Body.get_far_mesh(team,meshes,tyres)
 	far_body.set_surface_override_material(Body.PAINT_SURFACE,paint_material)
 	body_shadow.mesh = Body.body_shadow(team)
+	intact_body.mesh = Body.intact_mesh(team)
+	intact_body.set_surface_override_material(Body.PAINT_SURFACE,paint_material)
 
 # The far mesh has both wings, so a car that has lost one is drawn in parts at any distance.
 func show_far_body() -> void:
@@ -858,11 +864,21 @@ func show_far_body() -> void:
 	var intact := whole and front_wing==0.0 and rear_wing==0.0
 	if body_shadow.visible!=intact:
 		body_shadow.visible = intact
+		intact_body.visible = intact
+		sync_body_layers()
 		for part in [shell,front_wing_part,rear_wing_part]:
 			part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if intact else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	if far_body.visible==whole: return
 	far_body.visible = whole
 	for piece in far_pieces(): piece.visibility_range_end = FAR_BODY+FAR_OVERLAP if whole else 0.0
+
+func sync_body_layers() -> void:
+	# Layer zero suppresses only the mesh. Steering still follows
+	# the shell and the wing nodes retain their damage state.
+	var layer := 0 if intact_body.visible else intact_body.layers
+	shell.layers = layer
+	front_wing_part.layers = layer
+	rear_wing_part.layers = layer
 
 func far_pieces() -> Array[GeometryInstance3D]:
 	var pieces: Array[GeometryInstance3D] = [shell,front_wing_part,rear_wing_part]
@@ -1289,7 +1305,7 @@ var service_lift := 0.0
 func jack_up(height: float) -> void:
 	var delta := height-service_lift
 	service_lift = height
-	for piece in [shell,front_wing_part,rear_wing_part,far_body,body_shadow,rear_lamp,exhaust_flash]:
+	for piece in [shell,front_wing_part,rear_wing_part,far_body,body_shadow,intact_body,rear_lamp,exhaust_flash]:
 		piece.position.y += delta
 	for i in range(4):
 		wheel_nodes[i].position.y = MOUNTS[i].y-spring[i]+height
@@ -1834,7 +1850,7 @@ func replay_body() -> ReplayBody:
 	for part in get_children():
 		if not ((part is VisualInstance3D and not part is Label3D) or part.get_class()=="Node3D"): continue
 		# The exhaust flash belongs to the live car only.
-		if part==exhaust_flash or part==far_body or part==body_shadow: continue
+		if part==exhaust_flash or part==far_body or part==body_shadow or part==intact_body: continue
 		var copy: Node3D = part.duplicate()
 		body.add_child(copy)
 		if part==shell:
@@ -1852,6 +1868,7 @@ func replay_body() -> ReplayBody:
 			body.spinners[i].get_child(0).visibility_range_end = 0.0
 	# The replay's cameras zoom in from far away, so its copies are always drawn in parts.
 	for piece: GeometryInstance3D in [body.steering.get_parent(),body.front_wing,body.rear_wing]:
+		piece.layers = 1
 		piece.visibility_range_end = 0.0
 		piece.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	return body
@@ -2574,11 +2591,11 @@ func follow_unheard() -> void:
 	held_gas = gas
 	settled_throttle = gas
 
-func update_audio(curbed_section := false, dt := 0.016667, nose_view := false, listener_pos := Vector3.INF, listener_velocity := Vector3.ZERO) -> void:
+func update_audio(curbed_section := false, dt := 0.016667, nose_view := false, listener_pos := Vector3.INF, listener_velocity := Vector3.ZERO, distance_sq := -1.0) -> void:
 	update_kerb_cue(curbed_section)
 	if flash_left>-1.0: fade_flash(dt)
 	if not player_audio and listener_pos.is_finite():
-		var d2 := global_position.distance_squared_to(listener_pos)
+		var d2 := distance_sq if distance_sq>=0.0 else global_position.distance_squared_to(listener_pos)
 		if not audio_culled:
 			if d2 > 80.0 * 80.0:
 				audio_culled = true

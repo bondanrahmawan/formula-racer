@@ -7,6 +7,9 @@ extends SceneTree
 # Other settings: circuit=spa, cars=22, wet, night, detail=1 (0 Low through 3 Ultra), size=1280x720 (the
 # screen's own size runs fullscreen), passes=full,msaa4,... (any of PASSES and CANDIDATES), and
 # live=SECONDS, which times a running spectator race instead of the fixed poses.
+# Add rolling to start the warm-up at lights out, cap60 for the game's 60 FPS limiter.
+# Use script-wheels or native-wheels
+# to compare solvers on the same build. The native pass requires the traffic batch.
 const Race := preload("res://src/race/race.gd")
 const Grandstand := preload("res://src/tracks/grandstand.gd")
 const SECTORS := {"dense":[3100.0,3450.0,3800.0],"lighter":[4200.0,4500.0,4800.0]}
@@ -33,6 +36,7 @@ var frames_per_pose := 36
 var warmup_per_pose := 18
 var baseline_only := false
 var use_vsync := false
+var cap60 := false
 var screenshot_dir := ""
 var circuit := "spa"
 var car_count := 22
@@ -42,6 +46,8 @@ var detail := 1
 var size := Vector2i(1280,720)
 var pass_list: Array[String] = []
 var live_seconds := 0.0
+var rolling := false
+var solver := ""
 var viewport_rid: RID
 
 func _initialize() -> void:
@@ -54,6 +60,9 @@ func read_args() -> bool:
 		elif arg=="wet": wet = true
 		elif arg=="night": night = true
 		elif arg=="vsync": use_vsync = true
+		elif arg=="cap60": cap60 = true
+		elif arg=="rolling": rolling = true
+		elif arg in ["script-wheels","native-wheels"]: solver = arg
 		elif arg.begins_with("frames=") and value.is_valid_int() and int(value)>0:
 			frames_per_pose = int(value)
 		elif arg.begins_with("warmup=") and value.is_valid_int() and int(value)>0:
@@ -79,6 +88,9 @@ func read_args() -> bool:
 		else:
 			printerr("Unknown or invalid argument: ",arg)
 			return false
+	if cap60 and use_vsync:
+		printerr("Choose cap60 or vsync.")
+		return false
 	if not screenshot_dir.is_empty() and not DirAccess.dir_exists_absolute(screenshot_dir):
 		printerr("Screenshot directory must already exist: ",screenshot_dir)
 		return false
@@ -103,13 +115,19 @@ func run() -> void:
 	race.profile.options.fullscreen = fullscreen
 	race.profile.options.weather = 1 if wet else 0
 	race.profile.options.time_of_day = 2 if night else 1
-	race.profile.options.frame_limit = 0 if use_vsync else 3
+	race.profile.options.frame_limit = 0 if use_vsync else (2 if cap60 else 3)
 	race.rival_mistakes = false
 	race.random_faults = false
 	root.add_child(race)
 	race.start_rng.seed = 1
 	race.qualifying_rng.seed = 1
 	race.menu_command("watch_race")
+	if solver=="script-wheels":
+		for car in race.cars: car.native_wheels = false
+	if solver=="native-wheels" and (not race.cars.all(func(c): return c.native_wheels) or not ClassDB.class_has_method(&"FormulaWheels",&"traffic")):
+		printerr("Build the native wheel and traffic extension before benchmarking.")
+		quit(1)
+		return
 	if race.cars.size()!=car_count or race.wet!=wet or race.night!=night or not race.spectate:
 		printerr("Expected %d cars at %s wet=%s night=%s" % [car_count,circuit,wet,night])
 		quit(1)
@@ -135,6 +153,7 @@ func run() -> void:
 		DisplayServer.window_get_vsync_mode(),frames_per_pose,warmup_per_pose])
 	print("SCENERY_GROUPS|",JSON.stringify(counts))
 	if live_seconds>0.0:
+		print("LIMIT|fps=",Engine.max_fps)
 		# A live run times one pass: the first one named.
 		apply_pass(pass_list[0])
 		if not await measure_live():
@@ -282,18 +301,29 @@ func measure_sector(pass_name: String, sector: String) -> bool:
 
 # Times the spectator race as it runs from the start: physics, rivals and camera included.
 func measure_live() -> bool:
+	if rolling:
+		while race.elapsed<=0.0:
+			await process_frame
+			if not still_valid(): return false
 	var sample := Sample.new()
 	var started := Time.get_ticks_usec()
 	var previous := started
+	var first_tick := Engine.get_physics_frames()
 	while true:
 		await process_frame
 		var now := Time.get_ticks_usec()
 		if not still_valid(): return false
 		# The first three seconds settle shaders and the grid shot.
-		if now-started>3000000: sample.add(float(now-previous)/1000.0,viewport_rid)
+		if now-started>3000000:
+			sample.add(float(now-previous)/1000.0,viewport_rid)
+		else:
+			first_tick = Engine.get_physics_frames()
 		previous = now
 		if now-started>int((live_seconds+3.0)*1000000.0): break
 	sample.report(pass_list[0],"live")
+	print("LIVE|cars=%d|native=%s|batch=%s|scan=%s|projection=%s|physics_thread=%s|ticks=%d|race_seconds=%.3f" % [
+		race.cars.size(),race.cars[0].native_wheels,race._batched_traffic,race._scan_ready,not race._projection.is_empty(),
+		ProjectSettings.get_setting("physics/3d/run_on_separate_thread"),Engine.get_physics_frames()-first_tick,race.elapsed])
 	return true
 
 class Sample:
@@ -326,6 +356,11 @@ class Sample:
 		var slow_count := ceili(count*0.01)
 		var slow_sum := 0.0
 		for i in range(count-slow_count,count): slow_sum += sorted[i]
+		if sector=="live":
+			var over := 0
+			for interval in intervals:
+				if interval>1000.0/60.0: over += 1
+			print("PACING|fps=%.2f|over_16_67_ms=%d/%d|worst_ms=%.3f" % [1000.0*count/total,over,count,sorted[-1]])
 		print("SCENERY|pass=%s|sector=%s|frames=%d|mean_ms=%.3f|p50_ms=%.3f|p95_ms=%.3f|p99_ms=%.3f|low_1pct_fps=%.2f|render_cpu_p50_ms=%.3f|gpu_p50_ms=%.3f|gpu_p99_ms=%.3f|physics_p50_ms=%.3f|calls=%.1f|primitives=%.1f" % [
 			pass_name,sector,count,total/count,percentile(intervals,0.50),percentile(intervals,0.95),
 			percentile(intervals,0.99),1000.0*slow_count/slow_sum,percentile(cpu,0.50),percentile(gpu,0.50),

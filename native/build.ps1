@@ -6,6 +6,9 @@ $root = Split-Path -Parent $PSScriptRoot
 if (!$Godot) { $Godot = Join-Path $root ".tools/Godot_v4.7.2-stable_win64_console.exe" }
 $engine = (Get-Command $Godot).Source
 $work = Join-Path $root ".godot/wheel_headers"
+$Compiler = (Get-Command $Compiler -ErrorAction Stop).Source
+$zig = (Split-Path -Leaf $Compiler) -eq "zig.exe"
+if ($zig -and $Only -ne "wheels") { throw "Use -Only wheels with Zig" }
 $bin = Join-Path $PSScriptRoot "bin"
 New-Item -ItemType Directory -Force -Path $work,$bin | Out-Null
 Push-Location $work
@@ -14,12 +17,13 @@ try {
     if ($LASTEXITCODE) { throw "Godot interface generation failed" }
     if ($Only -ne "video") {
         $layout = Get-Content -Raw -LiteralPath "$PSScriptRoot/wheel_layout.gd"
-        $header = foreach ($name in "Suspension","Tyre") {
+        $header = foreach ($name in "Suspension","Tyre","Traffic","GridProjection") {
             if ($layout -notmatch "(?s)enum $name\s*(\{[^}]+\})") { throw "Missing $name layout" }
-            "namespace $name { enum Field $($Matches[1]); }"
+            "namespace $name { enum Field $($Matches[1].Replace('Traffic.CAPACITY','Traffic::CAPACITY')); }"
         }
-        Set-Content -Encoding Ascii -Path layout.hpp -Value $header
-        & $Compiler -std=c++17 -O3 -ffp-contract=off -fno-fast-math -Wall -Wextra -shared -static -s -I. "$PSScriptRoot/extension.cpp" -o "$bin/formula_wheels.dll"
+        Set-Content -Encoding Ascii -Path layout.hpp -Value (@("#pragma once") + $header)
+        $flags = if ($zig) { "c++", "-target", "x86_64-windows-gnu" } else { "-static" }
+        & $Compiler @flags -std=c++17 -O3 -ffp-contract=off -fno-fast-math -Wall -Wextra -shared -s -I. "$PSScriptRoot/extension.cpp" -o "$bin/formula_wheels.dll"
         if ($LASTEXITCODE) { throw "Wheel extension compilation failed" }
         Copy-Item "$PSScriptRoot/wheels.gdextension.in" "$bin/wheels.gdextension" -Force
     }

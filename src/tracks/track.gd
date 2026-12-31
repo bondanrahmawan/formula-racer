@@ -192,6 +192,7 @@ var centres := PackedVector3Array()
 # The planar segments are fixed after layout. Projection still uses
 # the original division and tie order, including across the start line.
 var _plan_points := PackedVector2Array()
+var plan_coordinates := PackedFloat32Array()
 var _plan_deltas := PackedVector2Array()
 var _plan_lengths_sq := PackedFloat64Array()
 var headings := PackedFloat32Array()
@@ -2108,6 +2109,8 @@ func bucket_road() -> void:
 			var delta := _plan_points[i]-_plan_points[i-1]
 			_plan_deltas[i-1] = delta
 			_plan_lengths_sq[i-1] = delta.length_squared()
+	# One read-only, contiguous X/Z line for the native grid projection.
+	plan_coordinates = _plan_points.to_byte_array().to_float32_array()
 	for j in range(0,centres.size(),3):
 		var key := Vector2i(floori(centres[j].x/ROAD_BUCKET),floori(centres[j].z/ROAD_BUCKET))
 		if not road_buckets.has(key): road_buckets[key] = []

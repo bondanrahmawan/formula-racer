@@ -1,8 +1,9 @@
 shader_type spatial;
 varying vec3 local;
+uniform bool joined = false;
 
 void vertex() {
-	local = VERTEX;
+	local = joined ? CUSTOM0.xyz : VERTEX;
 }
 
 void fragment() {

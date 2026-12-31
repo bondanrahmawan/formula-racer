@@ -139,6 +139,10 @@ func phase_of(race, i: int, gap: float) -> int:
 # when the work is done and shows green when the car may leave. Crews of cars driven on another
 # computer step in while their car stands at its box.
 func service(race,dt: float,gain: float) -> void:
+	# A local crew can only deploy during a pit phase. Run one final tick after
+	# service to lower the car and hide the crew. Remote stops use position.
+	if served.is_empty() and race.pit_phase.count(0)==race.pit_phase.size() and not race.drivers.has(race.Driver.REMOTE):
+		return
 	var track = race.track
 	choose_served(race)
 	for i in range(crews.size()):

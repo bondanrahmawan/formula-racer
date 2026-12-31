@@ -323,6 +323,9 @@ func stop() -> void:
 		if is_instance_valid(hidden[k]): hidden[k].layers = hidden_layers[k]
 	hidden.clear()
 	hidden_layers.clear()
+	# A live rival can damage or repair a wing during a results replay.
+	for car in cars:
+		if is_instance_valid(car) and car is Car: car.sync_body_layers()
 	for owner in layer_owners:
 		if is_instance_valid(owner) and owner.has_method("set_active_layer"):
 			owner.set_active_layer(1)

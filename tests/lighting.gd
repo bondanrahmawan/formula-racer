@@ -27,9 +27,13 @@ func check_car_shadows() -> void:
 	var checked := {}
 	for car in race.cars:
 		var shadow := car.body_shadow
+		var joined := car.intact_body
+		check(joined.visible and joined.layers==1 and joined.mesh.get_surface_count()==3,"intact body uses three surfaces")
+		check(joined.get_surface_override_material(0)==car.paint_material,"joined paint keeps the car material")
 		check(shadow.visible and shadow.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY,"intact car uses one body shadow")
 		check(shadow.visibility_range_end==car.shell.visibility_range_end,"matching shadow distance")
 		for part in [car.shell,car.front_wing_part,car.rear_wing_part]:
+			check(part.layers==0,"intact body has no overlapping parts")
 			check(part.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,"no duplicate shadow")
 		if checked.has(car.team):
 			check(checked[car.team]==shadow.mesh,"teammates share the shadow mesh")
@@ -57,9 +61,13 @@ func check_car_shadows() -> void:
 				if surface==0: paint.append_array(part.transform*faces)
 				else: trim.append_array(part.transform*faces)
 		check(shadow.mesh.get_surface_count()==1 and surface_vertices(shadow.mesh,0)==paint+trim,"body and wing triangles retained")
+		check(surface_vertices(joined.mesh,0)==paint,"joined paint keeps the original triangles")
+		check(surface_vertices(joined.mesh,1)==surface_vertices(car.shell.mesh,1)+car.front_wing_part.transform*surface_vertices(car.front_wing_part.mesh,1),"joined carbon keeps the original triangles")
+		check(surface_vertices(joined.mesh,2)==surface_vertices(car.shell.mesh,2)+car.rear_wing_part.transform*surface_vertices(car.rear_wing_part.mesh,1),"joined accents keep the original triangles")
 	var car := race.cars[0]
 	car.front_wing = 0.1
 	car.show_wings()
+	check(not car.intact_body.visible and car.shell.layers==1 and car.front_wing_part.layers==1,"damage restores separate meshes")
 	check(not car.body_shadow.visible and car.front_wing_part.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_ON,"bent wing casts its own shadow")
 	car.repair_front_wing()
 	check(car.body_shadow.visible,"repair restores shared shadow")

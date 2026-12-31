@@ -64,7 +64,8 @@ func press_menu(prefix: String) -> void:
 
 func live_cars_hidden() -> bool:
 	for car in race.cars:
-		if car.shell.layers!=race.replay.LIVE_LAYER: return false
+		if car.intact_body.layers!=race.replay.LIVE_LAYER: return false
+		if not car.intact_body.visible and car.shell.layers!=race.replay.LIVE_LAYER: return false
 	return race.replay.camera.cull_mask & race.replay.LIVE_LAYER==0
 
 # The player finishes while the rivals are still racing; the replay watched from the results
@@ -249,7 +250,7 @@ func run() -> void:
 	player.show_wings()
 	player.compound = was_compound
 	player.wheel_finish.stripe = Tyres.COLOURS[was_compound]
-	check(race.replay.puppets.is_empty() and race.cars[0].shell.layers==1,"the copies go and the cars are drawn for the race camera again")
+	check(race.replay.puppets.is_empty() and player.intact_body.layers==1 and player.intact_body.visible and player.shell.layers==0,"the copies go and only the intact body is drawn for the race camera again")
 	check(race.menu.visible and race.menu.page=="pause" and race.camera.current and race.hud.visible,"the pause menu, race camera and dashboard come back")
 	check(root.gui_get_focus_owner()==race.menu.find_row("replay"),"returning to pause restores the selected replay")
 	var s: float = race.cars[0].s
