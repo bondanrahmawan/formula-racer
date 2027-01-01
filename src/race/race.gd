@@ -5427,7 +5427,7 @@ func update_progress(i: int,dt: float, projected := false) -> void:
 	if own and mode=="race" and not finished: watch_race_lap()
 	if i==0: update_ghost()
 	if is_ai(i) and pit_phase[i]==0:
-		var fwd := track.direction(car.s) if car.on_pit_route else road_frame.basis.z
+		var fwd := track.direction(car.s) if car.on_pit_route else -road_frame.basis.z
 		var reversed := car.global_transform.basis.z.dot(fwd) < -0.35
 		if car.speed<1 or reversed: clock.stalled += dt
 		else: clock.stalled = 0
