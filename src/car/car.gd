@@ -322,6 +322,10 @@ const T := WheelLayout.Tyre
 const WR := WheelLayout.WheelRays
 const Corner := WheelLayout.Corner
 var _corner := PackedFloat64Array()
+var _corner_slot := [null]
+var _has_corner_slot := false
+var _has_aim_corner_slot := false
+var _aim_error := 0.0
 var _paired_limits := false
 var native_wheels := WheelLayout.available()
 var _suspension := PackedFloat64Array()
@@ -337,6 +341,26 @@ var _cached_wear_rate := -1.0
 var _cached_tyre_load := -1.0
 var _cached_ice_scale := -1.0
 var _cached_slide_limit := -1.0
+var _cached_mass := -1.0
+var _cached_df_scale := -1.0
+var _cached_density := -1.0
+var _cached_drag_scale := -1.0
+var _cached_corner_mass := -1.0
+var _cached_dry_rows := -1
+var _cached_dry_width := -1
+var _cached_dry_rpm := -1.0
+var _cached_dt := -1.0
+var _cached_road_c := NAN
+var _cached_abs_factor := -1.0
+var _cached_cooling_keep := -1.0
+var _cached_heat_keep := -1.0
+var _cached_clutch := -1.0
+var _cached_traction := -1
+var _cached_brake_eff := -1.0
+var _cached_use_ers := -1
+var _cached_ratio := -1.0
+var _cached_rear_inertia := -1.0
+var _was_fast_dry := false
 var _parts_batched := false
 var _corrective_brakes := PackedFloat32Array([0,0,0,0])
 var _spring_lengths := PackedFloat32Array([SPRING_LENGTH,SPRING_LENGTH,SPRING_LENGTH,SPRING_LENGTH])
@@ -648,7 +672,9 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 				GRIP,REAR_GRIP_BIAS,LOAD_SENSITIVITY,NOMINAL_LOAD,PEAK_SLIP_ANGLE,STEER_PEAK,
 				TRACK_WIDTH[0],TRACK_WIDTH[1],ROLL_SHARE[0],ROLL_SHARE[1]])
 			assert(_corner.size()==Corner.MASS)
-			_corner.resize(Corner.SIZE)
+			_has_corner_slot = ClassDB.class_has_method(&"FormulaWheels",&"corner_slot")
+			_has_aim_corner_slot = ClassDB.class_has_method(&"FormulaWheels",&"aim_corner_slot")
+			_corner.resize(Corner.SIZE if _has_aim_corner_slot else Corner.LEGACY_SIZE)
 		_suspension.resize(S.SIZE)
 		_suspension[S.RADIUS] = WHEEL_RADIUS
 		_suspension[S.REST] = SPRING_LENGTH
@@ -714,6 +740,7 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 		_tyres[T.SLIP_REF] = SLIP_REFERENCE_SPEED
 		_tyres[T.INV_TAN_PEAK] = INV_TAN_PEAK_SLIP_ANGLE
 		_tyres[T.PREP_MODE] = 1.0
+		_tyres[T.ROLL_CONST] = ROLLING_RESISTANCE
 		assert(TORQUE_CURVE.size()*2==T.CURVE_END-T.CURVE)
 		for i in range(TORQUE_CURVE.size()):
 			_tyres[T.CURVE+i*2] = TORQUE_CURVE[i].x
@@ -1590,8 +1617,15 @@ func tread_grip(i: int, water: float) -> float:
 func tread_factor(i: int, water: float) -> float:
 	var grip: float = Tyres.GRIP[compound] if water<=0.0 else Tyres.road_grip(compound,water)
 	if water>Tyres.STANDING_WATER: grip *= Tyres.aquaplane_keep(compound,water,speed)
-	grip *= Tyres.temperature_keep(compound,tyre_temp[i]) # Temperature also matters on a dry track.
-	grip *= 1.0-wear_loss(wear[i])
+	var window: Vector2 = Tyres.WINDOW[compound]
+	var celsius: float = tyre_temp[i]
+	if celsius<window.x: grip *= 1.0-Tyres.COLD_LOSS*clampf((window.x-celsius)/Tyres.COLD_SPAN,0.0,1.0)
+	elif celsius>window.y: grip *= 1.0-Tyres.HOT_LOSS*clampf((celsius-window.y)/Tyres.HOT_SPAN,0.0,1.0)
+	var w: float = wear[i]
+	if w<=CLIFF_WEAR: grip *= 1.0-WEAR_GRIP_LOSS*w
+	else:
+		var cliff := minf((w-CLIFF_WEAR)/(1.0-CLIFF_WEAR),1.0)
+		grip *= 1.0-(WEAR_GRIP_LOSS*w+CLIFF_GRIP_LOSS*cliff*cliff)
 	if suspension[i]!=0.0 or punctured[i]: grip *= wheel_keep(i)
 	if debris[i]!=0.0 or flat_spot[i]!=0.0: grip *= 1.0-0.14*debris[i]-0.04*flat_spot[i]
 	return grip
@@ -1717,13 +1751,61 @@ func aim_turn(bearing: float) -> float:
 		_corner[Corner.DRAG] = _aim_drag
 		_corner[Corner.AIM_SPEED] = speed
 		_corner[Corner.DRIVE_SPEED] = maxf(0,linear_velocity.dot(global_basis.z))
-		_corner = ClassDB.class_call_static(&"FormulaWheels",&"corner_pair",_corner)
+		if _has_corner_slot:
+			_corner_slot[0] = _corner
+			_corner = PackedFloat64Array()
+			ClassDB.class_call_static(&"FormulaWheels",&"corner_slot",_corner_slot)
+			_corner = _corner_slot[0]
+			_corner_slot[0] = null
+		else:
+			_corner = ClassDB.class_call_static(&"FormulaWheels",&"corner_pair",_corner)
 		limits = Vector2(_corner[Corner.AIM_F],_corner[Corner.AIM_R])
 	else:
 		limits = axle_cornering()
 	aim_ready = true
 	var aim_lock := minf(0.45,PEAK_SLIP_ANGLE+WHEELBASE*minf(limits.x,limits.y)/maxf(speed*speed,1.0))
 	return clampf(bearing/AIM_BEARING*aim_lock/maxf(limit_lock(limits),0.05),-1.0,1.0)
+
+# Fused track.road() + to_local() + atan2() + corner_pair() in native C++.
+# Returns full-precision steer command; stores bearing error in _aim_error.
+func aim_turn_at(s_aim: float, lane_aim: float) -> float:
+	_paired_limits = true
+	_sample_cornering()
+	var xf := global_transform
+	var b := xf.basis
+	_corner[Corner.MASS] = mass
+	_corner[Corner.GRIP_F] = _aim_grip.x
+	_corner[Corner.GRIP_R] = _aim_grip.y
+	_corner[Corner.DOWN_F] = _aim_down.x
+	_corner[Corner.DOWN_R] = _aim_down.y
+	_corner[Corner.LEAN] = _aim_lean
+	_corner[Corner.DRAG] = _aim_drag
+	_corner[Corner.AIM_SPEED] = speed
+	_corner[Corner.DRIVE_SPEED] = maxf(0,linear_velocity.dot(b.z))
+	_corner[Corner.AIM_S] = s_aim
+	_corner[Corner.AIM_LANE] = lane_aim
+	_corner[Corner.POS_X] = xf.origin.x
+	_corner[Corner.POS_Y] = xf.origin.y
+	_corner[Corner.POS_Z] = xf.origin.z
+	_corner[Corner.BX_X] = b.x.x
+	_corner[Corner.BX_Y] = b.x.y
+	_corner[Corner.BX_Z] = b.x.z
+	_corner[Corner.BY_X] = b.y.x
+	_corner[Corner.BY_Y] = b.y.y
+	_corner[Corner.BY_Z] = b.y.z
+	_corner[Corner.BZ_X] = b.z.x
+	_corner[Corner.BZ_Y] = b.z.y
+	_corner[Corner.BZ_Z] = b.z.z
+	_corner_slot[0] = _corner
+	_corner = PackedFloat64Array()
+	ClassDB.class_call_static(&"FormulaWheels",&"aim_corner_slot",_corner_slot)
+	_corner = _corner_slot[0]
+	_corner_slot[0] = null
+	_aim_error = _corner[Corner.AIM_ERROR]
+	var limits := Vector2(_corner[Corner.AIM_F],_corner[Corner.AIM_R])
+	aim_ready = true
+	var aim_lock := minf(0.45,PEAK_SLIP_ANGLE+WHEELBASE*minf(limits.x,limits.y)/maxf(speed*speed,1.0))
+	return clampf(_aim_error/AIM_BEARING*aim_lock/maxf(limit_lock(limits),0.05),-1.0,1.0)
 
 # Velocity change summed over the last HIT_TICKS ticks of a contact turns into damage as the
 # sum grows; a sum that stops growing fades so a second hit soon after counts again.
@@ -2233,16 +2315,24 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 	if native_aero:
 		# Capture damage before this tick's kerb strikes. The force calls
 		# remain between spring support and the first tyre force.
-		_tyres[T.MASS] = mass
-		_tyres[T.DF_SCALE] = downforce_scale
-		_tyres[T.DENSITY] = air_density
+		if mass!=_cached_mass:
+			_cached_mass = mass
+			_tyres[T.MASS] = mass
+		if downforce_scale!=_cached_df_scale:
+			_cached_df_scale = downforce_scale
+			_tyres[T.DF_SCALE] = downforce_scale
+		if air_density!=_cached_density:
+			_cached_density = air_density
+			_tyres[T.DENSITY] = air_density
 		_tyres[T.WAKE] = wake
 		_tyres[T.TOW] = tow
 		_tyres[T.FLAP] = flap
 		_tyres[T.FLOOR_DAMAGE] = floor_damage
 		_tyres[T.FRONT_DAMAGE] = front_wing
 		_tyres[T.REAR_DAMAGE] = rear_wing
-		_tyres[T.DRAG_SCALE] = drag_scale
+		if drag_scale!=_cached_drag_scale:
+			_cached_drag_scale = drag_scale
+			_tyres[T.DRAG_SCALE] = drag_scale
 		_tyres[T.WIND] = wind.x
 		_tyres[T.WIND+1] = wind.y
 		_tyres[T.WIND+2] = wind.z
@@ -2298,109 +2388,142 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 		_tyres[T.ROTATION_RATE] = rotation_rate.x
 		_tyres[T.ROTATION_RATE+1] = rotation_rate.y
 		_tyres[T.ROTATION_RATE+2] = rotation_rate.z
-	for i in range(4):
-		if not wheel_grounded[i]:
-			_long_speed[i] = 0.0
-			_side_speed[i] = 0.0
-			wheel_slide[i] = 0
-			surface_grip[i] = 1.0
-			_peak_grip[i] = 0.0
-			_rolling_resistance[i] = 0.0
-			continue
-		var heading := steered if i<2 else forward
-		if toe[i]!=0.0:
-			var angle := (wheel_angle if i<2 else 0.0)+toe[i]
-			heading = forward if angle==0.0 else forward.rotated(up,angle)
-		if native_contacts:
-			var axis := T.HEADING+i*3
-			_tyres[axis] = heading.x
-			_tyres[axis+1] = heading.y
-			_tyres[axis+2] = heading.z
-		else:
-			var n := wheel_normal[i]
-			var wf := (heading-n*heading.dot(n)).normalized()
-			var wl := n.cross(wf)
-			_axis_forward[i] = wf
-			_axis_left[i] = wl
-			var point_velocity := velocity+rotation_rate.cross(wheel_contact[i]-centre)
-			_long_speed[i] = point_velocity.dot(wf)
-			_side_speed[i] = point_velocity.dot(wl)
-		# The wheel's distance from the centreline is measured across the road, so it stays
-		# right when the car is sliding sideways.
-		var offset := wheel_contact[i]-body_pose.origin
-		var signed_lane := lane+offset.dot(across_road)
-		var wheel_lane := absf(signed_lane)
-		var station := s+offset.x*road_right.z-offset.z*road_right.x
-		contact_station[i] = station
-		_rolling_resistance[i] = (ROLLING_RESISTANCE+(PUNCTURE_DRAG if punctured[i] else 0.0))*loads[i]
-		wheel_surface[i] = ROAD
-		kerb_roughness[i] = 0.0
-		kerb_kind[i] = 0
-		deep_gravel[i] = false
-		# Plain dry road, safely inside the narrowest edge. Only the
-		# interpolated rubber channels are needed. Keep every edge, paint,
-		# wet and soil contact on the existing surface classification path.
-		if sample_dry and wheel_lane<inner_edge-0.13:
-			dry_mask |= 1<<i
-			_tyres[T.STATION+i] = station
-			_tyres[T.LANE+i] = signed_lane
-			wheel_water[i] = 0.0
-			on_paint[i] = 0
-			riding_ridge[i] = false
-			_tyres[T.ROLL_RES+i] = _rolling_resistance[i]
+	var has_toe: bool = toe[0]!=0.0 or toe[1]!=0.0 or toe[2]!=0.0 or toe[3]!=0.0
+	var fast_dry: bool = sample_dry and native_aero and not has_toe and wheel_grounded[0] and wheel_grounded[1] and wheel_grounded[2] and wheel_grounded[3] and absf(lane)<inner_edge-2.8 and not (punctured[0] or punctured[1] or punctured[2] or punctured[3])
+	if fast_dry:
+		dry_mask = 15
+		if not _was_fast_dry:
+			wheel_surface.fill(ROAD)
+			kerb_roughness.fill(0.0)
+			kerb_kind.fill(0)
+			wheel_water.fill(0.0)
+			on_paint.fill(0)
+			deep_gravel = [false,false,false,false]
+			riding_ridge = [false,false,false,false]
+			_was_fast_dry = true
+		_tyres[T.FAST_DRY] = 1.0
+		_tyres[T.CAR_S] = s
+		_tyres[T.CAR_LANE] = lane
+		_tyres[T.ROAD_RIGHT] = road_right.x
+		_tyres[T.ROAD_RIGHT+1] = road_right.y
+		_tyres[T.ROAD_RIGHT+2] = road_right.z
+		_tyres[T.ACROSS_ROAD] = across_road.x
+		_tyres[T.ACROSS_ROAD+1] = across_road.y
+		_tyres[T.ACROSS_ROAD+2] = across_road.z
+		_tyres[T.STEERED] = steered.x
+		_tyres[T.STEERED+1] = steered.y
+		_tyres[T.STEERED+2] = steered.z
+		_tyres[T.FORWARD_AXIS] = forward.x
+		_tyres[T.FORWARD_AXIS+1] = forward.y
+		_tyres[T.FORWARD_AXIS+2] = forward.z
+		for i in range(4):
 			_tyres[T.GRIP_MUL+i] = _tread_factor[i] if used_limits and _tread_water[i]==0.0 else tread_factor(i,0.0)
-			continue
-		# Only edge contacts need the exact local width. Include the paint
-		# and a margin for the rounding of interpolated edge coordinates.
-		var boundary := inner_edge
-		if road_profile!=null and wheel_lane>=boundary-0.13:
-			var edges := road_profile.at(station)
-			boundary = -edges.x if signed_lane<0 else edges.y
-		var on_curb := curb_beside
-		if boundaries==null and wheel_lane>boundary and wheel_lane<=boundary+CURB_WIDTH and curb_at_contact.is_valid():
-			on_curb = curb_at_contact.call(wheel_contact[i],s)
-		var water := 0.0 if dry_road else water_at(signed_lane)
-		surface_grip[i] = 1.0
-		on_paint[i] = int(absf(wheel_lane-boundary)<0.12)
-		if wheel_lane<=boundary or (signed_lane*pit_side>boundary and signed_lane*pit_side<paved_pit_side):
-			riding_ridge[i] = false
-		elif boundaries!=null:
-			boundary_contact(i,station,signed_lane,boundary,water,loads[i])
-		elif wheel_lane>(boundary+CURB_WIDTH) and runoff_side!=0.0 and signf(signed_lane)==runoff_side:
-			# Paved run-off drives like road; a gravel trap slows the car hard.
-			if not runoff_paved:
-				_rolling_resistance[i] += GRAVEL_DRAG*loads[i]
-				wheel_surface[i] = GRAVEL
-		elif wheel_lane>(boundary+CURB_WIDTH) or (wheel_lane>boundary and not on_curb):
-			# Where no curb lines the road, the grass starts at the road's edge.
-			_rolling_resistance[i] += GRASS_DRAG*loads[i]
-			wheel_surface[i] = 2
-		elif wheel_lane>boundary:
-			wheel_surface[i] = 1
-		if surface_map!=null and wheel_surface[i]==ROAD and wheel_lane<=boundary:
-			if dry_road and not with_film:
-				surface_grip[i] = surface_map.sample_dry_grip(station,signed_lane)
+	else:
+		_was_fast_dry = false
+		if native_wheels: _tyres[T.FAST_DRY] = 0.0
+		for i in range(4):
+			if not wheel_grounded[i]:
+				_long_speed[i] = 0.0
+				_side_speed[i] = 0.0
+				wheel_slide[i] = 0
+				surface_grip[i] = 1.0
+				_peak_grip[i] = 0.0
+				_rolling_resistance[i] = 0.0
+				continue
+			var heading := steered if i<2 else forward
+			if has_toe and toe[i]!=0.0:
+				var angle := (wheel_angle if i<2 else 0.0)+toe[i]
+				heading = forward if angle==0.0 else forward.rotated(up,angle)
+			if native_contacts:
+				var axis := T.HEADING+i*3
+				_tyres[axis] = heading.x
+				_tyres[axis+1] = heading.y
+				_tyres[axis+2] = heading.z
 			else:
-				var patch := surface_map.sample_at(station,signed_lane,with_film,dry_road)
-				var film := surface_map.sampled_residue if with_film else Color.BLACK
-				if not dry_road: water = Evolution.water(patch,water,wetness,film.g)
-				surface_grip[i] = Evolution.grip(patch,water,film.r)
-		wheel_water[i] = water
-		var tread := _tread_factor[i] if used_limits and water==_tread_water[i] else tread_factor(i,water)
-		if native_wheels:
-			if not native_contacts: _tyres[T.SIDE_SPEED+i] = _side_speed[i]
-			_tyres[T.GRIP_MUL+i] = (tread*surface_grip[i])*SURFACE_GRIP[wheel_surface[i]]
-			_tyres[T.ROLL_RES+i] = _rolling_resistance[i]
-		else:
-			var sensitivity := clampf(1.0-LOAD_SENSITIVITY*(loads[i]/NOMINAL_LOAD-1.0),0.6,1.2)
-			_peak_grip[i] = GRIP*(tread*surface_grip[i])*SURFACE_GRIP[wheel_surface[i]]*sensitivity*loads[i]*(REAR_GRIP_BIAS if i>=2 else 1.0)
-			# Contact speed and load stay fixed while wheel spin changes over the substeps.
-			var reference := maxf(absf(_long_speed[i]),SLIP_REFERENCE_SPEED)
-			_reference_speed[i] = reference
-			_lateral_slip[i] = (_side_speed[i]/reference)*INV_TAN_PEAK_SLIP_ANGLE
-			_rolling_torque[i] = _rolling_resistance[i]*WHEEL_RADIUS
-			var stiffness := WHEEL_RADIUS*WHEEL_RADIUS*_peak_grip[i]*2.0/(PEAK_SLIP_RATIO*reference)
-			_effective_inertia[i] = (WHEEL_INERTIA if i<2 else rear_inertia)+h*stiffness
+				var n := wheel_normal[i]
+				var wf := (heading-n*heading.dot(n)).normalized()
+				var wl := n.cross(wf)
+				_axis_forward[i] = wf
+				_axis_left[i] = wl
+				var point_velocity := velocity+rotation_rate.cross(wheel_contact[i]-centre)
+				_long_speed[i] = point_velocity.dot(wf)
+				_side_speed[i] = point_velocity.dot(wl)
+			# The wheel's distance from the centreline is measured across the road, so it stays
+			# right when the car is sliding sideways.
+			var offset := wheel_contact[i]-body_pose.origin
+			var signed_lane := lane+offset.dot(across_road)
+			var wheel_lane := absf(signed_lane)
+			var station := s+offset.x*road_right.z-offset.z*road_right.x
+			contact_station[i] = station
+			_rolling_resistance[i] = (ROLLING_RESISTANCE+(PUNCTURE_DRAG if punctured[i] else 0.0))*loads[i]
+			wheel_surface[i] = ROAD
+			kerb_roughness[i] = 0.0
+			kerb_kind[i] = 0
+			deep_gravel[i] = false
+			# Plain dry road, safely inside the narrowest edge. Only the
+			# interpolated rubber channels are needed. Keep every edge, paint,
+			# wet and soil contact on the existing surface classification path.
+			if sample_dry and wheel_lane<inner_edge-0.13:
+				dry_mask |= 1<<i
+				_tyres[T.STATION+i] = station
+				_tyres[T.LANE+i] = signed_lane
+				wheel_water[i] = 0.0
+				on_paint[i] = 0
+				riding_ridge[i] = false
+				_tyres[T.ROLL_RES+i] = _rolling_resistance[i]
+				_tyres[T.GRIP_MUL+i] = _tread_factor[i] if used_limits and _tread_water[i]==0.0 else tread_factor(i,0.0)
+				continue
+			# Only edge contacts need the exact local width. Include the paint
+			# and a margin for the rounding of interpolated edge coordinates.
+			var boundary := inner_edge
+			if road_profile!=null and wheel_lane>=boundary-0.13:
+				var edges := road_profile.at(station)
+				boundary = -edges.x if signed_lane<0 else edges.y
+			var on_curb := curb_beside
+			if boundaries==null and wheel_lane>boundary and wheel_lane<=boundary+CURB_WIDTH and curb_at_contact.is_valid():
+				on_curb = curb_at_contact.call(wheel_contact[i],s)
+			var water := 0.0 if dry_road else water_at(signed_lane)
+			surface_grip[i] = 1.0
+			on_paint[i] = int(absf(wheel_lane-boundary)<0.12)
+			if wheel_lane<=boundary or (signed_lane*pit_side>boundary and signed_lane*pit_side<paved_pit_side):
+				riding_ridge[i] = false
+			elif boundaries!=null:
+				boundary_contact(i,station,signed_lane,boundary,water,loads[i])
+			elif wheel_lane>(boundary+CURB_WIDTH) and runoff_side!=0.0 and signf(signed_lane)==runoff_side:
+				# Paved run-off drives like road; a gravel trap slows the car hard.
+				if not runoff_paved:
+					_rolling_resistance[i] += GRAVEL_DRAG*loads[i]
+					wheel_surface[i] = GRAVEL
+			elif wheel_lane>(boundary+CURB_WIDTH) or (wheel_lane>boundary and not on_curb):
+				# Where no curb lines the road, the grass starts at the road's edge.
+				_rolling_resistance[i] += GRASS_DRAG*loads[i]
+				wheel_surface[i] = 2
+			elif wheel_lane>boundary:
+				wheel_surface[i] = 1
+			if surface_map!=null and wheel_surface[i]==ROAD and wheel_lane<=boundary:
+				if dry_road and not with_film:
+					surface_grip[i] = surface_map.sample_dry_grip(station,signed_lane)
+				else:
+					var patch := surface_map.sample_at(station,signed_lane,with_film,dry_road)
+					var film := surface_map.sampled_residue if with_film else Color.BLACK
+					if not dry_road: water = Evolution.water(patch,water,wetness,film.g)
+					surface_grip[i] = Evolution.grip(patch,water,film.r)
+			wheel_water[i] = water
+			var tread := _tread_factor[i] if used_limits and water==_tread_water[i] else tread_factor(i,water)
+			if native_wheels:
+				if not native_contacts: _tyres[T.SIDE_SPEED+i] = _side_speed[i]
+				_tyres[T.GRIP_MUL+i] = (tread*surface_grip[i])*SURFACE_GRIP[wheel_surface[i]]
+				_tyres[T.ROLL_RES+i] = _rolling_resistance[i]
+			else:
+				var sensitivity := clampf(1.0-LOAD_SENSITIVITY*(loads[i]/NOMINAL_LOAD-1.0),0.6,1.2)
+				_peak_grip[i] = GRIP*(tread*surface_grip[i])*SURFACE_GRIP[wheel_surface[i]]*sensitivity*loads[i]*(REAR_GRIP_BIAS if i>=2 else 1.0)
+				# Contact speed and load stay fixed while wheel spin changes over the substeps.
+				var reference := maxf(absf(_long_speed[i]),SLIP_REFERENCE_SPEED)
+				_reference_speed[i] = reference
+				_lateral_slip[i] = (_side_speed[i]/reference)*INV_TAN_PEAK_SLIP_ANGLE
+				_rolling_torque[i] = _rolling_resistance[i]*WHEEL_RADIUS
+				var stiffness := WHEEL_RADIUS*WHEEL_RADIUS*_peak_grip[i]*2.0/(PEAK_SLIP_RATIO*reference)
+				_effective_inertia[i] = (WHEEL_INERTIA if i<2 else rear_inertia)+h*stiffness
 	var sum_long_force := Vector4.ZERO
 	var sum_side_force := Vector4.ZERO
 	var most_slip := 0.0
@@ -2433,8 +2556,10 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 	var native_scrub := 0.0
 	var final_forces := native_wheels and _has_force_slot and dt>0.0
 	if native_wheels:
-		_tyres[T.DT] = h
-		_tyres[T.FULL_DT] = dt
+		if dt!=_cached_dt:
+			_cached_dt = dt
+			_tyres[T.DT] = h
+			_tyres[T.FULL_DT] = dt
 		_tyres[T.TRAVELLED] = travelled
 		if compound!=_cached_tyre_compound:
 			_cached_tyre_compound = compound
@@ -2442,7 +2567,9 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 			_tyres[T.WINDOW_HI] = Tyres.WINDOW[compound].y
 			_cached_wear_rate = -1.0
 		_tyres[T.AIR_COOLING] = 1.0+speed/TYRE_COOLING_SPEED
-		_tyres[T.ROAD_C] = road_c
+		if road_c!=_cached_road_c:
+			_cached_road_c = road_c
+			_tyres[T.ROAD_C] = road_c
 		if tyre_load!=_cached_tyre_load:
 			_cached_tyre_load = tyre_load
 			_tyres[T.TYRE_LOAD] = tyre_load
@@ -2453,33 +2580,53 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 		_tyres[T.LOCKING] = locking
 		_tyres[T.LEFT_BRAKE] = front_left
 		_tyres[T.RIGHT_BRAKE] = front_right
-		_tyres[T.ABS_FACTOR] = abs_factor
+		if abs_factor!=_cached_abs_factor:
+			_cached_abs_factor = abs_factor
+			_tyres[T.ABS_FACTOR] = abs_factor
 		_tyres[T.SPEED] = forward_speed
 		_tyres[T.SPEED_ABS] = speed
 		_tyres[T.AIR_REFERENCE] = airborne_reference
-		_tyres[T.REAR_INERTIA] = rear_inertia
-		_tyres[T.RATIO] = ratio
+		if rear_inertia!=_cached_rear_inertia:
+			_cached_rear_inertia = rear_inertia
+			_tyres[T.REAR_INERTIA] = rear_inertia
+		if ratio!=_cached_ratio:
+			_cached_ratio = ratio
+			_tyres[T.RATIO] = ratio
 		_tyres[T.MIN_RPM] = maxf(IDLE_RPM,launch_rpm)
 		_tyres[T.COMMAND] = command
 		if ice_scale!=_cached_ice_scale:
 			_cached_ice_scale = ice_scale
 			_tyres[T.ICE_SCALE] = ice_scale
-		_tyres[T.COOLING] = cooling_keep
-		_tyres[T.HEAT] = heat_keep
-		_tyres[T.CLUTCH] = clutch
+		if cooling_keep!=_cached_cooling_keep:
+			_cached_cooling_keep = cooling_keep
+			_tyres[T.COOLING] = cooling_keep
+		if heat_keep!=_cached_heat_keep:
+			_cached_heat_keep = heat_keep
+			_tyres[T.HEAT] = heat_keep
+		if clutch!=_cached_clutch:
+			_cached_clutch = clutch
+			_tyres[T.CLUTCH] = clutch
 		_tyres[T.SHIFTING] = int(shift_timer>0)
 		_tyres[T.DISCONNECTED] = int(shift_timer>0 or dry)
-		_tyres[T.TRACTION] = int(traction_enabled)
+		var tr_int := int(traction_enabled)
+		if tr_int!=_cached_traction:
+			_cached_traction = tr_int
+			_tyres[T.TRACTION] = tr_int
 		if traction_slide!=_cached_slide_limit:
 			_cached_slide_limit = traction_slide
 			_tyres[T.SLIDE_LIMIT] = traction_slide
-		_tyres[T.BRAKE_EFF] = efficiency
+		if efficiency!=_cached_brake_eff:
+			_cached_brake_eff = efficiency
+			_tyres[T.BRAKE_EFF] = efficiency
 		_tyres[T.PEDAL_TORQUE] = pedal*brake_torque
 		_tyres[T.REAR_REQUEST] = rear_request
 		_tyres[T.RESPONSE] = brake_response
 		_tyres[T.REGEN] = regen_brake
 		_tyres[T.CUT] = traction_cut
-		_tyres[T.USE_ERS] = int(use_ers)
+		var ers_int := int(use_ers)
+		if ers_int!=_cached_use_ers:
+			_cached_use_ers = ers_int
+			_tyres[T.USE_ERS] = ers_int
 		if use_ers:
 			_tyres[T.BRAKING_NOW] = int(pedal>=REGEN_PEDAL)
 			_tyres[T.FLAT_OUT] = int(flat_out)
@@ -2505,12 +2652,20 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 			_tyres[T.WHEEL_LOAD+i] = loads[i]
 			_tyres[T.WEAR+i] = wear[i]
 		if _has_drive_slot:
-			if final_forces: _tyres[T.CORNER_MASS] = dry_mass*0.25
+			if final_forces:
+				var cm := dry_mass*0.25
+				if cm!=_cached_corner_mass:
+					_cached_corner_mass = cm
+					_tyres[T.CORNER_MASS] = cm
 			if dry_mask:
 				_tyres[T.DRY_MASK] = dry_mask
-				_tyres[T.ROWS] = surface_map.rows
-				_tyres[T.WIDTH] = surface_map.width
-				_tyres[T.ROWS_PER_METRE] = surface_map.rows_per_metre
+				if surface_map.rows!=_cached_dry_rows or surface_map.width!=_cached_dry_width or surface_map.rows_per_metre!=_cached_dry_rpm:
+					_cached_dry_rows = surface_map.rows
+					_cached_dry_width = surface_map.width
+					_cached_dry_rpm = surface_map.rows_per_metre
+					_tyres[T.ROWS] = surface_map.rows
+					_tyres[T.WIDTH] = surface_map.width
+					_tyres[T.ROWS_PER_METRE] = surface_map.rows_per_metre
 			# Transfer the only reference for the duration of the native solve.
 			_drive_slot[0] = _tyres
 			_tyres = PackedFloat64Array()
@@ -2560,6 +2715,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 			wheel_slide[i] = _tyres[T.SLIDE+i]
 			if native_contacts:
 				if dry_mask & (1<<i): surface_grip[i] = _tyres[T.DRY_GRIP+i]
+				if fast_dry: contact_station[i] = _tyres[T.STATION+i]
 				_long_speed[i] = _tyres[T.LONG_SPEED+i]
 				_side_speed[i] = _tyres[T.SIDE_SPEED+i]
 				if wheel_grounded[i]:

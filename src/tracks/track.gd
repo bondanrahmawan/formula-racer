@@ -280,6 +280,7 @@ func update_clouds() -> void:
 
 func _ready() -> void:
 	scenery = SceneryBatch.new()
+	scenery.box_material_canonicalizer = canonicalize_box_material
 	board_material.shader = BOARD_SHADER
 	board_material.set_shader_parameter("wet",wet)
 	flag_panel_material.shader = FLAG_PANEL_SHADER
@@ -1489,6 +1490,10 @@ var wet := false
 var wetness := 0.0
 var line_wetness := 0.0
 
+var _plain_material_colors := {}
+var _metal_material_info := {}
+var _shared_metal_materials := {}
+
 func material(color: Color) -> StandardMaterial3D:
 	if not materials.has(color):
 		var m := StandardMaterial3D.new()
@@ -1498,6 +1503,7 @@ func material(color: Color) -> StandardMaterial3D:
 		m.vertex_color_use_as_albedo = true
 		m.vertex_color_is_srgb = true
 		materials[color] = m
+		if color!=Color("#f2f0d8"): _plain_material_colors[m] = color
 		paint(m,color)
 	return materials[color]
 
@@ -1529,6 +1535,32 @@ func _shared_box_material(gloss: bool) -> StandardMaterial3D:
 		_update_shared_box_materials()
 	return _shared_box_matte
 
+func _shared_metal_material(metallic: float, roughness: float) -> StandardMaterial3D:
+	var key := [metallic,roughness]
+	if not _shared_metal_materials.has(key):
+		var m := StandardMaterial3D.new()
+		m.cull_mode = BaseMaterial3D.CULL_BACK
+		m.vertex_color_use_as_albedo = true
+		m.vertex_color_is_srgb = true
+		m.metallic = metallic
+		m.albedo_color = Color.WHITE.darkened(0.22) if wet else Color.WHITE
+		m.roughness = minf(roughness,0.28) if wet else roughness
+		_shared_metal_materials[key] = m
+	return _shared_metal_materials[key]
+
+func canonicalize_box_material(mat: Material) -> Array:
+	if box_material_colors.has(mat):
+		var color: Color = box_material_colors[mat]
+		if color!=Color("#f2f0d8"):
+			return [_shared_box_material(color.get_luminance()<0.32),color]
+	if _plain_material_colors.has(mat):
+		var color: Color = _plain_material_colors[mat]
+		return [_shared_box_material(color.get_luminance()<0.32),color]
+	if _metal_material_info.has(mat):
+		var info: Array = _metal_material_info[mat]
+		return [_shared_metal_material(info[1],info[2]),info[0]]
+	return []
+
 func _update_shared_box_materials() -> void:
 	var tint := Color.WHITE.darkened(0.22) if wet else Color.WHITE
 	if _shared_box_matte!=null:
@@ -1537,6 +1569,10 @@ func _update_shared_box_materials() -> void:
 	if _shared_box_gloss!=null:
 		_shared_box_gloss.albedo_color = tint
 		_shared_box_gloss.roughness = 0.28 if wet else 0.87
+	for key: Array in _shared_metal_materials:
+		var m: StandardMaterial3D = _shared_metal_materials[key]
+		m.albedo_color = tint
+		m.roughness = minf(float(key[1]),0.28) if wet else float(key[1])
 
 # Water darkens every surface; the road and its paint also turn glossy.
 func paint(m: StandardMaterial3D, color: Color) -> void:
@@ -1557,6 +1593,7 @@ func ground_material(color: Color, mown := false) -> ShaderMaterial:
 		m.set_shader_parameter("mown",mown)
 		m.set_shader_parameter("cloud_shadow",cloud_shadow)
 		m.set_shader_parameter("cloud_drift",cloud_drift)
+		m.set_shader_parameter("noise_lut",Woodland.noise_lut_texture())
 		if ground_cover!=null: ground_cover.paint(m)
 		ground_materials[key] = m
 	return ground_materials[key]
@@ -1604,6 +1641,7 @@ func metal_material(color: Color, metallic := 0.55, roughness := 0.46) -> Standa
 		m.metallic = metallic
 		m.roughness = roughness
 		m.albedo_color = color.darkened(0.22) if wet else color
+		_metal_material_info[m] = [color,metallic,roughness]
 		materials[key] = m
 	return materials[key]
 
@@ -1713,6 +1751,7 @@ func _draw_strip(s: float, end: float, start_pair: Vector2, end_pair: Vector2, h
 				m.set_shader_parameter("line_wetness",line_wetness)
 				m.set_shader_parameter("cloud_shadow",cloud_shadow)
 				m.set_shader_parameter("cloud_drift",cloud_drift)
+				m.set_shader_parameter("noise_lut",Woodland.noise_lut_texture())
 				m.set_shader_parameter("kerb",pavement==Pavement.KERB)
 				m.set_shader_parameter("apron",pavement==Pavement.APRON)
 				m.set_shader_parameter("marking",pavement==Pavement.MARKING)
@@ -3560,6 +3599,28 @@ var _lut_curb_right := PackedByteArray()
 var _lut_runoff_paved := PackedByteArray()
 var _lut_turn150 := PackedFloat32Array()
 var _lut_path_turn := PackedFloat32Array()
+
+func pack_native_track() -> Array:
+	var n_pts := centres.size()
+	var n_lift := pavement_profile.lift.size() if (profile_edges!=null and pavement_profile!=null) else 0
+	var n_slopes := profile_edges.slopes.size() if profile_edges!=null else 0
+	var n_crown := profile_edges.crown.size() if profile_edges!=null else 0
+	var n_banks := banks.size()
+	var n_line := line.size()
+	var n_edges := profile_edges.edges.size() if profile_edges!=null else 0
+	var n_folds := profile_edges.folds.size() if profile_edges!=null else 0
+	var hdr := PackedFloat64Array([length_m,STEP,bank_reach,n_pts,n_lift,n_slopes,n_crown,n_banks,n_line,n_edges,n_folds,line_limit,LINE_MARGIN])
+	var data := PackedFloat32Array()
+	data.append_array(centres.to_byte_array().to_float32_array())
+	data.append_array(headings)
+	if n_lift>0: data.append_array(pavement_profile.lift)
+	if n_slopes>0: data.append_array(profile_edges.slopes)
+	if n_crown>0: data.append_array(profile_edges.crown)
+	if n_banks>0: data.append_array(banks)
+	data.append_array(line)
+	if n_edges>0: data.append_array(profile_edges.edges.to_byte_array().to_float32_array())
+	if n_folds>0: data.append_array(profile_edges.folds.to_byte_array().to_float32_array())
+	return [hdr,data]
 
 func bake_lut() -> void:
 	_lut_n = maxi(centres.size()-1,0)

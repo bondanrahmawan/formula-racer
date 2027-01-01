@@ -59,6 +59,8 @@ const Scan := Car.WheelLayout.Scan
 var _traffic := PackedFloat64Array()
 var _scan_buf := PackedFloat64Array()
 var _has_native_plan := false
+var _has_plan_slot := false
+var _has_project_slot := false
 var _grid_slot := [null]
 var _has_grid_slot := false
 var _batched_traffic := false
@@ -70,8 +72,16 @@ var _has_native_scan := false
 var _is_headless := DisplayServer.get_name()=="headless"
 const GridProjection := Car.WheelLayout.GridProjection
 const WheelRays := Car.WheelLayout.WheelRays
+const TrackFrame := Car.WheelLayout.TrackFrame
 var _projection := PackedFloat64Array()
 var _wheel_rays := PackedFloat64Array()
+var _frames_buf := PackedFloat64Array()
+var _has_native_frames := false
+var _track_frames_ready := false
+var _has_native_plans := false
+var _plans_ready := false
+var _plan_count := 0
+var _last_framed := false
 var _has_native_ground := false
 var _ground_ready := false
 var native_ground := true
@@ -644,11 +654,15 @@ func _ready() -> void:
 	_is_headless = DisplayServer.get_name()=="headless"
 	Car.WheelLayout.available()
 	_has_native_project = ClassDB.class_has_method(&"FormulaWheels",&"project_grid")
+	_has_project_slot = ClassDB.class_has_method(&"FormulaWheels",&"project_slot")
 	_has_native_traffic = ClassDB.class_has_method(&"FormulaWheels",&"traffic")
 	_has_native_scan = ClassDB.class_has_method(&"FormulaWheels",&"scan")
 	_has_native_plan = ClassDB.class_has_method(&"FormulaWheels",&"plan")
+	_has_plan_slot = ClassDB.class_has_method(&"FormulaWheels",&"plan_slot")
 	_has_grid_slot = ClassDB.class_has_method(&"FormulaWheels",&"traffic_slot") and ClassDB.class_has_method(&"FormulaWheels",&"rays_slot")
 	_has_native_ground = ClassDB.class_has_method(&"FormulaWheels",&"set_ground") and ClassDB.class_has_method(&"FormulaWheels",&"raycast_grid")
+	_has_native_frames = ClassDB.class_has_method(&"FormulaWheels",&"set_track") and ClassDB.class_has_method(&"FormulaWheels",&"frames_slot")
+	_has_native_plans = ClassDB.class_has_method(&"FormulaWheels",&"set_plans")
 	add_child(events)
 	bay.position = Vector3(0,2000,0)
 	add_child(bay)
@@ -926,12 +940,19 @@ func _prepare_course() -> void:
 	track.set_setup(track.default_setup())
 	track.bake_lut()
 	_ground_ready = false
+	_track_frames_ready = false
+	_plans_ready = false
+	_plan_count = 0
 	if _has_native_ground:
 		var geom := track.collect_ground_geometry()
 		var tris: PackedFloat32Array = geom[0]
 		var boxes: PackedFloat32Array = geom[1]
 		ClassDB.class_call_static(&"FormulaWheels",&"set_ground",PackedFloat64Array([tris.size(),boxes.size()]),tris,boxes)
 		_ground_ready = true
+	if _has_native_frames:
+		var packed := track.pack_native_track()
+		var res: PackedFloat64Array = ClassDB.class_call_static(&"FormulaWheels",&"set_track",packed[0],packed[1])
+		_track_frames_ready = res.size()>0 and res[0]>0.5
 	apply_air()
 	if env!=null: refresh_night()
 	planned_key = ""
@@ -1020,7 +1041,9 @@ func plan_rivals() -> void:
 	# first hybrid on track builds them).
 	if hybrid_cars and track.ers_price.is_empty(): track.build_ers_maps()
 	if track.hybrid_plan!=hybrid_cars or (hybrid_cars and track.ers_drive.is_empty()): track.set_hybrid_plan(hybrid_cars)
-	if key==planned_key: return
+	if key==planned_key:
+		if not _plans_ready: _sync_native_plans()
+		return
 	planned_key = key
 	var grip := Car.WET_GRIP if session_wet else 1.0
 	track.plan_speeds(SKILL_GRIP[skill]*grip,SKILL_BRAKING[skill]*grip)
@@ -1043,6 +1066,26 @@ func plan_rivals() -> void:
 		driver_lines[i] = style_cache[cache_key][0]
 		driver_plans[i] = style_cache[cache_key][1]
 		driver_pedal[i] = style.w
+	_sync_native_plans()
+
+func _sync_native_plans() -> void:
+	_plans_ready = false
+	_plan_count = 0
+	if not _has_native_plans or not _track_frames_ready or driver_plans.is_empty(): return
+	var count := mini(driver_plans.size(),Traffic.CAPACITY)
+	var hdr := PackedFloat64Array()
+	hdr.resize(2+Traffic.CAPACITY)
+	var data := PackedFloat32Array()
+	for i in range(count):
+		var plan: PackedFloat32Array = driver_plans[i]
+		hdr[2+i] = plan.size()
+		data.append_array(plan)
+	hdr[0] = count
+	hdr[1] = data.size()
+	var res: PackedFloat64Array = ClassDB.class_call_static(&"FormulaWheels",&"set_plans",hdr,data)
+	if res.size()>0 and res[0]>0.5:
+		_plans_ready = true
+		_plan_count = count
 
 # The hybrid's map where the car is, for its mode, and Manual Override: it ends where its
 # straight ends, and arms at a detection point when the car may use it and is close enough.
@@ -2990,7 +3033,7 @@ func update_surface(dt: float) -> void:
 			var spin := 0.0 if remote or w<2 else smoothstep(0.12,0.75,car.slip_ratios[w])
 			surface_map.cross_row(posmod(row,surface_map.rows),lane,0.3 if remote else car.wheel_slide[w],
 				depth,car.speed,braking,spin,0.0 if remote else car.debris[w])
-	surface_map.advance(dt,wet,wetness)
+	surface_map.advance(dt,wet,wetness,true)
 
 # Broad drying rates remain the forecast for strategy and the driving guide.
 # Each contact adds local drainage and water cleared by earlier cars.
@@ -3716,7 +3759,8 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 	var heat := smoothstep(0.62,0.93,car.brake_heat) if ai else 0.0
 	var wear := smoothstep(0.45,0.88,car.average_wear()) if ai else 0.0
 	var preview := _driver_previews[driver_ids[index]] if ai and not _driver_previews.is_empty() else 0.12+(0.5-traits.x)*0.09
-	var planned := speed_for(index,car.s+car.speed*preview)
+	var use_frame := _last_framed and _track_frames_ready and not car.on_pit_route and car.s==_frames_buf[TrackFrame.S+index] and car.speed==_frames_buf[TrackFrame.SPEED+index]
+	var planned := _frames_buf[TrackFrame.PLANNED+index] if (use_frame and _plans_ready and index<_plan_count and preview==_frames_buf[TrackFrame.PREVIEW+index]) else speed_for(index,car.s+car.speed*preview)
 	if heat>0 or wear>0:
 		# Extra preview may start braking earlier, never accelerate sooner on exit.
 		planned = minf(planned,speed_for(index,car.s+car.speed*(preview+0.18*heat+0.06*wear)))
@@ -3769,9 +3813,9 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 	var conflict := false
 	# A car overlapping alongside bounds the lanes this car may use, so both leave a car's width.
 	var lookahead := clampf(5+car.speed*0.37,6,30)
-	var ahead_t := fposmod(car.s+lookahead,track.length_m)/Track.STEP
-	var here_limits := track.limits_at_sample(lut_t)
-	var ahead_limits := track.limits_at_sample(ahead_t)
+	var ahead_t := _frames_buf[TrackFrame.AHEAD_T+index] if use_frame else fposmod(car.s+lookahead,track.length_m)/Track.STEP
+	var here_limits := Vector2(_frames_buf[TrackFrame.HERE_LOW+index],_frames_buf[TrackFrame.HERE_HIGH+index]) if use_frame else track.limits_at_sample(lut_t)
+	var ahead_limits := Vector2(_frames_buf[TrackFrame.AHEAD_LOW+index],_frames_buf[TrackFrame.AHEAD_HIGH+index]) if use_frame else track.limits_at_sample(ahead_t)
 	var road_min := maxf(here_limits.x,ahead_limits.x)
 	var road_max := minf(here_limits.y,ahead_limits.y)
 	var lowest := road_min
@@ -3817,7 +3861,14 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 		if native_plan:
 			_scan_buf[Scan.WET] = line_wetness
 			_scan_buf[Scan.AHEAD_T] = ahead_t
-			_scan_buf = ClassDB.class_call_static(&"FormulaWheels",&"plan",_scan_buf,_traffic,own_line)
+			if _has_plan_slot:
+				_grid_slot[0] = _scan_buf
+				_scan_buf = PackedFloat64Array()
+				ClassDB.class_call_static(&"FormulaWheels",&"plan_slot",_grid_slot,_traffic,own_line)
+				_scan_buf = _grid_slot[0]
+				_grid_slot[0] = null
+			else:
+				_scan_buf = ClassDB.class_call_static(&"FormulaWheels",&"plan",_scan_buf,_traffic,own_line)
 			room_beside = _scan_buf[Scan.ROOM]
 		else:
 			_scan_buf[Scan.ROOM] = room_beside
@@ -3908,7 +3959,7 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 	var crowded := traffic>=3
 	# Only these decisions consult the 120 m speed plan.
 	var check_braking := in_queue or heat>0.0 or (threatened and inside!=0.0) or (skill==3 and blocker>=0)
-	var braking_ahead := check_braking and speed_for(index,car.s+120.0)<car.speed*0.8
+	var braking_ahead := check_braking and ((_frames_buf[TrackFrame.BRAKE_120+index] if (use_frame and _plans_ready and index<_plan_count) else speed_for(index,car.s+120.0))<car.speed*0.8)
 	var buffer := 4.0 if crowded else 0.0
 	if ai:
 		if held_back or recovering or countdown>0:
@@ -4051,9 +4102,6 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 	if recovering:
 		aim_lane = chosen
 		if car.lane>=here_limits.x and car.lane<=here_limits.y: aim_lane = clampf(chosen,lowest,highest)
-	var aim := track.road(car.s+lookahead,aim_lane if recovering else clampf(aim_lane,road_min,road_max))
-	var local := car.to_local(aim)
-	var error := atan2(-local.x,local.z)
 	var pedal := driver_pedal[index] if index<driver_pedal.size() else 0.40
 	var throttle := clampf((target_speed-car.speed)*0.42,0,1)
 	# Running out of road on a corner's exit, the driver lifts so the tyres can turn the car,
@@ -4066,14 +4114,24 @@ func rival_input(car: Car, index := -1, dt := 1.0/60.0, use_snapshot := false) -
 		if absf(car.body_slip)>0.14:
 			# Release the pedals and steer toward the direction of travel to catch the rear.
 			return Vector3(car.aim_turn(-car.body_slip),0,0)
-	elif overshoot>0.3 and car.speed>8.0 and not car.aero_zone: throttle *= clampf(1.0-(overshoot-0.3)*3.0,0.0,1.0)
+	var steer_cmd := 0.0
+	var error := 0.0
+	if not recovering and car.native_wheels and _track_frames_ready and car._has_aim_corner_slot and car.aids.steering and not car._corner.is_empty():
+		steer_cmd = car.aim_turn_at(car.s+lookahead,clampf(aim_lane,road_min,road_max))
+		error = car._aim_error
+	else:
+		var aim := track.road(car.s+lookahead,aim_lane if recovering else clampf(aim_lane,road_min,road_max))
+		var local := car.to_local(aim)
+		error = atan2(-local.x,local.z)
+		steer_cmd = car.aim_turn(error)
+	if not recovering and overshoot>0.3 and car.speed>8.0 and not car.aero_zone: throttle *= clampf(1.0-(overshoot-0.3)*3.0,0.0,1.0)
 	if ai and not recovering:
 		throttle *= 1.0-0.24*wear*smoothstep(0.08,0.40,absf(error)+car.front_scrub)
 		if heat>0 and braking_ahead: throttle *= 1.0-0.85*heat
 		if car.engine_heat>LIFT_HEAT.x and throttle>0.0 and coasts(index): throttle = 0.0
 	# Never override a traffic brake with an exit mistake or steer across a car alongside.
 	if mistake_kind[index]==EXIT_SLIDE and (overlap or nearest_ahead<10.0+car.speed*0.45): end_mistake(index)
-	return apply_mistake(index,Vector3(car.aim_turn(error),throttle,clampf((car.speed-target_speed)*pedal,0,1)),dt)
+	return apply_mistake(index,Vector3(steer_cmd,throttle,clampf((car.speed-target_speed)*pedal,0,1)),dt)
 
 # Whether car i, its engine overheating, is close enough to its next braking point to coast there.
 func coasts(i: int) -> bool:
@@ -5310,10 +5368,39 @@ func project_grid() -> bool:
 		_projection[GridProjection.X+j] = point.x
 		_projection[GridProjection.Z+j] = point.z
 		_projection[GridProjection.PREVIOUS+j] = cars[j].s
-	_projection = ClassDB.class_call_static(&"FormulaWheels",&"project_grid",_projection,track.plan_coordinates)
+	if _has_project_slot:
+		_grid_slot[0] = _projection
+		_projection = PackedFloat64Array()
+		ClassDB.class_call_static(&"FormulaWheels",&"project_slot",_grid_slot,track.plan_coordinates)
+		_projection = _grid_slot[0]
+		_grid_slot[0] = null
+	else:
+		_projection = ClassDB.class_call_static(&"FormulaWheels",&"project_grid",_projection,track.plan_coordinates)
 	return true
 
-func update_progress(i: int,dt: float, projected := false) -> void:
+func compute_track_frames(projected: bool) -> bool:
+	if not _track_frames_ready or not projected or track._lut_n<=0: return false
+	var count := cars.size()
+	if count==0 or count>Traffic.CAPACITY or not online_setup.is_empty(): return false
+	if _frames_buf.is_empty(): _frames_buf.resize(TrackFrame.SIZE)
+	_frames_buf[TrackFrame.COUNT] = count
+	for j in range(count):
+		var car := cars[j]
+		var point := car.position
+		_frames_buf[TrackFrame.X+j] = point.x
+		_frames_buf[TrackFrame.Y+j] = point.y
+		_frames_buf[TrackFrame.Z+j] = point.z
+		_frames_buf[TrackFrame.S+j] = _projection[GridProjection.RESULT+j] if (not car.on_pit_route and car.s==_projection[GridProjection.PREVIOUS+j] and point.x==_projection[GridProjection.X+j] and point.z==_projection[GridProjection.Z+j]) else car.s
+		_frames_buf[TrackFrame.SPEED+j] = car.speed
+		_frames_buf[TrackFrame.PREVIEW+j] = _driver_previews[driver_ids[j]] if (is_ai(j) and not _driver_previews.is_empty()) else (0.12+(0.5-traits_for(j).x)*0.09)
+	_grid_slot[0] = _frames_buf
+	_frames_buf = PackedFloat64Array()
+	ClassDB.class_call_static(&"FormulaWheels",&"frames_slot",_grid_slot)
+	_frames_buf = _grid_slot[0]
+	_grid_slot[0] = null
+	return true
+
+func update_progress(i: int,dt: float, projected := false, framed := false) -> void:
 	var car := cars[i]
 	var clock := clocks[i]
 	# The player's own car: car 0, unless they are watching a race driven elsewhere or the AI
@@ -5329,18 +5416,34 @@ func update_progress(i: int,dt: float, projected := false) -> void:
 	elif projected and car.s==_projection[GridProjection.PREVIOUS+i] and point.x==_projection[GridProjection.X+i] and point.z==_projection[GridProjection.Z+i]:
 		car.s = _projection[GridProjection.RESULT+i]
 	else: car.s = track.progress(point,car.s)
-	var road_frame := track.pit_frame(car.s) if car.on_pit_route else track.driving_frame(car.s)
-	var centre := road_frame.origin
-	var right := road_frame.basis.x
-	car.lane = (point-centre).dot(right)
+	var use_frame := framed and not car.on_pit_route and car.s==_frames_buf[TrackFrame.S+i]
+	var centre: Vector3
+	var right: Vector3
+	var distance_sq := 0.0
+	var lut_t := 0.0
+	var step_i := 0
+	if use_frame:
+		centre = Vector3(_frames_buf[TrackFrame.CX+i],_frames_buf[TrackFrame.CY+i],_frames_buf[TrackFrame.CZ+i])
+		right = Vector3(_frames_buf[TrackFrame.RX+i],0.0,_frames_buf[TrackFrame.RZ+i])
+		car.lane = _frames_buf[TrackFrame.LANE+i]
+		distance_sq = _frames_buf[TrackFrame.DIST_SQ+i]
+		lut_t = _frames_buf[TrackFrame.LUT_T+i]
+		step_i = int(_frames_buf[TrackFrame.STEP_I+i])
+	else:
+		var road_frame := track.pit_frame(car.s) if car.on_pit_route else track.driving_frame(car.s)
+		centre = road_frame.origin
+		right = road_frame.basis.x
+		car.lane = (point-centre).dot(right)
+		distance_sq = Vector2(point.x-centre.x,point.z-centre.z).length_squared()
 	car.paved_pit_side = track.pit_width(track.pit_progress(car.s)) if car.on_pit_route else track.paved_pit_side(car.s)
 	car.pit_side = track.pit_side
 	car.road_right = right
 	car.road_half_width = track.half_width
 	if track._lut_n>0:
-		var s_mod := fposmod(car.s,track.length_m)
-		var lut_t := s_mod*track._lut_inv_step
-		var step_i := floori(lut_t)%track._lut_n
+		if not use_frame:
+			var s_mod := fposmod(car.s,track.length_m)
+			lut_t = s_mod*track._lut_inv_step
+			step_i = floori(lut_t)%track._lut_n
 		car.curb_beside = (track._lut_curb_left[step_i]!=0 or track._lut_curb_right[step_i]!=0) if car.lane==0.0 else ((track._lut_curb_left[step_i]!=0) if car.lane<0.0 else (track._lut_curb_right[step_i]!=0))
 		car.runoff_side = track.runoff_sides[step_i%track.runoff_sides.size()] if not track.runoff_sides.is_empty() else 0.0
 		car.runoff_paved = track._lut_runoff_paved[step_i]!=0
@@ -5348,9 +5451,12 @@ func update_progress(i: int,dt: float, projected := false) -> void:
 		if car.power_unit and not formation: update_hybrid(i,previous)
 		car.wetness = wetness
 		car.line_wetness = line_wetness
-		var ln := track.line.size()
-		var li := step_i%ln
-		car.line_lane = lerpf(track.line[li],track.line[(li+1)%ln],lut_t-floorf(lut_t))
+		if use_frame:
+			car.line_lane = _frames_buf[TrackFrame.LINE_LANE+i]
+		else:
+			var ln := track.line.size()
+			var li := step_i%ln
+			car.line_lane = lerpf(track.line[li],track.line[(li+1)%ln],lut_t-floorf(lut_t))
 	else:
 		car.curb_beside = track.curb_at(car.s,car.lane)
 		car.runoff_side = track.runoff_at(car.s)
@@ -5367,7 +5473,6 @@ func update_progress(i: int,dt: float, projected := false) -> void:
 		return
 	# Inside the narrowest road edge a car is legal regardless of the kerb.
 	# Use the same planar metric as the exact test, including on banked roads.
-	var distance_sq := Vector2(point.x-centre.x,point.z-centre.z).length_squared()
 	var edges := track.profile_edges
 	var inner := minf(edges.inner_clearance,edges.narrow_clearance) if edges!=null else track.half_width
 	var outside := false
@@ -5506,7 +5611,7 @@ func update_progress(i: int,dt: float, projected := false) -> void:
 	if own and mode=="race" and not finished: watch_race_lap()
 	if i==0: update_ghost()
 	if is_ai(i) and pit_phase[i]==0:
-		var fwd := track.direction(car.s) if car.on_pit_route else -road_frame.basis.z
+		var fwd := track.direction(car.s) if car.on_pit_route else Vector3(right.z,0.0,-right.x)
 		var reversed := car.global_transform.basis.z.dot(fwd) < -0.35
 		if car.speed<1 or reversed: clock.stalled += dt
 		else: clock.stalled = 0
@@ -5697,8 +5802,10 @@ func _physics_process(dt: float) -> void:
 	if countdown<=0: elapsed += dt
 	update_banner()
 	var projected := project_grid()
+	var framed := compute_track_frames(projected)
+	_last_framed = framed
 	for i in range(cars.size()):
-		if cars[i].visible: update_progress(i,dt,projected)
+		if cars[i].visible: update_progress(i,dt,projected,framed)
 	if countdown<=0:
 		control.update(dt)
 		update_weather(dt)
@@ -6340,6 +6447,7 @@ func _process(dt: float) -> void:
 		update_tags()
 		hud_text_wait -= dt
 		refresh_hud(true)
+		if surface_map!=null: surface_map.flush_textures()
 	if is_instance_valid(track):
 		track.update_lights(camera.global_position)
 		update_ultra_night_lights()

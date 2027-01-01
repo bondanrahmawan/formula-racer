@@ -5,6 +5,7 @@
 #include "ground.hpp"
 #include "traffic.hpp"
 #include "parts.hpp"
+#include "track_lut.hpp"
 
 namespace {
 GDExtensionInterfaceGetProcAddress resolve;
@@ -169,16 +170,24 @@ struct Solver {
     void (*with_rays)(double *,const double *,const uint8_t *) = nullptr;
     bool dry_map = false;
     bool aero = false;
+    bool is_set_track = false;
+    bool is_set_plans = false;
     bool (*pack)(GDExtensionVariantPtr) = nullptr;
 };
 Solver solvers[] = {{"suspension", Suspension::SIZE, Suspension::solve},
-                    {"pack_parts", 0, nullptr, nullptr, nullptr, false, 0, 0, true, nullptr, false, false, pack_parts},
-                    {"pack_shadows", 0, nullptr, nullptr, nullptr, false, 0, 0, true, nullptr, false, false, pack_shadows},
-                    {"corner_pair", Corner::SIZE, Corner::pair},
+                    {"pack_parts", 0, nullptr, nullptr, nullptr, false, 0, 0, true, nullptr, false, false, false, false, pack_parts},
+                    {"pack_shadows", 0, nullptr, nullptr, nullptr, false, 0, 0, true, nullptr, false, false, false, false, pack_shadows},
+                    {"set_track", 13, nullptr, nullptr, nullptr, false, 0, 0, false, nullptr, false, false, true},
+                    {"set_plans", 2 + Traffic::CAPACITY, nullptr, nullptr, nullptr, false, 0, 0, false, nullptr, false, false, false, true},
+                    {"frames_slot", TrackFrame::SIZE, TrackLUT::solve_frames, nullptr, nullptr, false, 0, 0, true},
+                    {"corner_pair", Corner::LEGACY_SIZE, Corner::pair},
+                    {"corner_slot", Corner::LEGACY_SIZE, Corner::pair, nullptr, nullptr, false, 0, 0, true},
+                    {"aim_corner_slot", Corner::SIZE, Corner::aim_pair, nullptr, nullptr, false, 0, 0, true},
                     {"drivetrain", Tyre::LEGACY_SIZE, Tyre::drivetrain},
                     {"traffic", Traffic::SIZE, Traffic::solve},
                     {"scan", Scan::LEGACY_SIZE, nullptr, nullptr, Traffic::scan, false, Traffic::SIZE, Scan::LINE_SIZE},
                     {"plan", Scan::SIZE, nullptr, nullptr, Traffic::plan, false, Traffic::SIZE, Scan::LINE_SIZE},
+                    {"plan_slot", Scan::SIZE, nullptr, nullptr, Traffic::plan, false, Traffic::SIZE, Scan::LINE_SIZE, true},
                     {"drive_slot", Tyre::LEGACY_SIZE, Tyre::drivetrain, nullptr, nullptr, false, 0, 0, true},
                     {"force_slot", Tyre::FORCE_SIZE, Tyre::drive_forces, nullptr, nullptr, false, 0, 0, true},
                     {"contact_slot", Tyre::CONTACT_SIZE, nullptr, nullptr, nullptr, false, 0, 0, true, Tyre::contact_forces},
@@ -188,6 +197,7 @@ Solver solvers[] = {{"suspension", Suspension::SIZE, Suspension::solve},
                     {"traffic_slot", Traffic::SIZE, Traffic::solve, nullptr, nullptr, false, 0, 0, true},
                     {"rays_slot", WheelRays::SIZE, Ground::raycast_grid, nullptr, nullptr, false, 0, 0, true},
                     {"project_grid", GridProjection::SIZE, nullptr, GridProjection::solve, nullptr, false, 0, GridProjection::LENGTH},
+                    {"project_slot", GridProjection::SIZE, nullptr, GridProjection::solve, nullptr, false, 0, GridProjection::LENGTH, true},
                     {"set_ground", 2, nullptr, nullptr, nullptr, true, 0, 0},
                     {"raycast_grid", WheelRays::SIZE, Ground::raycast_grid}};
 
@@ -275,6 +285,55 @@ void call(void *data, GDExtensionClassInstancePtr, const GDExtensionConstVariant
             const auto *rays = read_f64(array_ptr(const_cast<void *>(args[1])),0);
             if (solver.aero) Tyre::aerodynamics(state,rays);
             solver.with_rays(state,rays,cells);
+        } else if (solver.with_snap_and_line) {
+            alignas(8) unsigned char last[40];
+            valid = false;
+            outside = true;
+            if (type_of(args[1]) == packed) {
+                read_index(args[1], solver.snap_size - 1, last, &valid, &outside);
+                destroy(last);
+            }
+            if (!valid || outside) {
+                error->error = GDEXTENSION_CALL_ERROR_INVALID_ARGUMENT;
+                error->argument = 1;
+                error->expected = packed;
+                return;
+            }
+            const double *snap = read_f64(array_ptr(const_cast<void *>(args[1])), 0);
+            const double length = read_f64(array_ptr(slot), solver.length_field)[0];
+            valid = false;
+            outside = true;
+            if (type_of(args[2]) == GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY &&
+                    length >= 1 && length <= 2147483647) {
+                read_index(args[2], int(length)-1, last, &valid, &outside);
+                destroy(last);
+            }
+            if (!valid || outside) {
+                error->error = GDEXTENSION_CALL_ERROR_INVALID_ARGUMENT;
+                error->argument = 2;
+                error->expected = GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY;
+                return;
+            }
+            const float *line = read_line(line_ptr(const_cast<void *>(args[2])), 0);
+            solver.with_snap_and_line(write_index(array_ptr(slot), 0), snap, line, int(length));
+        } else if (solver.with_line) {
+            alignas(8) unsigned char last[40];
+            const double length = read_f64(array_ptr(slot), solver.length_field)[0];
+            valid = false;
+            outside = true;
+            if (type_of(args[1]) == GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY &&
+                    length >= 1 && length <= 2147483647) {
+                read_index(args[1], int(length)-1, last, &valid, &outside);
+                destroy(last);
+            }
+            if (!valid || outside) {
+                error->error = GDEXTENSION_CALL_ERROR_INVALID_ARGUMENT;
+                error->argument = 1;
+                error->expected = GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY;
+                return;
+            }
+            const float *line = read_line(line_ptr(const_cast<void *>(args[1])), 0);
+            solver.with_line(write_index(array_ptr(slot), 0), line, int(length));
         } else {
             solver.run(write_index(array_ptr(slot), 0));
         }
@@ -285,7 +344,65 @@ void call(void *data, GDExtensionClassInstancePtr, const GDExtensionConstVariant
     // Use Godot's copy-on-write API. Never mutate the caller's input.
     duplicate(args[0], result, false);
     double *v = write_index(array_ptr(result), 0);
-    if (solver.run) {
+    if (solver.is_set_track) {
+        if (type_of(args[1]) != GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY) {
+            error->error = GDEXTENSION_CALL_ERROR_INVALID_ARGUMENT;
+            error->argument = 1;
+            error->expected = GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY;
+            return;
+        }
+        const double *hdr = read_f64(array_ptr(const_cast<void *>(args[0])), 0);
+        const int64_t need = int64_t(hdr[3]) * 4 + int64_t(hdr[4]) + int64_t(hdr[5]) +
+                             int64_t(hdr[6]) + int64_t(hdr[7]) + int64_t(hdr[8]) +
+                             int64_t(hdr[9]) * 2 + int64_t(hdr[10]) * 2;
+        valid = false;
+        outside = true;
+        if (need >= 1 && need <= 2147483647) {
+            alignas(8) unsigned char last[40];
+            read_index(args[1], int(need) - 1, last, &valid, &outside);
+            destroy(last);
+        }
+        if (!valid || outside) {
+            error->error = GDEXTENSION_CALL_ERROR_INVALID_ARGUMENT;
+            error->argument = 1;
+            error->expected = GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY;
+            return;
+        }
+        const float *data = read_line(line_ptr(const_cast<void *>(args[1])), 0);
+        v[0] = TrackLUT::build(hdr, data, int(need)) ? 1.0 : 0.0;
+    } else if (solver.is_set_plans) {
+        if (type_of(args[1]) != GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY) {
+            error->error = GDEXTENSION_CALL_ERROR_INVALID_ARGUMENT;
+            error->argument = 1;
+            error->expected = GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY;
+            return;
+        }
+        const double *hdr = read_f64(array_ptr(const_cast<void *>(args[0])), 0);
+        const int64_t total = int64_t(hdr[1]);
+        const float *data = nullptr;
+        if (total > 0) {
+            valid = false;
+            outside = true;
+            if (total <= 2147483647) {
+                alignas(8) unsigned char last[40];
+                read_index(args[1], int(total) - 1, last, &valid, &outside);
+                destroy(last);
+            }
+            if (!valid || outside) {
+                error->error = GDEXTENSION_CALL_ERROR_INVALID_ARGUMENT;
+                error->argument = 1;
+                error->expected = GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY;
+                return;
+            }
+            data = read_line(line_ptr(const_cast<void *>(args[1])), 0);
+        } else if (total < 0) {
+            error->error = GDEXTENSION_CALL_ERROR_INVALID_ARGUMENT;
+            error->argument = 1;
+            error->expected = GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY;
+            return;
+        }
+        v[0] = TrackLUT::build_plans(hdr, data, int(total)) ? 1.0 : 0.0;
+    } else if (solver.run) {
         solver.run(v);
     } else if (solver.is_set_ground) {
         const double tri_floats = v[0];

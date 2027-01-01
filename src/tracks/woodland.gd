@@ -10,9 +10,9 @@ const SPACING := 6.5
 # No trunk stands nearer than this to the centreline.
 const ROAD_CLEAR := 25.0
 # Trees are drawn as models out to this distance from the middle of their patch of ground, and
-# as stand-ins beyond.
-const NEAR_REACH := 300.0
-const CELL := 150.0
+# as LOD'd stand-ins beyond.
+const NEAR_REACH := 190.0
+const CELL := 200.0
 # Bushes are drawn only this near.
 const BUSH_REACH := 200.0
 # The road's whereabouts, in squares this many metres across: the nearest centreline point out
@@ -49,6 +49,7 @@ var stand_in: ArrayMesh
 static var crowns := {}
 static var distant: ArrayMesh
 static var grain: ImageTexture
+static var _noise_lut: ImageTexture
 
 # One seamless, mipmapped field for leaf clusters and ground mottling.
 static func grain_texture() -> ImageTexture:
@@ -62,6 +63,70 @@ static func grain_texture() -> ImageTexture:
 		image.generate_mipmaps()
 		grain = ImageTexture.create_from_image(image)
 	return grain
+
+# Seamless 256x256 RGB value-noise LUT (period 32 cells per tile, matching
+# floor(p) cell noise in road_surface.gdshader and trackside_ground.gdshader).
+static func _tile_hash(cx: int, cy: int, seed_offset: int) -> float:
+	var hx := float(cx)
+	var hy := float(cy)
+	var px := fposmod(hx * 0.1031 + float(seed_offset) * 0.017, 1.0)
+	var py := fposmod(hy * 0.1030 + float(seed_offset) * 0.029, 1.0)
+	var pz := fposmod(hx * 0.0973 + float(seed_offset) * 0.041, 1.0)
+	var d := px * (py + 33.33) + py * (pz + 33.33) + pz * (px + 33.33)
+	px += d
+	py += d
+	pz += d
+	return fposmod((px + py) * pz, 1.0)
+
+static func _bake_noise_plane(grid: PackedFloat32Array, period: int, seed_offset: int) -> void:
+	grid.resize(period * period)
+	for y in range(period):
+		for x in range(period):
+			grid[y * period + x] = _tile_hash(x, y, seed_offset)
+
+static func _sample_noise_plane(grid: PackedFloat32Array, period: int, u: float, v: float) -> float:
+	var fx := floorf(u)
+	var fy := floorf(v)
+	var tx := u - fx
+	var ty := v - fy
+	tx = tx * tx * (3.0 - 2.0 * tx)
+	ty = ty * ty * (3.0 - 2.0 * ty)
+	var x0 := posmod(int(fx), period)
+	var y0 := posmod(int(fy), period)
+	var x1 := (x0 + 1) % period
+	var y1 := (y0 + 1) % period
+	var a := grid[y0 * period + x0]
+	var b := grid[y0 * period + x1]
+	var c := grid[y1 * period + x0]
+	var d := grid[y1 * period + x1]
+	return lerpf(lerpf(a, b, tx), lerpf(c, d, tx), ty)
+
+static func noise_lut_texture() -> ImageTexture:
+	if _noise_lut == null:
+		const SIZE := 256
+		const PERIOD := 32
+		const SCALE := float(PERIOD) / float(SIZE)
+		var r_grid := PackedFloat32Array()
+		var g_grid := PackedFloat32Array()
+		var b_grid := PackedFloat32Array()
+		_bake_noise_plane(r_grid, PERIOD, 0)
+		_bake_noise_plane(g_grid, PERIOD, 7)
+		_bake_noise_plane(b_grid, PERIOD, 19)
+		var bytes := PackedByteArray()
+		bytes.resize(SIZE * SIZE * 3)
+		var idx := 0
+		for y in range(SIZE):
+			var v := float(y) * SCALE
+			for x in range(SIZE):
+				var u := float(x) * SCALE
+				bytes[idx] = clampi(int(roundf(_sample_noise_plane(r_grid, PERIOD, u, v) * 255.0)), 0, 255)
+				bytes[idx + 1] = clampi(int(roundf(_sample_noise_plane(g_grid, PERIOD, u, v) * 255.0)), 0, 255)
+				bytes[idx + 2] = clampi(int(roundf(_sample_noise_plane(b_grid, PERIOD, u, v) * 255.0)), 0, 255)
+				idx += 3
+		var image := Image.create_from_data(SIZE, SIZE, false, Image.FORMAT_RGB8, bytes)
+		image.generate_mipmaps()
+		_noise_lut = ImageTexture.create_from_image(image)
+	return _noise_lut
 
 var origin := Vector2.ZERO
 var columns := 0
@@ -369,7 +434,24 @@ func model(name: String) -> ArrayMesh:
 	for i in indices.size(): indices[i] += offset
 	var mesh := ArrayMesh.new()
 	var error := 0.12 if name=="bush" else 0.35
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,full,[],{error: indices})
+	var lods := {error: indices}
+	if name=="bush":
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var foliage: Color = SPECIES["bush"].foliage
+		for i in 2:
+			var a := i*PI+0.4
+			cluster(st,Vector3(cos(a)*0.16,0.34+i*0.10,sin(a)*0.16),Vector3(0.42,0.46,0.38),foliage,3,a)
+		st.index()
+		st.optimize_indices_for_cache()
+		var far_arr := st.commit_to_arrays()
+		var far_offset: int = full[Mesh.ARRAY_VERTEX].size()
+		for channel in [Mesh.ARRAY_VERTEX,Mesh.ARRAY_NORMAL,Mesh.ARRAY_COLOR]:
+			full[channel].append_array(far_arr[channel])
+		var far_indices: PackedInt32Array = far_arr[Mesh.ARRAY_INDEX]
+		for i in far_indices.size(): far_indices[i] += far_offset
+		lods[0.28] = far_indices
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,full,[],lods)
 	return mesh
 
 func crown_arrays(name: String, simpler: bool) -> Array:
@@ -440,31 +522,77 @@ func palm(st: SurfaceTool, foliage: Color, simpler: bool) -> void:
 			left = a
 			right = b
 
-# Two crown rings and a slender trunk. The vertex shader reshapes this
-# single batch for palms, umbrella pines, broadleaf trees and conifers.
+# Unified two-LOD stand-in mesh shared by all distant tree species in one batch per cell.
+# LOD0 (~19 tris) covers 150-350 m; LOD1 (9 tris, error=0.45) takes over beyond ~350 m.
+# UV.x = 1 activates the species reshape in tree.gdshader via COLOR.a.
 func stand_in_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_uv(Vector2(1,0))
-	for i in 3:
-		var a := Vector3.RIGHT.rotated(Vector3.UP,-TAU*i/3)
-		var b := a.rotated(Vector3.UP,-TAU/3)
-		var top := Vector3.UP
-		var base := Vector3.UP*0.18
-		var p := a*0.65+Vector3.UP*0.42
-		var q := b*0.65+Vector3.UP*0.42
-		var u := a.rotated(Vector3.UP,-PI/3)*0.54+Vector3.UP*0.76
-		var v := b.rotated(Vector3.UP,-PI/3)*0.54+Vector3.UP*0.76
-		for point: Vector3 in [base,q,p,p,q,u,q,v,u,u,v,top]:
-			st.set_color(Color.WHITE)
-			st.set_normal((point-Vector3.UP*0.29).normalized())
-			st.add_vertex(point)
+	var base := Vector3.UP*0.18
+	var top := Vector3.UP
+	var emit_crown := func(target: SurfaceTool, pt: Vector3, shade: float) -> void:
+		target.set_color(Color(shade,shade,shade,1.0))
+		target.set_normal((pt-Vector3.UP*0.30).normalized())
+		target.add_vertex(pt)
+	for i in 4:
+		var a := Vector3.RIGHT.rotated(Vector3.UP,-TAU*i/4.0)
+		var b := a.rotated(Vector3.UP,-TAU/4.0)
+		var p := a*0.66+Vector3.UP*0.42
+		var q := b*0.66+Vector3.UP*0.42
+		var u := a.rotated(Vector3.UP,-PI/4.0)*0.52+Vector3.UP*0.76
+		var v := b.rotated(Vector3.UP,-PI/4.0)*0.52+Vector3.UP*0.76
+		emit_crown.call(st,base,0.80)
+		emit_crown.call(st,q,0.88)
+		emit_crown.call(st,p,0.88)
+		emit_crown.call(st,p,0.88)
+		emit_crown.call(st,q,0.88)
+		emit_crown.call(st,u,0.95)
+		emit_crown.call(st,q,0.88)
+		emit_crown.call(st,v,0.95)
+		emit_crown.call(st,u,0.95)
+		emit_crown.call(st,u,0.95)
+		emit_crown.call(st,v,0.95)
+		emit_crown.call(st,top,1.0)
 	st.set_uv(Vector2(0,0))
 	st.set_color(Color("#888279"))
 	for i in 3:
-		var a := Vector3.RIGHT.rotated(Vector3.UP,-TAU*i/3)
-		var b := a.rotated(Vector3.UP,-TAU/3)
+		var a := Vector3.RIGHT.rotated(Vector3.UP,-TAU*i/3.0)
+		var b := a.rotated(Vector3.UP,-TAU/3.0)
 		st.set_normal((a+b).normalized())
-		for p: Vector3 in [a*0.06,b*0.06,Vector3.UP*0.94]: st.add_vertex(p)
+		for pt: Vector3 in [a*0.06,b*0.06,Vector3.UP*0.94]: st.add_vertex(pt)
 	st.index()
-	return st.commit()
+	st.optimize_indices_for_cache()
+	var full := st.commit_to_arrays()
+	var lod := SurfaceTool.new()
+	lod.begin(Mesh.PRIMITIVE_TRIANGLES)
+	lod.set_uv(Vector2(1,0))
+	for i in 3:
+		var a := Vector3.RIGHT.rotated(Vector3.UP,-TAU*i/3.0)
+		var b := a.rotated(Vector3.UP,-TAU/3.0)
+		var p := a*0.64+Vector3.UP*0.54
+		var q := b*0.64+Vector3.UP*0.54
+		emit_crown.call(lod,base,0.82)
+		emit_crown.call(lod,q,0.92)
+		emit_crown.call(lod,p,0.92)
+		emit_crown.call(lod,p,0.92)
+		emit_crown.call(lod,q,0.92)
+		emit_crown.call(lod,top,1.0)
+	lod.set_uv(Vector2(0,0))
+	lod.set_color(Color("#888279"))
+	for i in 3:
+		var a := Vector3.RIGHT.rotated(Vector3.UP,-TAU*i/3.0)
+		var b := a.rotated(Vector3.UP,-TAU/3.0)
+		lod.set_normal((a+b).normalized())
+		for pt: Vector3 in [a*0.06,b*0.06,Vector3.UP*0.94]: lod.add_vertex(pt)
+	lod.index()
+	lod.optimize_indices_for_cache()
+	var lod_arr := lod.commit_to_arrays()
+	var offset: int = full[Mesh.ARRAY_VERTEX].size()
+	for channel in [Mesh.ARRAY_VERTEX,Mesh.ARRAY_NORMAL,Mesh.ARRAY_COLOR,Mesh.ARRAY_TEX_UV]:
+		full[channel].append_array(lod_arr[channel])
+	var lod_indices: PackedInt32Array = lod_arr[Mesh.ARRAY_INDEX]
+	for i in lod_indices.size(): lod_indices[i] += offset
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,full,[],{0.24: lod_indices})
+	return mesh

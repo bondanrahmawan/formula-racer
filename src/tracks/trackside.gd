@@ -97,7 +97,41 @@ static func person_mesh(body: float) -> ArrayMesh:
 		surface.set_uv(Vector2(0,1.245))
 		surface.add_vertex(last[i])
 	surface.index()
-	return surface.commit()
+	surface.optimize_indices_for_cache()
+	var full := surface.commit_to_arrays()
+	# Compact 13-triangle LOD1 (3-sided tapered torso + 3-sided head + top cap),
+	# preserving UV ranges so crowd.gdshader keeps shirt, skin, and hair tones.
+	var lod := SurfaceTool.new()
+	lod.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var tri: Array[Vector3] = [Vector3(-0.22,0.0,0.14),Vector3(0.22,0.0,0.14),Vector3(0.0,0.0,-0.15)]
+	var neck: Array[Vector3] = [Vector3(-0.14,body,0.09),Vector3(0.14,body,0.09),Vector3(0.0,body,-0.10)]
+	var hbase: Array[Vector3] = [Vector3(-0.10,body,0.09),Vector3(0.10,body,0.09),Vector3(0.0,body,-0.09)]
+	var htop: Array[Vector3] = [Vector3(-0.08,body+0.24,0.08),Vector3(0.08,body+0.24,0.08),Vector3(0.0,body+0.24,-0.08)]
+	for i in 3:
+		var j := (i+1)%3
+		var n := (tri[j]-tri[i]).cross(Vector3.UP).normalized()
+		for v: Vector3 in [tri[i],neck[j],tri[j],tri[i],neck[i],neck[j]]:
+			lod.set_normal(n)
+			lod.set_uv(Vector2(v.x,(v.y/body)*0.45))
+			lod.add_vertex(v)
+		for v: Vector3 in [hbase[i],htop[j],hbase[j],hbase[i],htop[i],htop[j]]:
+			lod.set_normal(n)
+			lod.set_uv(Vector2(v.x,1.0+(v.y-body)))
+			lod.add_vertex(v)
+	lod.set_normal(Vector3.UP)
+	lod.set_uv(Vector2(0,1.245))
+	for i in [0,2,1]: lod.add_vertex(htop[i])
+	lod.index()
+	lod.optimize_indices_for_cache()
+	var lod_arr := lod.commit_to_arrays()
+	var offset: int = full[Mesh.ARRAY_VERTEX].size()
+	for channel in [Mesh.ARRAY_VERTEX,Mesh.ARRAY_NORMAL,Mesh.ARRAY_TEX_UV]:
+		full[channel].append_array(lod_arr[channel])
+	var lod_indices: PackedInt32Array = lod_arr[Mesh.ARRAY_INDEX]
+	for i in lod_indices.size(): lod_indices[i] += offset
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,full,[],{0.24: lod_indices})
+	return mesh
 
 # Adds a group whose people face +Z of the pose, drawn from begin to end metres away.
 func add_clump(pose: Transform3D, begin := 0.0, end := CROWD_REACH, shirts: Array = SHIRTS) -> void:
@@ -138,7 +172,40 @@ static func clump_mesh() -> ArrayMesh:
 				surface.set_uv(Vector2(who,2.0 if piece[4] else 0.45))
 				surface.add_vertex(at+corners[k]+top)
 	surface.index()
-	return surface.commit()
+	surface.optimize_indices_for_cache()
+	var full := surface.commit_to_arrays()
+	# Compact 48-triangle LOD1 (8 x 3-sided solid torso+head cones, zero backface holes).
+	var lod := SurfaceTool.new()
+	lod.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for who in PLACES.size():
+		var at := Vector3(PLACES[who].x,0,PLACES[who].y)
+		for piece: Array in [[0.0,1.08,0.23,0.16,false],[1.02,1.32,0.115,0.115,true]]:
+			var corners := [Vector3(-piece[2],0,piece[3]),Vector3(piece[2],0,piece[3]),Vector3(0,0,-piece[3])]
+			var foot: Vector3 = Vector3.UP*piece[0]
+			var apex: Vector3 = at+Vector3.UP*piece[1]
+			for side in 3:
+				var a: Vector3 = at+corners[side]+foot
+				var b: Vector3 = at+corners[(side+1)%3]+foot
+				var n := (b-a).cross(Vector3.UP).normalized()
+				var head_uv := (1.0 if side==0 else 2.0) if piece[4] else 0.0
+				lod.set_normal(n)
+				lod.set_uv(Vector2(who,head_uv))
+				lod.add_vertex(a)
+				lod.set_uv(Vector2(who,(1.0 if side==0 else 2.0) if piece[4] else 0.45))
+				lod.add_vertex(apex)
+				lod.set_uv(Vector2(who,head_uv))
+				lod.add_vertex(b)
+	lod.index()
+	lod.optimize_indices_for_cache()
+	var lod_arr := lod.commit_to_arrays()
+	var offset: int = full[Mesh.ARRAY_VERTEX].size()
+	for channel in [Mesh.ARRAY_VERTEX,Mesh.ARRAY_NORMAL,Mesh.ARRAY_TEX_UV]:
+		full[channel].append_array(lod_arr[channel])
+	var lod_indices: PackedInt32Array = lod_arr[Mesh.ARRAY_INDEX]
+	for i in lod_indices.size(): lod_indices[i] += offset
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,full,[],{0.30: lod_indices})
+	return mesh
 
 # Groups on one cell of ground, wide metres along the road and 4 m deep, given its corner and its
 # slope for each metre along the road and away from it. packed is how many, on average; distant more

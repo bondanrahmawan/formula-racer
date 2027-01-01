@@ -280,10 +280,20 @@ inline float dry_grip(const uint8_t *cells, int rows, int width, double row, dou
 
 inline void contact_forces(double *v, const double *rays, const uint8_t *cells) {
     if (!(v[RAY_CAR]>=0 && v[RAY_CAR]<Traffic::CAPACITY)) return;
-    const int base = int(v[RAY_CAR])*12;
+    const int car_idx = int(v[RAY_CAR]);
+    const int base = car_idx*12;
     const auto centre = ContactVector::read(v+CENTRE);
     const auto velocity = ContactVector::read(v+VELOCITY);
     const auto rate = ContactVector::read(v+ROTATION_RATE);
+    const bool fast_dry = cells && v[FAST_DRY] != 0.0;
+    const auto car_origin = fast_dry ? ContactVector::read(rays+WheelRays::POS+car_idx*3) : ContactVector{};
+    const auto road_right = fast_dry ? ContactVector::read(v+ROAD_RIGHT) : ContactVector{};
+    const auto across_road = fast_dry ? ContactVector::read(v+ACROSS_ROAD) : ContactVector{};
+    const auto steered = fast_dry ? ContactVector::read(v+STEERED) : ContactVector{};
+    const auto forward_axis = fast_dry ? ContactVector::read(v+FORWARD_AXIS) : ContactVector{};
+    const double car_s = fast_dry ? v[CAR_S] : 0.0;
+    const double car_lane = fast_dry ? v[CAR_LANE] : 0.0;
+    const double roll_const = fast_dry ? v[ROLL_CONST] : 0.0;
     ContactVector forward[4]{}, left[4]{};
     for (int i=0; i<4; ++i) {
         if (v[SURFACE+i]<0) {
@@ -292,13 +302,23 @@ inline void contact_forces(double *v, const double *rays, const uint8_t *cells) 
         }
         const auto n = ContactVector::read(rays+WheelRays::NORMAL+base+3*i);
         const auto hit = ContactVector::read(rays+WheelRays::CONTACT+base+3*i);
-        const auto heading = ContactVector::read(v+HEADING+3*i);
+        const auto heading = fast_dry ? (i < 2 ? steered : forward_axis) : ContactVector::read(v+HEADING+3*i);
         forward[i] = (heading-n*heading.dot(n)).normalized();
         left[i] = n.cross(forward[i]);
         const auto point = velocity+rate.cross(hit-centre);
         v[LONG_SPEED+i] = point.dot(forward[i]);
         v[SIDE_SPEED+i] = point.dot(left[i]);
-        if (cells && v[DRY_MASK]>=0 && v[DRY_MASK]<=15 && (int(v[DRY_MASK]) & (1<<i))) {
+        if (fast_dry) {
+            const ContactVector offset{hit.x-car_origin.x, hit.y-car_origin.y, hit.z-car_origin.z};
+            const double signed_lane = car_lane + double(offset.dot(across_road));
+            const double station = car_s + double(offset.x)*double(road_right.z) - double(offset.z)*double(road_right.x);
+            v[STATION+i] = station;
+            v[LANE+i] = signed_lane;
+            v[ROLL_RES+i] = double(float(roll_const * v[WHEEL_LOAD+i]));
+            v[DRY_GRIP+i] = dry_grip(cells,int(v[ROWS]),int(v[WIDTH]),
+                                     station*v[ROWS_PER_METRE],signed_lane);
+            v[GRIP_MUL+i] *= v[DRY_GRIP+i];
+        } else if (cells && v[DRY_MASK]>=0 && v[DRY_MASK]<=15 && (int(v[DRY_MASK]) & (1<<i))) {
             v[DRY_GRIP+i] = dry_grip(cells,int(v[ROWS]),int(v[WIDTH]),
                                      v[STATION+i]*v[ROWS_PER_METRE],v[LANE+i]);
             v[GRIP_MUL+i] *= v[DRY_GRIP+i];

@@ -33,7 +33,9 @@ var _footprint_cursor := 0
 var extras := Node3D.new()
 var near_woodland_meshes: Dictionary = {}
 var far_woodland_mesh: Mesh
+var box_material_canonicalizer: Callable
 var woodland_batches := []
+var extra_batches := []
 var woodland_extras_visible := true
 # Every batch finish() made, for settings that change how far some are drawn.
 var drawn: Array[MultiMeshInstance3D] = []
@@ -68,6 +70,9 @@ func _update_woodland_visibility() -> void:
 	for batch: Array in woodland_batches:
 		var multimesh: MultiMesh = batch[0]
 		multimesh.visible_instance_count = -1 if extras.visible else batch[1]
+	for batch: Array in extra_batches:
+		var multimesh: MultiMesh = batch[0]
+		multimesh.visible_instance_count = -1 if extras.visible else batch[1]
 
 # A unit cube in rows from foot to top, coloured from BASE_SHADE at the foot to white.
 func shaded_box(rows: int) -> ArrayMesh:
@@ -89,18 +94,27 @@ func shaded_box(rows: int) -> ArrayMesh:
 # size of the square of ground it is drawn with.
 func add(mesh: Mesh, pose: Transform3D, material: Material, shadows := GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
 		tint := Color.WHITE, begin := 0.0, end := -1.0, extra := false, cell := CELL) -> void:
+	var is_box: bool = mesh==unit_box or mesh==low_box or mesh==tall_box
+	if is_box and box_material_canonicalizer.is_valid():
+		var mapped: Array = box_material_canonicalizer.call(material)
+		if mapped.size()==2:
+			material = mapped[0]
+			tint = tint*(mapped[1] as Color)
 	if end<0.0:
 		var extent := mesh.get_aabb().size*pose.basis.get_scale()
 		var size := maxf(extent.x,maxf(extent.y,extent.z))
 		# A square is measured from its middle, so its reach allows for its half diagonal.
-		end = SMALL_REACH+cell*0.71 if size<SMALL else (MEDIUM_REACH+cell*0.71 if size<MEDIUM else 0.0)
+		if is_box and box_material_canonicalizer.is_valid():
+			end = MEDIUM_REACH+cell*0.71 if size<MEDIUM else 0.0
+		else:
+			end = SMALL_REACH+cell*0.71 if size<SMALL else (MEDIUM_REACH+cell*0.71 if size<MEDIUM else 0.0)
 	var square := Vector2i(floori(pose.origin.x/cell),floori(pose.origin.z/cell))
 	var key := [mesh,material,shadows,cell,square,begin,end,extra]
 	if not groups.has(key): groups[key] = [[],[],false]
 	groups[key][0].append(pose)
 	groups[key][1].append(tint)
 	if tint!=Color.WHITE: groups[key][2] = true
-	if mesh==unit_box or mesh==low_box or mesh==tall_box: box_poses.append(pose)
+	if is_box: box_poses.append(pose)
 
 # Adds a box of size placed by pose. grounded says it stands on the ground, so its foot is
 # shaded when it stands upright.
@@ -116,14 +130,30 @@ func add_box(size: Vector3, pose: Transform3D, material: Material, shadows := Ge
 # squares and widen their reach by one original cell half-diagonal so nothing culls sooner.
 # Tree batches keep their cell so near/far LOD centres remain synchronized.
 const MERGE_MOST := 16
-const MERGE_STATIC_BOXES := 64
-const MERGE_SQUARES := 4
+const MERGE_STATIC_BOXES := 512
+const MERGE_SQUARES := 6
 const MERGE_BOUNDED := 2
+const MERGE_BOUNDED_BOXES := 5
 
 func merge_small_batches() -> void:
 	for key: Array in groups.keys():
 		# Only combine larger groups for opaque, unlimited static boxes.
 		# Keep range-controlled batches centred on their original LOD cells.
+		var is_static_box: bool = box_material_canonicalizer.is_valid() and (key[0]==unit_box or key[0]==low_box or key[0]==tall_box)
+		if key[5]==0.0 and key[6]>0.0 and is_static_box:
+			var square: Vector2i = key[4]
+			var cell: float = key[3]
+			var block := key.duplicate()
+			block[3] = cell*MERGE_BOUNDED_BOXES
+			block[4] = Vector2i(floori(square.x/float(MERGE_BOUNDED_BOXES)),floori(square.y/float(MERGE_BOUNDED_BOXES)))
+			block[6] = float(key[6])+cell*(MERGE_BOUNDED_BOXES-1)*0.71
+			block.append("bounded_box")
+			if not groups.has(block): groups[block] = [[],[],false]
+			groups[block][0].append_array(groups[key][0])
+			groups[block][1].append_array(groups[key][1])
+			if groups[key][2]: groups[block][2] = true
+			groups.erase(key)
+			continue
 		var limit := MERGE_MOST
 		if key[5]==0.0 and key[6]==0.0 and (key[0]==unit_box or key[0]==low_box or key[0]==tall_box):
 			var mat := key[1] as BaseMaterial3D
@@ -171,7 +201,9 @@ func finish() -> void:
 		# combine matching species, material, cell, shadow mode and range.
 		var distant: bool = key[0]==far_woodland_mesh and key[2]==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF \
 				and key[5]>0.0 and key[6]==0.0
-		if distant or near_woodland_meshes.has(key[0]):
+		var is_woodland: bool = distant or near_woodland_meshes.has(key[0])
+		var is_box_pair: bool = box_material_canonicalizer.is_valid() and (key[0]==unit_box or key[0]==low_box or key[0]==tall_box)
+		if is_woodland or is_box_pair:
 			partner = key.duplicate()
 			partner[7] = not key[7]
 			paired = groups.has(partner)
@@ -199,7 +231,8 @@ func finish() -> void:
 		multimesh.mesh = key[0]
 		multimesh.instance_count = poses.size()
 		if paired:
-			woodland_batches.append([multimesh,base_count])
+			if is_woodland: woodland_batches.append([multimesh,base_count])
+			else: extra_batches.append([multimesh,base_count])
 			multimesh.visible_instance_count = -1 if extras.visible else base_count
 		for i in range(poses.size()):
 			multimesh.set_instance_transform(i,poses[i].translated(-middle))

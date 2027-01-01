@@ -27,6 +27,7 @@ var has_dirt: bool:
 # Filled alongside sample_at when the caller needs both texture layers.
 var sampled_residue := Color.BLACK
 var dirty := false
+var _upload_pending := false
 var upload_age := 0.0
 # Only wheel crossings add displaced water, loose rubber or soil.
 # Keep visiting rows in the same order, including rows with nothing to wash.
@@ -211,7 +212,7 @@ func cross_row(row: int, lane: float, slip: float, depth: float, speed: float, b
 			cell_bytes[li+1] = loose
 			dirty = true
 
-func advance(dt: float, raining: bool, off_line: float) -> void:
+func advance(dt: float, raining: bool, off_line: float, defer_upload := false) -> void:
 	# Spread rain replenishment across a second. No whole-lap scan each tick.
 	if raining or (had_water and off_line<=0.0):
 		wash_fraction += dt*rows
@@ -251,18 +252,26 @@ func advance(dt: float, raining: bool, off_line: float) -> void:
 	upload_age += dt
 	if upload_age>=UPLOAD_INTERVAL and (dirty or residue_dirty):
 		upload_age = 0.0
-		if dirty:
-			cells.set_data(width,rows,false,Image.FORMAT_RGBA8,cell_bytes)
-			texture.update(cells)
-		if residue_dirty:
-			residue.set_data(width,rows,false,Image.FORMAT_RG8,residue_bytes)
-			residue_texture.update(residue)
-			# Switch the shader with the uploaded image, including the last wash.
-			if _soil_visible!=has_dirt:
-				_soil_visible = has_dirt
-				for material in _road_materials: material.set_shader_parameter("has_soil",_soil_visible)
-		dirty = false
-		residue_dirty = false
+		if defer_upload:
+			_upload_pending = true
+		else:
+			flush_textures(true)
+
+func flush_textures(force := false) -> void:
+	if not force and not _upload_pending: return
+	_upload_pending = false
+	if dirty:
+		cells.set_data(width,rows,false,Image.FORMAT_RGBA8,cell_bytes)
+		texture.update(cells)
+	if residue_dirty:
+		residue.set_data(width,rows,false,Image.FORMAT_RG8,residue_bytes)
+		residue_texture.update(residue)
+		# Switch the shader with the uploaded image, including the last wash.
+		if _soil_visible!=has_dirt:
+			_soil_visible = has_dirt
+			for material in _road_materials: material.set_shader_parameter("has_soil",_soil_visible)
+	dirty = false
+	residue_dirty = false
 
 # Smooth, separated gusts in the session wind. All cars get the same air
 # at a given race time, including after joining a shared race.

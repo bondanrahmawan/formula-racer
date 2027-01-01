@@ -13,6 +13,7 @@ uniform bool dune_sand;
 // cover_bounds is the picture's corner in metres and one over its size; zero where there is none.
 // Dunes (dune_sand) take what grows on them from it instead (zandvoort.gd plant_picture()).
 uniform sampler2D cover_map : source_color, filter_linear_mipmap, repeat_disable;
+uniform sampler2D noise_lut : repeat_enable, filter_linear_mipmap, hint_default_white;
 uniform vec4 cover_bounds = vec4(0.0);
 // Cloud shadows drifting over the ground: how much they darken it, and their drift in m/s.
 uniform float cloud_shadow = 0.0;
@@ -59,10 +60,14 @@ float stepped(float value, float steps) {
 	return (floor(q) + smoothstep(1.0 - edge, 1.0, fract(q))) / steps;
 }
 
+float lut_noise(vec2 p) {
+	return texture(noise_lut, p * (1.0 / 32.0)).r;
+}
+
 void fragment() {
 	vec3 paint = COLOR.rgb;
 	if (!OUTPUT_IS_SRGB) {
-		paint = pow(paint, vec3(2.2));
+		paint = paint * (paint * (paint * 0.305306011 + 0.682171111) + 0.012522878);
 	}
 	vec3 tint;
 	float grain;
@@ -73,11 +78,11 @@ void fragment() {
 		if (footprint < 1.2) {
 			vec2 fine = mat2(vec2(0.6,0.8),vec2(-0.8,0.6))*pebble_uv*2.4;
 			// Cross two scales at different angles so stones don't line up in rows.
-			float stone = mottling(fine);
-			float facet = mottling(pebble_uv*4.1);
+			float stone = lut_noise(fine);
+			float facet = lut_noise(pebble_uv*4.1);
 			float grit = smoothstep(0.26,0.74,stone*0.64+facet*0.36)-0.5;
 			grain = grit*(1.0-smoothstep(0.10,0.36,footprint))*1.65;
-			grain += (mottling(pebble_uv)-0.5)*(1.0-smoothstep(0.35,1.2,footprint));
+			grain += (lut_noise(pebble_uv)-0.5)*(1.0-smoothstep(0.35,1.2,footprint));
 		} else {
 			grain = 0.0;
 		}
@@ -96,26 +101,26 @@ void fragment() {
 				NORMAL = bump;
 			}
 		}
-		float fines = mottling(ground_metres*0.67);
+		float fines = lut_noise(ground_metres*0.67);
 		tint = mix(vec3(0.88,0.83,0.78),vec3(1.09,1.07,1.04),fines)*(1.0+ridge*0.064) * ground_color.rgb;
 	} else {
 		// Patches of grass in a few flat shades, tens of metres across, plus broad macro variation.
 		vec2 cover_uv = ground_metres * 0.05;
-		float cover = stepped(mottling(cover_uv) * 0.7 + mottling(cover_uv * 2.7) * 0.3, 4.0);
+		float cover = stepped(lut_noise(cover_uv) * 0.7 + lut_noise(cover_uv * 2.7) * 0.3, 4.0);
 		float macro = v_macro;
 		tint = mix(vec3(0.79, 0.82, 0.94), vec3(1.04, 0.97, 0.89), cover);
 		tint *= mix(vec3(0.93, 0.95, 0.96), vec3(1.08, 1.02, 0.92), smoothstep(0.25, 0.78, macro));
 		bool bare = false;
 		if (dune_sand) {
 			vec2 drift = vec2(ground_metres.x + ground_metres.y * 0.55, ground_metres.y);
-			float sand = mottling(drift * vec2(0.045, 0.018)) + 0.15 * mottling(cover_uv * 1.7);
+			float sand = lut_noise(drift * vec2(0.045, 0.018)) + 0.15 * lut_noise(cover_uv * 1.7);
 			tint = mix(tint, vec3(1.32, 1.21, 1.25), smoothstep(0.72, 0.95, sand)) * mix(vec3(1.0), ground_color.rgb, COLOR.a);
 			bare = true;
 			if (cover_bounds.z != 0.0) {
 				// The picture's squares are a few metres across, so its edges are made ragged. A
 				// vertex colour without alpha is paved ground and gives the whole colour.
-				vec2 stray = vec2(mottling(ground_metres * 0.41), mottling(ground_metres * 0.41 + 23.7))
-					+ 0.5 * vec2(mottling(ground_metres * 1.3 + 5.1), mottling(ground_metres * 1.3 + 41.3)) - 0.75;
+				vec2 stray = vec2(lut_noise(ground_metres * 0.41), lut_noise(ground_metres * 0.41 + 23.7))
+					+ 0.5 * vec2(lut_noise(ground_metres * 1.3 + 5.1), lut_noise(ground_metres * 1.3 + 41.3)) - 0.75;
 				vec2 at = (ground_metres + stray * 5.0 - cover_bounds.xy) * cover_bounds.zw;
 				vec4 laid = texture(cover_map, at);
 				float strength = laid.a * COLOR.a * step(abs(at.x - 0.5), 0.5) * step(abs(at.y - 0.5), 0.5);
@@ -128,7 +133,7 @@ void fragment() {
 		vec2 grain_uv = ground_metres * vec2(2.8, 3.3);
 		float footprint = max(fwidth(grain_uv.x), fwidth(grain_uv.y));
 		if (footprint < 1.0) {
-			grain = (mottling(grain_uv) - 0.5) * (1.0 - smoothstep(0.28, 1.0, footprint)) * 0.36;
+			grain = (lut_noise(grain_uv) - 0.5) * (1.0 - smoothstep(0.28, 1.0, footprint)) * 0.36;
 		} else {
 			grain = 0.0;
 		}

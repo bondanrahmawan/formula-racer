@@ -20,6 +20,7 @@ uniform bool marking = false;
 uniform vec3 nearby_heads[4];
 uniform int lit_heads = 0;
 uniform sampler2D fixture_map : filter_linear, repeat_enable;
+uniform sampler2D noise_lut : repeat_enable, filter_linear_mipmap, hint_default_white;
 // Cloud shadows drifting over the road, matching the ground's (trackside_ground.gdshader).
 uniform float cloud_shadow = 0.0;
 uniform vec2 cloud_drift = vec2(3.0, 1.0);
@@ -55,13 +56,17 @@ void vertex() {
 	v_cloud_shade = cloud_shadow > 0.001 ? (1.0 - cloud_shadow * cloud_cover_at(road_metres)) : 1.0;
 }
 
+float lut_noise(vec2 p) {
+	return texture(noise_lut, p * (1.0 / 32.0)).r;
+}
+
+float lut_noise_g(vec2 p) {
+	return texture(noise_lut, p * (1.0 / 32.0)).g;
+}
+
 // Smooth metre-scale variation stays legible at speed without a large road texture.
 float noise2(vec2 p) {
-	vec2 cell = mod(floor(p), 127.0);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(hash_cell(cell), hash_cell(cell + vec2(1.0, 0.0)), f.x),
-	           mix(hash_cell(cell + vec2(0.0, 1.0)), hash_cell(cell + vec2(1.0, 1.0)), f.x), f.y);
+	return lut_noise(p);
 }
 
 // Same order as the mixes in pavement_profile.gd.
@@ -81,7 +86,7 @@ void fragment() {
 	float distance_to_line = abs(UV.x - UV2.x);
 	vec3 paint = COLOR.rgb;
 	if (!OUTPUT_IS_SRGB) {
-		paint = pow(paint, vec3(2.2));
+		paint = paint * (paint * (paint * 0.305306011 + 0.682171111) + 0.012522878);
 	}
 	// Lift painted edges before applying rubber, dust and wear.
 	if (!night && (kerb || apron || marking)) {
@@ -237,8 +242,8 @@ void fragment() {
 	if (agg_fade > 0.01 && !kerb) {
 		// Rotate the fine fraction so the crushed stone has no square grid.
 		vec2 fine = mat2(vec2(0.8,0.6),vec2(-0.6,0.8))*agg_uv*2.3;
-		float stone = mottling(agg_uv);
-		float fine_mix = agg_fw < 0.43 ? mix(0.5,mottling(fine+4.1),1.0-smoothstep(0.12,0.43,agg_fw)) : 0.5;
+		float stone = lut_noise_g(agg_uv);
+		float fine_mix = agg_fw < 0.43 ? mix(0.5,lut_noise_g(fine+4.1),1.0-smoothstep(0.12,0.43,agg_fw)) : 0.5;
 		float a0 = stone*0.63+fine_mix*0.37-0.5;
 		a0 += 0.26*smoothstep(0.69,0.89,fine_mix)-0.14*(1.0-smoothstep(0.10,0.30,stone));
 		agg = a0 * agg_fade * grain;
