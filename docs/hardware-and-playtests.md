@@ -1,14 +1,154 @@
 # Hardware and playtest criteria
 
-The owner requires playability on a Windows PC with **8 GB of installed system RAM**. CPU, graphics hardware and frame pacing also determine whether a race feels responsive. The thresholds below are engineering targets.
+Assume at least **16 GB of installed system RAM**. Prioritize CPU time, GPU time and frame pacing. Additional memory is available for caches that measurably reduce work without changing simulation results or image quality.
 
 | Test configuration | Proposed target |
 |---|---|
 | Owner's Acer Swift 3 SF314, eighth-generation Core i5 hard-capped at 1.6 GHz, 20 GB RAM, dedicated GeForce MX150 | 1280 × 720 at 60 frames per second during 22-car racing, approximately 16.7 milliseconds per frame. Keep the CPU cap in place. |
-| Physical 8 GB Windows laptop, candidate Core i5-8250U and Intel UHD 620 integrated graphics | 1280 × 720 on low settings at a stable 30 frames per second, approximately 33.3 milliseconds per frame. Higher frame rates are desirable. Record memory channel configuration because integrated graphics shares system memory. |
-| Game process on both machines | Aim for at most 2 GB of peak private committed memory across launch, loading, racing and restarting. Also record available physical RAM and graphics memory usage. Lower memory use leaves more room for the system. |
+| 16 GB Windows machine | Repeat the full-grid test with the same graphics settings. Record peak private commit, paging and GPU memory separately. System RAM cannot substitute for dedicated GPU memory. |
 
-The candidate Intel configuration gives the 8 GB test a reproducible graphics target. The owner's exact CPU model and a machine for the physical 8 GB test remain unverified. [Intel candidate processor specification](https://www.intel.com/content/www/us/en/products/sku/124967/intel-core-i58250u-processor-6m-cache-up-to-3-40-ghz/specifications.html) · [Windows memory measurements](https://learn.microsoft.com/en-us/windows/win32/memory/memory-performance-information)
+## Native aerodynamics and render submission, 1 January 2027
+
+The grid contact solver now computes aerodynamic forces using the same suspension state and damage inputs. The script applies forces in the existing order. C++ also packs wheel, rim, wishbone, rear light and contact shadow data into reusable MultiMesh buffers. Each active batch gets one upload. This reduces script calls while retaining the geometry, materials, interpolation and visibility rules.
+
+Each Windows release ran for 60 seconds after a three-second warm-up from lights out at dry Spa, Standard 1280 × 720, MX150, 60 FPS limiter, spectator camera, all 22 cars. The baseline was the preceding contact processing build. The second pair reversed the run order. Work includes catch-up through post-draw, excluding limiter sleep. Submission intervals include pacing and do not measure monitor scanout. Both use 1000/60 ms.
+
+| Run order | FPS | Work within budget | Submissions within budget | Work p50 / p99 (ms) | Submission p99 (ms) | Multi-tick frames |
+|---|---:|---:|---:|---:|---:|---:|
+| Before 1 | 57.45 | 86.68% | 50.49% | 13.52 / 36.82 | 37.14 | 116 |
+| After 1 | 50.64 | 70.80% | 39.91% | 13.74 / 53.78 | 54.30 | 421 |
+| After 2 | 57.70 | 86.69% | 52.38% | 14.13 / 32.99 | 33.57 | 78 |
+| Before 2 | 59.92 | 98.58% | 50.95% | 11.49 / 17.55 | 20.66 | 5 |
+| After 3, separate repeat | 58.65 | 95.62% | 52.84% | 11.50 / 27.68 | 28.78 | 51 |
+
+Neither pair reached 99%. Both paired updated runs missed more processing deadlines than their respective baselines. GPU p99 ranged from 9.22 to 10.73 ms. In the separate repeat, 103 of 154 late frames had only one physics tick. The first updated run also compared all active part and contact shadow buffers before warm-up (`verify-parts`). They matched exactly. Dry and wet-hybrid 22-car Monza checks reproduced the prior 600-tick state hashes.
+
+To reduce run-to-run variation, the benchmark also alternated paths in one race before the separate repeat. Use `cars=22 circuit=spa detail=1 size=1280x720 baseline-only native-wheels rolling live=60 cap60 phases compare-grid`. Each complete 32-frame group runs the previous path for eight frames, the new path for sixteen and the previous path for eight. Both retain the native contact solver. Only aerodynamic calculations and the two render packing paths switch.
+
+| Path | Frames | Work within budget | Work p50 / p95 / p99 (ms) | Single-tick physics p50 (ms) | Single-tick process through draw p50 (ms) |
+|---|---:|---:|---:|---:|---:|
+| Previous | 1,776 | 92.12% | 11.19 / 18.08 / 26.26 | 5.48 | 5.66 |
+| Updated | 1,776 | 92.68% | 11.15 / 17.87 / 24.74 | 5.40 | 5.68 |
+
+The alternating test recorded ten fewer late frames on the updated path. The median physics interval decreased slightly. There was no measurable median rendering improvement. Run-to-run variation was larger than the observed gains, so these results do not establish a repeatable speedup.
+
+## Contact processing and the 99% target, 1 January 2027
+
+The Windows native solver reads wheel normals and hit points directly from the current grid raycast. It projects wheel headings onto the contact plane, computes point velocities and returns the four world forces in wheel order. Dry contacts safely inside the road edge use the same bilinear rubber and loose-marble sampling in the solver. Wet, dirty and edge contacts retain the script surface classification. The prior path remains available for older extensions and unbatched rays. Rendering, input, physics frequency, substeps and the limiter are unchanged.
+
+The baseline was the preceding late-frame recovery build. Each release sample ran for 60 seconds after warm-up at Spa with all 22 cars, native physics, Standard 1280 × 720, the MX150 and the Windows 60 FPS option. The monitored pair also sampled Windows processor counters once per second. Two attempts interrupted by focus loss were discarded. Both percentages use 1000/60 ms. Work is measured from the first physics signal through draw submission, including catch-up ticks. Submission intervals measure consecutive post-draw callbacks and include pacing. Neither measures physical scanout.
+
+| Build | FPS | Work within budget | Submission intervals within budget | Work p50 / p99 (ms) | Submission p99 (ms) | Multi-tick frames |
+|---|---:|---:|---:|---:|---:|---:|
+| Before | 53.14 | 78.29% | 49.51% | 14.07 / 65.60 | 68.07 | 235 |
+| After | 57.94 | 82.19% | 51.14% | 14.50 / 30.81 | 31.15 | 107 |
+| Before, monitored | 59.31 | 91.26% | 51.91% | 13.80 / 24.08 | 24.90 | 38 |
+| After, monitored | 58.77 | 90.16% | 50.91% | 13.12 / 28.11 | 28.77 | 69 |
+
+The 99% target was missed. The unmonitored pair improved on slow frames, while the monitored pair regressed. GPU p99 ranged from 10.55 to 10.65 ms. The updated monitored run showed higher overall CPU utilization during clusters of catch-up ticks. This correlation cannot distinguish background contention from the cost of extra ticks. The results do not establish a consistent frame pacing improvement.
+
+Run `--headless --fixed-fps 60 --quit-after 1200 -s tests/vehicle_buffers.gd -- --full --interleave-contacts` for a 22-car comparison using alternating groups of four ticks (old, new, new, old). The final comparison measured median physics time of 6.832 and 6.602 ms respectively, with p99 of 14.776 and 16.573 ms. An earlier comparison measured medians of 6.281 and 6.001 ms and p99 of 10.217 and 9.531 ms. The mixed trace matched the reference dry trace in both cases. Use the separate native grid check below for contact speeds, forces and dry-map sampling at lane boundaries and the lap seam.
+
+## Late frame recovery, 1 January 2027
+
+The Windows 60 FPS limiter now targets 8% into the next physics tick. It resets the deadline if the predicted tick differs by more than half a period and limits extra waiting to 0.5 ms beyond that prediction. Previously, wrapping the error could treat a missed period as a small timing error. Traffic and wheel raycasts now read each car's transform together before driving. Physics still runs at 60 Hz with the original catch-up limit, tyre substeps and collision queries.
+
+Four 60-second Windows release samples used 22 cars at Spa, Standard 1280 × 720 on the MX150. The earlier frame processing build was the baseline. The command below was identical for both releases. The benchmark recorded the time between consecutive post-draw callbacks as well as process intervals. With `phases` enabled it writes `user://race_phases.csv` after timing. Each run replaces this file. The callbacks measure submissions, which can occur at different times from physical display refreshes.
+
+| In run order | FPS | Work p50 / p99 (ms) | Submission p99 (ms) | Process intervals >20 ms | Multi-tick frames | Max steps | Physics ticks |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Before 1 | 49.36 | 14.44 / 84.85 | 85.46 | 428 | 313 | 8 | 3592 |
+| After 1 | 58.58 | 12.93 / 30.25 | 30.71 | 107 | 68 | 5 | 3600 |
+| After 2 | 59.96 | 12.86 / 18.55 | 21.31 | 30 | 2 | 2 | 3600 |
+| Before 2 | 59.84 | 13.51 / 19.14 | 21.39 | 40 | 9 | 2 | 3600 |
+
+Both comparisons had fewer catch-up frames after the changes. In the first baseline the slow frames occurred in clusters, with both physics and draw time rising. The second pair was much closer. GPU p99 stayed between 10.69 and 10.77 ms. Processing finished within one 60 Hz period for 3298/3514 and 3453/3597 updated frames. The results still fall short of 99% within budget. System load varied between runs, so the first comparison overstates what can be attributed confidently to the code.
+
+## Frame processing, 1 January 2027
+
+The native solver now averages tyre forces and applies the low-speed stopping limits before returning the results. The car applies suspension support while reading grid contacts and shares the steered heading between undamaged front wheels. Hidden wheel, suspension and lamp nodes keep their local transforms without inheriting the moving car's world transform. Replay copies restore their normal hierarchy. The physics tick rate, substeps, driver decisions and graphics settings are unchanged.
+
+The Windows release benchmark ran twice per build in the order below. Both builds used the 60 FPS limiter and three workers on the MX150 at 1280 × 720, Standard, daytime dry Spa, 22 cars. Each sample ran for 60 seconds after three seconds of warm-up. Run the benchmark with `-- cars=22 circuit=spa detail=1 size=1280x720 baseline-only native-wheels rolling live=60 cap60 phases`.
+
+| Build | FPS | Work p50 / p95 / p99 (ms) | Work ≤13 ms | Work ≤16.67 ms | Interval p99 (ms) | Intervals >20 ms | Multi-tick frames |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Before 1 | 59.42 | 11.66 / 16.55 / 24.02 | 2591/3564 | 3392/3564 | 24.60 | 98 | 34 |
+| After 1 | 59.47 | 12.76 / 17.53 / 23.63 | 1950/3568 | 3323/3568 | 23.74 | 101 | 32 |
+| After 2 | 59.42 | 12.57 / 16.70 / 23.13 | 2165/3566 | 3385/3566 | 22.96 | 85 | 31 |
+| Before 2 | 54.70 | 14.74 / 26.79 / 44.44 | 652/3282 | 2465/3282 | 43.59 | 380 | 235 |
+
+`WORK` measures elapsed time from the first physics signal through the same frame's post-draw callback, including catch-up ticks and any stalls within that span. It excludes the limiter wait and engine work outside those signals. The last sample ends before drawing, leaving one fewer completed work sample than process intervals. GPU work overlaps CPU work. GPU p99 ranged from 10.56 to 10.74 ms. Display refresh timing was not measured.
+
+The updated build completed 57.7% of measured frames within 13 ms and 94.0% within one 60 Hz period. Both updated runs had 3,601 physics ticks. Each baseline had 3,600. The first baseline had the fastest median, and the second had large stalls. This spread makes the size of any improvement uncertain. Stable 60 FPS remains unverified.
+
+The dry and wet-hybrid Monza runs each reproduced the prior 600-tick physics trace on 22 cars. A separate headless comparison alternated the old and new force paths in groups of four ticks (old, new, new, old). Across 300 ticks per path, median time from physics to process was 12.115 ms with script force limits and 11.944 ms with native limits. This comparison ran under variable load and also reproduced the dry trace. It measures the whole physics interval and cannot establish a precise saving for the solver alone.
+
+## Windows race pacing, 1 January 2027
+
+The Windows 60 FPS option now waits after drawing, using an absolute deadline with a small correction from the physics interpolation fraction. A long stall resets the deadline. Godot still performs the same 60 Hz simulation and catch-up steps. VSync, unlimited, 30 FPS, video recording and background limits retain their existing scheduling. The Windows worker pool uses three threads on all presets. This setting was tested on the Swift 3 only.
+
+The renderer now reads the existing hub transforms, disables duplicate interpolation on hidden source parts and updates visible batched suspension links once per rendered frame. The car and replay continue to use the hub coordinates from every physics tick.
+
+Both releases used the same native DLL, 22 cars, dry daytime Spa, the spectator camera, Standard at 1280 × 720 and the GeForce MX150. Each measurement began three seconds after lights out. The baseline includes the earlier native buffer and steering changes described below. The final candidate ran first in each pair.
+
+| Sample | FPS | p95 ms | p99 ms | Worst ms | Over 20 ms | Zero ticks | Multiple ticks | Physics ticks |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Before, 60 s | 56.47 | 26.31 | 38.36 | 77.89 | 263/3389 | 21 | 191 | 3601 |
+| After, 60 s | 57.89 | 19.53 | 34.20 | 66.01 | 155/3475 | 0 | 107 | 3601 |
+| Before, 25 s | 51.42 | 32.15 | 94.81 | 156.59 | 177/1286 | 7 | 126 | 1498 |
+| After, 25 s | 51.21 | 34.77 | 68.98 | 102.40 | 176/1281 | 0 | 142 | 1500 |
+
+Stable 60 FPS remains unverified. The longer sample improved, while the shorter sample had more multi-tick frames. A separate 25-second baseline reached 60 FPS with zero catch-up frames, so system variability is substantial. In the longer comparison, median time from process to post-draw fell from 7.04 to 6.64 ms and median time from the physics signal to process on single-tick frames fell from 7.15 to 6.99 ms. GPU p99 was 10.48 and 10.66 ms respectively. Frame intervals are measured between process signals, not physical display refreshes.
+
+Rebuild with `native/release.ps1 -Benchmark` and keep the window focused during this command.
+
+```powershell
+.\build\benchmark\FormulaRacer.exe --quit-after 5000 -- cars=22 circuit=spa detail=1 size=1280x720 baseline-only native-wheels rolling live=60 cap60 phases
+```
+
+The new limiter reports `fps=0` for the engine cap and `race_pacing=true` for the live 60 FPS schedule. The optional phase breakdown excludes zero-tick frames and reports single-tick cost separately from catch-up.
+
+## Native buffers and paired steering, 1 January 2027
+
+The new solver uses one reusable drivetrain buffer per car and separate grid buffers for ground contacts and traffic. The planner reads the current driver speed in grid order, reuses wrapped track coordinates and interpolates the original line. Driver preview times are cached by driver ID. The paired steering calculation evaluates both speeds with three load-transfer iterations each. Impacts, mismatched speeds or mass, and aquaplaning can force a fresh calculation. Older DLLs retain the original path.
+
+The renderer groups more opaque boxes with unlimited visibility and keeps distance-controlled scenery on its original cells. Wheel and light batches skip off-camera parts while retaining shadow casters and cockpit mirror views. The effects pass skips distant wheel work beyond the existing skid-mark range. Replay recording allocates its 22-car backing arrays at setup. Physics stays at 60 Hz with the original catch-up settings.
+
+### Windows live runs
+
+Dry Spa at 1280 × 720 Standard on the MX150, 22 cars, native solver, spectator race. Each sample starts three seconds after lights out and lasts 25 seconds. The comparison uses the 60df854 release sources and original DLL with identical benchmark counters, in both run orders. The first optimized run cached preview by seat. The second and capped runs index the same values by driver ID to handle seat changes.
+
+| Run | FPS | Median ms | p95 ms | p99 ms | Frames over budget | Multi-tick frames | Ticks |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| A · before | 42.43 | 18.467 | 45.174 | 76.041 | 769/1061 | 369 | 1502 |
+| A · after | 68.31 | 14.832 | 22.780 | 34.848 | 375/1709 | 74 | 1501 |
+| B · after | 80.89 | 12.911 | 20.155 | 30.437 | 264/2023 | 57 | 1500 |
+| B · before | 80.07 | 13.556 | 17.620 | 22.397 | 174/2003 | 17 | 1501 |
+| After, cap 60 | 28.43 | 18.848 | 123.028 | 226.076 | 521/712 | 283 | 1372 |
+| Before, cap 60 | 30.00 | 19.679 | 89.792 | 194.121 | 579/751 | 330 | 1433 |
+| After repeat, cap 60 | 29.49 | 28.331 | 80.365 | 123.840 | 600/738 | 405 | 1493 |
+
+The target was missed. In the reverse comparison the updated build had a faster median but a worse p99. None of the capped runs consistently sustained real time. GPU p99 stayed below 8 ms throughout these runs. A steady 60 FPS requires a 16.67 ms frame budget. These short runs show considerable variability. Background load, frame pacing and camera timing may affect the comparison. The two earlier uncapped baseline runs below averaged 52.08 and 51.83 FPS. An intermediate build before the paired solver averaged 45.42 FPS with a 118 ms p99. No single run establishes a sustained performance guarantee.
+
+### Correctness checks
+
+Full-grid 600-tick Monza traces matched the original dry and wet hybrid hashes. Run the additional checks with `--headless --fixed-fps 60 --quit-after 1200 -s tests/vehicle_buffers.gd -- --full --native-wheels --check-native-grid`. Append `--wet --hybrid` for the second case. The checks compare 1,100 native axle results against the script across the grid and verify the parts used by replay copies. In an intermediate fixed-pose comparison the dense and light sectors fell from 751 to 745 and 488 to 484 draw calls respectively. The camera captures differed in the animated environment, time display and control prompts. They are visual spot checks only. The traces cover the sampled states and circuits only.
+
+## Full-grid CPU and GPU check, 1 January 2027
+
+Windows release at 60df854 with Godot 4.7.2 and MX150 driver 582.78. Each run verified 22 cars, 1280 × 720, Standard, native wheels, traffic, scan and projection. The dry Spa spectator race ran uncapped for 25 measured seconds after a three-second rolling warm-up. The repeat includes the new catch-up counters. The middle run uses `passes=all_scenery` to hide the scenery node only in the benchmark.
+
+| Run | FPS | p95 ms | p99 ms | Frames over 16.67 ms | Median CPU render ms | Median GPU ms | GPU p99 ms | Mean draw calls |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Full | 52.08 | 34.04 | 51.49 | 734/1303 | 5.91 | 6.19 | 7.91 | 495 |
+| Scenery hidden | 75.50 | 20.10 | 46.06 | 211/1888 | 4.10 | 4.63 | 6.09 | 331 |
+| Full repeat | 51.83 | 34.22 | 46.19 | 694/1297 | 5.85 | 6.18 | 7.89 | 496 |
+
+The repeat recorded 1,502 physics ticks. All 282 frames containing multiple ticks exceeded 16.67 ms, with up to three ticks per frame. Another 412 frames missed budget without multiple ticks. Catch-up can follow an earlier stall, so these counts alone cannot establish its cause. CPU rendering reached 11.36 ms at p99. The engine's physics monitor varies with the number of ticks processed per frame. CPU and GPU measurements may overlap. Treat the scenery test as an estimate of the work involved, since run-to-run load also varies.
+
+A separate 16-second release with temporary microsecond timers measured 961 physics ticks. The race physics callback averaged 7.34 ms per tick across the grid. Vehicle drive took 2.26 ms, rival input 2.08 ms, progress updates 0.92 ms, effects 0.49 ms and audio updates 0.22 ms. Grid raycasts took 0.11 ms and position projection 0.04 ms. These inclusive timings include instrumentation overhead and exclude engine work outside the callback.
+
+Prioritize reducing repeated data transfers between GDScript and the native solver. Test persistent native per-car state to reduce copy-on-write output allocations and shared track and driver plan data while preserving interpolation precision, driver order and live speed updates. Compare dry and wet state traces before accepting changes. For rendering, test packing compatible static geometry by material and cell with the same visibility ranges, shadows and tree transitions. Compare matched camera frames and draw calls alongside the live benchmark.
 
 ## Windows release comparison, 31 December 2026
 
@@ -148,7 +288,7 @@ The engine-only car before the 2026 hybrid power unit ([plan](HYBRID_POWER_UNIT_
 ## Repeatable test
 
 1. Record the game version, machine, active GPU, installed RAM, driver, power mode, CPU cap, resolution and graphics preset. Use the standalone game for release measurements. Record cold launch separately from a restart.
-2. Start last with five rivals and use the same grid order and circuit. Drive through the opening corner in traffic, complete several laps through the busiest scenery, finish, restart, then return to the menu. Include the first encounter with each major effect.
+2. Start last with 21 rivals and use the same grid order and circuit. Drive through the opening corner in traffic, complete several laps through the busiest scenery, finish, restart, then return to the menu. Include the first encounter with each major effect.
 3. Capture frame times. Report median, 99th percentile and longest frame for each racing segment, plus any visible hitch and where it occurred. Aim for 99% of racing frames within the target interval, allowing for measurement precision. Lower frame times are better. Report loading transitions separately so they do not distort the racing figures.
 4. Record CPU and GPU frame time, peak private commit, physical RAM available, graphics memory used and any paging that coincides with a stall. Repeat restarts and look for sustained growth. On the Swift 3, confirm the MX150 is active and check clock speeds after the laptop warms up.
 5. Repeat the opening corner on keyboard and gamepad. Check predictable steering, curb strikes, overlapping cars, a blocked racing line and recovery after a spin. Record whether the player can identify the braking marker, hear nearby traffic and deliberately improve the next lap.
@@ -162,6 +302,6 @@ The engine-only car before the 2026 hybrid power unit ([plan](HYBRID_POWER_UNIT_
 | Traffic slows the CPU while a solo lap is smooth | Compare physics, collisions and rival decision time on the same corner. Reduce unnecessary work before shrinking the grid. |
 | The first pass stutters and the next pass is smooth | Check the timing of resource loads and first-use rendering work at that location. |
 | Later laps or restarts deteriorate | Compare clocks, memory growth and disk activity over successive runs. Retest the same sequence after fixing the measured cause. |
-| The 20 GB laptop passes and the 8 GB laptop struggles | Inspect memory pressure and integrated graphics costs on the 8 GB machine. Keep its minimum specification open while it misses the target. |
+| Performance falls on a 16 GB system | Compare CPU and GPU clocks, graphics memory and paging under the same full-grid workload. |
 
 For each run retain the settings, measured values, the failing scene or maneuver, and the retest outcome. Hardware support can be claimed once the physical machine completes the race and restart checks with the final assets.

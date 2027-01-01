@@ -8,6 +8,9 @@ extends SceneTree
 # screen's own size runs fullscreen), passes=full,msaa4,... (any of PASSES and CANDIDATES), and
 # live=SECONDS, which times a running spectator race instead of the fixed poses.
 # Add rolling to start the warm-up at lights out, cap60 for the game's 60 FPS limiter.
+# Add phases to break down live frame intervals around physics and presentation.
+# WORK pairs a frame's first tick with its own post-draw callback. The last
+# process signal ends sampling before that frame draws, leaving one fewer pair.
 # Use script-wheels or native-wheels
 # to compare solvers on the same build. The native pass requires the traffic batch.
 const Race := preload("res://src/race/race.gd")
@@ -47,6 +50,9 @@ var size := Vector2i(1280,720)
 var pass_list: Array[String] = []
 var live_seconds := 0.0
 var rolling := false
+var phases := false
+var verify_parts := false
+var compare_grid := false
 var solver := ""
 var viewport_rid: RID
 
@@ -62,6 +68,9 @@ func read_args() -> bool:
 		elif arg=="vsync": use_vsync = true
 		elif arg=="cap60": cap60 = true
 		elif arg=="rolling": rolling = true
+		elif arg=="phases": phases = true
+		elif arg=="verify-parts": verify_parts = true
+		elif arg=="compare-grid": compare_grid = true
 		elif arg in ["script-wheels","native-wheels"]: solver = arg
 		elif arg.begins_with("frames=") and value.is_valid_int() and int(value)>0:
 			frames_per_pose = int(value)
@@ -118,6 +127,8 @@ func run() -> void:
 	race.profile.options.frame_limit = 0 if use_vsync else (2 if cap60 else 3)
 	race.rival_mistakes = false
 	race.random_faults = false
+	if phases and live_seconds>0.0:
+		RenderingServer.frame_post_draw.connect(mark_draw)
 	root.add_child(race)
 	race.start_rng.seed = 1
 	race.qualifying_rng.seed = 1
@@ -153,7 +164,9 @@ func run() -> void:
 		DisplayServer.window_get_vsync_mode(),frames_per_pose,warmup_per_pose])
 	print("SCENERY_GROUPS|",JSON.stringify(counts))
 	if live_seconds>0.0:
-		print("LIMIT|fps=",Engine.max_fps)
+		print("LIMIT|fps=",Engine.max_fps,"|requested=",race.profile.options.frame_limit,
+			"|race_pacing=",RenderingServer.frame_post_draw.is_connected(race._pace_race),
+			"|workers=",ProjectSettings.get_setting_with_override("threading/worker_pool/max_threads"))
 		# A live run times one pass: the first one named.
 		apply_pass(pass_list[0])
 		if not await measure_live():
@@ -277,12 +290,58 @@ func still_valid() -> bool:
 		return false
 	return true
 
+func check_parts() -> bool:
+	var parts := race.effects.parts
+	if not parts.native_parts or race.cars.size()!=22:
+		printerr("Expected native parts and 22 cars")
+		return false
+	# Compute both paths without advancing the physics or interpolation clock.
+	parts.native_parts = false
+	parts._process(0.0)
+	var original: Array[PackedFloat32Array] = []
+	var counts := parts._last_counts.duplicate()
+	for node in parts._all_batches: original.append(node.multimesh.buffer)
+	parts.native_parts = true
+	parts._process(0.0)
+	if counts!=parts._last_counts or counts[0]==0 or counts[2]==0:
+		printerr("Part counts differ or empty ",counts," / ",parts._last_counts)
+		return false
+	for i in 7:
+		var actual := parts._all_batches[i].multimesh.buffer
+		var size := counts[i]*(20 if i in [2,3] else 12)
+		if actual.size()<size or original[i].size()<size: return false
+		for j in size:
+			if actual[j]!=original[i][j]:
+				printerr("Part mismatch batch ",i," float ",j," before ",original[i][j]," after ",actual[j])
+				return false
+	var effects := race.effects
+	if not effects.native_shadows: return false
+	var shadows := effects.contacts.multimesh
+	var eye := race.camera.global_position
+	var behind := race.camera.global_basis.z
+	effects.native_shadows = false
+	effects._floor_slots.fill(2)
+	effects.update_contacts(race.cars,eye,race.remotes,behind)
+	var reference := shadows.buffer
+	var shadow_count := shadows.visible_instance_count
+	effects.native_shadows = true
+	effects.update_contacts(race.cars,eye,race.remotes,behind)
+	var packed := shadows.buffer
+	if shadow_count!=shadows.visible_instance_count: return false
+	for i in shadow_count*16:
+		if reference[i]!=packed[i]:
+			printerr("Shadow mismatch float ",i," before ",reference[i]," after ",packed[i])
+			return false
+	print("PARTS|cars=22|identical=true|counts=",counts,"|shadows=",shadow_count)
+	return true
+
 func measure_sector(pass_name: String, sector: String) -> bool:
 	var sample := Sample.new()
 	for distance: float in SECTORS[sector]:
 		place_view(distance)
 		for frame in range(warmup_per_pose):
 			await process_frame
+		if verify_parts and not check_parts(): return false
 		if pass_name=="full" and distance==SECTORS[sector][0] and not screenshot_dir.is_empty():
 			await RenderingServer.frame_post_draw
 			var path := screenshot_dir.path_join("%s_%s.png" % [circuit,sector])
@@ -299,28 +358,150 @@ func measure_sector(pass_name: String, sector: String) -> bool:
 	sample.report(pass_name,sector)
 	return true
 
+# Intervals run from one process_frame to the next. Frame submission, waiting
+# and the next physics step are distinct parts of that wall-clock interval.
+var first_physics_usec := 0
+var drawn_usec := 0
+
+func mark_physics() -> void:
+	if first_physics_usec==0: first_physics_usec = Time.get_ticks_usec()
+
+var frame_start_usec := 0
+var processing := PackedFloat64Array()
+var submissions := PackedFloat64Array()
+var last_submission := 0
+
+# Alternate in symmetric blocks so both paths see similar traffic and CPU load.
+func use_grid_path(index: int) -> bool:
+	return index%32>=8 and index%32<24
+
+func set_grid_path(enabled: bool) -> void:
+	race.effects.parts.native_parts = enabled
+	race.effects.native_shadows = enabled
+	if not enabled: race.effects._floor_slots.fill(2)
+	for car in race.cars: car._has_aero_slot = enabled
+
+func compare_paths() -> void:
+	for enabled in [false,true]:
+		var times := PackedFloat64Array()
+		for i in range(processing.size()-processing.size()%32):
+			if use_grid_path(i)==enabled: times.append(processing[i])
+		var n := times.size()
+		if not n: return
+		times.sort()
+		print("COMPARE|native_grid=%s|frames=%d|p50_ms=%.3f|p95_ms=%.3f|p99_ms=%.3f|within_pct=%.2f" % [
+			enabled,n,times[(n-1)/2],times[ceili(n*0.95)-1],times[ceili(n*0.99)-1],
+			100.0*times.bsearch(1000.0/60.0,false)/n])
+
+func mark_draw() -> void:
+	drawn_usec = Time.get_ticks_usec()
+	# This callback precedes the race limiter. Include every catch-up step
+	# in the same frame, starting at process_frame if physics didn't run.
+	if frame_start_usec:
+		processing.append((drawn_usec-frame_start_usec)*0.001)
+		if last_submission: submissions.append((drawn_usec-last_submission)*0.001)
+		last_submission = drawn_usec
+		frame_start_usec = 0
+		if compare_grid and use_grid_path(processing.size())!=use_grid_path(processing.size()-1):
+			set_grid_path(use_grid_path(processing.size()))
+
 # Times the spectator race as it runs from the start: physics, rivals and camera included.
 func measure_live() -> bool:
 	if rolling:
 		while race.elapsed<=0.0:
 			await process_frame
 			if not still_valid(): return false
+	if verify_parts and not check_parts(): return false
+	if compare_grid:
+		if not phases or race.cars.size()!=22 or not race.effects.parts.native_parts or not race.effects.native_shadows:
+			return false
+		for car in race.cars:
+			if not car._has_aero_slot: return false
+		set_grid_path(false)
 	var sample := Sample.new()
 	var started := Time.get_ticks_usec()
 	var previous := started
 	var first_tick := Engine.get_physics_frames()
+	var last_tick := first_tick
+	var catchup_frames := 0
+	var catchup_late := 0
+	var max_ticks := 0
+	var empty_frames := 0
+	var draw := PackedFloat64Array()
+	var wait := PackedFloat64Array()
+	var single_tick := PackedFloat64Array()
+	var trace := PackedFloat64Array()
+	if phases:
+		root.get_tree().physics_frame.connect(mark_physics)
 	while true:
 		await process_frame
 		var now := Time.get_ticks_usec()
+		var tick := Engine.get_physics_frames()
 		if not still_valid(): return false
 		# The first three seconds settle shaders and the grid shot.
 		if now-started>3000000:
-			sample.add(float(now-previous)/1000.0,viewport_rid)
+			var interval := float(now-previous)/1000.0
+			sample.add(interval,viewport_rid)
+			var steps := tick-last_tick
+			if phases:
+				frame_start_usec = first_physics_usec if steps>0 else now
+				trace.append((now-frame_start_usec)*0.001)
+				trace.append(steps)
+				trace.append(Engine.get_physics_interpolation_fraction())
+				trace.append((frame_start_usec-drawn_usec)*0.001)
+			if steps==0: empty_frames += 1
+			if phases and drawn_usec>=previous and first_physics_usec>=drawn_usec:
+				draw.append((drawn_usec-previous)*0.001)
+				wait.append((first_physics_usec-drawn_usec)*0.001)
+				if steps==1: single_tick.append((now-first_physics_usec)*0.001)
+			max_ticks = maxi(max_ticks,steps)
+			if steps>1:
+				catchup_frames += 1
+				if interval>1000.0/60.0: catchup_late += 1
 		else:
-			first_tick = Engine.get_physics_frames()
+			first_tick = tick
+		last_tick = tick
+		first_physics_usec = 0
 		previous = now
 		if now-started>int((live_seconds+3.0)*1000000.0): break
 	sample.report(pass_list[0],"live")
+	if phases:
+		frame_start_usec = 0
+		root.get_tree().physics_frame.disconnect(mark_physics)
+		RenderingServer.frame_post_draw.disconnect(mark_draw)
+		if compare_grid:
+			set_grid_path(true)
+			compare_paths()
+		if not processing.is_empty():
+			# Dump after timing so file I/O cannot stall the race.
+			var file := FileAccess.open("user://race_phases.csv",FileAccess.WRITE)
+			if file:
+				file.store_line("work,physics,steps,phase,gap,submission_interval")
+				for i in processing.size():
+					file.store_line("%.3f,%.3f,%d,%.4f,%.3f,%.3f" % [processing[i],trace[i*4],
+						trace[i*4+1],trace[i*4+2],trace[i*4+3],submissions[i-1] if i>0 else 0.0])
+				file.close()
+			processing.sort()
+			var n := processing.size()
+			print("WORK|frames=%d|p50_ms=%.3f|p95_ms=%.3f|p99_ms=%.3f|within_13_ms=%d|within_budget=%d" % [
+				n,processing[(n-1)/2],processing[ceili(n*0.95)-1],processing[ceili(n*0.99)-1],
+				processing.bsearch(13.0,false),processing.bsearch(1000.0/60.0,false)])
+		for group in [["draw",draw],["post_draw_to_physics",wait],["single_tick",single_tick],["submission",submissions]]:
+			var times: PackedFloat64Array = group[1]
+			if times.is_empty(): continue
+			times.sort()
+			if group[0]=="submission":
+				var budget := 1000.0/60.0
+				print("BUDGET|work_pct=%.2f|submission_pct=%.2f|process_interval_pct=%.2f" % [
+					100.0*processing.bsearch(budget,false)/processing.size(),
+					100.0*times.bsearch(budget,false)/times.size(),
+					100.0*sample.count_within(budget)/sample.intervals.size()])
+			print("PHASE|name=%s|n=%d|p50_ms=%.3f|p99_ms=%.3f|max_ms=%.3f" % [group[0],times.size(),
+				times[(times.size()-1)/2],times[ceili(times.size()*0.99)-1],times[-1]])
+	print("INTERVALS|no_tick=%d|over_20_ms=%d|over_33_ms=%d" % [empty_frames,
+		sample.intervals.size()-sample.count_within(20.0),sample.intervals.size()-sample.count_within(1000.0/30.0)])
+	print("CATCHUP|multi_tick_frames=%d|multi_tick_over_budget=%d|max_ticks_per_frame=%d|render_cpu_p99_ms=%.3f" % [
+		catchup_frames,catchup_late,max_ticks,Sample.percentile(sample.cpu,0.99)])
 	print("LIVE|cars=%d|native=%s|batch=%s|scan=%s|projection=%s|physics_thread=%s|ticks=%d|race_seconds=%.3f" % [
 		race.cars.size(),race.cars[0].native_wheels,race._batched_traffic,race._scan_ready,not race._projection.is_empty(),
 		ProjectSettings.get_setting("physics/3d/run_on_separate_thread"),Engine.get_physics_frames()-first_tick,race.elapsed])
@@ -333,6 +514,12 @@ class Sample:
 	var physics := PackedFloat64Array()
 	var draw_calls := 0
 	var primitives := 0
+
+	func count_within(ms: float) -> int:
+		var n := 0
+		for interval in intervals:
+			if interval<=ms: n += 1
+		return n
 
 	func add(interval: float, viewport: RID) -> void:
 		intervals.append(interval)

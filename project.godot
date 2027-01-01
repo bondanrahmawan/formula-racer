@@ -32,3 +32,6 @@ common/physics_interpolation=true
 gl_compatibility/item_buffer_size=2048
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
+
+[threading]
+worker_pool/max_threads.windows=3

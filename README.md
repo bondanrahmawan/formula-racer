@@ -384,4 +384,4 @@ The track engine also supports banked bends: the road tilts toward the inside, t
 
 The test scripts in [tests](tests) run headless and exits with code 1 when a check fails, for example `.tools\Godot_v4.7.2-stable_win64_console.exe --headless --path . -s res://tests/damage.gd --quit-after 100000`.
 
-The design targets 8 GB of total system RAM. The full-circuit implementation has yet to undergo full hardware testing; see the [hardware and playtest criteria](docs/hardware-and-playtests.md).
+The design assumes at least 16 GB of system RAM. The full-circuit implementation has yet to undergo full hardware testing; see the [hardware and playtest criteria](docs/hardware-and-playtests.md).

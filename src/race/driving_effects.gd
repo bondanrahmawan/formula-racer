@@ -47,6 +47,8 @@ const CarPartsBatch := preload("res://src/race/car_parts_batch.gd")
 var parts := CarPartsBatch.new()
 var contacts := MultiMeshInstance3D.new()
 var _floor_slots := PackedByteArray()
+var native_shadows := false
+var _shadow_pack := []
 
 func build_contacts() -> void:
 	var falloff := GradientTexture2D.new()
@@ -73,6 +75,13 @@ func build_contacts() -> void:
 	_floor_slots.resize(contacts.multimesh.instance_count)
 	# Unknown until the first use. The same slot can switch between tyre and floor.
 	_floor_slots.fill(2)
+	native_shadows = not OS.has_feature("double") and Car.WheelLayout.available() and ClassDB.class_has_method(&"FormulaWheels",&"pack_shadows")
+	if native_shadows:
+		# Output followed by heading, four normals and four points per car.
+		_shadow_pack.resize(1+9*22)
+		var buffer := PackedFloat32Array()
+		buffer.resize(contacts.multimesh.instance_count*16)
+		_shadow_pack[0] = buffer
 	contacts.multimesh.visible_instance_count = 0
 	contacts.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	contacts.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
@@ -80,6 +89,7 @@ func build_contacts() -> void:
 
 func update_contacts(cars: Array[Car], eye: Vector3, remotes: Array = [], behind := Vector3.ZERO) -> void:
 	var count := 0
+	var row := 1
 	var mesh := contacts.multimesh
 	for index in range(cars.size()):
 		var car := cars[index]
@@ -92,7 +102,9 @@ func update_contacts(cars: Array[Car], eye: Vector3, remotes: Array = [], behind
 		var centre := Vector3.ZERO
 		var normal := Vector3.ZERO
 		var start := count
+		if native_shadows: _shadow_pack[row] = pose.basis.z
 		for i in 4:
+			if native_shadows: _shadow_pack[row+1+i] = null
 			var up: Vector3
 			var point: Vector3
 			if remote:
@@ -105,6 +117,11 @@ func update_contacts(cars: Array[Car], eye: Vector3, remotes: Array = [], behind
 				if not car.wheel_grounded[i]: continue
 				up = car.wheel_normal[i]
 				point = car.wheel_contact[i]+delta
+			if native_shadows:
+				_shadow_pack[row+1+i] = up
+				_shadow_pack[row+5+i] = point
+				count += 1
+				continue
 			var right := up.cross(pose.basis.z).normalized()
 			point += up*0.029
 			centre += point
@@ -114,6 +131,10 @@ func update_contacts(cars: Array[Car], eye: Vector3, remotes: Array = [], behind
 				mesh.set_instance_color(count,Color.WHITE)
 				_floor_slots[count] = 0
 			count += 1
+		if native_shadows:
+			row += 9
+			if count-start==4: count += 1
+			continue
 		# Fit the floor shadow to the wheel plane and let it lift away on jumps.
 		if count-start==4:
 			var up := normal.normalized()
@@ -124,6 +145,10 @@ func update_contacts(cars: Array[Car], eye: Vector3, remotes: Array = [], behind
 				mesh.set_instance_color(count,Color(1,1,1,0.54))
 				_floor_slots[count] = 1
 			count += 1
+	if native_shadows and count>0:
+		if row<_shadow_pack.size(): _shadow_pack[row] = null
+		ClassDB.class_call_static(&"FormulaWheels",&"pack_shadows",_shadow_pack)
+		mesh.buffer = _shadow_pack[0]
 	if mesh.visible_instance_count!=count: mesh.visible_instance_count = count
 
 func set_active_layer(layer: int) -> void:
@@ -507,6 +532,20 @@ func update_car(car: Car,view := Vector3.INF, remote := false, distance_sq := -1
 	var d2 := (distance_sq if distance_sq>=0.0 else car.global_position.distance_squared_to(view)) if view.is_finite() else 0.0
 	var far_marks := view.is_finite() and not car.player_audio and d2>260.0*260.0
 	var far_from_view := view.is_finite() and not car.player_audio and d2>220.0*220.0
+	if far_marks:
+		# No marks or particles at this range. Break the trail, retain the
+		# original hold counters and stop any emitter left from the near view.
+		for i in 4:
+			if not is_nan(points[i].x): points[i] = Vector3(NAN,0,0)
+		if dust.has(car):
+			var puff := dust_for(car)
+			if puff.visible: puff.visible = false
+			if puff.emitting: puff.emitting = false
+		if spray.has(car):
+			var cloud := spray_for(car)
+			if cloud.visible: cloud.visible = false
+			if cloud.emitting: cloud.emitting = false
+		return
 	for i in range(4):
 		# Remote snapshots carry wheel height but no contact or surface data.
 		if spray_remote:
@@ -529,9 +568,6 @@ func update_car(car: Car,view := Vector3.INF, remote := false, distance_sq := -1
 			if car.wheel_surface[i]==2: grass += 1
 			elif car.wheel_surface[i]==3: gravel += 1
 			elif car.wheel_surface[i]==1: curb += 1
-		if far_marks:
-			if not is_nan(points[i].x): points[i] = Vector3(NAN,0,0)
-			continue
 		if locked or (car.wheel_slide[i]>MARK_SLIP and (car.speed>3 or absf(car.slip_ratios[i])>0.3)): held[i] = MARK_HOLD
 		elif held[i]>0: held[i] -= 1
 		if on_road and held[i]>0 and car.wheel_water[i]<0.25:

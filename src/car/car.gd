@@ -320,9 +320,18 @@ const WheelLayout := preload("res://native/wheel_layout.gd")
 const S := WheelLayout.Suspension
 const T := WheelLayout.Tyre
 const WR := WheelLayout.WheelRays
+const Corner := WheelLayout.Corner
+var _corner := PackedFloat64Array()
+var _paired_limits := false
 var native_wheels := WheelLayout.available()
 var _suspension := PackedFloat64Array()
 var _tyres := PackedFloat64Array()
+var _drive_slot := [null]
+var _has_drive_slot := native_wheels and ClassDB.class_has_method(&"FormulaWheels",&"drive_slot")
+var _has_force_slot := native_wheels and ClassDB.class_has_method(&"FormulaWheels",&"force_slot")
+var _has_contact_slot := _has_force_slot and ClassDB.class_has_method(&"FormulaWheels",&"contact_slot")
+var _has_dry_slot := _has_contact_slot and ClassDB.class_has_method(&"FormulaWheels",&"dry_contact_slot")
+var _has_aero_slot := _has_dry_slot and ClassDB.class_has_method(&"FormulaWheels",&"dry_aero_slot")
 var _cached_tyre_compound := -1
 var _cached_wear_rate := -1.0
 var _cached_tyre_load := -1.0
@@ -634,6 +643,12 @@ var hardest_hit := 0.0
 
 func setup(paint: Color, sounds: Dictionary) -> void:
 	if native_wheels:
+		if ClassDB.class_has_method(&"FormulaWheels",&"corner_pair"):
+			_corner = PackedFloat64Array([FRONT_WEIGHT,WHEELBASE,COM_HEIGHT,GRAVITY,DRAG_LINEAR,
+				GRIP,REAR_GRIP_BIAS,LOAD_SENSITIVITY,NOMINAL_LOAD,PEAK_SLIP_ANGLE,STEER_PEAK,
+				TRACK_WIDTH[0],TRACK_WIDTH[1],ROLL_SHARE[0],ROLL_SHARE[1]])
+			assert(_corner.size()==Corner.MASS)
+			_corner.resize(Corner.SIZE)
 		_suspension.resize(S.SIZE)
 		_suspension[S.RADIUS] = WHEEL_RADIUS
 		_suspension[S.REST] = SPRING_LENGTH
@@ -646,6 +661,27 @@ func setup(paint: Color, sounds: Dictionary) -> void:
 		_suspension[S.FRONT_ROLL] = FRONT_ANTI_ROLL
 		_suspension[S.REAR_ROLL] = REAR_ANTI_ROLL
 		_tyres.resize(T.SIZE)
+		_tyres[T.REST_HEIGHT] = SPRING_LENGTH
+		_tyres[T.GRAVITY] = GRAVITY
+		_tyres[T.WEIGHT_FRONT] = FRONT_WEIGHT
+		_tyres[T.SPRING_FRONT] = FRONT_SPRING
+		_tyres[T.SPRING_REAR] = REAR_SPRING
+		_tyres[T.DF_FRONT] = DOWNFORCE_FRONT_SHARE
+		_tyres[T.RIDE_GAIN] = RIDE_GAIN
+		_tyres[T.RIDE_LIMIT] = RIDE_LIMIT
+		_tyres[T.PITCH_SHIFT] = PITCH_SHIFT
+		_tyres[T.PITCH_LIMIT] = PITCH_LIMIT
+		_tyres[T.WAKE_BALANCE] = WAKE_BALANCE
+		_tyres[T.LINEAR_DRAG] = DRAG_LINEAR
+		_tyres[T.SQUARE_DRAG] = DRAG_SQUARE
+		_tyres[T.STRAIGHT_DRAG] = STRAIGHT_DRAG
+		_tyres[T.STRAIGHT_DOWN] = STRAIGHT_DOWNFORCE
+		_tyres[T.FLOOR_LOSS] = FLOOR_DOWNFORCE
+		_tyres[T.WING_F] = FRONT_WING_DOWNFORCE
+		_tyres[T.WING_R] = REAR_WING_DOWNFORCE
+		_tyres[T.DRAG_F] = FRONT_WING_DRAG
+		_tyres[T.DRAG_R] = REAR_WING_DRAG
+		_tyres[T.DOWNFORCE] = DOWNFORCE
 		_tyres[T.RADIUS] = WHEEL_RADIUS
 		_tyres[T.WHEEL_INERTIA] = WHEEL_INERTIA
 		_tyres[T.PEAK_RATIO] = PEAK_SLIP_RATIO
@@ -1668,7 +1704,23 @@ func steer_limit() -> float:
 # lock.
 func aim_turn(bearing: float) -> float:
 	if not aids.steering: return clampf(bearing/AIM_BEARING,-1.0,1.0)
-	var limits := axle_cornering()
+	_paired_limits = native_wheels and not _corner.is_empty()
+	var limits: Vector2
+	if _paired_limits:
+		_sample_cornering()
+		_corner[Corner.MASS] = mass
+		_corner[Corner.GRIP_F] = _aim_grip.x
+		_corner[Corner.GRIP_R] = _aim_grip.y
+		_corner[Corner.DOWN_F] = _aim_down.x
+		_corner[Corner.DOWN_R] = _aim_down.y
+		_corner[Corner.LEAN] = _aim_lean
+		_corner[Corner.DRAG] = _aim_drag
+		_corner[Corner.AIM_SPEED] = speed
+		_corner[Corner.DRIVE_SPEED] = maxf(0,linear_velocity.dot(global_basis.z))
+		_corner = ClassDB.class_call_static(&"FormulaWheels",&"corner_pair",_corner)
+		limits = Vector2(_corner[Corner.AIM_F],_corner[Corner.AIM_R])
+	else:
+		limits = axle_cornering()
 	aim_ready = true
 	var aim_lock := minf(0.45,PEAK_SLIP_ANGLE+WHEELBASE*minf(limits.x,limits.y)/maxf(speed*speed,1.0))
 	return clampf(bearing/AIM_BEARING*aim_lock/maxf(limit_lock(limits),0.05),-1.0,1.0)
@@ -1870,22 +1922,43 @@ func show_state(state: Dictionary) -> void:
 		# Rolling with the road, so the engine sound and a handover to this computer start smoothly.
 		spin[i] = speed/WHEEL_RADIUS
 
-# A copy of the car as a replay draws it: bodywork, wheels and shadow without physics, sounds or
-# name tag. Its brake discs, tyre markings and brake light are its own, so it can show how the
-# car looked at a recorded moment while the car itself races on.
+# Hidden batch sources are local poses only. Stop the car's movement from
+# invalidating every descendant transform. Godot normally converts the pose
+# on a top_level change, so restore the local coordinates in both directions.
+static func _batch_source(part: Node3D, enabled: bool) -> void:
+	var local := part.transform
+	part.top_level = enabled
+	part.transform = local
+	part.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF if enabled else Node.PHYSICS_INTERPOLATION_MODE_INHERIT
+
 func set_parts_batched(enabled: bool) -> void:
 	if _parts_batched==enabled: return
 	_parts_batched = enabled
 	var layer := 0 if enabled else 1
 	var tire_shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if enabled else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	# Batched parts use the car's interpolated pose and the current hub
+	# coordinates. Their hidden source nodes need no separate interpolation.
+	for hub in wheel_nodes: _batch_source(hub,enabled)
 	for spinner in spin_nodes:
 		var tire := spinner.get_child(0) as MeshInstance3D
+		var rim := spinner.get_child(1) as MeshInstance3D
+		# Batch transforms come from the interpolated car pose and local
+		# hubs. Suppress duplicate render instances, keeping pit animations.
+		tire.visible = not enabled
+		rim.visible = not enabled
 		tire.layers = layer
 		tire.cast_shadow = tire_shadow
-		(spinner.get_child(1) as MeshInstance3D).layers = layer
-	for link in wishbones: link.layers = layer
-	if rear_lamp!=null: rear_lamp.layers = layer
+		rim.layers = layer
+	for link in wishbones:
+		_batch_source(link,enabled)
+		link.layers = layer
+		link.visible = not enabled
+	if rear_lamp!=null:
+		_batch_source(rear_lamp,enabled)
+		rear_lamp.layers = layer
+		rear_lamp.visible = not enabled
 
+# Replays own their visual parts and follow the replay body's transform.
 func replay_body() -> ReplayBody:
 	var body := ReplayBody.new()
 	body.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
@@ -1901,6 +1974,7 @@ func replay_body() -> ReplayBody:
 		# The exhaust flash belongs to the live car only.
 		if part==exhaust_flash or part==far_body or part==body_shadow or part==intact_body: continue
 		var copy: Node3D = part.duplicate()
+		if copy.top_level: _batch_source(copy,false)
 		body.add_child(copy)
 		if part==shell:
 			body.steering = copy.get_child(steering.get_index())
@@ -1909,8 +1983,10 @@ func replay_body() -> ReplayBody:
 		elif part==rear_wing_part: body.rear_wing = copy
 		elif part==rear_lamp:
 			body.lamp = copy
+			body.lamp.show()
 			body.lamp.layers = 1
 		elif part is MeshInstance3D and wishbones.has(part):
+			copy.show()
 			copy.layers = 1
 			body.links[wishbones.find(part)] = copy
 		elif wheel_nodes.has(part):
@@ -1919,6 +1995,8 @@ func replay_body() -> ReplayBody:
 			body.spinners[i] = copy.get_child(0)
 			var copy_tire: MeshInstance3D = body.spinners[i].get_child(0)
 			var copy_rim: MeshInstance3D = body.spinners[i].get_child(1)
+			copy_tire.show()
+			copy_rim.show()
 			copy_tire.layers = 1
 			copy_tire.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			copy_tire.visibility_range_end = 0.0
@@ -2007,9 +2085,14 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 	var used_limits: bool = steering_aid or (stability_aid and speed>5.0)
 	if used_limits:
 		# Steering sampled the same airflow, banking and tyres before the speed
-		# update. Recompute load transfer and lock at the new speed every time.
+		# update. The paired solve evaluated load transfer at both speeds.
 		# Hits and repositioning invalidate the sample, as does aquaplaning.
-		limits = axle_cornering(reuse_aim and aim_ready and (not _aim_standing_water or maxf(speed,previous_speed)<=Tyres.AQUAPLANE_SPEED[compound]))
+		var reuse := reuse_aim and aim_ready and (not _aim_standing_water or maxf(speed,previous_speed)<=Tyres.AQUAPLANE_SPEED[compound])
+		if reuse and _paired_limits and speed==_corner[Corner.DRIVE_SPEED] and mass==_corner[Corner.MASS]:
+			limits = Vector2(_corner[Corner.DRIVE_F],_corner[Corner.DRIVE_R])
+		else:
+			limits = axle_cornering(reuse)
+	_paired_limits = false
 	var target := -turn_right*(maxf(limit_lock(limits),0.05) if steering_aid else steer_limit())
 	if stability_aid and absf(body_slip)>0.06:
 		# Steer toward the direction of travel once the car slides beyond about 3.4 degrees.
@@ -2036,7 +2119,6 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 			_corrective_brakes[1 if yaw>0 else 0] = torque
 			command *= clampf(1.0-(excess-0.05)*3.0,0.0,1.0)
 	var centre := body_pose*center_of_mass
-	var ray_drop := up*(SPRING_LENGTH+WHEEL_RADIUS)
 	bump = maxf(0.0,bump-dt*9.0)
 	var used_precast := false
 	if car_index>=0 and not precast_rays.is_empty() and precast_rays[WR.ACTIVE+car_index]!=0.0:
@@ -2046,13 +2128,20 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 			var wi := car_index*4
 			if native_wheels:
 				bump = precast_rays[WR.BUMP_OUT+car_index]
+				# The grid solve has already rounded spring lengths and clamped
+				# loads after anti-roll. Apply support in the same wheel order.
 				for i in range(4):
 					var vi := (wi+i)*3
 					wheel_grounded[i] = precast_rays[WR.HIT+wi+i]!=0.0
 					wheel_contact[i] = Vector3(precast_rays[WR.CONTACT+vi],precast_rays[WR.CONTACT+vi+1],precast_rays[WR.CONTACT+vi+2])
 					wheel_normal[i] = Vector3(precast_rays[WR.NORMAL+vi],precast_rays[WR.NORMAL+vi+1],precast_rays[WR.NORMAL+vi+2])
 					_spring_lengths[i] = precast_rays[WR.LENGTH+wi+i]
+					spring[i] = _spring_lengths[i]
 					loads[i] = precast_rays[WR.LOAD+wi+i]
+					if wheel_grounded[i]:
+						var support := up*loads[i]
+						apply_force(support,frame*MOUNTS[i])
+						applied += support
 			else:
 				for i in range(4):
 					var vi := (wi+i)*3
@@ -2082,6 +2171,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 						loads[axle] -= roll
 						loads[axle+1] += roll
 	if not used_precast:
+		var ray_drop := up*(SPRING_LENGTH+WHEEL_RADIUS)
 		var space := get_world_3d().direct_space_state
 		for i in range(4):
 			var mount := body_pose*MOUNTS[i]
@@ -2128,42 +2218,62 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 					var roll := (_spring_lengths[axle]-_spring_lengths[axle+1])*(FRONT_ANTI_ROLL if axle==0 else REAR_ANTI_ROLL)
 					loads[axle] -= roll
 					loads[axle+1] += roll
-	for i in range(4):
-		spring[i] = _spring_lengths[i]
-		loads[i] = maxf(0.0,loads[i])
-		if wheel_grounded[i]:
-			var support := up*loads[i]
-			apply_force(support,frame*MOUNTS[i])
-			applied += support
+	if not (used_precast and native_wheels):
+		for i in range(4):
+			spring[i] = _spring_lengths[i]
+			loads[i] = maxf(0.0,loads[i])
+			if wheel_grounded[i]:
+				var support := up*loads[i]
+				apply_force(support,frame*MOUNTS[i])
+				applied += support
 	# Air. Each axle's ride height is compared with where its springs settle on a straight at
 	# this speed, under its share of the weight and of the downforce.
-	var air := velocity-wind
-	var airspeed := air.dot(forward)
-	var downforce := DOWNFORCE*downforce_scale*air_density*(1.0-wake)*aero_downforce_share()*airspeed*airspeed
-	var heights := Vector2.ZERO
-	for axle in range(2):
-		var settled := SPRING_LENGTH
-		if axle==0: settled -= (mass*GRAVITY*FRONT_WEIGHT+downforce*DOWNFORCE_FRONT_SHARE)*0.5/FRONT_SPRING
-		else: settled -= (mass*GRAVITY*(1.0-FRONT_WEIGHT)+downforce*(1.0-DOWNFORCE_FRONT_SHARE))*0.5/REAR_SPRING
-		var wheels := 0
-		var total := 0.0
-		for i in range(axle*2,axle*2+2):
-			if wheel_grounded[i]:
-				wheels += 1
-				total += _spring_lengths[i]
-		heights[axle] = total/wheels-settled if wheels>0 else 0.0
-	aero_scale = clampf(1.0-RIDE_GAIN*(heights.x+heights.y)*0.5,1.0-RIDE_LIMIT,1.0+RIDE_LIMIT)
-	aero_front = DOWNFORCE_FRONT_SHARE+clampf(PITCH_SHIFT*(heights.y-heights.x),-PITCH_LIMIT,PITCH_LIMIT)-WAKE_BALANCE*wake
-	downforce *= aero_scale*(1.0-FLOOR_DOWNFORCE*floor_damage)
-	# A damaged wing loses its end's downforce; the balance moves toward the other end.
-	var nose_force := -up*downforce*aero_front*front_downforce_keep()
-	var tail_force := -up*downforce*(1.0-aero_front)*rear_downforce_keep()
-	apply_force(nose_force,frame*Vector3(0,0.3,MOUNTS[0].z))
-	apply_force(tail_force,frame*Vector3(0,0.3,MOUNTS[2].z))
-	var drag_keep := 1.0-FRONT_WING_DRAG*front_wing-REAR_WING_DRAG*rear_wing
-	var drag := -velocity*DRAG_LINEAR-air*air.length()*DRAG_SQUARE*drag_scale*air_density*(1.0-tow)*drag_keep*aero_drag_share()
-	apply_central_force(drag)
-	applied += nose_force+tail_force+drag
+	var native_contacts := used_precast and native_wheels and _has_contact_slot and dt>0.0
+	var native_aero := native_contacts and _has_aero_slot
+	if native_aero:
+		# Capture damage before this tick's kerb strikes. The force calls
+		# remain between spring support and the first tyre force.
+		_tyres[T.MASS] = mass
+		_tyres[T.DF_SCALE] = downforce_scale
+		_tyres[T.DENSITY] = air_density
+		_tyres[T.WAKE] = wake
+		_tyres[T.TOW] = tow
+		_tyres[T.FLAP] = flap
+		_tyres[T.FLOOR_DAMAGE] = floor_damage
+		_tyres[T.FRONT_DAMAGE] = front_wing
+		_tyres[T.REAR_DAMAGE] = rear_wing
+		_tyres[T.DRAG_SCALE] = drag_scale
+		_tyres[T.WIND] = wind.x
+		_tyres[T.WIND+1] = wind.y
+		_tyres[T.WIND+2] = wind.z
+	else:
+		var air := velocity-wind
+		var airspeed := air.dot(forward)
+		var downforce := DOWNFORCE*downforce_scale*air_density*(1.0-wake)*aero_downforce_share()*airspeed*airspeed
+		var heights := Vector2.ZERO
+		for axle in range(2):
+			var settled := SPRING_LENGTH
+			if axle==0: settled -= (mass*GRAVITY*FRONT_WEIGHT+downforce*DOWNFORCE_FRONT_SHARE)*0.5/FRONT_SPRING
+			else: settled -= (mass*GRAVITY*(1.0-FRONT_WEIGHT)+downforce*(1.0-DOWNFORCE_FRONT_SHARE))*0.5/REAR_SPRING
+			var wheels := 0
+			var total := 0.0
+			for i in range(axle*2,axle*2+2):
+				if wheel_grounded[i]:
+					wheels += 1
+					total += _spring_lengths[i]
+			heights[axle] = total/wheels-settled if wheels>0 else 0.0
+		aero_scale = clampf(1.0-RIDE_GAIN*(heights.x+heights.y)*0.5,1.0-RIDE_LIMIT,1.0+RIDE_LIMIT)
+		aero_front = DOWNFORCE_FRONT_SHARE+clampf(PITCH_SHIFT*(heights.y-heights.x),-PITCH_LIMIT,PITCH_LIMIT)-WAKE_BALANCE*wake
+		downforce *= aero_scale*(1.0-FLOOR_DOWNFORCE*floor_damage)
+		# A damaged wing loses its end's downforce; the balance moves toward the other end.
+		var nose_force := -up*downforce*aero_front*front_downforce_keep()
+		var tail_force := -up*downforce*(1.0-aero_front)*rear_downforce_keep()
+		apply_force(nose_force,frame*Vector3(0,0.3,MOUNTS[0].z))
+		apply_force(tail_force,frame*Vector3(0,0.3,MOUNTS[2].z))
+		var drag_keep := 1.0-FRONT_WING_DRAG*front_wing-REAR_WING_DRAG*rear_wing
+		var drag := -velocity*DRAG_LINEAR-air*air.length()*DRAG_SQUARE*drag_scale*air_density*(1.0-tow)*drag_keep*aero_drag_share()
+		apply_central_force(drag)
+		applied += nose_force+tail_force+drag
 	# Tyres. Wheel spin is integrated in substeps; body forces are their average.
 	var across_road := road_right if road_right!=Vector3.ZERO else -left
 	var ratio := gear_ratio(gear)
@@ -2174,8 +2284,20 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 	var dry_road := wetness==0.0 and line_wetness==0.0
 	var with_film := surface_map!=null and (not dry_road or surface_map.has_dirt)
 	var inner_edge := road_profile.clearance_at(s) if road_profile!=null else road_half_width
-	var steer_cos := cos(wheel_angle)
-	var steer_sin := sin(wheel_angle)
+	var steered := forward if wheel_angle==0.0 else forward*cos(wheel_angle)+left*sin(wheel_angle)
+	var sample_dry := native_contacts and _has_dry_slot and dry_road and surface_map!=null and not with_film
+	var dry_mask := 0
+	if native_contacts:
+		_tyres[T.RAY_CAR] = car_index
+		_tyres[T.CENTRE] = centre.x
+		_tyres[T.CENTRE+1] = centre.y
+		_tyres[T.CENTRE+2] = centre.z
+		_tyres[T.VELOCITY] = velocity.x
+		_tyres[T.VELOCITY+1] = velocity.y
+		_tyres[T.VELOCITY+2] = velocity.z
+		_tyres[T.ROTATION_RATE] = rotation_rate.x
+		_tyres[T.ROTATION_RATE+1] = rotation_rate.y
+		_tyres[T.ROTATION_RATE+2] = rotation_rate.z
 	for i in range(4):
 		if not wheel_grounded[i]:
 			_long_speed[i] = 0.0
@@ -2185,16 +2307,24 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 			_peak_grip[i] = 0.0
 			_rolling_resistance[i] = 0.0
 			continue
-		var angle := (wheel_angle if i<2 else 0.0)+toe[i]
-		var heading := forward if angle==0.0 else (forward*steer_cos+left*steer_sin if (i<2 and toe[i]==0.0) else forward.rotated(up,angle))
-		var n := wheel_normal[i]
-		var wf := (heading-n*heading.dot(n)).normalized()
-		var wl := n.cross(wf)
-		_axis_forward[i] = wf
-		_axis_left[i] = wl
-		var point_velocity := velocity+rotation_rate.cross(wheel_contact[i]-centre)
-		_long_speed[i] = point_velocity.dot(wf)
-		_side_speed[i] = point_velocity.dot(wl)
+		var heading := steered if i<2 else forward
+		if toe[i]!=0.0:
+			var angle := (wheel_angle if i<2 else 0.0)+toe[i]
+			heading = forward if angle==0.0 else forward.rotated(up,angle)
+		if native_contacts:
+			var axis := T.HEADING+i*3
+			_tyres[axis] = heading.x
+			_tyres[axis+1] = heading.y
+			_tyres[axis+2] = heading.z
+		else:
+			var n := wheel_normal[i]
+			var wf := (heading-n*heading.dot(n)).normalized()
+			var wl := n.cross(wf)
+			_axis_forward[i] = wf
+			_axis_left[i] = wl
+			var point_velocity := velocity+rotation_rate.cross(wheel_contact[i]-centre)
+			_long_speed[i] = point_velocity.dot(wf)
+			_side_speed[i] = point_velocity.dot(wl)
 		# The wheel's distance from the centreline is measured across the road, so it stays
 		# right when the car is sliding sideways.
 		var offset := wheel_contact[i]-body_pose.origin
@@ -2202,6 +2332,24 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 		var wheel_lane := absf(signed_lane)
 		var station := s+offset.x*road_right.z-offset.z*road_right.x
 		contact_station[i] = station
+		_rolling_resistance[i] = (ROLLING_RESISTANCE+(PUNCTURE_DRAG if punctured[i] else 0.0))*loads[i]
+		wheel_surface[i] = ROAD
+		kerb_roughness[i] = 0.0
+		kerb_kind[i] = 0
+		deep_gravel[i] = false
+		# Plain dry road, safely inside the narrowest edge. Only the
+		# interpolated rubber channels are needed. Keep every edge, paint,
+		# wet and soil contact on the existing surface classification path.
+		if sample_dry and wheel_lane<inner_edge-0.13:
+			dry_mask |= 1<<i
+			_tyres[T.STATION+i] = station
+			_tyres[T.LANE+i] = signed_lane
+			wheel_water[i] = 0.0
+			on_paint[i] = 0
+			riding_ridge[i] = false
+			_tyres[T.ROLL_RES+i] = _rolling_resistance[i]
+			_tyres[T.GRIP_MUL+i] = _tread_factor[i] if used_limits and _tread_water[i]==0.0 else tread_factor(i,0.0)
+			continue
 		# Only edge contacts need the exact local width. Include the paint
 		# and a margin for the rounding of interpolated edge coordinates.
 		var boundary := inner_edge
@@ -2211,14 +2359,9 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 		var on_curb := curb_beside
 		if boundaries==null and wheel_lane>boundary and wheel_lane<=boundary+CURB_WIDTH and curb_at_contact.is_valid():
 			on_curb = curb_at_contact.call(wheel_contact[i],s)
-		_rolling_resistance[i] = (ROLLING_RESISTANCE+(PUNCTURE_DRAG if punctured[i] else 0.0))*loads[i]
-		wheel_surface[i] = ROAD
 		var water := 0.0 if dry_road else water_at(signed_lane)
 		surface_grip[i] = 1.0
-		kerb_roughness[i] = 0.0
-		kerb_kind[i] = 0
-		on_paint[i] = int(absf(absf(signed_lane)-boundary)<0.12)
-		deep_gravel[i] = false
+		on_paint[i] = int(absf(wheel_lane-boundary)<0.12)
 		if wheel_lane<=boundary or (signed_lane*pit_side>boundary and signed_lane*pit_side<paved_pit_side):
 			riding_ridge[i] = false
 		elif boundaries!=null:
@@ -2245,7 +2388,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 		wheel_water[i] = water
 		var tread := _tread_factor[i] if used_limits and water==_tread_water[i] else tread_factor(i,water)
 		if native_wheels:
-			_tyres[T.SIDE_SPEED+i] = _side_speed[i]
+			if not native_contacts: _tyres[T.SIDE_SPEED+i] = _side_speed[i]
 			_tyres[T.GRIP_MUL+i] = (tread*surface_grip[i])*SURFACE_GRIP[wheel_surface[i]]
 			_tyres[T.ROLL_RES+i] = _rolling_resistance[i]
 		else:
@@ -2288,6 +2431,7 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 	var locking := lerpf(DIFF_LOCKING_SLOW,DIFF_LOCKING,smoothstep(4.0,9.0,absf(forward_speed)))
 	var travelled := velocity.length()*dt
 	var native_scrub := 0.0
+	var final_forces := native_wheels and _has_force_slot and dt>0.0
 	if native_wheels:
 		_tyres[T.DT] = h
 		_tyres[T.FULL_DT] = dt
@@ -2355,12 +2499,41 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 			_tyres[T.SPIN+i] = spin[i]
 			_tyres[T.SLIP+i] = slip_ratios[i]
 			_tyres[T.SURFACE+i] = wheel_surface[i] if wheel_grounded[i] else -1
-			_tyres[T.LONG_SPEED+i] = _long_speed[i]
+			if not native_contacts: _tyres[T.LONG_SPEED+i] = _long_speed[i]
 			_tyres[T.TYRE_TEMP+i] = tyre_temp[i]
 			_tyres[T.WHEEL_WATER+i] = wheel_water[i]
 			_tyres[T.WHEEL_LOAD+i] = loads[i]
 			_tyres[T.WEAR+i] = wear[i]
-		_tyres = ClassDB.class_call_static(&"FormulaWheels",&"drivetrain",_tyres)
+		if _has_drive_slot:
+			if final_forces: _tyres[T.CORNER_MASS] = dry_mass*0.25
+			if dry_mask:
+				_tyres[T.DRY_MASK] = dry_mask
+				_tyres[T.ROWS] = surface_map.rows
+				_tyres[T.WIDTH] = surface_map.width
+				_tyres[T.ROWS_PER_METRE] = surface_map.rows_per_metre
+			# Transfer the only reference for the duration of the native solve.
+			_drive_slot[0] = _tyres
+			_tyres = PackedFloat64Array()
+			if dry_mask:
+				ClassDB.class_call_static(&"FormulaWheels",&"dry_aero_slot" if native_aero else &"dry_contact_slot",_drive_slot,precast_rays,surface_map.cell_bytes)
+			elif native_contacts:
+				ClassDB.class_call_static(&"FormulaWheels",&"aero_slot" if native_aero else &"contact_slot",_drive_slot,precast_rays)
+			else:
+				ClassDB.class_call_static(&"FormulaWheels",&"force_slot" if final_forces else &"drive_slot",_drive_slot)
+			_tyres = _drive_slot[0]
+			_drive_slot[0] = null
+		else:
+			_tyres = ClassDB.class_call_static(&"FormulaWheels",&"drivetrain",_tyres)
+		if native_aero:
+			aero_scale = _tyres[T.AERO_SCALE]
+			aero_front = _tyres[T.AERO_FRONT]
+			var nose := Vector3(_tyres[T.NOSE],_tyres[T.NOSE+1],_tyres[T.NOSE+2])
+			var tail := Vector3(_tyres[T.TAIL],_tyres[T.TAIL+1],_tyres[T.TAIL+2])
+			var drag := Vector3(_tyres[T.DRAG_VECTOR],_tyres[T.DRAG_VECTOR+1],_tyres[T.DRAG_VECTOR+2])
+			apply_force(nose,frame*Vector3(0,0.3,MOUNTS[0].z))
+			apply_force(tail,frame*Vector3(0,0.3,MOUNTS[2].z))
+			apply_central_force(drag)
+			applied += nose+tail+drag
 		native_scrub = _tyres[T.SCRUB_OUT]
 		rpm = _tyres[T.RPM]
 		delivered_load = _tyres[T.LOAD_OUT]
@@ -2385,8 +2558,23 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 			spin[i] = _tyres[T.SPIN+i]
 			slip_ratios[i] = _tyres[T.SLIP+i]
 			wheel_slide[i] = _tyres[T.SLIDE+i]
-			sum_long_force[i] = _tyres[T.LONG_SUM+i]
-			sum_side_force[i] = _tyres[T.SIDE_SUM+i]
+			if native_contacts:
+				if dry_mask & (1<<i): surface_grip[i] = _tyres[T.DRY_GRIP+i]
+				_long_speed[i] = _tyres[T.LONG_SPEED+i]
+				_side_speed[i] = _tyres[T.SIDE_SPEED+i]
+				if wheel_grounded[i]:
+					var k := T.WORLD_FORCE+i*3
+					var force := Vector3(_tyres[k],_tyres[k+1],_tyres[k+2])
+					apply_force(force,wheel_contact[i]-body_pose.origin)
+					applied += force
+			elif final_forces:
+				if wheel_grounded[i]:
+					var force := _axis_forward[i]*_tyres[T.LONG_SUM+i]+_axis_left[i]*_tyres[T.SIDE_SUM+i]
+					apply_force(force,wheel_contact[i]-body_pose.origin)
+					applied += force
+			else:
+				sum_long_force[i] = _tyres[T.LONG_SUM+i]
+				sum_side_force[i] = _tyres[T.SIDE_SUM+i]
 			tyre_temp[i] = _tyres[T.TYRE_TEMP+i]
 			wear[i] = _tyres[T.WEAR+i]
 	else:
@@ -2502,19 +2690,20 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 	# stops that corner of the car within one tick, so a parked car does not creep or jitter.
 	var corner_mass := dry_mass*0.25
 	var scrub := native_scrub if native_wheels else 0.0
-	for i in range(4):
-		if not wheel_grounded[i]: continue
-		if not native_wheels and i<2 and wheel_surface[i]<GRASS:
-			scrub = maxf(scrub,smoothstep(0.40,1.05,absf(_lateral_slip[i]))*smoothstep(2.0,12.0,speed))
-		var along := sum_long_force[i]/steps
-		var across := sum_side_force[i]/steps
-		across = clampf(across,-corner_mass*absf(_side_speed[i])/dt,corner_mass*absf(_side_speed[i])/dt)
-		# Only a braked or rolling wheel (turning slower than the ground) is limited; a driven one is not.
-		if along*_long_speed[i]<0 and absf(spin[i]*WHEEL_RADIUS)<=absf(_long_speed[i]):
-			along = clampf(along,-corner_mass*absf(_long_speed[i])/dt,corner_mass*absf(_long_speed[i])/dt)
-		var wheel_force := _axis_forward[i]*along+_axis_left[i]*across
-		apply_force(wheel_force,wheel_contact[i]-body_pose.origin)
-		applied += wheel_force
+	if not final_forces:
+		for i in range(4):
+			if not wheel_grounded[i]: continue
+			if not native_wheels and i<2 and wheel_surface[i]<GRASS:
+				scrub = maxf(scrub,smoothstep(0.40,1.05,absf(_lateral_slip[i]))*smoothstep(2.0,12.0,speed))
+			var along := sum_long_force[i]/steps
+			var across := sum_side_force[i]/steps
+			across = clampf(across,-corner_mass*absf(_side_speed[i])/dt,corner_mass*absf(_side_speed[i])/dt)
+			# Only a braked or rolling wheel (turning slower than the ground) is limited; a driven one is not.
+			if along*_long_speed[i]<0 and absf(spin[i]*WHEEL_RADIUS)<=absf(_long_speed[i]):
+				along = clampf(along,-corner_mass*absf(_long_speed[i])/dt,corner_mass*absf(_long_speed[i])/dt)
+			var wheel_force := _axis_forward[i]*along+_axis_left[i]*across
+			apply_force(wheel_force,wheel_contact[i]-body_pose.origin)
+			applied += wheel_force
 	front_scrub = move_toward(front_scrub,scrub,dt*(13.0 if scrub>front_scrub else 6.0))
 	slipped = clampf((most_slip-0.9)*2.0,0,1)
 	squeal = clampf((hard_slip-0.9)*2.0,0,1)
@@ -2551,7 +2740,9 @@ func drive(turn_right: float, throttle: float, pedal: float, dt: float, reuse_ai
 				var slide := minf(wheel_slide[i],3.0)
 				wear[i] = minf(1.0,wear[i]+travelled*wear_per_metre*Tyres.WEAR[compound]*(0.5+0.5*slide*slide)*Tyres.wear_factor(compound,tyre_temp[i],wheel_water[i]))
 	# Cover the 95 m visibility range, its 10 m margin and the front axle offset.
-	var near_wishbones := cam_dist_sq<110.0*110.0
+	# Live batches rebuild visible links once at presentation. Keep updating
+	# the hubs every tick for replays, remote snapshots and tyre contact.
+	var near_wishbones := cam_dist_sq<110.0*110.0 and not (_parts_batched and car_index>=0)
 	# Beyond FAR_BODY + FAR_OVERLAP the individual wheels, rims and hubs are hidden by far_body.
 	var near_wheels := cam_dist_sq<(FAR_BODY+FAR_OVERLAP+4.0)*(FAR_BODY+FAR_OVERLAP+4.0)
 	# The rims and tyre markings are drawn up to 105 m away; a plain tyre looks the same as it turns.

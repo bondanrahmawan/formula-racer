@@ -116,12 +116,20 @@ func add_box(size: Vector3, pose: Transform3D, material: Material, shadows := Ge
 # squares and widen their reach by one original cell half-diagonal so nothing culls sooner.
 # Tree batches keep their cell so near/far LOD centres remain synchronized.
 const MERGE_MOST := 16
+const MERGE_STATIC_BOXES := 64
 const MERGE_SQUARES := 4
 const MERGE_BOUNDED := 2
 
 func merge_small_batches() -> void:
 	for key: Array in groups.keys():
-		if groups[key][0].size()>MERGE_MOST: continue
+		# Only combine larger groups for opaque, unlimited static boxes.
+		# Keep range-controlled batches centred on their original LOD cells.
+		var limit := MERGE_MOST
+		if key[5]==0.0 and key[6]==0.0 and (key[0]==unit_box or key[0]==low_box or key[0]==tall_box):
+			var mat := key[1] as BaseMaterial3D
+			if mat!=null and mat.transparency==BaseMaterial3D.TRANSPARENCY_DISABLED:
+				limit = MERGE_STATIC_BOXES
+		if groups[key][0].size()>limit: continue
 		if key[5]==0.0 and key[6]==0.0:
 			var square: Vector2i = key[4]
 			var block := key.duplicate()

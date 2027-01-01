@@ -177,4 +177,27 @@ inline void scan(double *out, const double *snap, const float *line, int length)
         out[Scan::PASS_HOLD] = std::min(out[Scan::PASS_HOLD],j==out[Scan::BLOCKER] && gap>6.5 ? std::max(hold,5.) : hold);
     }
 }
+
+// The traffic snapshot is read in grid order, after each earlier driver has
+// updated its speed. Interpolate the original float samples in double precision.
+inline void plan(double *v, const double *snap, const float *line, int length) {
+    if (!(snap[COUNT]>=1 && snap[COUNT]<=CAPACITY && v[Scan::DRIVER]>=0 &&
+          v[Scan::DRIVER]<snap[COUNT])) return;
+    const int i = int(v[Scan::DRIVER]);
+    const double speed = snap[SPEED+i], turn = v[Scan::TURN];
+    const auto sample = [&](double t) {
+        if (!(t>=0 && t<=2147483647)) return 0.;
+        const int a = int(t)%length;
+        const double from = line[a], to = line[(a+1)%length];
+        return from+(to-from)*(t-std::floor(t));
+    };
+    v[Scan::HERE_LINE] = sample(snap[LINE_T+i]);
+    v[Scan::AHEAD_LINE] = sample(v[Scan::AHEAD_T]);
+    v[Scan::FOLLOW_WIDTH] = v[Scan::APART]+(v[Scan::BENDS]-v[Scan::APART])*unit(turn/0.3);
+    v[Scan::HAIRPIN] = turn>0.55 && (v[Scan::WET]>0.05 || speed<v[Scan::HAIRPIN_SPEED]);
+    v[Scan::ROOM] = 3.4/std::sqrt(v[Scan::GRIP])+0.5*std::min(turn,2.);
+    v[Scan::DECEL] = (v[Scan::BRAKING]+v[Scan::AERO]*speed*speed)*v[Scan::GRIP];
+    v[Scan::REACTION] = v[Scan::DECEL]*v[Scan::SECONDS];
+    scan(v,snap,line,length);
+}
 }

@@ -116,6 +116,18 @@ func _ready() -> void:
 	_slot_sequences.resize(MAX_FRAMES)
 	for i in range(MAX_FRAMES):
 		frames[i] = _take_slot()
+		# Allocate the backing arrays as well as the dictionaries before
+		# lights out. Smaller grids still resize on demand in record().
+		var slot := frames[i]
+		var count := Car.WheelLayout.Traffic.CAPACITY
+		slot.poses.resize(count)
+		slot.shown.resize(count)
+		slot.gears.resize(count)
+		slot.stations.resize(count)
+		slot.looks.resize(count*Car.LOOK_FLOATS)
+		slot.audio.resize(count)
+		slot.ground.resize(count)
+		slot.cues.resize(count)
 		_slot_sequences[i] = -1
 	# The video shows the replay without its labels.
 	video.changed.connect(func() -> void: layer.visible = playing and not video.active)
@@ -231,11 +243,11 @@ func record(running_cars: Array, dt: float) -> void:
 	slot.looks = PackedFloat32Array()
 	if looks.size()!=n*Car.LOOK_FLOATS: looks.resize(n*Car.LOOK_FLOATS)
 	for i in range(n):
-		var car = running_cars[i]
-		poses[i] = car.global_transform
-		stations[i] = car.s
-		shown[i] = car.visible
-		if car is Car:
+		var car := running_cars[i] as Car
+		if car!=null:
+			poses[i] = car.global_transform
+			stations[i] = car.s
+			shown[i] = car.visible
 			gears[i] = car.gear
 			audio[i] = Vector4(car.rpm,car.delivered_load,maxf(car.squeal,car.front_scrub),car.impact)
 			var grass := 0.0
@@ -243,7 +255,13 @@ func record(running_cars: Array, dt: float) -> void:
 				if car.wheel_grounded[w] and car.wheel_surface[w]==Car.GRASS: grass += 0.25
 			ground[i] = Vector4(car.speed,grass,car.grit,car.rub)
 			cues[i] = Vector4(car.kerb_level,car.kerb_pitch,1.0 if now_ms-car.floor_struck_ms<TrackAudio.STRIKE_MS else 0.0,car.shifts)
-		car.write_look(looks,i*Car.LOOK_FLOATS)
+			car.write_look(looks,i*Car.LOOK_FLOATS)
+		else:
+			var actor = running_cars[i]
+			poses[i] = actor.global_transform
+			stations[i] = actor.s
+			shown[i] = actor.visible
+			actor.write_look(looks,i*Car.LOOK_FLOATS)
 	slot.looks = looks
 	slot.gears = gears
 	slot.audio = audio

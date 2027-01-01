@@ -21,6 +21,13 @@ func limits_at(s: float) -> Vector2:
 	if profile_edges==null: return Vector2(-line_limit,line_limit)
 	return profile_edges.at(s)+Vector2(LINE_MARGIN,-LINE_MARGIN)
 
+# The grid already has the wrapped sample coordinate. Interpolate before
+# applying the margin to retain RoadProfile.at's Vector2 rounding.
+func limits_at_sample(t: float) -> Vector2:
+	if profile_edges==null: return Vector2(-line_limit,line_limit)
+	var i := int(t)%(profile_edges.edges.size()-1)
+	return profile_edges.edges[i].lerp(profile_edges.edges[i+1],t-floorf(t))+Vector2(LINE_MARGIN,-LINE_MARGIN)
+
 func clamp_lane(s: float, lane: float) -> float:
 	var limits := limits_at(s)
 	return clampf(lane,limits.x,limits.y)
