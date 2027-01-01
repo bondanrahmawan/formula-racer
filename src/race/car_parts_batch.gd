@@ -120,8 +120,14 @@ func _process(_dt: float) -> void:
 	var eye := camera.global_position
 	var mirrors := camera.get_node_or_null("Mirrors") as Node3D
 	var single_view := camera.current and (mirrors==null or not mirrors.visible)
-	var planes: Array[Plane] = camera.get_frustum() if single_view else []
+	var planes: Array[Plane] = []
+	if single_view: planes = camera.get_frustum()
 	var shadows: bool = _race.sun.shadow_enabled
+	# A tyre can cast into view even if its car is offscreen. Allow 5 m
+	# around the whole car plus 10 m for shadows at low sun on slopes.
+	# With mirrors the same batch must also supply the rear camera.
+	var behind := camera.global_basis.z if single_view else Vector3.ZERO
+	var rear_limit := 15.0 if shadows else 5.0
 	var ft_mm := front_tyres.multimesh
 	var rt_mm := rear_tyres.multimesh
 	var lr_mm := left_rims.multimesh
@@ -141,7 +147,9 @@ func _process(_dt: float) -> void:
 		if not car.visible or not car._parts_batched:
 			continue
 		var pose := car.get_global_transform_interpolated()
-		var d2 := pose.origin.distance_squared_to(eye)
+		var relative := pose.origin-eye
+		if relative.dot(behind)>rear_limit: continue
+		var d2 := relative.length_squared()
 		var show_tyres := (not car.far_body.visible) or d2 <= NEAR_TYRES_SQ
 		var show_rims := d2 <= NEAR_RIMS_SQ
 		var show_lamp := d2 <= NEAR_LAMP_SQ

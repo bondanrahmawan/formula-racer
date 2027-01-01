@@ -2,6 +2,14 @@ extends Node3D
 
 const Track := preload("res://src/tracks/track.gd")
 const CourseOutlines := preload("res://src/data/course_outlines.gd")
+# Keep the owners of circuit-specific static caches loaded with the race.
+# In Godot 4.7.2, unloading them between circuit changes can leave the
+# scripts and their shared render resources alive at engine shutdown.
+const CIRCUIT_CACHES := [
+	preload("res://src/tracks/monaco_gardens.gd"),
+	preload("res://src/tracks/silverstone_fans.gd"),
+	preload("res://src/tracks/terrace_batch.gd"),
+]
 const COURSE_PATHS := {
 	"monza":"res://src/tracks/monza.gd",
 	"spa":"res://src/tracks/spa.gd",
@@ -869,7 +877,7 @@ func configure_grid() -> void:
 			continue
 		cars.append(car)
 		car.set_team(teams[i])
-		car.set_parts_batched(not _is_headless)
+		car.set_parts_batched(not _is_headless and (i>0 or session_active))
 		car.engine_gain = float(profile.options.engine)
 		car.effects_gain = float(profile.options.effects)
 		if i>0:
@@ -1754,6 +1762,9 @@ func open_home() -> void:
 
 # The menu shows the player's car alone before the start gantry, with the camera circling it.
 func show_showroom() -> void:
+	# No race batches run in the menu. Draw the preview's own parts.
+	effects.clear()
+	cars[0].set_parts_batched(false)
 	bay.hide()
 	sun.show()
 	camera.environment = null
@@ -1962,6 +1973,7 @@ func start_session(kind: String) -> void:
 	# The car is chosen before the grid is built: the plans, aero zones and fuel follow it.
 	hybrid_cars = hybrid_forced or bool(online_setup.get("hybrid",profile.options.hybrid))
 	configure_grid()
+	cars[0].set_parts_batched(not _is_headless)
 	if is_instance_valid(track): plan_rivals()
 	mode = kind
 	race_laps = int(online_setup.get("laps",profile.options.laps))
@@ -6525,6 +6537,46 @@ func new_tag(car: Car) -> Label3D:
 	car.add_child(tag)
 	return tag
 
+# Compare angular footprints in camera space. A nearer car and its tag
+# reserve their column so distant names cannot stack on its rear wing.
+var _tag_boxes: Array[Rect2] = []
+var _tag_depths := PackedFloat32Array()
+var _tag_limits := Vector2.ZERO
+
+func _project_tags() -> void:
+	if _tag_boxes.size()!=cars.size():
+		_tag_boxes.resize(cars.size())
+		_tag_depths.resize(cars.size())
+	var view := camera.global_transform.affine_inverse()
+	var projection := camera.get_camera_projection()
+	_tag_limits = Vector2(0.98/projection.x.x,0.98/projection.y.y)
+	var ref_pos := cars[watch_car].global_position
+	for i in cars.size():
+		_tag_depths[i] = INF
+		if i==watch_car or not cars[i].visible or clocks[i].out_of_race(): continue
+		if cars[i].global_position.distance_squared_to(ref_pos)>=2025.0: continue
+		var tag := own_tag if i==0 else name_tags[i-1]
+		var p := view*tag.global_position
+		var depth := -p.z
+		if depth<0.5 or depth>55.0: continue
+		_tag_depths[i] = depth
+		var half_width := maxf(1.1,0.17*tag.text.length()+0.12)
+		_tag_boxes[i] = Rect2((p.x-half_width)/depth,(p.y-1.8)/depth,2.0*half_width/depth,2.2/depth)
+
+func _tag_unobstructed(i: int) -> bool:
+	var depth := _tag_depths[i]
+	if depth==INF: return false
+	var label := _tag_boxes[i]
+	label.position.y += 1.4/depth
+	label.size.y = 0.8/depth
+	# Do not draw a fragment of a name as a rival passes the edge.
+	if absf(label.get_center().x)+label.size.x*0.5>_tag_limits.x: return false
+	if absf(label.get_center().y)+label.size.y*0.5>_tag_limits.y: return false
+	for j in _tag_depths.size():
+		if _tag_depths[j]>depth or (_tag_depths[j]==depth and j>=i): continue
+		if label.intersects(_tag_boxes[j]): return false
+	return true
+
 # Rival names float over the cars near the player in a race; spectating, car 0's too.
 func update_tags() -> void:
 	var shown := grid_intro<=0 and bool(profile.options.name_tags) and (mode=="race" or mode=="sprint") and clocks.size()==cars.size()
@@ -6534,12 +6586,14 @@ func update_tags() -> void:
 			if tag!=null and tag.visible: tag.visible = false
 		return
 	var ref_pos := cars[watch_car].global_position
+	if not _is_headless: _project_tags()
 	for k in range(-1,cars.size()-1):
 		var car := cars[k+1]
 		var tag := own_tag if k<0 else name_tags[k]
 		if tag==null: continue
 		var dist_sq := car.global_position.distance_squared_to(ref_pos)
 		var vis := (k>=0 or spectate) and car.visible and not clocks[k+1].out_of_race() and dist_sq>9.0 and dist_sq<2025.0
+		if vis and not _is_headless: vis = _tag_unobstructed(k+1)
 		if tag.visible!=vis: tag.visible = vis
 		# A changed colour rebuilds the tag's text mesh: fade only a tag that is shown, and only
 		# when its fade changes (it holds at 1 within 33 m).

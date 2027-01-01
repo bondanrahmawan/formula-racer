@@ -13,7 +13,7 @@ class SampleCar:
 	var visible := true
 
 	func write_look(buf: PackedFloat32Array, offset: int) -> void:
-		for j in range(17): buf[offset+j] = s*32+j
+		for j in range(Replay.Car.REPLAY_FLOATS): buf[offset+j] = s*32+j
 
 class PlaybackCar extends Node3D:
 	func replay_body() -> Node3D:
@@ -47,15 +47,15 @@ func record_samples(count: int) -> int:
 	return longest
 
 func matches(frame: Dictionary, number: int) -> bool:
-	if frame.looks.size()!=17*cars.size(): return false
+	if frame.looks.size()!=Replay.Car.REPLAY_FLOATS*cars.size(): return false
 	for field in [frame.poses,frame.stations,frame.shown]:
 		if field.size()!=cars.size(): return false
 	for i in range(cars.size()):
 		var station := number*16+i
 		if frame.poses[i]!=Transform3D(Basis.IDENTITY,Vector3(number,i,-number)): return false
 		if frame.stations[i]!=station or frame.shown[i]!=((number+i)%3!=0): return false
-		for j in range(17):
-			if frame.looks[i*17+j]!=station*32+j: return false
+		for j in range(Replay.Car.REPLAY_FLOATS):
+			if frame.looks[i*Replay.Car.REPLAY_FLOATS+j]!=station*32+j: return false
 	return true
 
 func verify_clip(label: String, last: int, count := KEEP) -> void:

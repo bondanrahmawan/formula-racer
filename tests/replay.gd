@@ -140,6 +140,32 @@ func press_y() -> void:
 		Input.parse_input_event(event)
 	Input.flush_buffered_events()
 
+# The live car can be on its jacks when playback starts, even when
+# the recorded frame shows a completely different part of the stop.
+func check_service(car: Car) -> void:
+	var fitted := PackedFloat32Array()
+	fitted.resize(Car.REPLAY_FLOATS)
+	car.write_replay_look(fitted,0)
+	var initial_height := car.shell.position.y
+	car.jack_up(0.105)
+	for wheel in car.spin_nodes:
+		wheel.position.x = 0.68
+		wheel.hide()
+	var service := fitted.duplicate()
+	car.write_replay_look(service,0)
+	var copy := car.replay_body()
+	copy.pose(fitted,fitted,0.0,0)
+	check(copy.spinners.all(func(w): return w.visible and w.position.x==0.0),"playing an earlier frame restores all four wheels")
+	check(is_equal_approx(copy.steering.get_parent().position.y,initial_height),"the recorded chassis is off the jacks")
+	copy.free()
+	car.lower_car()
+	copy = car.replay_body()
+	copy.pose(service,service,0.0,0)
+	check(copy.spinners.all(func(w): return not w.visible and is_equal_approx(w.position.x,0.68)),"service removes wheels even after the live stop ends")
+	check(is_equal_approx(copy.steering.get_parent().position.y,initial_height+0.105),"replay restores chassis lift")
+	check(copy.links[0].visibility_range_end==0 and copy.spinners[0].get_child(1).visibility_range_end==0 and copy.lamp.visibility_range_end==0,"TV zoom keeps links, rims and lamp at long range")
+	copy.free()
+
 func run() -> void:
 	race = load("res://src/race/race.tscn").instantiate()
 	race.profile.options.grid_size = 22
@@ -158,6 +184,7 @@ func run() -> void:
 	race.start_rng.seed = 1
 	race.start_session("race")
 	check(race.cars.size()==22,"replay records 22 cars")
+	check_service(race.cars[0])
 	while race.countdown>0: await physics_frame
 	check(root.get_viewport().get_camera_3d()==race.camera and not race.replay.listener.is_current(),"the live race is heard from the race camera, not the replay's silent listener")
 	race.open_pause()

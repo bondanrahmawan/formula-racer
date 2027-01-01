@@ -1913,6 +1913,21 @@ func show_wings() -> void:
 # How the car looks at this moment, for a replay to show again: wing damage, brake glow, brake
 # light, tyre compound, then each wheel's drop, steer and turn. ReplayBody.pose() reads it.
 const LOOK_FLOATS := 17
+# The network keeps the original 17 values. Replays also store lift, a
+# hidden-wheel bit mask and four lateral offsets from the wheel guns.
+const REPLAY_FLOATS := LOOK_FLOATS+6
+
+func write_replay_look(state: PackedFloat32Array, offset: int) -> void:
+	write_look(state,offset)
+	var start := offset+LOOK_FLOATS
+	state[start] = service_lift
+	var hidden := 0
+	if service_lift>0.0:
+		for i in 4:
+			if not spin_nodes[i].visible: hidden |= 1<<i
+			state[start+2+i] = spin_nodes[i].position.x
+	state[start+1] = hidden
+
 # Metres from the camera within which the wheels are seen to turn.
 const SPIN_SEEN := 110.0
 
@@ -2065,11 +2080,13 @@ func replay_body() -> ReplayBody:
 		elif part==rear_wing_part: body.rear_wing = copy
 		elif part==rear_lamp:
 			body.lamp = copy
+			body.lamp.visibility_range_end = 0.0
 			body.lamp.show()
 			body.lamp.layers = 1
 		elif part is MeshInstance3D and wishbones.has(part):
 			copy.show()
 			copy.layers = 1
+			copy.visibility_range_end = 0.0
 			body.links[wishbones.find(part)] = copy
 		elif wheel_nodes.has(part):
 			var i := wheel_nodes.find(part)
@@ -2082,6 +2099,7 @@ func replay_body() -> ReplayBody:
 			copy_tire.layers = 1
 			copy_tire.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			copy_tire.visibility_range_end = 0.0
+			copy_rim.visibility_range_end = 0.0
 			copy_rim.layers = 1
 			copy_rim.material_override = body.wheel_finish
 	# The replay's cameras zoom in from far away, so its copies are always drawn in parts.
@@ -2089,9 +2107,12 @@ func replay_body() -> ReplayBody:
 		piece.layers = 1
 		piece.visibility_range_end = 0.0
 		piece.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	# A replay may be opened while the source car is on the jacks.
+	body.lift = service_lift
 	return body
 
 class ReplayBody extends Node3D:
+	var lift := 0.0
 	var steering: MeshInstance3D
 	var front_wing: Node3D
 	var rear_wing: Node3D
@@ -2105,6 +2126,13 @@ class ReplayBody extends Node3D:
 
 	# Shows the car as look() recorded it, blending two moments by share.
 	func pose(a: PackedFloat32Array, b: PackedFloat32Array, share: float, offset := 0) -> void:
+		var start := offset+LOOK_FLOATS
+		var next_lift := lerpf(a[start],b[start],share)
+		if next_lift!=lift:
+			for piece in [steering.get_parent(),front_wing,rear_wing,lamp]:
+				piece.position.y += next_lift-lift
+			lift = next_lift
+		var hidden := int(a[start+1])
 		var front := lerpf(a[offset],b[offset],share)
 		var rear := lerpf(a[offset+1],b[offset+1],share)
 		Steering.turn(steering,lerpf(a[offset+6],b[offset+6],share))
@@ -2121,6 +2149,11 @@ class ReplayBody extends Node3D:
 			if i<2:
 				wheels[i].rotation.y = lerpf(a[k+1],b[k+1],share)
 				for arm in range(2): links[i*2+arm].transform = wishbone(wheels[i].position,arm)
+			spinners[i].visible = (hidden & (1<<i))==0
+			# Unused ring-buffer offsets may belong to an earlier stop.
+			var x0 := a[start+2+i] if a[start]>0.0 else 0.0
+			var x1 := b[start+2+i] if b[start]>0.0 else 0.0
+			spinners[i].position.x = lerpf(x0,x1,share)
 			spinners[i].rotation.x = lerp_angle(a[k+2],b[k+2],share)
 
 	# Shared with the car itself, so the copy bends the same way.

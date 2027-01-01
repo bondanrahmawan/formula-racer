@@ -124,7 +124,7 @@ func _ready() -> void:
 		slot.shown.resize(count)
 		slot.gears.resize(count)
 		slot.stations.resize(count)
-		slot.looks.resize(count*Car.LOOK_FLOATS)
+		slot.looks.resize(count*Car.REPLAY_FLOATS)
 		slot.audio.resize(count)
 		slot.ground.resize(count)
 		slot.cues.resize(count)
@@ -241,7 +241,7 @@ func record(running_cars: Array, dt: float) -> void:
 	if shown.size()!=n: shown.resize(n)
 	var looks: PackedFloat32Array = slot.looks
 	slot.looks = PackedFloat32Array()
-	if looks.size()!=n*Car.LOOK_FLOATS: looks.resize(n*Car.LOOK_FLOATS)
+	if looks.size()!=n*Car.REPLAY_FLOATS: looks.resize(n*Car.REPLAY_FLOATS)
 	for i in range(n):
 		var car := running_cars[i] as Car
 		if car!=null:
@@ -255,13 +255,13 @@ func record(running_cars: Array, dt: float) -> void:
 				if car.wheel_grounded[w] and car.wheel_surface[w]==Car.GRASS: grass += 0.25
 			ground[i] = Vector4(car.speed,grass,car.grit,car.rub)
 			cues[i] = Vector4(car.kerb_level,car.kerb_pitch,1.0 if now_ms-car.floor_struck_ms<TrackAudio.STRIKE_MS else 0.0,car.shifts)
-			car.write_look(looks,i*Car.LOOK_FLOATS)
+			car.write_replay_look(looks,i*Car.REPLAY_FLOATS)
 		else:
 			var actor = running_cars[i]
 			poses[i] = actor.global_transform
 			stations[i] = actor.s
 			shown[i] = actor.visible
-			actor.write_look(looks,i*Car.LOOK_FLOATS)
+			actor.write_look(looks,i*Car.REPLAY_FLOATS)
 	slot.looks = looks
 	slot.gears = gears
 	slot.audio = audio
@@ -410,7 +410,7 @@ func show_frame(t: float) -> void:
 		var to: Transform3D = b.poses[i]
 		puppets[i].global_transform = from.interpolate_with(to,share)
 		puppets[i].visible = a.shown[i]
-		puppets[i].pose(a.looks,b.looks,share,i*Car.LOOK_FLOATS)
+		puppets[i].pose(a.looks,b.looks,share,i*Car.REPLAY_FLOATS)
 	var pose: Transform3D = puppets[focus].global_transform
 	if view==0 and track!=null and not stations_tv.is_empty():
 		DrivingView.hide_mirrors(camera)
