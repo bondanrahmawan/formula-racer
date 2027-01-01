@@ -2735,6 +2735,7 @@ func follow_unheard() -> void:
 
 func _set_voice_level(voice: AudioStreamPlayer3D, db: float, pitch: float) -> void:
 	if db<-55.0:
+		if voice.volume_db!=db: voice.volume_db = db
 		if not voice.stream_paused: voice.stream_paused = true
 		return
 	if voice.stream_paused: voice.stream_paused = false
