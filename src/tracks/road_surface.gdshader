@@ -176,7 +176,8 @@ void fragment() {
 					tar += 0.38*seam*close_detail*(1.0-smoothstep(0.015,0.067,abs(gap)));
 					float pass = 3.3 + 0.95 * fract(venue_seed * 0.073);
 					float joint = abs(mod(p.x + venue_seed * 0.13 + (variation - 0.5) * 0.06, pass) - 0.5 * pass);
-					tar += close_detail * (0.045 + 0.18 * wear) * (0.52 + variation) * (1.0 - smoothstep(0.01, 0.045, joint));
+					float seal = ultra_detail ? 0.11 + 0.22 * wear : 0.045 + 0.18 * wear;
+					tar += close_detail * seal * (0.52 + variation) * (1.0 - smoothstep(0.01, 0.045, joint));
 				}
 				if (kind == 5) tar += 0.32 * (1.0 - smoothstep(0.01, 0.05, abs(mod(p.y, 5.0) - 2.5)));
 				float crack = abs(across - 1.4 - 0.5 * (variation - 0.5) - 0.09 * (detail - 0.5));
@@ -277,6 +278,22 @@ void fragment() {
 	}
 	float shade = v_cloud_shade;
 	float night_lift = night ? (0.77 + 0.67 * flood_pool) : 1.0;
+	if (ultra_detail) {
+		// Long variations in paving density run with the road. Fine stone and
+		// paint wear use the existing filtered grain and disappear at speed/distance.
+		float streaks = lut_noise_g(UV*vec2(2.7,0.13)) - 0.5;
+		if (kerb || marking || apron) {
+			float abrasion = smoothstep(0.51,0.80,variation*0.42+detail*0.58+0.19*streaks);
+			paint = mix(paint,vec3(0.38,0.36,0.33),0.045+close_detail*abrasion*0.29);
+			paint *= 0.91 + 0.11*streaks;
+		} else {
+			float dry = 1.0-sheen;
+			paint *= 0.95 + 0.056*streaks + 0.105*(variation-0.5) + 0.18*agg;
+			rubber = min(0.76,rubber*(1.08+streaks*0.42));
+			float grazing = 1.0-clamp(dot(NORMAL,VIEW),0.0,1.0);
+			polish += dry*grazing*grazing*(0.065+0.065*streaks);
+		}
+	}
 	// Water darkens the asphalt; painted kerbs and lines darken less so they stay readable in the rain.
 	float soak = mix(1.0, (kerb || marking) ? 0.90 : 0.76, sheen);
 	float bounce;

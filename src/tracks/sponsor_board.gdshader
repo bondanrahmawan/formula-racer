@@ -5,6 +5,7 @@ render_mode cull_back;
 // Uses instance COLOR as primary brand colour and INSTANCE_ID to choose among 6 bold
 // geometric motorsport layouts (chevrons, split bands, timing blocks, diagonal slash).
 uniform bool wet = false;
+uniform bool ultra_detail = false;
 varying flat int style_id;
 varying vec2 board_uv;
 
@@ -80,6 +81,10 @@ void fragment() {
 	col = mix(col, ink, border * 0.65);
 	// Ground-contact darkening along the bottom edge of the hoarding.
 	col *= mix(0.76, 1.0, smoothstep(0.0, 0.28, v));
+	if (ultra_detail) {
+		col = mix(col,vec3(0.58,0.57,0.54),0.045+0.05*v);
+		col *= 0.83+0.15*smoothstep(0.0,0.36,v);
+	}
 	ALBEDO = col * (wet ? 0.80 : 1.0);
 	ROUGHNESS = wet ? 0.24 : 0.48;
 	SPECULAR = 0.45;

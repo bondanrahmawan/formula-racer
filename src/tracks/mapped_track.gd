@@ -280,9 +280,7 @@ func build_corner_boards(corner_ranges: Array, braking_corners: Array) -> void:
 			for distance in range(first,0,-50):
 				if distance>50 and distance+8>approach: continue
 				var station := entry-distance
-				var lane := cue_lane(station,side)
-				if lane==0.0: continue
-				sign_at(station,lane,str(distance),1.65 if compact else 2.05,0.95 if compact else 1.15,true)
+				build_distance_board(i,station,side,distance,compact)
 			var lane := cue_lane(entry-20,side)
 			if lane!=0.0:
 				var panel := sign_at(entry-20,lane,"",1.35,0.76)
@@ -290,6 +288,11 @@ func build_corner_boards(corner_ranges: Array, braking_corners: Array) -> void:
 				var strip := block(Vector3(0.98,0.09,0.05),Vector3.ZERO,Color("#eee4cc"))
 				strip.reparent(panel,false)
 				strip.position = Vector3(0,1.22,0.13)
+
+func build_distance_board(_corner: int, station: float, side: float, distance: int, compact: bool) -> void:
+	var lane := cue_lane(station,side)
+	if lane!=0.0:
+		sign_at(station,lane,str(distance),1.65 if compact else 2.05,0.95 if compact else 1.15,true)
 
 func cue_lane(s: float,side: float) -> float:
 	var first := -pit_side if pit_beside(s) else side

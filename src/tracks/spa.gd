@@ -159,6 +159,7 @@ func _init() -> void:
 	# The road runs along wooded Ardennes hillsides: rolling ground that rises into hills away
 	# from it, rather than a plain below it.
 	rolling_terrain = true
+	shared_footbridges = false
 	service_vehicles = true
 	grid_spacing = 12.0
 	terrain_clearance_grade = 0.3
@@ -280,22 +281,151 @@ func has_outside_runoff(s: float) -> bool:
 		if s>=bends[i].x-15 and s<=bends[i].y+10: return true
 	return false
 
-# Gravel lies where OpenStreetMap maps it. Eau Rouge/Raidillon has none, and the Bus Stop has one
-# trap, at the far end of its asphalt escape area (track_boundaries.gd lays it).
+# The Bus Stop trap lies beyond the asphalt escape area (track_boundaries.gd).
 func runoff_paved_at(s: float) -> bool:
 	var at := fposmod(s,length_m)
-	for i in [1,2,12]:
+	if at>=bends[7].x+110 and at<=bends[7].y+12: return true
+	for i in [1,2,11,12]:
 		if at>=bends[i].x-18 and at<=bends[i].y+12: return true
 	return false
 
-# Red-and-yellow striped tarmac run-off aprons along Eau Rouge and Raidillon.
+# Surface transitions estimated from the 2026 onboard, checked against 2024 and 2025.
+# Lanes are measured from the outside of the kerb. Keep the existing walls and drains.
+const Ground := Boundary.Ground
+func spa_layers(s: float, side: float, cell: Boundary.Section, inner: float) -> bool:
+	var drain := maxf(inner,cell.wall-0.23)
+	var band := 0.0
+	var middle := Ground.ASPHALT
+	var last := Ground.ASPHALT
+	if side<0 and s>=bends[1].x-12 and s<bends[2].y:
+		band = drain-inner
+	elif side>0 and s>=bends[2].x-42 and s<bends[2].x+120:
+		# Leave the grass wedge on the inside of the climb.
+		cell.apron = false
+		return true
+	elif side>0 and s>=bends[2].x+120 and s<bends[2].y+90:
+		band = drain-inner
+	elif side<0 and s>=bends[3].x+84 and s<bends[3].y:
+		band = 4.0
+	elif side>0 and s>=bends[7].x-90 and s<bends[7].y+42:
+		band = 1.15
+		if s<bends[7].x+110:
+			middle = Ground.SHALLOW
+			last = Ground.DEEP
+	elif side>0 and s>=bends[11].x-32 and s<bends[11].y+102:
+		band = 1.35
+	elif side>0 and s>=bends[12].x and s<bends[12].x+38:
+		band = 4.0
+	elif side<0 and s>=bends[12].x-52 and s<bends[12].y:
+		band = 4.4 if s<bends[12].x+46 else 3.2
+	elif cell.kind==Boundary.Kerb.EXIT and cell.corner in [1,5,7,9,10,11]:
+		band = 0.38 if cell.corner==1 else 0.82
+		middle = Ground.SHALLOW
+		last = Ground.DEEP
+	else:
+		return false
+	cell.apron = true
+	var lip := minf(inner+band,drain)
+	cell.layers = Vector4i(Ground.PAINT,middle,last,Ground.DRAIN)
+	cell.ends = Vector4(lip,minf(lip+2.1,drain),drain,cell.wall)
+	return true
+
 const APRON_RED := Color("#b5332b")
 const APRON_YELLOW := Color("#d9b426")
-func runoff_color_at(s: float) -> Color:
-	var at := fposmod(s,length_m)
-	if at>=bends[1].x-18 and at<=bends[2].y+12:
-		return APRON_RED if posmod(floori(at/8.0),2)==0 else APRON_YELLOW
-	return super.runoff_color_at(s)
+const GREEN := Color("#088653")
+const WHITE := Color("#eee8d9")
+const BLACK := Color("#33353a")
+# Each pair is the outer fraction of a longitudinal band and its colour.
+const CLIMB := [[0.18,APRON_RED],[0.35,BLACK],[0.51,APRON_RED],[0.68,BLACK],[0.82,APRON_RED],[0.86,WHITE],[1.0,APRON_YELLOW]]
+const CREST := [[0.18,BLACK],[0.23,WHITE],[0.52,BLACK],[0.76,APRON_YELLOW],[1.0,APRON_RED]]
+const KEMMEL := [[0.42,APRON_YELLOW],[0.5,WHITE],[0.78,APRON_RED],[1.0,BLACK]]
+const CHICANE := [[0.24,GREEN],[0.65,APRON_RED],[0.73,WHITE],[1.0,APRON_YELLOW]]
+const ISLAND := [[0.25,APRON_RED],[0.51,GREEN],[0.62,WHITE],[1.0,APRON_YELLOW]]
+var bus_stop_colour := Color("#00a764")
+
+func draw_apron_paint(s: float, side: float, near: Vector2, far: Vector2) -> bool:
+	var bands: Array = [[1.0,GREEN]]
+	if s>=bends[1].x-12 and s<bends[2].y+90:
+		if side>0: bands = KEMMEL
+		elif s<bends[2].x+87: bands = CLIMB
+		else: bands = CREST
+	elif s>=bends[12].x-52 and s<bends[12].y:
+		if side>0: bands = [[1.0,bus_stop_colour]]
+		elif s<bends[12].x+46: bands = CHICANE
+		else: bands = ISLAND
+	elif s<bends[0].y+20: bands = [[1.0,APRON_RED]]
+	elif s>=bends[3].x and s<bends[3].y and side<0: bands = [[1.0,APRON_YELLOW]]
+	paint_bands(s,side,near,far,bands)
+	return true
+
+func paint_bands(s: float, side: float, near: Vector2, far: Vector2, bands: Array) -> void:
+	# Keep the colour boundaries continuous when a kerb starts or ends. Only the
+	# innermost stripe changes width to accommodate the kerb.
+	var at := Vector2(near.x,far.x)
+	var origin := at
+	if bands==CLIMB or bands==CREST or bands==KEMMEL:
+		origin = Vector2(edge_at(s,side),edge_at(s+STEP,side))+Vector2.ONE*Boundary.WIDTH[Boundary.Kerb.EXIT]
+	var start := 0.0
+	for band: Array in bands:
+		var end: float = band[0]
+		var to := origin.lerp(Vector2(near.y,far.y),end)
+		var a := Vector2(at.x,to.x)
+		var b := Vector2(at.y,to.y)
+		_draw_strip(s,s+STEP,a*side,b*side,0.009,band[1],Pavement.APRON,Vector4.ZERO,false,true,Vector2(start,end))
+		at = to
+		start = end
+
+# The bright shoulder stops at the white divider, leaving the pit lane itself clear.
+func build_pit_lines(chalk: Color) -> void:
+	super.build_pit_lines(chalk)
+	for i in range(ceili(pit_taper/STEP)):
+		var d := i*STEP
+		var s := LINE+pit_from+d
+		var a := edge_at(s,pit_side)
+		var b := edge_at(s+STEP,pit_side)
+		var outer := maxf(a,pit_divider(d)-0.12)
+		var end := maxf(b,pit_divider(d+STEP)-0.12)
+		if outer>a or end>b:
+			_draw_strip(s,s+STEP,Vector2(a,outer),Vector2(b,end),0.026,GREEN,Pavement.MARKING)
+
+# Keep the racing-line shader and its evolving rubber. Darken the worn braking patches
+# in the existing road vertices, with a short transition onto each resurfaced section.
+func asphalt_color(s: float) -> Color:
+	var base := super.asphalt_color(s)
+	for j in [0,3,5,7,8,12]:
+		var d: float = s-bends[j].x
+		if d>=-108 and d<24:
+			return base.darkened(0.085*smoothstep(-108,-60,d)*(1.0-smoothstep(-12,24,d)))
+	return base
+
+# Ground-level distance boards. Numerals share the static scenery batch so the
+# second side of a braking zone costs no extra Label3D nodes.
+const DIGITS := {
+	"0":[0,1,2,3,4,5], "1":[1,2], "2":[0,1,6,4,3], "5":[0,5,6,2,3]
+}
+const SEGMENTS := [Vector2(0,2),Vector2(1,1),Vector2(1,-1),Vector2(0,-2),
+	Vector2(-1,-1),Vector2(-1,1),Vector2.ZERO]
+func build_distance_board(corner: int, station: float, side: float, distance: int, _compact: bool) -> void:
+	if corner not in [3,7,12]:
+		super.build_distance_board(corner,station,side,distance,false)
+		return
+	var caption := str(distance)
+	var paint := material(Color.WHITE)
+	var flat := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var basis := Basis(Vector3.UP,atan2(-direction(station).x,-direction(station).z))
+	for flank: float in [-1.0,1.0]:
+		if pit_beside(station) and flank==pit_side: continue
+		var lane := flank*(edge_at(station,flank)+2.65)
+		var foot := verge_floor(station,lane)
+		if not clear_of_road(foot,half_width+1.1): continue
+		var pose := Transform3D(basis,foot+Vector3.UP*0.51)
+		scenery.add_box(Vector3(1.88,1.02,0.14),pose,paint,flat,false,Color("#155790"))
+		for i in range(caption.length()):
+			var x := (i-(caption.length()-1)*0.5)*0.53
+			for bar: int in DIGITS[caption[i]]:
+				var p: Vector2 = SEGMENTS[bar]*0.167
+				var size := Vector3(0.41,0.088,0.025) if p.x==0 else Vector3(0.088,0.34,0.025)
+				scenery.add_box(size,pose.translated_local(Vector3(x+p.x,p.y,0.08)),paint,flat,false,WHITE)
 
 func tree_excluded(s: float,side: float) -> bool:
 	# The pit lane leaves the road at the Bus Stop and comes back to it after La Source.
@@ -315,21 +445,24 @@ func build_scenery() -> void:
 	build_stream()
 	build_landmarks()
 	build_spruce_plantation()
+	build_campsite()
+	build_dressing()
 	# Follow the mapped tree line down to Pouhon and along the return
 	# from Paul Frère. Preserve gaps at clearings and spectator banks.
-	for j in [6,10,11]:
+	for j in [2,6,10,11]:
 		for side: float in [-1,1]:
-			for depth in range(3):
-				var lane := side*(28.0+depth*11.0)
+			# Kemmel already has plantation rows behind the right-hand verge.
+			for depth in range(2 if j==2 else 3):
+				var lane := side*((23.5 if j in [2,10,11] else 28.0)+depth*11.0)
 				var s := bends[j].x-58.0+depth*4.0
 				var end := bends[j+1].x-100.0
 				while s<end:
 					var at := verge_floor(s,lane)
-					if forest_at(flat(at))==FOREST and tree_allowed(at):
-						planted_rows.append(["conifer",s,lane,1,10.0,14.0+depth*3.0+2.0*sin(s*0.3)])
-					s += 10.5
-	build_campsite()
-	build_dressing()
+					var kemmel: bool = j==2 and side>0 and s>bends[2].y+94
+					if absf(lane)>wall_at(s,side)+4.0 and (kemmel or forest_at(flat(at))==FOREST) and tree_allowed(at):
+						var height := (19.0 if kemmel else 15.0)+depth*3.5+2.0*sin(s*0.3)
+						planted_rows.append(["conifer",s,lane,1,10.0,height])
+					s += 6.5 if kemmel else 10.5
 	# Ardennes spruce with some broadleaf, where OpenStreetMap maps the woods (spa_forest.gd,
 	# mapped_tree_chance()); the count no longer sets the cover.
 	var rng := RandomNumberGenerator.new()
@@ -394,6 +527,8 @@ func build_stream() -> void:
 			GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
 
 func build_landmarks() -> void:
+	# The screen on the right comes into view just as the road drops out of sight.
+	add_screen(bends[2].y+24.0,35.0)
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var flat := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -412,8 +547,10 @@ func build_landmarks() -> void:
 		scenery.add_box(Vector3(9.4,3.4,9.4),Transform3D(tb,tf+Vector3.UP*15.5),paint,shade,false,Color("#394854"))
 		scenery.add_box(Vector3(9.8,0.6,9.8),Transform3D(tb,tf+Vector3.UP*17.5),paint,shade,false,STAND_RED)
 		scenery.add_box(Vector3(7.4,0.8,7.4),Transform3D(tb,tf+Vector3.UP*10.2),paint,flat,false,STAND_RED)
-	# Overhead pedestrian / sponsor bridges across the Kemmel Straight and before the Bus Stop.
-	for site: Array in [[bends[2].y+340.0,STAND_SLATE,APRON_YELLOW],[bends[12].x-240.0,STAND_SLATE,STAND_RED]]:
+	# Keep the crest clear. Overhead boards frame the descent, Kemmel, the approach
+	# to Pouhon and the last braking zone.
+	for site: Array in [[bends[1].x-106.0,STAND_SLATE,WHITE],[bends[2].y+340.0,STAND_SLATE,APRON_YELLOW],
+			[bends[7].x-170.0,STAND_SLATE,WHITE],[bends[12].x-240.0,APRON_YELLOW,STAND_RED]]:
 		var bs: float = site[0]
 		var span_c: Color = site[1]
 		var stripe_c: Color = site[2]
@@ -424,7 +561,7 @@ func build_landmarks() -> void:
 		along = along.normalized()
 		var basis := Basis(right,Vector3.UP,-along)
 		var deck_y := mid.y+6.8
-		var half_span := BARRIER+2.5
+		var half_span := maxf(wall_at(bs,-1),wall_at(bs,1))+2.5
 		for side: float in [-1.0,1.0]:
 			var foot := forest_floor(mid+right*side*half_span)
 			var ph := maxf(2.0,deck_y+1.4-foot.y)
@@ -531,7 +668,7 @@ const STANDS := [
 	["Fan Zone",713.0,833.0,-1.0,62.0,25.0,false],
 	["Gold 4",995.0,1034.0,-1.0,40.0,15.0,false],
 	["Gold 5",990.0,1050.0,1.0,30.0,12.0,false],
-	["Gold 3",1061.0,1209.0,-1.0,36.0,30.0,true],
+	["Gold 3",1042.0,1209.0,-1.0,36.0,30.0,true],
 	["Combes 1",2530.0,2591.0,-1.0,26.0,16.0,false],
 	["Combes 2",2603.0,2676.0,-1.0,26.0,16.0,true],
 	["Combes 3",2689.0,2751.0,-1.0,26.0,16.0,true],
@@ -641,7 +778,9 @@ func build_dressing() -> void:
 		var s: float = area[0]
 		while s<area[1]:
 			var to := minf(s+160.0,area[1])
-			var slope := dressing.hillside_crowd(LINE+s,LINE+to,area[2],rng,clear_ground)
+			# The Pouhon crowd continues up the hillside behind the wide paved exit.
+			var reach := 35.0 if s>=3190 and s<4110 else 28.0
+			var slope := dressing.hillside_crowd(LINE+s,LINE+to,area[2],rng,clear_ground,reach)
 			if not slope.is_empty(): crowd_ground.append(slope)
 			s = to
 	# Walls with boards down the straights, as dressing.gd wall_straights() lays them, but not

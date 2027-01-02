@@ -1929,11 +1929,16 @@ func on_water(location: Vector3) -> bool:
 	return ground_cover!=null and ground_cover.kind_at(Vector2(location.x,location.z))==GroundCover.WATER
 # Ultra graphics draws the woodland's faceted trees out to FAR_TREES metres, and their few-sided
 # stand-ins only beyond.
-const FAR_TREES := 900.0
+const FAR_TREES := 315.0
 func set_far_trees(far: bool) -> void:
 	var reach := FAR_TREES if far else Woodland.NEAR_REACH
 	for item in scenery.drawn:
 		if item.material_override!=tree_material: continue
+		if Woodland.spruce!=null:
+			if far and item.multimesh.mesh==Woodland.crowns.conifer:
+				item.multimesh.mesh = Woodland.spruce
+			elif not far and item.multimesh.mesh==Woodland.spruce:
+				item.multimesh.mesh = Woodland.crowns.conifer
 		if item.visibility_range_begin in [Woodland.NEAR_REACH,FAR_TREES]: item.visibility_range_begin = reach
 		elif item.visibility_range_end in [Woodland.NEAR_REACH,FAR_TREES]: item.visibility_range_end = reach
 
@@ -2262,6 +2267,10 @@ func build_edge(s: float, side: float) -> void:
 			var kind := Pavement.NONE if paint==GRAVEL else Pavement.APRON
 			# Negative coordinates identify the drainage channel on the apron.
 			var coord := Vector2(-1,-2) if ground==Boundary.Ground.DRAIN else Vector2(0,1)
+			if ground==Boundary.Ground.PAINT and draw_apron_paint(s,side,Vector2(a,c),Vector2(b,d)):
+				a = c
+				b = d
+				continue
 			# A wide surveyed strip bends where the road's banking levels out, like the ground under it.
 			if cell.zone>=0 and minf(c,d)>bank_reach and maxf(a,b)<bank_reach:
 				var fold := (bank_reach-a)/(c-a)
@@ -2281,6 +2290,9 @@ func build_edge(s: float, side: float) -> void:
 		var end_lane := end_edge+cell.next_width+1.0+2.3*boundaries.at(s+STEP,side).route
 		if lane+0.2<cell.wall and end_lane+0.2<wall_at(s+STEP,side):
 			_draw_strip(s,s+STEP,side*Vector2(lane,lane+0.13),side*Vector2(end_lane,end_lane+0.13),0.022,Color("#eee9da"),Pavement.MARKING,Vector4.ZERO,false,true)
+
+func draw_apron_paint(_s: float, _side: float, _near: Vector2, _far: Vector2) -> bool:
+	return false
 
 func kerb_paint(_stripe: int, paint: Color) -> Color:
 	return paint
@@ -3367,6 +3379,8 @@ func build_start_bridge(caption: String) -> void:
 
 func set_ultra_scenery(on: bool) -> void:
 	ultra_extras.visible = on
+	for mat: ShaderMaterial in pavement_materials.values()+ground_materials.values()+barrier_materials.values()+[tree_material,board_material]:
+		mat.set_shader_parameter("ultra_detail",on)
 
 # Updates all FIA LED marshal light panels on the circuit in one material write.
 # mode: 0 green, 1 local yellow hazard, 2 safety car, 3 virtual safety car, 4 red flag. Under

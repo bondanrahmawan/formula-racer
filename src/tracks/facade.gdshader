@@ -4,6 +4,7 @@ shader_type spatial;
 // windows. UV2.x is a number of the building's own, so each lights its own windows. At night some
 // windows glow; in the distance the rows blend into an even shade so they do not shimmer.
 uniform bool night = false;
+uniform bool ultra_detail = false;
 uniform bool wet = false;
 uniform vec3 glow : source_color = vec3(1.0, 0.8, 0.52);
 // Monaco's painted fronts: shops and doors at street level, shutters, cornices and roof tiles.
@@ -165,6 +166,15 @@ void fragment() {
 				wall = mix(wall,wall*1.16,surround);
 				wall = mix(wall,shutter_colour(trade*1.7-0.9)*(1.0-0.35*(1.0-smoothstep(0.012,0.03,middle))*fine),door);
 			}
+		}
+	}
+	if (ultra_detail) {
+		float patina = hash(vec2(bay+seed_id,storey));
+		wall *= (0.93+0.09*patina)*base_ao;
+		if (!night) {
+			float fresnel = (1.0-face)*(1.0-face);
+			vec3 sky = mix(vec3(0.24,0.33,0.41),vec3(0.70,0.79,0.84),smoothstep(0.0,12.0,above));
+			glass = mix(glass*(0.75+0.21*patina),sky,0.065+0.39*fresnel);
 		}
 	}
 	ALBEDO = mix(wall * base_ao, glass, share * 0.9);

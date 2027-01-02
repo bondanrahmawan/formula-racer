@@ -2,6 +2,8 @@ extends SceneTree
 
 # Run with --resolution 1280x720 --quit-after 4000 -s tests/race_baseline.gd
 # Use -- --cap60 for the capped comparison. Headless runs only check correctness.
+# Use --quit-after 36000 and -- --full-lap to sample past the start through every corner.
+# Add --high after the separator for native resolution instead of Ultra supersampling.
 const Race := preload("res://src/race/race.gd")
 const Stats := preload("res://src/race/frame_stats.gd")
 const Car := Race.Car
@@ -26,7 +28,7 @@ func run() -> void:
 	race.profile.circuit = "spa"
 	var options := race.profile.options
 	options.grid_size = 22
-	options.detail = Race.ULTRA
+	options.detail = 2 if OS.get_cmdline_user_args().has("--high") else Race.ULTRA
 	options.time_of_day = 2 if night else 1
 	options.weather = 0
 	options.frame_limit = 2 if OS.get_cmdline_user_args().has("--cap60") else 3
@@ -59,9 +61,10 @@ func measure(race: Race) -> void:
 	var calls := 0
 	var frames := 0
 	var start := race.cars[0].s
+	var full_lap := OS.get_cmdline_user_args().has("--full-lap")
 	race.close_frame_stats()
 	print("MEASURING pid=",OS.get_process_id())
-	while race.elapsed<12.0:
+	while race.elapsed<12.0 or (full_lap and race.cars[0].s<start+race.track.length_m and race.elapsed<420.0):
 		await process_frame
 		gpu.append(RenderingServer.viewport_get_measured_render_time_gpu(viewport))
 		cpu.append(RenderingServer.viewport_get_measured_render_time_cpu(viewport))
@@ -76,6 +79,11 @@ func measure(race: Race) -> void:
 	if record.is_empty(): return
 	var part := Stats.whole_lap(record)
 	var figures := Stats.figures(part)
+	if full_lap:
+		var corners := Stats.slowest_corners(record)
+		check(race.cars[0].s>=start+race.track.length_m and corners.size()==record.names.size(),"sampled every corner of a full lap")
+		for row: Array in corners:
+			print("%s frames=%d fps=%.2f late_pct=%.2f" % [row[0],row[1].frames,row[1].average,100.0*row[1].late])
 	gpu.sort()
 	cpu.sort()
 	print("RENDER median_cpu_ms=%.3f median_gpu_ms=%.3f" % [cpu[frames/2],gpu[frames/2]])

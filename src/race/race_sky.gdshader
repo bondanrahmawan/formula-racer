@@ -1,4 +1,5 @@
 shader_type sky;
+uniform bool ultra_detail = false;
 
 uniform vec4 zenith : source_color;
 uniform vec4 horizon : source_color;
@@ -52,6 +53,12 @@ void sky() {
 		} else {
 			vec2 curl = p + vec2(bank,cloud_noise(p*1.3+7.0))*0.42;
 			float shape = 0.54*bank+0.26*cloud_noise(curl*2.1)+0.14*cloud_noise(curl*4.3)+0.06*cloud_noise(curl*9.1);
+			if (ultra_detail && daylight) {
+				// Rotate the fine layer away from the grid of the broad banks.
+				vec2 eddy = mat2(vec2(0.8,0.6),vec2(-0.6,0.8))*curl;
+				float wisps = cloud_noise(eddy*16.0 + vec2(0.0,bank*2.0))*0.68 + cloud_noise(eddy*34.0)*0.32;
+				shape += (wisps-0.54)*0.125*clear_day*smoothstep(0.045,0.24,altitude);
+			}
 			float clouds = smoothstep(0.69-cover, 0.90-cover, shape)*smoothstep(0.0,0.14,altitude);
 			float veil = smoothstep(0.53,0.84,cloud_noise(p*vec2(0.75,3.4)+TIME*0.009));
 			light = mix(light,cloud_tint.rgb,veil*0.16*smoothstep(0.02,0.28,altitude));
@@ -60,6 +67,7 @@ void sky() {
 				// Cloud volume: darker undersides near the base, warm silver-lining toward the sun.
 				float depth = smoothstep(0.71-cover,0.98-cover,shape);
 				vec3 cloud_col = cloud_tint.rgb * mix(vec3(1.05),vec3(0.70,0.76,0.86),depth);
+				if (ultra_detail) cloud_col *= mix(vec3(1.0),vec3(0.85,0.90,0.97),depth*clear_day);
 				if (daylight && LIGHT0_ENABLED) {
 					float rim = pow(sun_facing, 6.0) * (1.0 - 0.55 * cover);
 					float facing = cloud_noise(p+LIGHT0_DIRECTION.xz*0.17);
@@ -80,6 +88,7 @@ void sky() {
 		float base_mist = (1.0 - smoothstep(0.0, 0.45, rel_h)) * 0.28;
 		float air = (1.0-scene.a)*(0.13*cover+0.09*sun_facing*sun_facing);
 		float haze = clamp(mix(0.82, 0.17, scene.a) + base_mist + air, 0.0, 0.94);
+		if (ultra_detail) haze += (1.0-haze)*0.19*clear_day;
 		vec3 tint = scene.g > 0.8 ? city_tint.rgb : land_tint.rgb;
 		if (scene.g > 0.5 && scene.g < 0.8 && elevation > top - 0.011 - 0.04 * top) {
 			tint = vec3(0.90, 0.92, 0.95);

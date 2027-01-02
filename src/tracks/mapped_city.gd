@@ -87,6 +87,11 @@ var facade_material: ShaderMaterial
 var _road_bands: Array[PackedVector2Array] = []
 var _road_band_rects: Array[Rect2] = []
 
+func set_ultra_scenery(on: bool) -> void:
+	super.set_ultra_scenery(on)
+	if facade_material!=null and facade_material.shader==FACADE_SHADER:
+		facade_material.set_shader_parameter("ultra_detail",on)
+
 func _sync_building_cells() -> void:
 	var n := building_rects.size()
 	if n==_indexed_building_count and (n==0 or building_rects[n-1]==_indexed_last_rect):

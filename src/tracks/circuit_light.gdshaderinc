@@ -3,6 +3,7 @@ uniform sampler2D lamp_field : filter_linear, repeat_disable;
 uniform vec4 shade_bounds = vec4(0.0);
 uniform vec4 lamp_tint : source_color = vec4(1.0);
 uniform bool night = false;
+uniform bool ultra_detail = false;
 uniform float sun_fraction = 1.0;
 // True while the sun casts real shadows, on top of the shade baked into shade_map.
 uniform bool cast_shadows = false;
@@ -24,6 +25,8 @@ vec3 local_light_mask(vec2 metres, vec3 mask, out float bounce) {
 	bounce = 0.0;
 	if (shade_bounds.z == 0.0) return vec3(1.0);
 	float contact = 1.0 - mask.g * (0.29 + 0.18 * mask.g);
+	// Use the footprint channel, independent of the moving sun shadow.
+	if (ultra_detail) contact *= 1.0 - 0.30 * smoothstep(0.04,0.94,mask.g);
 	if (night) return contact * (vec3(0.86) + floodlight(metres) * 0.36);
 	bounce = mask.b * contact * (0.32 + 0.68 * sun_fraction);
 	return vec3(contact * (1.0 - mask.r * (0.10 + 0.32 * sun_fraction)));

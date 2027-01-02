@@ -103,6 +103,10 @@ void fragment() {
 		}
 		float fines = lut_noise(ground_metres*0.67);
 		tint = mix(vec3(0.88,0.83,0.78),vec3(1.09,1.07,1.04),fines)*(1.0+ridge*0.064) * ground_color.rgb;
+		if (ultra_detail) {
+			grain *= 1.36;
+			tint *= mix(vec3(0.74,0.71,0.67),vec3(1.05,1.04,1.01),fines);
+		}
 	} else {
 		// Patches of grass in a few flat shades, tens of metres across, plus broad macro variation.
 		vec2 cover_uv = ground_metres * 0.05;
@@ -149,6 +153,15 @@ void fragment() {
 		float slope = 1.0 - smoothstep(0.75, 0.96, level);
 		tint *= mix(vec3(1.0), vec3(0.80, 0.80, 0.70), slope);
 		tint *= ground_detail(ground_metres, ground_color.rgb, slope, macro, bare);
+		if (ultra_detail && !bare && ground_color.g>ground_color.r*1.015) {
+			// Worn soil around foundations, dry clumps on exposed banks and
+			// cooler grass in tree shade. Respect mapped sand and hard surfaces.
+			float clump = lut_noise(ground_metres*0.83);
+			float wear = smoothstep(0.53,0.94,0.37*clump+0.36*cover+0.22*slope+0.57*shade_sample.g);
+			tint *= mix(vec3(0.81,0.78,0.88),vec3(1.18,0.75,0.57),wear);
+			tint *= 0.94+0.12*clump+0.24*grain;
+			if (mown) tint *= 1.0+0.036*sin(UV.x*0.924+0.4*macro);
+		}
 		if (slope_turf.a > 0.0 && level < 0.998) {
 			float grassed = 1.0 - smoothstep(0.955, 0.99, level + 0.022 * (cover - 0.5));
 			vec3 turf = slope_turf.rgb * mix(0.86, 1.12, macro) * mix(0.88, 1.10, cover) * mix(1.0, 0.86, slope);

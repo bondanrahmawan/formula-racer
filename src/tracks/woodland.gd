@@ -47,6 +47,7 @@ var models := {}
 var stand_in: ArrayMesh
 # Shared across planting passes. Material overrides live on the scenery batches.
 static var crowns := {}
+static var spruce: ArrayMesh
 static var distant: ArrayMesh
 static var grain: ImageTexture
 static var _noise_lut: ImageTexture
@@ -145,10 +146,12 @@ func _init(owner, random: RandomNumberGenerator, look: Material) -> void:
 	material = look
 	if crowns.is_empty():
 		for name: String in SPECIES: crowns[name] = model(name)
+		spruce = model("spruce")
 		distant = stand_in_mesh()
 	models = crowns
 	stand_in = distant
 	track.scenery.far_woodland_mesh = stand_in
+	track.scenery.near_woodland_meshes[spruce] = true
 	for mesh: Mesh in models.values(): track.scenery.near_woodland_meshes[mesh] = true
 
 # Plants the woodland into the scenery batch: count is the circuit's old scatter of trees, which
@@ -433,7 +436,7 @@ func model(name: String) -> ArrayMesh:
 	var indices: PackedInt32Array = mid[Mesh.ARRAY_INDEX]
 	for i in indices.size(): indices[i] += offset
 	var mesh := ArrayMesh.new()
-	var error := 0.12 if name=="bush" else 0.35
+	var error := 0.12 if name=="bush" else (0.08 if name=="spruce" else 0.35)
 	var lods := {error: indices}
 	if name=="bush":
 		var st := SurfaceTool.new()
@@ -451,14 +454,27 @@ func model(name: String) -> ArrayMesh:
 		var far_indices: PackedInt32Array = far_arr[Mesh.ARRAY_INDEX]
 		for i in far_indices.size(): far_indices[i] += far_offset
 		lods[0.28] = far_indices
+	if name=="spruce":
+		# The instanced cells share one visibility centre with their distant crowns.
+		# Fit both index lists to the original conifer bounds before swapping meshes.
+		var points: PackedVector3Array = full[Mesh.ARRAY_VERTEX]
+		var source := AABB(points[0],Vector3.ZERO)
+		for point in points: source = source.expand(point)
+		var target: AABB = crowns.conifer.get_aabb()
+		for i in points.size():
+			points[i] = target.position+(points[i]-source.position)*target.size/source.size
+		full[Mesh.ARRAY_VERTEX] = points
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,full,[],lods)
 	return mesh
 
 func crown_arrays(name: String, simpler: bool) -> Array:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var foliage: Color = SPECIES[name].foliage
+	var foliage: Color = SPECIES["conifer" if name=="spruce" else name].foliage
 	match name:
+		"spruce":
+			branch(st,Vector3.ZERO,Vector3.UP*0.88,0.046)
+			spruce_crown(st,foliage,simpler)
 		"palm":
 			palm(st,foliage,simpler)
 		"conifer":
@@ -494,6 +510,35 @@ func crown_arrays(name: String, simpler: bool) -> Array:
 	# can reuse transformed vertices in the colour and shadow passes.
 	st.optimize_indices_for_cache()
 	return st.commit_to_arrays()
+
+# A closed, deeply notched skirt for each whorl. Upper faces catch light,
+# with darker needles under each branch. Adjacent tiers overlap at the stem.
+func spruce_crown(st: SurfaceTool, foliage: Color, simpler: bool) -> void:
+	var tiers := 6 if simpler else 10
+	for i in tiers:
+		var t := float(i)/(tiers-1)
+		var radius := lerpf(0.49,0.088,t)
+		var y := 0.24+0.67*t
+		var centre := Vector3(0.025*sin(i*2.4),y,0.022*cos(i*2.4))
+		var top := centre+Vector3.UP*lerpf(0.21,0.11,t)
+		var base := centre+Vector3.UP*0.035
+		var sides := 2*(4 if simpler else 9-floori(4*t))
+		var ring := PackedVector3Array()
+		for k in sides:
+			var angle := TAU*k/sides+i*2.4
+			var reach := radius*(1.0 if k%2==0 else 0.56)*(1.0+0.14*sin(k*3.7+i))
+			var drop := reach*(0.16+0.06*cos(k*2.2+i))
+			ring.append(centre+Vector3(cos(angle)*reach,-drop,sin(angle)*reach))
+		var green := foliage.lightened(0.13*t)
+		for k in sides:
+			var a := ring[k-1]
+			var b := ring[k]
+			for p: Vector3 in [a,b,top,b,a,base]:
+				var radial := (p-centre).slide(Vector3.UP).normalized()
+				var up := -0.7 if p==base else (1.0 if p==top else 0.42)
+				st.set_normal((radial+Vector3.UP*up).normalized())
+				st.set_color(green*(0.52 if p==base else (0.75 if p==top else 1.08)))
+				st.add_vertex(p)
 
 func palm(st: SurfaceTool, foliage: Color, simpler: bool) -> void:
 	var top := Vector3(0.065,0.87,0)

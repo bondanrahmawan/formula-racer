@@ -42,6 +42,14 @@ void vertex() {
 		float loose = UV.x > 0.45 && UV.x < 0.55 ? 0.0 : 1.0;
 		VERTEX.xz *= 1.0 + loose * 0.135 * sin(shape + 8.0 * VERTEX.y);
 		VERTEX.y += loose * 0.043 * sin(shape) * VERTEX.y;
+		if (ultra_detail && loose>0.0) {
+			// Displace shared ring vertices consistently, keeping the trunk fixed.
+			float crown = smoothstep(0.075,0.26,length(VERTEX.xz));
+			float bough = sin(shape*2.21+VERTEX.y*16.0);
+			VERTEX.xz *= 1.0+crown*0.13*bough;
+			VERTEX.y += crown*(0.021*bough-0.012);
+			VERTEX.x += 0.052*bend*sin(phase*3.0);
+		}
 		vec3 metres = mat3(MODEL_MATRIX) * VERTEX;
 		leaf_uv = (metres.xy + metres.z * vec2(0.67, -0.42)) * 0.17 + phase;
 		crown_y = clamp(VERTEX.y, 0.0, 1.0);
@@ -67,6 +75,15 @@ void fragment() {
 		paint *= mix(vec3(0.63, 0.70, 0.75), vec3(1.22, 1.16, 1.02), detail);
 	} else {
 		paint *= vec3(0.925, 0.93, 0.885);
+	}
+	if (ultra_detail) {
+		// Match the dark forest interior across the near and distant meshes.
+		float crown = smoothstep(0.18,0.96,crown_y);
+		paint *= mix(vec3(0.68,0.74,0.83),vec3(0.99,0.95,0.88),crown);
+		if (v_far<0.5) {
+			float needles = texture(leaf_noise,leaf_uv*3.7).r;
+			paint *= 0.82 + 0.31*smoothstep(0.19,0.78,needles);
+		}
 	}
 	ALBEDO = paint * height_shade * (wet ? 0.78 : 1.0) * mix(0.69,1.0,smoothstep(0.0,0.17,crown_y));
 	EMISSION = ALBEDO * reflected;

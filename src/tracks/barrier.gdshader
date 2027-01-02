@@ -58,8 +58,23 @@ void fragment() {
 	}
 	float bounce;
 	vec3 light = local_light(wall_position,bounce);
+	if (ultra_detail) {
+		float foot = 1.0-smoothstep(0.0,0.32,UV.y);
+		float weather = fract(dot(floor(UV2),vec2(0.317,0.173)));
+		if (painted) {
+			colour = mix(colour,vec3(0.56,0.54,0.50),0.055+0.04*weather);
+		} else if (steel) {
+			float flute = cos(UV.y*12.566);
+			colour *= vec3(0.87,0.92,0.97)*(0.94+0.14*flute+0.09*weather);
+		} else {
+			float seam = 1.0-smoothstep(0.015,0.065+pixel.y,abs(fract(UV.y*4.0+0.5)-0.5));
+			colour *= (0.87+0.09*weather)*(1.0-0.28*seam*fade);
+		}
+		colour *= 1.0-0.26*foot;
+	}
 	ALBEDO = colour*(wet ? 0.78 : 1.0)*mix(light,vec3(1.0),0.65);
 	EMISSION = ALBEDO * (night ? floodlight(wall_position)*0.28 : vec3(0.13,0.12,0.10)*bounce);
 	METALLIC = steel && !painted ? 0.56 : hardware*0.65;
 	ROUGHNESS = wet ? 0.31 : mix(steel ? 0.44 : 0.87,0.36,hardware);
+	if (ultra_detail && steel && !painted && !wet) ROUGHNESS = 0.32+0.08*hardware;
 }

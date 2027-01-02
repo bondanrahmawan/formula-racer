@@ -342,6 +342,7 @@ func _layers(course, s: float, side: float, cell: Section, spec: Array) -> void:
 	var outer := cell.wall
 	cell.ends = Vector4.ONE*inner
 	if side==course.pit_side and course.pit_beside(s+step*0.5): return
+	if course.circuit_id=="spa" and course.spa_layers(s,side,cell,inner): return
 	if course.circuit_id=="silverstone":
 		var slab: float = course.slab_width(s,side)
 		if slab>0:

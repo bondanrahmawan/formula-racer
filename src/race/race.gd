@@ -1399,25 +1399,22 @@ func apply_options() -> void:
 	update_music()
 	set_driver_aids()
 
-# Ultra graphics, for faster graphics cards: the detailed car model, sun shadows in four bands
-# out to ULTRA_SHADOW metres on a larger shadow map, and detailed trees farther out (track.gd
-# set_far_trees()). Its anti-aliasing is set with the other levels': 4x MSAA, and the 3D scene drawn
-# at ULTRA_SCALE times the screen's resolution, which also smooths the shimmer inside materials
-# that MSAA leaves (about 1.3 ms a frame at 1080p on a GTX 1050 Ti, Dec 2026). Left out, as they
-# change little of the picture for their cost there in a race at Spa: contact shading (SSAO), about
-# 3.2 ms a frame at full size and High quality (lower settings leave dots or stripes on flat
-# grass), and the finest shadow filter, about 0.4 ms for slightly softer edges.
+# Ultra keeps 4x edge sampling and four shadow cascades. Concentrate the atlas near
+# the driver and use the circuit's baked shade for the distant stands and forest.
 const ULTRA := 3
-const ULTRA_SCALE := 1.25
-const ULTRA_SHADOW := 460.0
-const ULTRA_SHADOW_MAP := 8192
+const ULTRA_SCALE := 1.10
+const ULTRA_SHADOW := 270.0
+const ULTRA_SHADOW_MAP := 4096
 const SHADOW_MAP := 4096
 
 func apply_ultra(on: bool) -> void:
+	if air!=null and (air.get_shader_parameter("ultra_detail")==true)!=on:
+		air.set_shader_parameter("ultra_detail",on)
+		apply_weather_light()
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if on else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_max_distance = ULTRA_SHADOW if on else 180.0
 	RenderingServer.directional_shadow_atlas_set_size(ULTRA_SHADOW_MAP if on else SHADOW_MAP,true)
-	RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_HIGH if on else RenderingServer.SHADOW_QUALITY_SOFT_LOW)
+	RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM if on else RenderingServer.SHADOW_QUALITY_SOFT_LOW)
 	if is_instance_valid(track) and track.has_method("set_ultra_scenery"):
 		track.set_ultra_scenery(on)
 	if not on:
@@ -3142,6 +3139,11 @@ func apply_daylight_grade(blend: float) -> void:
 	env.tonemap_exposure = (GRADE_EXPOSURE_HIGH if high else GRADE_EXPOSURE)+0.055*daylight
 	env.adjustment_contrast = (GRADE_CONTRAST_HIGH if high else GRADE_CONTRAST)+0.05*daylight
 	env.adjustment_saturation = (GRADE_SATURATION_HIGH if high else GRADE_SATURATION)+0.085*daylight
+	if int(profile.options.detail)>=ULTRA:
+		# Hold detail in sunlit paint. Fade back to the shared rain and night grade.
+		env.tonemap_exposure -= 0.043*daylight
+		env.adjustment_contrast += 0.028*daylight
+		env.adjustment_saturation -= 0.073*daylight
 
 func day_mood() -> Dictionary:
 	return Track.CircuitLight.mood(track.circuit_id if is_instance_valid(track) else profile.circuit)
@@ -3200,12 +3202,20 @@ func apply_weather_light() -> void:
 		sun.rotation_degrees = mood.sun_rot
 		sun.light_color = mood.sun_col.lerp(Color("#dbe2ec"),blend)
 		sun.light_energy = lerpf(2.05-mood.cover*0.85,0.45,blend)
+		if int(profile.options.detail)>=ULTRA:
+			env.ambient_light_color = env.ambient_light_color.lerp(Color("#b7cbed"),0.34*daylight)
+			env.ambient_light_energy *= 1.0-0.105*daylight
+			sun.light_color = sun.light_color.lerp(Color("#ffebd1"),0.27*daylight)
+			env.fog_light_color = env.fog_light_color.lerp(Color("#a8bed1"),0.42*daylight)
+			env.fog_density *= 1.0+0.38*daylight
 		sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_AND_SKY
 	air.set_shader_parameter("cloud_tint",Color("#303543") if night else mood.cloud.lerp(Color("#a6abb4"),blend))
 	air.set_shader_parameter("cover",lerpf(mood.cover,0.52,blend))
 	if is_instance_valid(track):
 		track.tree_material.set_shader_parameter("clear_day",daylight)
-		track.set_cloud_shadow(0.0 if night else (0.07+0.62*mood.cover)*(1.0-blend))
+		var strength: float = 0.07+0.62*mood.cover
+		if int(profile.options.detail)>=ULTRA: strength *= 1.18
+		track.set_cloud_shadow(0.0 if night else strength*(1.0-blend))
 		for mat: ShaderMaterial in track.ground_materials.values()+track.pavement_materials.values():
 			mat.set_shader_parameter("sun_fraction",1.0-blend)
 
