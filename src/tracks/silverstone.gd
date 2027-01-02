@@ -164,6 +164,8 @@ func build_layout() -> void:
 	sprint_finish = bends[4].y+50
 
 func _init() -> void:
+	# Combine nearby buildings and fences across the open airfield.
+	static_cell_size = 480.0
 	# Northamptonshire airfield plateau and surrounding farmland swells baked from EU-DEM 25 m.
 	rolling_terrain = true
 	service_vehicles = true
@@ -188,6 +190,12 @@ func tyres_at(s: float) -> bool:
 	for bend in bends:
 		if s>bend.x-55 and s<bend.y+52: return true
 	return false
+
+# Keep shadow casters in short runs through Brooklands and Copse. Road and
+# bank strips can share longer draws along the lap without joining opposite
+# sides of the airfield into the same bounding box.
+func surface_sector(s: float, metres: float, shadows := false) -> Variant:
+	return floori(s/metres) if shadows else floori(s/880.0)
 
 # Weathered concrete service aprons along the former airfield. Station
 # ranges are estimates, leaving grass between the slabs and racing edge.
