@@ -294,6 +294,32 @@ func build_distance_board(_corner: int, station: float, side: float, distance: i
 	if lane!=0.0:
 		sign_at(station,lane,str(distance),1.65 if compact else 2.05,0.95 if compact else 1.15,true)
 
+# Ground-level distance boards. Numerals share the static scenery batch so the
+# second side of a braking zone costs no extra Label3D nodes.
+const DIGITS := {
+	"0":[0,1,2,3,4,5], "1":[1,2], "2":[0,1,6,4,3], "5":[0,5,6,2,3]
+}
+const SEGMENTS := [Vector2(0,2),Vector2(1,1),Vector2(1,-1),Vector2(0,-2),
+	Vector2(-1,-1),Vector2(-1,1),Vector2.ZERO]
+func paired_distance_boards(station: float, distance: int, background: Color, ink: Color) -> void:
+	var caption := str(distance)
+	var paint := material(Color.WHITE)
+	var flat := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var basis := Basis(Vector3.UP,atan2(-direction(station).x,-direction(station).z))
+	for flank: float in [-1.0,1.0]:
+		if pit_beside(station) and flank==pit_side: continue
+		var lane := flank*(edge_at(station,flank)+2.65)
+		var foot := verge_floor(station,lane)
+		if not clear_of_road(foot,half_width+1.1): continue
+		var pose := Transform3D(basis,foot+Vector3.UP*0.51)
+		scenery.add_box(Vector3(1.88,1.02,0.14),pose,paint,flat,false,background)
+		for i in range(caption.length()):
+			var x := (i-(caption.length()-1)*0.5)*0.53
+			for bar: int in DIGITS[caption[i]]:
+				var p: Vector2 = SEGMENTS[bar]*0.167
+				var size := Vector3(0.41,0.088,0.025) if p.x==0 else Vector3(0.088,0.34,0.025)
+				scenery.add_box(size,pose.translated_local(Vector3(x+p.x,p.y,0.08)),paint,flat,false,ink)
+
 func cue_lane(s: float,side: float) -> float:
 	var first := -pit_side if pit_beside(s) else side
 	for preferred: float in [first,-first]:

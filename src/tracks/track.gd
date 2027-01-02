@@ -1727,11 +1727,20 @@ func ribbon(s: float, end: float, left: float, right: float, height: float, colo
 
 # Long, thin strips can share a draw without changing the collision mesh or detail.
 const ROAD_BATCH_METRES := 440.0
+var static_cell_size := 0.0
+
+# A winding course can group adjacent stretches by position instead of
+# lap distance. Keep a smaller cell for walls drawn in shadow cascades.
+func surface_sector(s: float, metres: float, shadows := false) -> Variant:
+	if static_cell_size<=0.0: return floori(s/metres)
+	var centre := centres[clampi(floori(s/STEP),0,centres.size()-1)]
+	var cell := static_cell_size*0.5 if shadows else static_cell_size
+	return Vector2i(floori(centre.x/cell),floori(centre.z/cell))
 
 func _draw_strip(s: float, end: float, start_pair: Vector2, end_pair: Vector2, height: float, color: Color, pavement: int, heights := Vector4.ZERO, kerb_mesh := false, apron := false, strip_coord := Vector2.ZERO) -> void:
 	var left := start_pair.x
 	var right := start_pair.y
-	var sector := floori(fposmod(s,maxf(length_m,1.0))/ROAD_BATCH_METRES)
+	var sector: Variant = surface_sector(fposmod(s,maxf(length_m,1.0)),ROAD_BATCH_METRES)
 	var base_key: Variant = color if pavement==Pavement.NONE else pavement
 	var key := [base_key,sector]
 	if not batches.has(key):
@@ -2902,7 +2911,7 @@ static var _fence_material: ShaderMaterial
 
 func build_catch_fence(runs: Array, height: float) -> void:
 	if runs.is_empty(): return
-	const CHUNK := 220.0
+	var chunk_size := static_cell_size if static_cell_size>0.0 else 220.0
 	var panel_surfaces := {}
 	var post_surfaces := {}
 	var box := BoxMesh.new()
@@ -2918,7 +2927,7 @@ func build_catch_fence(runs: Array, height: float) -> void:
 		var b_top := b+Vector3.UP*height+lean
 		var length := a.distance_to(b)
 		var normal := (b-a).cross(a_top-a).normalized()
-		var key := Vector2i(floori(a.x/CHUNK),floori(a.z/CHUNK))
+		var key := Vector2i(floori(a.x/chunk_size),floori(a.z/chunk_size))
 		if not panel_surfaces.has(key):
 			var st := SurfaceTool.new()
 			st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -3079,8 +3088,8 @@ func build_barriers() -> void:
 			if recovery_gap(s,side): continue
 			var a := verge_floor(s,side*wall_at(s,side))+Vector3.DOWN*0.4
 			var b := verge_floor(end,side*wall_at(end,side))+Vector3.DOWN*0.4
-			if not (clear_of_road(a,BARRIER-1.2) and clear_of_road(b,BARRIER-1.2)): continue
-			var sector := floori(s/440.0)
+			if not barrier_clear(s,a,b): continue
+			var sector: Variant = surface_sector(s,440.0,true)
 			if not sector_belts.has(sector): sector_belts[sector] = barrier_belts(colours)
 			var belts: Array = sector_belts[sector]
 			if illumination!=null: illumination.segment(a,b,BARRIER_HEIGHT)
@@ -3135,6 +3144,9 @@ func build_barriers() -> void:
 			var chunk := MeshInstance3D.new()
 			chunk.mesh = mesh
 			walls_root.add_child(chunk)
+
+func barrier_clear(_s: float, a: Vector3, b: Vector3) -> bool:
+	return clear_of_road(a,BARRIER-1.2) and clear_of_road(b,BARRIER-1.2)
 
 # One length of guardrail between ground points a and b, its face toward the road: two rails,
 # each shaded as a folded W-beam by tilting the normals of its halves, and a post behind them

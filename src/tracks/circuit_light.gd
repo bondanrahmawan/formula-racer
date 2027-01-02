@@ -6,7 +6,7 @@ extends RefCounted
 const VENUES := {
 	"monza":[31,-58,"407cbc","eed9bd",0.15,2900,"ffe5c6",0.0032],
 	"spa":[28,52,"467fad","c4d2d6",0.33,1660,"dbeaff",0.0042],
-	"suzuka":[39,-67,"287cc4","cedfdf",0.26,2030,"eef6ff",0.0038],
+	"suzuka":[32,-67,"849db7","e7dfd2",0.18,1360,"eef6ff",0.0038],
 	"imola":[33,-74,"417dbb","f0dbc1",0.18,2600,"ffe9cd",0.0033],
 	"interlagos":[36,128,"487fb3","d7d4ca",0.31,2140,"ffefdb",0.0036],
 	"silverstone":[35,33,"3681c3","d6e0e6",0.30,3820,"e5f1ff",0.0030],

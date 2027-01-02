@@ -186,7 +186,7 @@ func build_ground() -> void:
 	for i in range(centres.size()-1):
 		var s := i*STEP
 		if shoulder_skipped(s+STEP*0.5): continue
-		var sector := floori(s/220.0)
+		var sector: Variant = surface_sector(s,220.0)
 		if not shoulder_chunks.has(sector):
 			var sh := SurfaceTool.new()
 			sh.begin(Mesh.PRIMITIVE_TRIANGLES)

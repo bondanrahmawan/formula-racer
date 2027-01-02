@@ -234,7 +234,8 @@ void fragment() {
 	float sheen = smoothstep(0.04, 1.0, water) * (0.85 + 0.3 * variation);
 	sheen = clamp(sheen, 0.0, 1.0);
 	// Fine anti-aliased asphalt aggregate grain + subtle normal micro-bump for speed cue and sparkle.
-	vec2 agg_uv = road_metres * 14.0;
+	bool fine_asphalt = ultra_detail && !kerb && !marking && !apron;
+	vec2 agg_uv = road_metres * (fine_asphalt ? 22.0 : 14.0);
 	float agg_fw = max(fwidth(agg_uv.x), fwidth(agg_uv.y));
 	// Fade the grain before it reaches pixel size, where it would crawl at speed.
 	float agg_fade = 1.0 - smoothstep(0.15, 0.6, agg_fw);
@@ -288,10 +289,12 @@ void fragment() {
 			paint *= 0.91 + 0.11*streaks;
 		} else {
 			float dry = 1.0-sheen;
-			paint *= 0.95 + 0.056*streaks + 0.105*(variation-0.5) + 0.18*agg;
-			rubber = min(0.76,rubber*(1.08+streaks*0.42));
+			// Road-scale wear remains visible after the fine aggregate has filtered out.
+			float pass_wear = lut_noise(UV*vec2(1.12,0.045)+venue_seed)-0.5;
+			paint *= 0.905 + 0.038*streaks + 0.061*(variation-0.5) + 0.055*agg + 0.07*pass_wear;
+			rubber = min(0.76,rubber*(1.04+streaks*0.18+pass_wear*0.26));
 			float grazing = 1.0-clamp(dot(NORMAL,VIEW),0.0,1.0);
-			polish += dry*grazing*grazing*(0.065+0.065*streaks);
+			polish += dry*grazing*grazing*(0.073+0.039*pass_wear);
 		}
 	}
 	// Water darkens the asphalt; painted kerbs and lines darken less so they stay readable in the rain.

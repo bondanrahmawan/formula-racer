@@ -4,6 +4,7 @@ extends SceneTree
 # Use -- --cap60 for the capped comparison. Headless runs only check correctness.
 # Use --quit-after 36000 and -- --full-lap to sample past the start through every corner.
 # Add --high after the separator for native resolution instead of Ultra supersampling.
+# Add --suzuka to run the same benchmark at Suzuka.
 const Race := preload("res://src/race/race.gd")
 const Stats := preload("res://src/race/frame_stats.gd")
 const Car := Race.Car
@@ -25,7 +26,8 @@ func run() -> void:
 	var race: Race = preload("res://src/race/race.tscn").instantiate()
 	race.profile.file = "user://race_baseline_disposable.cfg"
 	race.profile.persist = false
-	race.profile.circuit = "spa"
+	var circuit := "suzuka" if OS.get_cmdline_user_args().has("--suzuka") else "spa"
+	race.profile.circuit = circuit
 	var options := race.profile.options
 	options.grid_size = 22
 	options.detail = 2 if OS.get_cmdline_user_args().has("--high") else Race.ULTRA
@@ -41,7 +43,7 @@ func run() -> void:
 	race.start_rng.seed = 102
 	race.qualifying_rng.seed = 101
 	race.start_session("race")
-	check(race.cars.size()==22 and race.track.circuit_id=="spa" and race.wet==rain and race.night==night,"Spa wet=%s night=%s, %d cars" % [race.wet,race.night,race.cars.size()])
+	check(race.cars.size()==22 and race.track.circuit_id==circuit and race.wet==rain and race.night==night,"%s wet=%s night=%s, %d cars" % [circuit,race.wet,race.night,race.cars.size()])
 	while race.warmup.busy: await process_frame
 	race.grid_intro = 0.0
 	race.countdown = 0.5

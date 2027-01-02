@@ -114,8 +114,12 @@ const DECK_HALF_WIDTH := 10.0
 # Within this many metres of the crossing, along the upper road, its ramps stand on wing walls.
 const ABUTMENT := 60.0
 func _init() -> void:
+	# Spoon exit looks along most of the circuit. Group the static surfaces
+	# more broadly without changing tessellation or any LOD distances.
+	static_cell_size = 720.0
 	# Rolling hillsides: the circuit climbs a low ridge from the Mie plain, with wooded hills behind.
 	rolling_terrain = true
+	shared_footbridges = false
 	service_vehicles = true
 	grid_spacing = 10.0
 	fill_grade = 0.2
@@ -125,8 +129,8 @@ func _init() -> void:
 	upland_reach = Vector2(50.0,200.0)
 	upland_seed = 1962
 	# Mie Prefecture hillside green and Suzuka's white-and-red kerbs.
-	grass_color = Color("#6a7d48")
-	verge_color = Color("#72864f")
+	grass_color = Color("#a59158")
+	verge_color = Color("#b39e63")
 	curb_light = Color("#f0ede4")
 	curb_dark = Color("#cc2e28")
 
@@ -137,7 +141,7 @@ var under_station := 0.0
 func build_layout() -> void:
 	# True north on the game plane, from fitting the map to its surveyed route.
 	north = Vector2(-0.641,0.768)
-	land_tint = Color("#465c40")
+	land_tint = Color("#696c4e")
 	# Typical air temperature on race day, in °C.
 	usual_temp_c = 22.0
 	build_mapped_layout(POINTS,BENDS,LAP_METRES)
@@ -209,11 +213,28 @@ func find_bridge_station() -> float:
 
 # The bridge and its ramps build their own surface and sides.
 func shoulder_skipped(s: float) -> bool:
-	return absf(wrapf(s-bridge_station,-length_m/2,length_m/2))<APPROACH
+	return s>=deck_start() and s<deck_end()
+
+# Match the four-metre barrier segments. Keep the span narrow over Degner
+# and follow the flared wall on the outside of 130R.
+func deck_start() -> float:
+	return floorf((bridge_station-APPROACH)/4.0)*4.0
+
+func deck_end() -> float:
+	return ceilf((bridge_station+APPROACH)/4.0)*4.0
+
+func deck_edge(s: float, side: float) -> Vector3:
+	return road(s,side*wall_at(s,side))
 
 # No tyre walls on the bridge or its ramps, which stand above the ground.
 func barrier_allowed(s: float, side: float) -> bool:
-	return super.barrier_allowed(s,side) and absf(wrapf(s-bridge_station,-length_m/2,length_m/2))>APPROACH+4.0
+	return super.barrier_allowed(s,side) and (s<=deck_start() or s>=deck_end())
+
+func barrier_clear(s: float, a: Vector3, b: Vector3) -> bool:
+	# The plan-view clearance test sees 130R above the lower road. The gap
+	# beneath the deck is clear of its supports on both sides of Degner.
+	if absf(s-under_station)<36: return true
+	return clear_of_road(a,half_width+2.0) and clear_of_road(b,half_width+2.0)
 
 func build_ground() -> void:
 	super.build_ground()
@@ -225,24 +246,28 @@ func build_ground() -> void:
 	var banks_grass := SurfaceTool.new()
 	banks_grass.begin(Mesh.PRIMITIVE_TRIANGLES)
 	banks_grass.set_material(ground_material(grass_color))
-	var concrete := Color("#a9aaa1")
-	var start := floori((bridge_station-APPROACH)/STEP)
-	var end := ceili((bridge_station+APPROACH)/STEP)
+	var concrete := Color("#797c78")
+	var start := roundi(deck_start()/STEP)
+	var end := roundi(deck_end()/STEP)
 	for i in range(start,end):
 		var s := i*STEP
-		var a := road(s,-DECK_HALF_WIDTH)
-		var b := road(s,DECK_HALF_WIDTH)
-		var c := road(s+STEP,-DECK_HALF_WIDTH)
-		var d := road(s+STEP,DECK_HALF_WIDTH)
+		var a := deck_edge(s,-1)
+		var b := deck_edge(s,1)
+		var c := deck_edge(s+STEP,-1)
+		var d := deck_edge(s+STEP,1)
 		solid_quad(faces,a,b,c,d)
-		ribbon(s,s+STEP,-DECK_HALF_WIDTH,DECK_HALF_WIDTH,0.002,asphalt)
+		_draw_strip(s,s+STEP,Vector2(-wall_at(s,-1),wall_at(s,1)),Vector2(-wall_at(s+STEP,-1),wall_at(s+STEP,1)),0.002,asphalt,Pavement.NONE)
+		for side: float in [-1.0,1.0]:
+			if side>0 and s>bridge_station+80: continue
+			_draw_strip(s,s+STEP,side*Vector2(edge_at(s,side)+kerb_width(s,side),wall_at(s,side)),
+				side*Vector2(edge_at(s+STEP,side)+kerb_width(s+STEP,side),wall_at(s+STEP,side)),0.006,verge_color,Pavement.APRON)
 		if absf(s+STEP/2-bridge_station)<DECK_HALF_SPAN:
-			ribbon(s,s+STEP,-DECK_HALF_WIDTH,DECK_HALF_WIDTH,-DECK_DEPTH,concrete)
+			ribbon(s,s+STEP,-DECK_HALF_WIDTH,DECK_HALF_WIDTH,-DECK_DEPTH,Color("#464646"))
 			solid_quad(faces,a-Vector3.UP*DECK_DEPTH,b-Vector3.UP*DECK_DEPTH,c-Vector3.UP*DECK_DEPTH,d-Vector3.UP*DECK_DEPTH)
 		else:
 			for side in [-1.0,1.0]:
-				var top := road(s,side*DECK_HALF_WIDTH)
-				var next_top := road(s+STEP,side*DECK_HALF_WIDTH)
+				var top := deck_edge(s,side)
+				var next_top := deck_edge(s+STEP,side)
 				var rise := top.y-forest_floor(top).y
 				var next_rise := next_top.y-forest_floor(next_top).y
 				if rise+next_rise<0.001: continue
@@ -255,16 +280,16 @@ func build_ground() -> void:
 					continue
 				# Further out the ramp's side falls from the road edge to the hillside at 1 in
 				# 1.4, grassed like the hillside.
-				var base := forest_floor(road(s,side*(DECK_HALF_WIDTH+maxf(rise,0.0)*1.4)))
-				var next_base := forest_floor(road(s+STEP,side*(DECK_HALF_WIDTH+maxf(next_rise,0.0)*1.4)))
+				var base := forest_floor(road(s,side*(wall_at(s,side)+maxf(rise,0.0)*1.4)))
+				var next_base := forest_floor(road(s+STEP,side*(wall_at(s+STEP,side)+maxf(next_rise,0.0)*1.4)))
 				solid_quad(faces,top,base,next_top,next_base)
 				add_quad(banks_grass,top,base,next_top,next_base)
 	for side in [-1.0,1.0]:
 		# Continuous rails and fascia share the deck's collision body.
 		for i in range(start,end):
 			var s := i*STEP
-			var left := road(s,side*DECK_HALF_WIDTH)
-			var right := road(s+STEP,side*DECK_HALF_WIDTH)
+			var left := deck_edge(s,side)
+			var right := deck_edge(s+STEP,side)
 			var low := left-Vector3.UP*clampf(left.y-forest_floor(left).y,0.0,DECK_DEPTH)
 			var next_low := right-Vector3.UP*clampf(right.y-forest_floor(right).y,0.0,DECK_DEPTH)
 			var high := left+Vector3.UP*0.8
@@ -303,6 +328,9 @@ func land_quad(a: Vector3,b: Vector3,c: Vector3,d: Vector3,color: Color) -> void
 # Outside run-off at First/Second, S Curves, Dunlop, Degner 1/2, Hairpin, Spoon, 130R and the
 # Final Chicane (Casio Triangle).
 func tyres_at(s: float) -> bool:
+	if s>=LINE+160 and s<bends[0].x-30: return false
+	if s>bends[2].y-100 and s<bends[3].x-40: return false
+	if s>under_station+24 and s<bends[5].x-85: return false
 	return s<bends[6].y+70 or s>bends[7].x-60
 
 func has_outside_runoff(s: float) -> bool:
@@ -311,10 +339,11 @@ func has_outside_runoff(s: float) -> bool:
 		if s>=bends[i].x-12 and s<=bends[i].y+10: return true
 	return false
 
-# Real-life Suzuka mixes traditional gravel traps (First/Second, S Curves, Dunlop, Degner,
-# Hairpin, Spoon) with paved asphalt run-off at 130R and the Final Chicane (Casio Triangle).
+# Fallback for areas without a more detailed cross section in suzuka_layers().
 func runoff_paved_at(s: float) -> bool:
 	var at := fposmod(s,length_m)
+	if at>bends[0].x+92 and at<bends[0].y+65: return true
+	if at>bends[6].x+64 and at<bends[6].y-68: return true
 	for i in [7,8]:
 		if at>=bends[i].x-16 and at<=bends[i].y+12: return true
 	return false
@@ -324,12 +353,138 @@ func runoff_color_at(s: float) -> Color:
 		return Color("#50555b")
 	return super.runoff_color_at(s)
 
+func build_embankment_reaches() -> void:
+	super.build_embankment_reaches()
+	# The upper road is on a deck. Keep the lower verge level all the way
+	# to the guardrail even where the two roads overlap in plan view.
+	for reach in embankment_reaches:
+		for i in range(floori((under_station-64)/STEP),ceili((under_station+64)/STEP)):
+			var distance := absf(i*STEP-under_station)
+			reach[i] = maxf(reach[i],28.0-maxf(0.0,distance-36.0))
+
+func minimum_reach(s: float, side: float) -> float:
+	# Leave room for the bank behind Spoon and the steeper descent from 130R.
+	if side>0 and boundaries!=null:
+		if s>=bends[6].x and s<=bends[6].y+70: return maxf(embankment_width,wall_at(s,side)+RUNOFF_BANK)
+		if s>bridge_station+APPROACH and s<bends[8].x-105: return wall_at(s,side)+26.0
+	return embankment_width
+
+# Approximate sightlines from the 2026 onboard and the 2025 uninterrupted lap.
+# The boundary builder smooths the flares and keeps the pit lane clear.
+func suzuka_wall(s: float, side: float, wall: float) -> float:
+	if shoulder_skipped(s): return DECK_HALF_WIDTH
+	if s>LINE+180 and s<bends[0].x-25: return 12.8 if side<0 else 14.0
+	if s>under_station+30 and s<bends[5].x-70: return 12.4
+	if s>bends[6].y+74 and s<deck_start(): return 12.5
+	# Join the deck on the level verge before the bank slopes away.
+	if side<0 and s>=deck_end() and s<bends[7].y: return 12.5
+	if s>bends[7].y+40 and s<bends[8].x-60: return 13.4
+	if side>0 and s>bends[6].x+30 and s<bends[6].y+30: return 22.0
+	if side>0 and s>bridge_station+APPROACH and s<bends[7].y+40:
+		return lerpf(22.5,wall,smoothstep(bends[7].y-25,bends[7].y+40,s))
+	return wall
+
+const Ground := Boundary.Ground
+const GREEN := Color("#108553")
+const CHALK := Color("#f4f0e6")
+const BLUE := Color("#3a97ba")
+const RED := Color("#cb3630")
+
+# Each interval is measured from the kerb outwards. Painted strips use the
+# wheel model's paint grip even where a second colour is drawn within them.
+func suzuka_layers(s: float, side: float, cell: Boundary.Section, inner: float) -> bool:
+	if shoulder_skipped(s) and (side<0 or s<=bridge_station+80): return true
+	var band := 0.0
+	var paved := 0.0
+	var gravel := false
+	var grass := false
+	if side<0 and s>=bends[0].x+92 and s<bends[0].y+65:
+		band = 3.2
+	elif cell.kind!=Boundary.Kerb.NONE and s>=bends[1].x and s<bends[2].y:
+		band = 0.38 if cell.kind!=Boundary.Kerb.EXIT else 0.92
+		grass = not cell.apron
+		gravel = cell.apron
+	elif side<0 and s>=bends[3].x+6 and s<under_station+4:
+		band = 1.85
+		gravel = true
+	elif side>0 and s>=bends[4].x-4 and s<bends[4].y:
+		band = 4.4
+	elif side<0 and s>=bends[5].x and s<bends[5].y:
+		band = 6.0
+	elif side>0 and s>bends[5].y-34 and s<bends[5].y+70:
+		band = 0.7
+		grass = true
+	elif side>0 and s>=bends[6].x+40 and s<bends[6].y+56:
+		band = 2.7 if s<bends[6].y-68 else 1.95
+		gravel = s>=bends[6].y-68
+		paved = 0.65
+	elif side>0 and s>bridge_station+80 and s<bends[8].x-138:
+		band = 2.1
+	elif side<0 and s>=bends[8].x-22 and s<bends[8].y:
+		band = 5.2 if s<bends[8].x+42 else 3.3
+		gravel = s<bends[8].x+42
+		paved = 1.9
+	elif side>0 and s>=bends[8].x+42 and s<bends[9].x+25:
+		band = 0.82
+		gravel = true
+	else:
+		return false
+	cell.apron = true
+	var drain := maxf(inner,cell.wall-0.23)
+	var lip := minf(inner+band,drain)
+	var split := minf(lip+(paved if paved>0 else 1.8),drain)
+	var middle := Ground.GRASS if grass else (Ground.SHALLOW if gravel and paved==0 else Ground.ASPHALT)
+	var last := Ground.GRASS if grass else (Ground.DEEP if gravel else Ground.ASPHALT)
+	cell.ends = Vector4(lip,split,drain,cell.wall)
+	cell.layers = Vector4i(Ground.PAINT,middle,last,Ground.DRAIN)
+	return true
+
+func draw_apron_paint(s: float, side: float, near: Vector2, far: Vector2) -> bool:
+	var colour := GREEN
+	var pattern := (s<bends[0].y+65 and side<0) or (s>=bends[3].x and s<under_station+4 and side<0)
+	pattern = pattern or (side>0 and s>=bends[6].x and s<bends[8].x-138)
+	if s>=bends[5].x and s<bends[5].y and side<0: colour = Color("#176fa8")
+	if s>=bends[4].x-4 and s<bends[4].y and side>0: colour = Color("#732739")
+	var a := near.x
+	var b := far.x
+	if pattern and minf(near.y-near.x,far.y-far.x)>0.55:
+		# Thin blue line, white border and opposing green/white wedges.
+		for paint: Color in [BLUE,CHALK]:
+			var c := minf(a+0.16,near.y)
+			var d := minf(b+0.16,far.y)
+			paint_edge(s,side,Vector2(a,c),Vector2(b,d),paint)
+			a = c
+			b = d
+		var c := lerpf(a,near.y,0.02)
+		var d := lerpf(b,far.y,0.72)
+		paint_edge(s,side,Vector2(a,c),Vector2(b,d),CHALK)
+		a = c
+		b = d
+	elif colour!=GREEN:
+		paint_edge(s,side,Vector2(a,a+0.42),Vector2(b,b+0.42),GREEN)
+		a += 0.42
+		b += 0.42
+	paint_edge(s,side,Vector2(a,near.y),Vector2(b,far.y),colour)
+	return true
+
+func paint_edge(s: float, side: float, a: Vector2, b: Vector2, colour: Color) -> void:
+	_draw_strip(s,s+STEP,a*side,b*side,0.009,colour,Pavement.APRON,Vector4.ZERO,false,true,Vector2(0,1))
+
+func build_distance_board(corner: int, station: float, side: float, distance: int, compact: bool) -> void:
+	if corner not in [3,6,8]:
+		super.build_distance_board(corner,station,side,distance,compact)
+		return
+	var blue := distance==100
+	paired_distance_boards(station,distance,Color("#18609c") if blue else CHALK,CHALK if blue else Color("#18212e"))
+
 func tree_excluded(s: float,_side: float) -> bool:
 	return s<LINE+300 or s>length_m-290 or absf(s-bridge_station)<APPROACH
 
 func build_scenery() -> void:
 	build_start_bridge("S U Z U K A")
+	build_track_edges()
 	build_corner_boards(BENDS,[0,3,5,6,8])
+	build_distance_board(8,bends[8].x-200,-1,200,false)
 	# The four 14 m V2 sections are seating. Keep the VIP suite and the
 	# Motopia buildings, which use the same facade palette.
 	build_buildings(Map.FOOTPRINTS.filter(func(item): return item[0]!=14 or item[2]!=3),FACADES)
@@ -358,16 +513,107 @@ func build_scenery() -> void:
 	tree_mix = {"conifer":0.62,"broadleaf":0.38}
 	build_forest(rng,600)
 
+# Follow the actual wall at both ends of each panel. All trim uses the shared
+# scenery batches; the existing deck, pit wall and tyre walls own collision.
+func panel(a: Vector3, b: Vector3, height: float, width: float, tint: Color, artwork := false) -> void:
+	var along := (b-a).normalized()
+	var right := Vector3.UP.cross(along).normalized()
+	var pose := Transform3D(Basis(right,along.cross(right),along),(a+b)*0.5)
+	scenery.add_box(Vector3(width,height,a.distance_to(b)+0.02),pose,board_material if artwork else material(Color.WHITE),
+		GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,false,tint)
+
+func build_track_edges() -> void:
+	var fence := []
+	var rails := SurfaceTool.new()
+	var posts := SurfaceTool.new()
+	rails.begin(Mesh.PRIMITIVE_TRIANGLES)
+	posts.begin(Mesh.PRIMITIVE_TRIANGLES)
+	rails.set_material(barrier_finish(Color("#ccd1d0"),true))
+	posts.set_material(metal_material(ARMCO_POST,0.45,0.52))
+	for side: float in [-1,1]:
+		var start := deck_start()
+		var s := start
+		while s<deck_end():
+			var a := deck_edge(s,side)
+			var b := deck_edge(s+4,side)
+			var normal := -across(s+2)*side
+			build_guardrail(rails,posts,a+normal*0.22,b+normal*0.22,normal)
+			fence.append([a+Vector3.UP*0.86,b+Vector3.UP*0.86,normal])
+			if absf(s+2-bridge_station)<DECK_HALF_SPAN:
+				var shift := -normal*0.15+Vector3.DOWN*0.05
+				panel(a+shift,b+shift,1.63,0.16,Color("#663044"),true)
+				panel(a+shift+Vector3.UP*0.86,b+shift+Vector3.UP*0.86,0.12,0.21,CHALK)
+			s += 4
+		# Enclose the main straight, Degner exit, back straight and chicane braking zone.
+		for span: Vector2 in [Vector2(LINE+180,bends[0].x),Vector2(under_station+34,bends[5].x-80),
+				Vector2(bends[6].y+76,start),Vector2(bends[7].y,bends[8].x-20)]:
+			s = span.x
+			while s<span.y:
+				var end := minf(s+6.0,span.y)
+				if barrier_allowed(s,side) and not recovery_gap(s,side):
+					var a := verge_floor(s,side*(wall_at(s,side)+0.48))
+					var b := verge_floor(end,side*(wall_at(end,side)+0.48))
+					fence.append([a+Vector3.UP*0.85,b+Vector3.UP*0.85,-across(s)*side])
+				s = end
+		# Red, white and green sections beside the Esses and 200R.
+		for span: Vector2 in [bends[1],bends[2],Vector2(bends[5].y+220,bends[6].x-170)]:
+			s = span.x
+			while s<span.y-4:
+				if not recovery_gap(s,side):
+					var a := verge_floor(s,side*(wall_at(s,side)-0.14))
+					var b := verge_floor(s+4,side*(wall_at(s+4,side)-0.14))
+					panel(a+Vector3.UP*0.46,b+Vector3.UP*0.46,0.89,0.08,[RED,CHALK,GREEN][floori(s/8.0)%3])
+				s += 4
+	rails.index()
+	posts.index()
+	var deck := MeshInstance3D.new()
+	deck.name = "CrossoverRails"
+	deck.mesh = rails.commit()
+	posts.commit(deck.mesh)
+	add_child(deck)
+	build_catch_fence(fence,3.1)
+	var s := LINE+pit_from+pit_taper
+	while s<LINE+pit_to-pit_merge()-8:
+		var a := road(s,PIT_WALL-0.31)
+		var b := road(s+8,PIT_WALL-0.31)
+		panel(a+Vector3.UP*0.47,b+Vector3.UP*0.47,0.81,0.07,Color("#13746e"),true)
+		s += 8
+
+func build_pit_lines(chalk: Color) -> void:
+	super.build_pit_lines(chalk)
+	# Hatched shoulder widens alongside the existing entry divider.
+	for k in range(ceili(pit_taper/STEP)):
+		var d := k*STEP
+		var s := LINE+pit_from+d
+		var a := edge_at(s,pit_side)
+		var b := edge_at(s+STEP,pit_side)
+		var c := pit_divider(d)-0.13
+		var e := pit_divider(d+STEP)-0.13
+		if c>a+0.18 and e>b+0.18:
+			_draw_strip(s,s+STEP,Vector2(a,c),Vector2(b,e),0.025,GREEN,Pavement.MARKING)
+			if k%2==0:
+				_draw_strip(s,s+STEP,Vector2(a,a+0.16),Vector2(e-0.16,e),0.031,chalk,Pavement.MARKING)
+
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
 	var shade := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var no_shade := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Service poles along the exposed cutting after Spoon, above the left rail.
+	for k in 7:
+		var s := bends[6].y+110.0+k*54.0
+		var base := verge_floor(s,-22.0)
+		if not clear_of_road(base,20) or not open_ground(base): continue
+		var pose := Transform3D(Basis(Vector3.UP,atan2(-direction(s).x,-direction(s).z)),base)
+		scenery.add_box(Vector3(0.20,9.0,0.20),pose.translated_local(Vector3.UP*4.4),paint,no_shade,true,Color("#665c50"))
+		scenery.add_box(Vector3(2.35,0.14,0.14),pose.translated_local(Vector3.UP*8.3),paint,no_shade,false,STEEL)
 	# White continuous canopy and dark glazing above the pit garages.
 	for i in 6:
 		var base := forest_floor(Vector3(40,0,218-i*58)*plan_scale)
 		base.y = maxf(base.y,forest_floor(base+Vector3.BACK*29).y)
 		scenery.add_box(Vector3(34.0,0.65,58.0),Transform3D(Basis.IDENTITY,base+Vector3.UP*15.4),paint,no_shade,false,Color("#e0e5ec"))
 		scenery.add_box(Vector3(1.2,5.4,57.5),Transform3D(Basis.IDENTITY,base+Vector3(-13.8,12.4,0)),paint,no_shade,false,Color("#2a4056"))
+		for bay in range(12):
+			scenery.add_box(Vector3(0.20,5.4,0.15),Transform3D(Basis.IDENTITY,base+Vector3(-14.46,12.4,bay*4.8-26.4)),paint,no_shade,false,STEEL)
 	var ts := LINE+28.0
 	var tf := forest_floor(road(ts,34.0))
 	if clear_of_road(tf,24.0):
@@ -376,8 +622,11 @@ func build_landmarks() -> void:
 		scenery.add_box(Vector3(9.8,3.6,10.6),Transform3D(tb,tf+Vector3.UP*17.2),paint,shade,false,Color("#3b4956"))
 		scenery.add_box(Vector3(10.2,0.65,11.0),Transform3D(tb,tf+Vector3.UP*19.3),paint,shade,false,STAND_RED)
 		scenery.add_box(Vector3(7.9,0.75,8.9),Transform3D(tb,tf+Vector3.UP*11.4),paint,no_shade,false,STAND_RED)
-	# Overhead sponsor bridges: Dunlop bridge approaching Degner 1, and Suzuka bridge after Hairpin.
-	for site: Array in [[bends[2].y+26.0,Color("#2c333b"),Color("#e6c229")],[bends[5].y+120.0,Color("#e8e4d8"),STAND_RED]]:
+	# The 2026 tracking shots show successive gantries before the crest and one
+	# behind the braking markers at the final chicane.
+	for site: Array in [[bends[2].y+26.0,Color("#2c333b"),Color("#e6c229")],[bends[5].y+120.0,Color("#e8e4d8"),STAND_RED],
+			[bridge_station-400,Color("#28375b"),CHALK],[bridge_station-217,Color("#28375b"),CHALK],
+			[bends[8].x-75,Color("#126064"),CHALK]]:
 		var bs: float = site[0]
 		var span_c: Color = site[1]
 		var stripe_c: Color = site[2]
@@ -388,7 +637,8 @@ func build_landmarks() -> void:
 		along = along.normalized()
 		var basis := Basis(right,Vector3.UP,-along)
 		var deck_y := mid.y+6.8
-		var half_span := BARRIER+2.5
+		var half_span := maxf(wall_at(bs,1),wall_at(bs,-1))+2.5
+		pavement_profile.spans.append(Vector2(bs,1.3))
 		for side: float in [-1.0,1.0]:
 			var foot := forest_floor(mid+right*side*half_span)
 			var ph := maxf(2.0,deck_y+1.4-foot.y)
@@ -458,7 +708,7 @@ func build_dressing() -> void:
 	rng.seed = 1963
 	# Both are left-handers, so their outside is on the right; Spoon turns through 200 degrees,
 	# which outside_of() reads the wrong way round.
-	for i: int in [2,6]:
+	for i: int in [2,5,6]:
 		var slope := dressing.hillside_crowd(bends[i].x-80.0,bends[i].y+20.0,1.0,rng,open_ground)
 		if not slope.is_empty(): crowd_ground.append(slope)
 	# The long straights have walls on both sides.
@@ -594,6 +844,9 @@ func build_ferris_wheel() -> void:
 		var rim := hub+Vector3(cos(angle),sin(angle),0)*23
 		var next_rim := hub+Vector3(cos(next),sin(next),0)*23
 		wheel_beam(frame,box,hub,rim,0.22)
+		wheel_beam(frame,box,hub.lerp(rim,0.86),next_rim,0.14)
+		wheel_beam(frame,box,hub.lerp(rim,0.22),hub.lerp(next_rim,0.22),0.35)
+		cabins.append_from(box,0,Transform3D(Basis.from_scale(Vector3(2.2,0.25,2.55)),rim+Vector3.DOWN*0.17))
 		wheel_beam(cabins,box,hub.lerp(rim,0.86),hub.lerp(next_rim,0.86),0.45)
 		wheel_beam(frame,box,rim,next_rim,0.61)
 		cabins.append_from(box,0,Transform3D(Basis.from_scale(Vector3(1.9,2.3,2.3)),rim+Vector3.DOWN*1.2))

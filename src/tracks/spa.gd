@@ -398,34 +398,11 @@ func asphalt_color(s: float) -> Color:
 			return base.darkened(0.085*smoothstep(-108,-60,d)*(1.0-smoothstep(-12,24,d)))
 	return base
 
-# Ground-level distance boards. Numerals share the static scenery batch so the
-# second side of a braking zone costs no extra Label3D nodes.
-const DIGITS := {
-	"0":[0,1,2,3,4,5], "1":[1,2], "2":[0,1,6,4,3], "5":[0,5,6,2,3]
-}
-const SEGMENTS := [Vector2(0,2),Vector2(1,1),Vector2(1,-1),Vector2(0,-2),
-	Vector2(-1,-1),Vector2(-1,1),Vector2.ZERO]
 func build_distance_board(corner: int, station: float, side: float, distance: int, _compact: bool) -> void:
 	if corner not in [3,7,12]:
 		super.build_distance_board(corner,station,side,distance,false)
 		return
-	var caption := str(distance)
-	var paint := material(Color.WHITE)
-	var flat := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var basis := Basis(Vector3.UP,atan2(-direction(station).x,-direction(station).z))
-	for flank: float in [-1.0,1.0]:
-		if pit_beside(station) and flank==pit_side: continue
-		var lane := flank*(edge_at(station,flank)+2.65)
-		var foot := verge_floor(station,lane)
-		if not clear_of_road(foot,half_width+1.1): continue
-		var pose := Transform3D(basis,foot+Vector3.UP*0.51)
-		scenery.add_box(Vector3(1.88,1.02,0.14),pose,paint,flat,false,Color("#155790"))
-		for i in range(caption.length()):
-			var x := (i-(caption.length()-1)*0.5)*0.53
-			for bar: int in DIGITS[caption[i]]:
-				var p: Vector2 = SEGMENTS[bar]*0.167
-				var size := Vector3(0.41,0.088,0.025) if p.x==0 else Vector3(0.088,0.34,0.025)
-				scenery.add_box(size,pose.translated_local(Vector3(x+p.x,p.y,0.08)),paint,flat,false,WHITE)
+	paired_distance_boards(station,distance,Color("#155790"),WHITE)
 
 func tree_excluded(s: float,side: float) -> bool:
 	# The pit lane leaves the road at the Bus Stop and comes back to it after La Source.

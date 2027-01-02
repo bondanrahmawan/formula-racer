@@ -264,7 +264,8 @@ func add_walls(surfaces: Dictionary, outline: PackedVector2Array, low: float, fo
 	if illumination!=null: illumination.structure(outline,top-low)
 	if area<0.0: outline.reverse()
 	var centre := outline[0]
-	var key := Vector2i(floori(centre.x/BUILDING_CELL),floori(centre.y/BUILDING_CELL))
+	var cell_size := static_cell_size if static_cell_size>0.0 else BUILDING_CELL
+	var key := Vector2i(floori(centre.x/cell_size),floori(centre.y/cell_size))
 	if not surfaces.has(key):
 		var fresh := SurfaceTool.new()
 		fresh.begin(Mesh.PRIMITIVE_TRIANGLES)

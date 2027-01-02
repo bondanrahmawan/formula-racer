@@ -106,6 +106,13 @@ func _init(course) -> void:
 				var pinch := smoothstep(bend.x-6,bend.x+22,s)*(1.0-smoothstep(bend.y,bend.y+60,s))
 				edges[i] += Vector2.ONE*entry_side*0.32*approach+Vector2(-1,1)*(0.33*approach-0.76*pinch)
 	if course.circuit_id=="suzuka":
+		# Keep the grid and mean width, but tighten the approaches to Degner
+		# and the crossing compared with the open run to Turn 1.
+		for i in n:
+			var s := i*step
+			var pinch := smoothstep(course.bends[2].y-40,course.bends[3].x,s)*(1.0-smoothstep(course.under_station,course.under_station+110,s))
+			var crossing := 1.0-smoothstep(45,165,absf(s-course.bridge_station))
+			edges[i] += Vector2(1,-1)*(0.44*pinch+0.53*crossing)
 		# Close the exit shoulder progressively at each switch of the Esses,
 		# then at both Degners. Preserve the lap mean in the final pass.
 		for j in [1,3,4]:

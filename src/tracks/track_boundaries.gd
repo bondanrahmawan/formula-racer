@@ -180,6 +180,8 @@ func _init(course) -> void:
 			var edge: float = course.edge_at(s,side)
 			cell.width = minf(WIDTH[cell.kind],course.bank_reach-edge)
 			cell.wall = maxf(cell.wall,spec[4]+(edge-course.half_width)*0.42)
+			if course.circuit_id=="suzuka":
+				cell.wall = course.suzuka_wall(s,side,cell.wall)
 			if course.circuit_id=="monaco" and not cell.escape:
 				# Keep space for the kerb, drain and rail. Ease back to the
 				# standard clearance at pit merges and the shared hairpin rail.
@@ -343,6 +345,7 @@ func _layers(course, s: float, side: float, cell: Section, spec: Array) -> void:
 	cell.ends = Vector4.ONE*inner
 	if side==course.pit_side and course.pit_beside(s+step*0.5): return
 	if course.circuit_id=="spa" and course.spa_layers(s,side,cell,inner): return
+	if course.circuit_id=="suzuka" and course.suzuka_layers(s,side,cell,inner): return
 	if course.circuit_id=="silverstone":
 		var slab: float = course.slab_width(s,side)
 		if slab>0:
