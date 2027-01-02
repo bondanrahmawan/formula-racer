@@ -17,6 +17,10 @@ uniform float venue_seed = 0.0;
 uniform bool kerb;
 uniform bool apron = false;
 uniform bool marking = false;
+// Optional alternate pigments. The opaque road mesh stores a palette slot in
+// vertex alpha, leaving its original RGB intact for the other detail levels.
+uniform bool use_ultra_paint = false;
+uniform vec3 ultra_paint[4];
 uniform vec3 nearby_heads[4];
 uniform int lit_heads = 0;
 uniform sampler2D fixture_map : filter_linear, repeat_enable;
@@ -52,6 +56,9 @@ float cloud_cover_at(vec2 metres) {
 uniform float shade_lift = 1.0;
 
 void vertex() {
+	if (ultra_detail && use_ultra_paint && COLOR.a < 0.9) {
+		COLOR.rgb = ultra_paint[clamp(int(round(COLOR.a * 5.0)) - 1, 0, 3)];
+	}
 	road_metres = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
 	v_cloud_shade = cloud_shadow > 0.001 ? (1.0 - cloud_shadow * cloud_cover_at(road_metres)) : 1.0;
 }

@@ -4,7 +4,7 @@ extends SceneTree
 # Use -- --cap60 for the capped comparison. Headless runs only check correctness.
 # Use --quit-after 36000 and -- --full-lap to sample past the start through every corner.
 # Add --high after the separator for native resolution instead of Ultra supersampling.
-# Add --suzuka to run the same benchmark at Suzuka.
+# Add --suzuka or --silverstone to switch from Spa.
 const Race := preload("res://src/race/race.gd")
 const Stats := preload("res://src/race/frame_stats.gd")
 const Car := Race.Car
@@ -27,6 +27,7 @@ func run() -> void:
 	race.profile.file = "user://race_baseline_disposable.cfg"
 	race.profile.persist = false
 	var circuit := "suzuka" if OS.get_cmdline_user_args().has("--suzuka") else "spa"
+	if OS.get_cmdline_user_args().has("--silverstone"): circuit = "silverstone"
 	race.profile.circuit = circuit
 	var options := race.profile.options
 	options.grid_size = 22

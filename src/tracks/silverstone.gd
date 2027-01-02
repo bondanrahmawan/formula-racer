@@ -175,7 +175,7 @@ func _init() -> void:
 	upland_rise = 0.0
 	upland_reach = Vector2(60.0,240.0)
 	upland_seed = 1948
-	# British airfield grass and Silverstone's black-and-white kerbs.
+	# Original black-and-white scheme remains on Low through High.
 	grass_color = Color("#6a794a")
 	verge_color = Color("#738452")
 	curb_light = Color("#f2f0e6")
@@ -202,6 +202,38 @@ func build_edge(s: float, side: float) -> void:
 	if width<0.2 or posmod(int(s/STEP),4)!=0: return
 	var strip := Vector2(10.8,10.8+width)*side
 	_draw_strip(s,s+0.075,strip,strip,0.021,Color("#514f49"),Pavement.APRON,Vector4.ZERO,false,true)
+
+# Alternate vertex colours on exactly the same kerb faces and painted
+# boundary layers. Grass, turf, drainage and both gravel depths stay intact.
+enum Pigment { RED = 1, GREEN, BLUE, CHARCOAL }
+
+func build_road() -> void:
+	super.build_road()
+	var palette := PackedVector3Array()
+	for tint: Color in [Color("#cc302c"),Color("#13885b"),Color("#1778ab"),Color("#41454c")]:
+		palette.append(Vector3(tint.r,tint.g,tint.b))
+	for kind in [Pavement.KERB,Pavement.APRON]:
+		var mat: ShaderMaterial = pavement_materials[kind]
+		mat.set_shader_parameter("ultra_paint",palette)
+		mat.set_shader_parameter("use_ultra_paint",true)
+
+func kerb_paint(_stripe: int, paint: Color) -> Color:
+	return Color(paint,Pigment.RED/5.0) if paint==curb_dark else paint
+
+func draw_apron_paint(s: float, side: float, near: Vector2, far: Vector2) -> bool:
+	var tint := apron_paint(s,Boundary.Ground.PAINT)
+	var lip := near.y-near.x<0.7
+	var slot := Pigment.GREEN if lip else Pigment.CHARCOAL
+	if s>=bends[9].x-16 and s<bends[10].y+12:
+		# Maggotts red margin, then blue outside the first Becketts right.
+		if lip: slot = Pigment.RED
+		elif side<0 and s<bends[10].x+120: slot = Pigment.BLUE
+		else: return false
+	elif s>=bends[14].x-16 and not lip:
+		return false
+	_draw_strip(s,s+STEP,near*side,far*side,0.009,Color(tint,slot/5.0),
+		Pavement.APRON,Vector4.ZERO,false,true,Vector2(0,1))
+	return true
 
 func apron_paint(s: float, ground: int) -> Color:
 	if ground==Boundary.Ground.CONCRETE:
@@ -236,6 +268,7 @@ func runoff_color_at(s: float) -> Color:
 # share one continuous track-facing edge, glazing and a dark solar array.
 const Tribune := preload("res://src/tracks/covered_tribune.gd")
 func build_wing() -> void:
+	var trim := detail_surface()
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_material(material(Color.WHITE))
@@ -261,6 +294,26 @@ func build_wing() -> void:
 		var plinth := Vector3(foot.x,base-20.0,z)
 		var tail := Vector3(rear.x,plinth.y,z)
 		if i>0:
+			# Recessed glazing in five bays per fold, continuous balcony edges
+			# and white diagonal bracing below the leading edge of the roof.
+			var out := Vector3.LEFT*0.09
+			var a: Vector3 = last[4]+out
+			var b := bottom+out
+			var c := top+out
+			var d: Vector3 = last[3]+out
+			for bay in 5:
+				var u := bay/5.0
+				var foot_trim := a.lerp(b,u)
+				var head := d.lerp(c,u)
+				var width := Vector3.FORWARD*0.26
+				Tribune.panel(trim,foot_trim,foot_trim+width,head+width,head,silver)
+			for h: float in [0.0,3.6]:
+				var sill := Vector3.UP*h+out
+				Tribune.panel(trim,a+sill,b+sill,b+sill+Vector3.UP*0.45,a+sill+Vector3.UP*0.45,APRON_WHITE)
+			var brace := Vector3.UP*0.55
+			var low := a.lerp(b,0.5)+Vector3.UP*4.1+out
+			for high: Vector3 in [d+out,c+out]:
+				Tribune.panel(trim,low,high,high-brace,low-brace,APRON_WHITE)
 			Tribune.panel(st,last[0],front,panel_a,last[5],silver)
 			Tribune.panel(st,last[6],panel_b,rear,last[1],silver)
 			Tribune.panel(st,last[7],foot,plinth,last[8],Color("#727b82"))
@@ -280,6 +333,97 @@ func build_wing() -> void:
 	wing.mesh = st.commit()
 	wing.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	scenery.add_child(wing)
+	finish_detail(trim,"WingGlazing")
+
+# One unshadowed, vertex-coloured mesh per stretch, with no collision
+# objects or per-frame updates. The existing walls own all impacts.
+func detail_surface() -> SurfaceTool:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_material(material(Color.WHITE))
+	return st
+
+func finish_detail(st: SurfaceTool, label: String) -> void:
+	st.index()
+	var item := MeshInstance3D.new()
+	item.name = label
+	item.mesh = st.commit()
+	item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ultra_extras.add_child(item)
+
+func distance_plate(st: SurfaceTool, bend: int, side: float, metres: int, blue := false) -> void:
+	var s := bends[bend].x-metres
+	if side==pit_side and pit_beside(s): return
+	var base := verge_floor(s,side*(edge_at(s,side)+2.3))
+	var right := across(s).normalized()
+	var up := Vector3.UP
+	var centre := base+up*0.54
+	var navy := Color("#184a84")
+	var ink := APRON_WHITE if blue else Color("#202532")
+	Tribune.panel(st,base-right,base+right,base+right+up*1.08,base-right+up*1.08,navy if blue else APRON_WHITE)
+	var digits := str(metres)
+	for i in digits.length():
+		var offset := (i-(digits.length()-1)*0.5)*0.54
+		for bar: int in DIGITS[digits[i]]:
+			var p: Vector2 = SEGMENTS[bar]*0.17
+			var at := centre+right*(offset+p.x)+up*p.y-direction(s)*0.035
+			var x := right*(0.21 if p.x==0 else 0.046)
+			var y := up*(0.046 if p.x==0 else 0.17)
+			Tribune.panel(st,at-x-y,at+x-y,at+x+y,at-x+y,ink)
+
+# Follow the same four-metre wall chords as build_barriers. Leave the
+# marshal access and the gaps around the pit lane open.
+func wall_panels(st: SurfaceTool, start: int, end: int, side: float, tint: Color, accent: Color, pit := false) -> void:
+	for s in range(start,end,4):
+		var a: Vector3
+		var b: Vector3
+		if pit:
+			a = road(s,PIT_WALL-0.29)
+			b = road(s+4,PIT_WALL-0.29)
+		else:
+			if not barrier_allowed(s,side) or not barrier_allowed(s+4,side) or recovery_gap(s,side): continue
+			a = verge_floor(s,side*(wall_at(s,side)-0.1))
+			b = verge_floor(s+4,side*(wall_at(s+4,side)-0.1))
+		var up := Vector3.UP*0.88
+		Tribune.panel(st,a,b,b+up,a+up,tint)
+		# Repeating slashes act as visual speed references on the straights.
+		if (s-start)%12!=0: continue
+		var inset := -across(s+2)*side*0.03
+		for u: float in [0.12,0.31,0.50]:
+			var lo := a.lerp(b,u)+inset+up*0.13
+			var hi := a.lerp(b,u+0.18)+inset+up*0.87
+			var width := (b-a)*0.12
+			Tribune.panel(st,lo,lo+width,hi+width,hi,accent)
+
+func build_race_weekend() -> void:
+	var yellow := Color("#f5bd1b")
+	var navy := Color("#1d395c")
+	var st := detail_surface()
+	wall_panels(st,56,304,1,yellow,APRON_RED,true)
+	for m in [150,100,50]: distance_plate(st,0,-1,m)
+	finish_detail(st,"HamiltonStraightBoards")
+	st = detail_surface()
+	distance_plate(st,5,1,200)
+	wall_panels(st,1420,1660,1,Color("#71344b"),APRON_WHITE)
+	finish_detail(st,"WellingtonBoards")
+	st = detail_surface()
+	wall_panels(st,2640,2960,1,yellow,APRON_RED)
+	for m in [150,100,50]: distance_plate(st,8,-1,m)
+	finish_detail(st,"CopseBoards")
+	st = detail_surface()
+	wall_panels(st,3312,3536,1,navy,APRON_WHITE)
+	wall_panels(st,3636,3756,-1,APRON_RED,APRON_WHITE)
+	finish_detail(st,"EssesBoards")
+	st = detail_surface()
+	for side: float in [-1,1]:
+		wall_panels(st,4260,4480,side,Color("#167252"),APRON_WHITE)
+		wall_panels(st,4620,4920,side,Color("#138899"),APRON_WHITE)
+	for m in [150,100,50]: distance_plate(st,12,1,m,true)
+	finish_detail(st,"HangarBoards")
+	st = detail_surface()
+	wall_panels(st,5180,5448,1,Color("#20242e"),APRON_WHITE)
+	wall_panels(st,5540,5720,-1,navy,APRON_WHITE)
+	finish_detail(st,"ValeClubBoards")
 
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
@@ -343,6 +487,7 @@ func build_scenery() -> void:
 	build_stands(stand.mat)
 	landmark_spots.append(forest_floor(road(LINE+4930.0,-59.0)))
 	build_landmarks()
+	build_race_weekend()
 	build_farmland()
 	build_dressing()
 	var rng := RandomNumberGenerator.new()
