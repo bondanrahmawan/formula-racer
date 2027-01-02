@@ -129,6 +129,8 @@ func build_layout() -> void:
 	sprint_finish = bends[5].y+50
 
 func _init() -> void:
+	# Group the interleaved stadium and Esses by position, as at Suzuka.
+	static_cell_size = 720.0
 	# Rolling Central Texas prairie that rises with the road to the hill at Turn 1 and blends
 	# into the USGS 3DEP heightfield away from the track.
 	rolling_terrain = true
@@ -179,6 +181,38 @@ func runoff_color_at(s: float) -> Color:
 			return APRON_WHITE if int((progress-0.32)*10)%2==0 else APRON_RED
 	return APRON_RED
 
+# The road shader reads these vertex tags only on Ultra. Keep the original
+# pigments on the same faces for the other presets.
+enum Ink { RED = 1, WHITE, BLUE, PAVING }
+
+func build_road() -> void:
+	super.build_road()
+	var palette := PackedVector3Array()
+	for tint: Color in [Color("#da302a"),APRON_WHITE,Color("#21519e"),Color("#666463")]:
+		palette.append(Vector3(tint.r,tint.g,tint.b))
+	var mat: ShaderMaterial = pavement_materials[Pavement.APRON]
+	mat.set_shader_parameter("ultra_paint",palette)
+	mat.set_shader_parameter("use_ultra_paint",true)
+
+# The onboard shows a red lip and long fields separated by white pinstripes.
+# Fit the graphic to the actual paint layer, including the taper at exits.
+func draw_apron_paint(s: float, side: float, near: Vector2, far: Vector2) -> bool:
+	var original := apron_paint(s,Boundary.Ground.PAINT)
+	var cell := boundaries.at(s,side)
+	var bands := [Ink.RED]
+	var cuts := [0.0,1.0]
+	if near.y-near.x>1.0:
+		bands = [Ink.RED,Ink.WHITE,Ink.BLUE,Ink.WHITE,Ink.RED]
+		cuts = [0.0,0.28,0.33,0.76,0.83,1.0]
+		if cell.corner in [3,5,15,20]:
+			bands = [Ink.RED,Ink.BLUE,Ink.WHITE,Ink.RED,Ink.WHITE]
+	for i in bands.size():
+		var a := Vector2(lerpf(near.x,near.y,cuts[i]),lerpf(near.x,near.y,cuts[i+1]))
+		var b := Vector2(lerpf(far.x,far.y,cuts[i]),lerpf(far.x,far.y,cuts[i+1]))
+		_draw_strip(s,s+STEP,a*side,b*side,0.009,Color(original,bands[i]/5.0),
+			Pavement.APRON,Vector4.ZERO,false,true,Vector2(cuts[i],cuts[i+1]))
+	return true
+
 # Sweep the painted bands diagonally through the outer part of the
 # asphalt. Follow the same wall taper and escape route as the tyres.
 func build_edge(s: float, side: float) -> void:
@@ -200,8 +234,37 @@ func build_edge(s: float, side: float) -> void:
 			var colour := APRON_BLUE if band.x==0 else (APRON_WHITE if band.x==6 else APRON_RED)
 			var near := Vector2.ONE*start+a.clampf(0,1)*reach
 			var far := Vector2.ONE*end+b.clampf(0,1)*reach
-			_draw_strip(s,s+STEP,near*side,far*side,0.016,colour,Pavement.APRON,Vector4.ZERO,false,true)
+			# The legacy overlay extends over the dirty shoulder and escape
+			# asphalt. Restore their neutral finish on Ultra.
+			if cell.escape:
+				_draw_strip(s,s+STEP,near*side,far*side,0.016,Color(colour,Ink.PAVING/5.0),Pavement.APRON,Vector4.ZERO,false,true)
+			else:
+				var ink := Ink.BLUE if band.x==0 else (Ink.WHITE if band.x==6 else Ink.RED)
+				draw_diagonal(s,side,near,far,Vector2(cell.ends.y,cell.next_ends.y),Color(colour,ink/5.0))
 		offset += 14
+
+# Cut at the exact station where either edge crosses the paint boundary.
+# Clamping just the ends of a two-metre strip leaves grey triangular tips.
+func draw_diagonal(s: float, side: float, near: Vector2, far: Vector2, edge: Vector2, tint: Color) -> void:
+	var cuts := [0.0,1.0]
+	for k in 2:
+		var start := near[k]-edge.x
+		var end := far[k]-edge.y
+		if start*end<0: cuts.append(start/(start-end))
+	cuts.sort()
+	for i in range(1,cuts.size()):
+		var u: float = cuts[i-1]
+		var v: float = cuts[i]
+		var a := near.lerp(far,u)
+		var b := near.lerp(far,v)
+		var p := clampf(lerpf(edge.x,edge.y,u),a.x,a.y)
+		var q := clampf(lerpf(edge.x,edge.y,v),b.x,b.y)
+		if p>a.x or q>b.x:
+			_draw_strip(s+u*STEP,s+v*STEP,Vector2(a.x,p)*side,Vector2(b.x,q)*side,0.016,
+				tint,Pavement.APRON,Vector4.ZERO,false,true)
+		if p<a.y or q<b.y:
+			_draw_strip(s+u*STEP,s+v*STEP,Vector2(p,a.y)*side,Vector2(q,b.y)*side,0.016,
+				Color(tint,Ink.PAVING/5.0),Pavement.APRON,Vector4.ZERO,false,true)
 
 func tree_excluded(s: float,side: float) -> bool:
 	return s<LINE+220 or s>length_m-260 or in_landmark_zone(s,side)
@@ -258,6 +321,29 @@ func build_tower() -> void:
 			var axis := Basis.looking_at(next-previous,Vector3.FORWARD)
 			scenery.add_box(Vector3(0.68,0.68,previous.distance_to(next)+0.24),Transform3D(axis,(previous+next)*0.5),paint,flat_sh,false,APRON_RED)
 			previous = next
+	# Red edge trusses carry the outline down to the stage when seen
+	# side-on from the stadium. Follow the same local frame as the ribs.
+	var trim := venue_batch()
+	for x: float in [-9.1,5.1]:
+		var sill := foot+tb*Vector3(x,68.1,-6.15)
+		var rail := tb.z*12.3
+		Tribune.panel(trim,sill,sill+rail,sill+rail+Vector3.UP*0.9,sill+Vector3.UP*0.9,APRON_RED)
+	for side: float in [-1,1]:
+		var rim: Array[Vector3] = [Vector3(-8.7,69,5.25),Vector3(-6,74,5.25),Vector3(-2,76.3,5.25),
+			Vector3(2,75,5.25),Vector3(5,70,5.25),Vector3(5,26,4),Vector3(7,19,5.25),
+			Vector3(12,15,8.5),Vector3(18,13.6,11),Vector3(26,13.4,13)]
+		for i in range(1,rim.size()):
+			var a := foot+tb*(rim[i-1]*Vector3(1,1,side))
+			var b := foot+tb*(rim[i]*Vector3(1,1,side))
+			var web := (b-a).normalized().cross(tb.z)*1.15
+			Tribune.panel(trim,a,b,b+web,a+web,APRON_RED)
+		for level in 9:
+			var a := foot+tb*Vector3(-3,5+level*6.4,side*3.33)
+			var b := a+tb*Vector3(6,6.4,0)
+			var width := Vector3.UP*0.38
+			Tribune.panel(trim,a,b,b+width,a+width,white)
+			Tribune.panel(trim,a+tb.x*6,b-tb.x*6,b-tb.x*6+width,a+tb.x*6+width,white)
+	finish_venue(trim,"TowerTruss",paint,ultra_extras)
 
 func build_landmarks() -> void:
 	var paint := material(Color.WHITE)
@@ -269,14 +355,28 @@ func build_landmarks() -> void:
 	var along_front: Vector2 = (Map.CLUBHOUSE[1]-front).normalized()
 	var centre: Vector2 = (front+Map.CLUBHOUSE[1])*0.5+along_front.orthogonal()*14.0
 	var frame := Basis(Vector3.UP,atan2(along_front.x,along_front.y))
+	var frontage := venue_batch()
 	for bay: int in [-1,0,1]:
 		var base := venue_floor(centre+along_front*bay*26.0)
+		# Dark continuous balcony fronts and thin red roof line at the crest.
+		for h: float in [1.0,5.2,9.4,13.1]:
+			var a := base+frame*Vector3(9.56,h,-12.9)
+			var b := a+frame.z*25.8
+			var rise := Vector3.UP*(0.38 if h>13 else 2.85)
+			Tribune.panel(frontage,a,b,b+rise,a+rise,APRON_RED if h>13 else Color("#192b39"))
+			if h>13: continue
+			for k in 8:
+				var post := a+frame.z*(k*3.2)+frame.x*0.04
+				var width := frame.z*0.16
+				Tribune.panel(frontage,post,post+width,post+width+rise,post+rise,CHARCOAL)
 		scenery.add_box(Vector3(14,16,25),Transform3D(frame,base+Vector3.UP*5.0),paint,shade,true,Color("#ebe8dd"))
 		for storey in 3:
 			var level := 2.4+storey*4.2
 			scenery.add_box(Vector3(15,2.8,24),Transform3D(frame,base+Vector3.UP*level),paint,flat_sh,false,Color("#334957"))
 			scenery.add_box(Vector3(19,0.45,25.6),Transform3D(frame,base+Vector3.UP*(level+1.9)),paint,flat_sh,false,Color("#ebe8dd"))
 		taken_ground.append(Rect2(flat(base)-Vector2(15,15),Vector2(30,30)))
+	finish_venue(frontage,"SummitClub",paint,ultra_extras)
+	build_summit_flags()
 	# Pit Control Tower on the pit side (left / inside of the start straight near pit exit).
 	var ts := LINE+165.0
 	var tf := forest_floor(road(ts,pit_side*34.0))
@@ -309,9 +409,36 @@ func build_landmarks() -> void:
 			scenery.add_box(Vector3(1.6,ph,2.4),Transform3D(basis,pfoot+Vector3.UP*(ph*0.5)),paint,shade,true,Color("#c7c6c0"))
 		pavement_profile.spans.append(Vector2(bs,1.3))
 		var span_len := half_span*2.0+1.6
+		var graphics := venue_batch()
+		var face_at := Vector3(mid.x,deck_y,mid.z)-along*1.47
+		# Repeating angled red and white fields on the approach face.
+		for side: float in [-1,1]:
+			for j in 5:
+				var a := face_at+right*side*(half_span-2.4-j*1.85)-Vector3.UP*1.13
+				var b := a+right*side*1.1
+				var sweep := Vector3.UP*2.26+right*side*1.3
+				Tribune.panel(graphics,a,b,b+sweep,a+sweep,APRON_WHITE if j%2 else APRON_RED)
+		finish_venue(graphics,"Span%d"%int(bs),paint,ultra_extras)
 		scenery.add_box(Vector3(span_len,2.3,2.7),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)),paint,shade,false,span_c)
 		for face: float in [-1.39,1.39]:
 			scenery.add_box(Vector3(span_len-2.0,0.65,0.08),Transform3D(basis,Vector3(mid.x,deck_y,mid.z)+along*face),paint,flat_sh,false,stripe_c)
+
+# The flags on the right stay visible as the road disappears over the crest.
+func build_summit_flags() -> void:
+	var st := venue_batch()
+	for s in [270,306,342]:
+		var foot := verge_floor(s,wall_at(s,1)+0.85)
+		var head := foot+Vector3.UP*12.0
+		var pole := Vector3.RIGHT*0.075
+		Tribune.panel(st,foot-pole,foot+pole,head+pole,head-pole,CHARCOAL)
+		for i in 8:
+			var a := head+Vector3(i*0.55,-0.05*i,0.32*sin(i*1.2))
+			var b := head+Vector3((i+1)*0.55,-0.05*(i+1),0.32*sin((i+1)*1.2))
+			for j in 13:
+				var drop := Vector3.DOWN*0.18
+				var tint := STAND_BLUE if i<3 and j<7 else (APRON_RED if j%2==0 else APRON_WHITE)
+				Tribune.panel(st,a+j*drop,b+j*drop,b+(j+1)*drop,a+(j+1)*drop,tint)
+	finish_venue(st,"SummitFlags",material(Color.WHITE),ultra_extras)
 
 # The first five OSM outlines are the connected blocks of the paddock.
 # Follow their clipped track-facing edges so the suites clear the pit boxes.
@@ -336,6 +463,9 @@ func add_building(surfaces: Dictionary, outline: PackedVector2Array, height: flo
 func build_scenery() -> void:
 	build_start_bridge("A U S T I N")
 	build_corner_boards(BENDS,BRAKING)
+	for span: Vector2i in [Vector2i(68,344),Vector2i(1960,2240),Vector2i(2480,2940),
+			Vector2i(2940,3444),Vector2i(3552,3700),Vector2i(4856,5032),Vector2i(5180,5480)]:
+		build_wall_livery(span)
 	var buildings := Map.FOOTPRINTS.filter(func(item: Array) -> bool:
 		return item[3][0]!=-318 or item[3][1]!=126.5) # Germania amphitheatre, modelled with the tower.
 	build_buildings(buildings,FACADES)
@@ -358,6 +488,34 @@ func build_scenery() -> void:
 	tree_mix = {"broadleaf":0.80,"conifer":0.20}
 	# Fewer, broader clumps leave the intervening pasture visible.
 	build_forest(rng,210)
+
+# Printed guardrail covers, grouped by straight. Match the barrier builder's
+# four-metre chords and leave tyre stacks, marshal gaps and pit openings clear.
+func build_wall_livery(span: Vector2i) -> void:
+	var st := venue_batch()
+	var populated := false
+	var navy := Color("#162c4c")
+	var rise := Vector3.UP*0.86
+	for s in range(span.x,span.y,4):
+		for side: float in [-1,1]:
+			if not barrier_allowed(s,side) or not barrier_allowed(s+4,side) or recovery_gap(s,side): continue
+			if tyres_at(s+2) or boundaries.at(s,side).escape: continue
+			var a := verge_floor(s,side*wall_at(s,side))
+			var b := verge_floor(s+4,side*wall_at(s+4,side))
+			if not barrier_clear(s,a-Vector3.UP*0.4,b-Vector3.UP*0.4): continue
+			var inset := -side*across(s+2)*0.035
+			a += inset
+			b += inset
+			Tribune.panel(st,a,b,b+rise,a+rise,navy if s%48<36 else APRON_RED)
+			populated = true
+			if s%12!=0: continue
+			for j in 3:
+				var lo := a.lerp(b,0.14+j*0.21)+inset+rise*0.12
+				var hi := lo+rise*0.76+(b-a)*0.15
+				var bar := (b-a)*0.125
+				Tribune.panel(st,lo,lo+bar,hi+bar,hi,APRON_WHITE)
+	if populated:
+		finish_venue(st,"Rail%d"%span.x,material(Color.WHITE),ultra_extras)
 
 const Terraces := preload("res://src/tracks/terrace_batch.gd")
 const Dressing := preload("res://src/tracks/dressing.gd")
@@ -556,14 +714,14 @@ func venue_batch() -> SurfaceTool:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	return st
 
-func finish_venue(st: SurfaceTool, label: String, mat: Material) -> void:
+func finish_venue(st: SurfaceTool, label: String, mat: Material, parent: Node3D = scenery) -> void:
 	st.set_material(mat)
 	st.index()
 	var item := MeshInstance3D.new()
 	item.name = label
 	item.mesh = st.commit()
 	item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	scenery.add_child(item)
+	parent.add_child(item)
 
 func build_venue(mat: Material) -> void:
 	var st := venue_batch()
